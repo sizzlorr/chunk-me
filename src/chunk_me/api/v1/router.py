@@ -1,0 +1,10 @@
+"""Top-level v1 API router."""
+
+from fastapi import APIRouter
+
+from chunk_me.api.v1 import auth, health, sse_demo
+
+api_v1_router = APIRouter(prefix="/api/v1")
+api_v1_router.include_router(health.router)
+api_v1_router.include_router(auth.router)
+api_v1_router.include_router(sse_demo.router)

@@ -1,0 +1,146 @@
+"""Unit tests for configuration, URL derivation, and Neon/Upstash readiness."""
+
+import pytest
+from pydantic import SecretStr, ValidationError
+
+from chunk_me.core.config import Settings
+from chunk_me.core.database import prepare_asyncpg_engine_args
+from chunk_me.core.security import verify_passcode
+
+
+def test_checkpoint_database_url_preserves_neon_sslmode() -> None:
+    settings = Settings(
+        database_url=SecretStr(
+            "postgresql+asyncpg://user:pass@ep-cool-123.neon.tech:5432/neondb?sslmode=require"
+        )
+    )
+    assert (
+        settings.checkpoint_database_url
+        == "postgresql://user:pass@ep-cool-123.neon.tech:5432/neondb?sslmode=require"
+    )
+
+
+def test_prepare_asyncpg_engine_args_maps_sslmode_to_connect_args() -> None:
+    clean_url, connect_args = prepare_asyncpg_engine_args(
+        "postgresql+asyncpg://user:pass@ep-cool-123.neon.tech:5432/neondb"
+        "?sslmode=require&channel_binding=require"
+    )
+    assert clean_url == "postgresql+asyncpg://user:pass@ep-cool-123.neon.tech:5432/neondb"
+    assert connect_args == {"ssl": "require"}
+
+
+def test_prepare_asyncpg_engine_args_local_url_has_empty_connect_args() -> None:
+    clean_url, connect_args = prepare_asyncpg_engine_args(
+        "postgresql+asyncpg://chunkme:chunkme@localhost:5432/chunkme"
+    )
+    assert clean_url == "postgresql+asyncpg://chunkme:chunkme@localhost:5432/chunkme"
+    assert connect_args == {}
+
+
+def test_redis_url_accepts_tls_rediss_scheme() -> None:
+    settings = Settings(redis_url=SecretStr("rediss://default:secret@example.upstash.io:6379"))
+    assert settings.redis_url.get_secret_value().startswith("rediss://")
+
+
+def test_invalid_database_and_redis_schemes_rejected() -> None:
+    with pytest.raises(ValidationError):
+        Settings(database_url=SecretStr("postgresql://user:pass@localhost:5432/db"))
+
+    with pytest.raises(ValidationError):
+        Settings(redis_url=SecretStr("http://localhost:6379/0"))
+
+
+def test_default_database_url_has_no_embedded_credentials(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    settings = Settings()
+    raw_url = settings.database_url.get_secret_value()
+    assert raw_url == "postgresql+asyncpg://localhost:5432/chunkme"
+    assert "@" not in raw_url
+
+
+def test_demo_passcode_defaults_to_none_and_fails_closed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("DEMO_PASSCODE", raising=False)
+    monkeypatch.delenv("ADMIN_PASSCODE", raising=False)
+    settings = Settings()
+    assert settings.demo_passcode is None
+    assert verify_passcode("chunkme-demo", settings) is None
+    assert verify_passcode("", settings) is None
+
+
+def test_secrets_are_masked_in_settings_repr() -> None:
+    settings = Settings(
+        database_url=SecretStr("postgresql+asyncpg://dbuser:super_db_secret@host:5432/db"),
+        redis_url=SecretStr("rediss://default:super_redis_secret@host:6379"),
+        demo_passcode=SecretStr("super_demo_secret"),
+        jwt_secret_key=SecretStr("super_jwt_secret_key_at_least_32_characters"),
+    )
+    rendered = repr(settings)
+    for secret in (
+        "super_db_secret",
+        "super_redis_secret",
+        "super_demo_secret",
+        "super_jwt_secret_key_at_least_32_characters",
+    ):
+        assert secret not in rendered
+
+
+def test_ephemeral_dev_jwt_secret_is_random_per_instance(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("JWT_SECRET_KEY", raising=False)
+    first = Settings()
+    second = Settings()
+
+    first_secret = first.jwt_secret_key.get_secret_value()
+    second_secret = second.jwt_secret_key.get_secret_value()
+    assert len(first_secret) >= 32
+    assert first_secret != second_secret
+
+
+def test_production_requires_explicit_credentials_and_strong_jwt_secret(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for env_key in ("DATABASE_URL", "REDIS_URL", "DEMO_PASSCODE", "JWT_SECRET_KEY"):
+        monkeypatch.delenv(env_key, raising=False)
+
+    # Missing explicit database_url / redis_url / demo_passcode / jwt_secret_key
+    with pytest.raises(ValidationError):
+        Settings(app_env="production")
+
+    # Missing jwt_secret_key even when DB, Redis, and passcode are provided
+    with pytest.raises(ValidationError):
+        Settings(
+            app_env="production",
+            database_url=SecretStr(
+                "postgresql+asyncpg://user:pass@db.neon.tech:5432/neondb?sslmode=require"
+            ),
+            redis_url=SecretStr("rediss://default:pass@example.upstash.io:6379"),
+            demo_passcode=SecretStr("strong-passcode"),
+        )
+
+    # Short jwt_secret_key
+    with pytest.raises(ValidationError):
+        Settings(
+            app_env="production",
+            database_url=SecretStr(
+                "postgresql+asyncpg://user:pass@db.neon.tech:5432/neondb?sslmode=require"
+            ),
+            redis_url=SecretStr("rediss://default:pass@example.upstash.io:6379"),
+            demo_passcode=SecretStr("strong-passcode"),
+            jwt_secret_key=SecretStr("too-short"),
+        )
+
+    monkeypatch.setenv("JWT_SECRET_KEY", "a-very-strong-production-secret-key-32+")
+    prod_settings = Settings(
+        app_env="production",
+        database_url=SecretStr(
+            "postgresql+asyncpg://user:pass@db.neon.tech:5432/neondb?sslmode=require"
+        ),
+        redis_url=SecretStr("rediss://default:pass@example.upstash.io:6379"),
+        demo_passcode=SecretStr("strong-passcode"),
+    )
+    assert prod_settings.app_env == "production"

@@ -1,0 +1,109 @@
+"""FastAPI application factory, async lifespan, middleware, and CLI entrypoint."""
+
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
+from uuid import uuid4
+
+import structlog
+import uvicorn
+from fastapi import FastAPI, Request, Response
+from fastapi.middleware.cors import CORSMiddleware
+
+from chunk_me.api.v1.router import api_v1_router
+from chunk_me.core.config import Settings, get_settings
+from chunk_me.core.database import create_db_engine, create_session_factory
+from chunk_me.core.logging import configure_logging, get_logger
+from chunk_me.core.redis import create_redis_client
+
+
+@asynccontextmanager
+async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
+    """Initialize and cleanly dispose async DB and Redis pools across app lifetime."""
+    settings: Settings = app.state.settings
+    logger = get_logger(__name__)
+
+    db_engine = create_db_engine(settings)
+    db_session_factory = create_session_factory(db_engine)
+    redis_client = create_redis_client(settings)
+
+    app.state.db_engine = db_engine
+    app.state.db_session_factory = db_session_factory
+    app.state.redis_client = redis_client
+
+    logger.info(
+        "chunkme_startup",
+        app_env=settings.app_env,
+        allow_iframe_embedding=settings.allow_iframe_embedding,
+    )
+    try:
+        yield
+    finally:
+        await redis_client.aclose()
+        await db_engine.dispose()
+        logger.info("chunkme_shutdown")
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    """Create and configure the ChunkMe FastAPI application."""
+    resolved_settings = settings or get_settings()
+    configure_logging(resolved_settings)
+
+    application = FastAPI(
+        title=resolved_settings.app_name,
+        version=resolved_settings.app_version,
+        debug=resolved_settings.debug,
+        lifespan=_lifespan,
+    )
+    application.state.settings = resolved_settings
+
+    application.add_middleware(
+        CORSMiddleware,
+        allow_origins=resolved_settings.cors_origins,
+        allow_credentials=False,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
+        expose_headers=["X-Request-ID", "X-RateLimit-Limit", "X-RateLimit-Remaining"],
+    )
+
+    @application.middleware("http")
+    async def request_context_and_security_headers(
+        request: Request,
+        call_next: Callable[[Request], Awaitable[Response]],
+    ) -> Response:
+        request_id = request.headers.get("X-Request-ID") or uuid4().hex
+        structlog.contextvars.clear_contextvars()
+        structlog.contextvars.bind_contextvars(
+            request_id=request_id,
+            method=request.method,
+            path=request.url.path,
+        )
+        try:
+            response = await call_next(request)
+            response.headers["X-Request-ID"] = request_id
+            response.headers["X-Content-Type-Options"] = "nosniff"
+            if not resolved_settings.allow_iframe_embedding:
+                response.headers["X-Frame-Options"] = "DENY"
+            rate_limit_headers = getattr(request.state, "rate_limit_headers", None)
+            if isinstance(rate_limit_headers, dict):
+                for header_name, header_value in rate_limit_headers.items():
+                    response.headers[str(header_name)] = str(header_value)
+            return response
+        finally:
+            structlog.contextvars.clear_contextvars()
+
+    application.include_router(api_v1_router)
+    return application
+
+
+app = create_app()
+
+
+def run() -> None:
+    """Launch the Uvicorn server using configured host and port settings."""
+    settings = get_settings()
+    uvicorn.run(
+        "chunk_me.main:app",
+        host=settings.host,
+        port=settings.port,
+        reload=settings.app_env == "development",
+    )

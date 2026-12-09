@@ -1,0 +1,107 @@
+"""Application configuration loaded via pydantic-settings."""
+
+import secrets
+from functools import lru_cache
+from typing import Literal
+
+from pydantic import Field, SecretStr, field_validator, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine.url import make_url
+
+
+class Settings(BaseSettings):
+    """Typed runtime configuration validated at application startup."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    app_name: str = "ChunkMe"
+    app_version: str = "0.1.0"
+    app_env: Literal["development", "test", "production"] = "development"
+    debug: bool = False
+    host: str = "0.0.0.0"
+    port: int = Field(default=8000, ge=1, le=65535)
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+
+    # Database (SQLAlchemy asyncpg + Neon-ready pooling; set credentials via .env / DATABASE_URL)
+    database_url: SecretStr = SecretStr("postgresql+asyncpg://localhost:5432/chunkme")
+    db_pool_size: int = Field(default=5, ge=1, le=50)
+    db_max_overflow: int = Field(default=5, ge=0, le=50)
+    db_pool_recycle_seconds: int = Field(default=300, ge=30)
+
+    # Redis (local redis:// or Upstash TLS rediss://)
+    redis_url: SecretStr = SecretStr("redis://localhost:6379/0")
+
+    # Auth & Security (HF Spaces iframe-compatible Bearer JWT)
+    demo_passcode: SecretStr | None = None
+    admin_passcode: SecretStr | None = None
+    # Ephemeral per-process random fallback for local dev/tests; required explicitly in prod.
+    jwt_secret_key: SecretStr = Field(default_factory=lambda: SecretStr(secrets.token_urlsafe(48)))
+    jwt_algorithm: Literal["HS256"] = "HS256"
+    jwt_ttl_hours: int = Field(default=24, ge=1, le=720)
+    rate_limit_requests_per_minute: int = Field(default=30, ge=1, le=1000)
+    rate_limit_window_seconds: int = Field(default=60, ge=1, le=3600)
+
+    # Optional AI & Observability credentials (populated in later milestones)
+    gemini_api_key: SecretStr | None = None
+    openrouter_api_key: SecretStr | None = None
+    langfuse_public_key: str | None = None
+    langfuse_secret_key: SecretStr | None = None
+    langfuse_host: str = "https://cloud.langfuse.com"
+
+    # CORS & Iframe compatibility
+    cors_origins: list[str] = Field(
+        default_factory=lambda: ["http://localhost:5173", "http://localhost:8000"]
+    )
+    allow_iframe_embedding: bool = True
+
+    @field_validator("database_url")
+    @classmethod
+    def validate_database_url(cls, value: SecretStr) -> SecretStr:
+        """Ensure the primary SQLAlchemy DSN uses the asyncpg driver."""
+        if not value.get_secret_value().startswith("postgresql+asyncpg://"):
+            raise ValueError("database_url must start with 'postgresql+asyncpg://'")
+        return value
+
+    @field_validator("redis_url")
+    @classmethod
+    def validate_redis_url(cls, value: SecretStr) -> SecretStr:
+        """Accept standard redis:// and Upstash TLS rediss:// connection strings."""
+        if not value.get_secret_value().startswith(("redis://", "rediss://")):
+            raise ValueError("redis_url must start with 'redis://' or 'rediss://'")
+        return value
+
+    @model_validator(mode="after")
+    def validate_production_secrets(self) -> "Settings":
+        """Require explicit, strong credentials when running in production."""
+        if self.app_env == "production":
+            required_fields = ("database_url", "redis_url", "demo_passcode", "jwt_secret_key")
+            missing = [name for name in required_fields if name not in self.model_fields_set]
+            if missing:
+                raise ValueError(f"Missing explicit production settings: {', '.join(missing)}")
+            if self.demo_passcode is None or not self.demo_passcode.get_secret_value().strip():
+                raise ValueError("demo_passcode must not be empty in production")
+            jwt_secret = self.jwt_secret_key.get_secret_value()
+            if len(jwt_secret) < 32:
+                raise ValueError("jwt_secret_key must be at least 32 characters in production")
+        return self
+
+    @property
+    def checkpoint_database_url(self) -> str:
+        """Derive a psycopg-compatible DSN for LangGraph's AsyncPostgresSaver.
+
+        SQLAlchemy async requires ``postgresql+asyncpg://``, whereas LangGraph's
+        Postgres checkpointer uses ``psycopg`` (``postgresql://``). Preserves
+        query parameters such as Neon's ``sslmode=require``.
+        """
+        parsed = make_url(self.database_url.get_secret_value())
+        return parsed.set(drivername="postgresql").render_as_string(hide_password=False)
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """Return cached application settings loaded from environment / .env."""
+    return Settings()

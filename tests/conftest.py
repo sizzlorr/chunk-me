@@ -1,0 +1,137 @@
+"""Shared pytest fixtures and offline fakes for Milestone 1 tests."""
+
+import math
+from collections import defaultdict
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from typing import cast
+
+import pytest
+from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient
+from pydantic import SecretStr
+from redis.asyncio import Redis
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from chunk_me.core.config import Settings
+from chunk_me.main import create_app
+
+
+class FakeRedis:
+    """In-memory async Redis fake supporting ping and sliding-window Lua eval."""
+
+    def __init__(self, *, healthy: bool = True) -> None:
+        self.healthy = healthy
+        self._windows: dict[str, list[tuple[str, int]]] = defaultdict(list)
+
+    async def ping(self) -> bool:
+        if not self.healthy:
+            raise ConnectionError("Redis unavailable")
+        return True
+
+    async def eval(
+        self,
+        _script: str,
+        _numkeys: int,
+        key: str,
+        now_ms_raw: str,
+        window_ms_raw: str,
+        limit_raw: str,
+        member: str,
+    ) -> list[int]:
+        now_ms = int(now_ms_raw)
+        window_ms = int(window_ms_raw)
+        limit = int(limit_raw)
+        cutoff = now_ms - window_ms
+
+        entries = [(m, ts) for m, ts in self._windows[key] if ts > cutoff]
+        self._windows[key] = entries
+
+        if len(entries) >= limit:
+            oldest_ts = min(ts for _, ts in entries)
+            retry_ms = max(1, math.ceil(oldest_ts + window_ms - now_ms))
+            return [0, len(entries), retry_ms]
+
+        entries.append((member, now_ms))
+        return [1, len(entries), 0]
+
+    async def aclose(self) -> None:
+        return None
+
+
+class _FakeConnection:
+    def __init__(self, *, healthy: bool) -> None:
+        self._healthy = healthy
+
+    async def execute(self, _statement: object) -> None:
+        if not self._healthy:
+            raise ConnectionError("Postgres unavailable")
+
+
+class FakeAsyncEngine:
+    """Minimal AsyncEngine substitute for offline healthcheck tests."""
+
+    def __init__(self, *, healthy: bool = True) -> None:
+        self.healthy = healthy
+
+    @asynccontextmanager
+    async def connect(self) -> AsyncIterator[_FakeConnection]:
+        yield _FakeConnection(healthy=self.healthy)
+
+    async def dispose(self) -> None:
+        return None
+
+
+@pytest.fixture(autouse=True)
+def isolate_settings_from_dotenv(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Prevent local .env files on disk from leaking into offline unit tests."""
+    monkeypatch.setitem(Settings.model_config, "env_file", None)
+
+
+@pytest.fixture
+def test_settings() -> Settings:
+    """Return isolated Settings configured for deterministic unit tests."""
+    return Settings(
+        app_env="test",
+        debug=False,
+        demo_passcode=SecretStr("test-demo-passcode"),
+        admin_passcode=SecretStr("test-admin-passcode"),
+        jwt_secret_key=SecretStr("test-jwt-secret-key-at-least-32-bytes-long"),
+        jwt_ttl_hours=1,
+        rate_limit_requests_per_minute=30,
+        rate_limit_window_seconds=60,
+        allow_iframe_embedding=True,
+    )
+
+
+@pytest.fixture
+def fake_redis() -> FakeRedis:
+    """Return a healthy FakeRedis instance."""
+    return FakeRedis(healthy=True)
+
+
+@pytest.fixture
+def fake_db_engine() -> FakeAsyncEngine:
+    """Return a healthy FakeAsyncEngine instance."""
+    return FakeAsyncEngine(healthy=True)
+
+
+@pytest.fixture
+def test_app(
+    test_settings: Settings,
+    fake_redis: FakeRedis,
+    fake_db_engine: FakeAsyncEngine,
+) -> FastAPI:
+    """Create a FastAPI app wired with in-memory DB and Redis fakes."""
+    application = create_app(test_settings)
+    application.state.redis_client = cast(Redis, fake_redis)
+    application.state.db_engine = cast(AsyncEngine, fake_db_engine)
+    return application
+
+
+@pytest.fixture
+async def async_client(test_app: FastAPI) -> AsyncIterator[AsyncClient]:
+    """Yield an AsyncClient talking directly to the ASGI app in memory."""
+    transport = ASGITransport(app=test_app)
+    async with AsyncClient(transport=transport, base_url="http://testserver") as client:
+        yield client
