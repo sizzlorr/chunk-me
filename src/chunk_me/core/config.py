@@ -52,6 +52,15 @@ class Settings(BaseSettings):
     langfuse_secret_key: SecretStr | None = None
     langfuse_host: str = "https://cloud.langfuse.com"
 
+    # Ingestion & Embeddings (Milestone 2)
+    max_upload_bytes: int = Field(default=10 * 1024 * 1024, ge=1024)
+    embedding_model: str = "gemini-embedding-001"
+    embedding_dimensions: int = Field(default=768, ge=128, le=3072)
+    embedding_batch_size: int = Field(default=64, ge=1, le=100)
+    embedding_concurrency: int = Field(default=4, ge=1, le=32)
+    embedding_cache_ttl_seconds: int = Field(default=60 * 60 * 24 * 7, ge=60)
+    embedding_timeout_seconds: float = Field(default=30.0, gt=0.0)
+
     # CORS & Iframe compatibility
     cors_origins: list[str] = Field(
         default_factory=lambda: ["http://localhost:5173", "http://localhost:8000"]

@@ -1,0 +1,205 @@
+"""Unit tests for all four polymorphic chunking strategies and factory."""
+
+import itertools
+from collections.abc import Sequence
+
+import pytest
+
+from chunk_me.schemas.chunking import (
+    MarkdownConfig,
+    ParentChildConfig,
+    RecursiveConfig,
+    SemanticConfig,
+)
+from chunk_me.schemas.documents import PageSpan
+from chunk_me.services.chunkers import (
+    MarkdownHeaderChunker,
+    ParentChildChunker,
+    RecursiveCharacterChunker,
+    SemanticChunker,
+    count_tokens,
+    create_chunker,
+)
+from chunk_me.services.embeddings import EmbeddingTaskType
+
+
+class _FakeEmbeddingProvider:
+    """Deterministic embedding stub differentiating topic A vs topic B sentences."""
+
+    @property
+    def model_name(self) -> str:
+        return "fake-emb"
+
+    @property
+    def dimensions(self) -> int:
+        return 4
+
+    async def embed_texts(
+        self,
+        texts: Sequence[str],
+        *,
+        task_type: EmbeddingTaskType = "RETRIEVAL_DOCUMENT",
+    ) -> list[list[float]]:
+        _ = task_type
+        vectors: list[list[float]] = []
+        for item in texts:
+            lowered = item.lower()
+            if "database" in lowered or "postgres" in lowered or "vector" in lowered:
+                vectors.append([1.0, 0.0, 0.0, 0.0])
+            else:
+                vectors.append([0.0, 1.0, 0.0, 0.0])
+        return vectors
+
+    async def embed_query(self, query: str) -> list[float]:
+        return (await self.embed_texts([query], task_type="RETRIEVAL_QUERY"))[0]
+
+
+async def test_recursive_chunker_respects_limits_overlap_and_pages() -> None:
+    """RecursiveCharacterChunker bounds tokens, overlaps spans, and assigns page numbers."""
+    page1 = " ".join(f"alpha{i}" for i in range(45))
+    page2 = " ".join(f"beta{i}" for i in range(45))
+    full_text = f"{page1}\n\n{page2}"
+    page_map = [
+        PageSpan(page_number=1, start_char=0, end_char=len(page1)),
+        PageSpan(page_number=2, start_char=len(page1) + 2, end_char=len(full_text)),
+    ]
+
+    chunker = RecursiveCharacterChunker(
+        RecursiveConfig(chunk_size=40, chunk_overlap=10, separators=["\n\n", "\n", " ", ""])
+    )
+    drafts = await chunker.chunk(full_text, page_map=page_map)
+
+    assert len(drafts) >= 3
+    assert all(d.chunk_level == "standard" for d in drafts)
+    assert all(1 <= d.token_count <= 40 for d in drafts)
+    assert [d.chunk_index for d in drafts] == list(range(len(drafts)))
+    assert drafts[0].page_number == 1
+    assert drafts[-1].page_number == 2
+    assert any(d.start_char < prev.end_char for prev, d in itertools.pairwise(drafts))
+
+
+async def test_recursive_chunker_handles_unbroken_token_stream() -> None:
+    """RecursiveCharacterChunker falls back cleanly to token slices on unbroken strings."""
+    long_word = "x" * 600
+    chunker = RecursiveCharacterChunker(
+        RecursiveConfig(chunk_size=32, chunk_overlap=4, separators=["\n\n", " ", ""])
+    )
+    drafts = await chunker.chunk(long_word)
+
+    assert len(drafts) >= 2
+    assert all(1 <= d.token_count <= 32 for d in drafts)
+
+
+async def test_parent_child_chunker_links_children_to_parents() -> None:
+    """ParentChildChunker emits parents first, then linked children with document offsets."""
+    paragraph = " ".join(f"sentence{i}." for i in range(80))
+    text = f"{paragraph}\n\n{paragraph}"
+    page_map = [
+        PageSpan(page_number=1, start_char=0, end_char=len(paragraph)),
+        PageSpan(page_number=2, start_char=len(paragraph) + 2, end_char=len(text)),
+    ]
+
+    chunker = ParentChildChunker(
+        ParentChildConfig(parent_chunk_size=120, child_chunk_size=40, child_overlap=8)
+    )
+    drafts = await chunker.chunk(text, page_map=page_map)
+
+    parents = [d for d in drafts if d.chunk_level == "parent"]
+    children = [d for d in drafts if d.chunk_level == "child"]
+
+    assert len(parents) >= 2
+    assert len(children) > len(parents)
+    assert [d.chunk_index for d in drafts] == list(range(len(drafts)))
+    parent_indices = {p.chunk_index for p in parents}
+    for child in children:
+        assert child.parent_temp_index in parent_indices
+        parent = parents[child.parent_temp_index]
+        assert parent.start_char <= child.start_char <= child.end_char <= parent.end_char
+        assert text[child.start_char : child.end_char] == child.content
+        assert child.page_number in {1, 2}
+
+
+async def test_semantic_chunker_splits_at_topic_shift_and_merges_small() -> None:
+    """SemanticChunker detects orthogonal embedding shifts and respects min_chunk_size."""
+    text = (
+        "Postgres stores relational tables cleanly. "
+        "Pgvector adds fast HNSW vector indexing in Postgres. "
+        "Database queries run quickly with proper indexes. "
+        "Sourdough bread requires flour water and wild starter. "
+        "Baking loaves at high heat creates a crisp crust. "
+        "Cooling bread before slicing preserves crumb structure."
+    )
+    provider = _FakeEmbeddingProvider()
+    chunker = SemanticChunker(
+        SemanticConfig(breakpoint_threshold=0.75, min_chunk_size=16),
+        embedding_provider=provider,
+    )
+    drafts = await chunker.chunk(text)
+
+    assert len(drafts) == 2
+    assert "Postgres" in drafts[0].content
+    assert "Sourdough" in drafts[1].content
+    assert all(d.token_count >= 16 for d in drafts)
+
+
+async def test_semantic_chunker_handles_uniform_sentences_and_empty_text() -> None:
+    """SemanticChunker avoids spurious splits when adjacent distances are identical."""
+    provider = _FakeEmbeddingProvider()
+    chunker = SemanticChunker(
+        SemanticConfig(breakpoint_threshold=0.75, min_chunk_size=16),
+        embedding_provider=provider,
+    )
+    assert await chunker.chunk("   \n ") == []
+
+    uniform = (
+        "Postgres handles transactions reliably. "
+        "Database backups protect critical records. "
+        "Vector indexes accelerate similarity lookup."
+    )
+    drafts = await chunker.chunk(uniform)
+    assert len(drafts) == 1
+
+
+async def test_markdown_chunker_tracks_hierarchy_fences_and_max_size() -> None:
+    """MarkdownHeaderChunker builds section_path, ignores fenced #, and caps chunk size."""
+    md_text = (
+        "# System Guide\n"
+        "Intro paragraph.\n\n"
+        "## Setup\n"
+        "```bash\n"
+        "# This is a bash comment, NOT a markdown header\n"
+        "echo hello\n"
+        "```\n\n"
+        "### Details\n" + " ".join(f"word{i}" for i in range(120))
+    )
+    chunker = MarkdownHeaderChunker(
+        MarkdownConfig(
+            headers_to_split_on=["#", "##", "###"],
+            max_chunk_size=64,
+            strip_headers=True,
+        )
+    )
+    drafts = await chunker.chunk(md_text)
+
+    assert drafts[0].section_path == "System Guide"
+    assert drafts[0].content == "Intro paragraph."
+    assert drafts[1].section_path == "System Guide > Setup"
+    assert "# This is a bash comment" in drafts[1].content
+
+    detail_chunks = [d for d in drafts if d.section_path == "System Guide > Setup > Details"]
+    assert len(detail_chunks) >= 2
+    assert all(count_tokens(d.content) <= 64 for d in detail_chunks)
+    assert not any(d.content.startswith("### Details") for d in detail_chunks)
+
+
+def test_chunker_factory_dispatches_and_validates_dependencies() -> None:
+    """create_chunker dispatches each variant and requires embedding_provider for semantic."""
+    assert isinstance(create_chunker(RecursiveConfig()), RecursiveCharacterChunker)
+    assert isinstance(create_chunker(ParentChildConfig()), ParentChildChunker)
+    assert isinstance(create_chunker(MarkdownConfig()), MarkdownHeaderChunker)
+
+    with pytest.raises(ValueError, match="embedding_provider"):
+        create_chunker(SemanticConfig())
+
+    semantic = create_chunker(SemanticConfig(), embedding_provider=_FakeEmbeddingProvider())
+    assert isinstance(semantic, SemanticChunker)

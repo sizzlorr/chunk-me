@@ -13,21 +13,57 @@ from pydantic import SecretStr
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from chunk_me.core.config import Settings
-from chunk_me.main import create_app
+from chunk_me.core.config import Settings, get_settings
+
+
+class _FakeRedisPipeline:
+    """Minimal async Redis pipeline fake recording SET commands."""
+
+    def __init__(self, redis_fake: "FakeRedis") -> None:
+        self._redis = redis_fake
+        self._ops: list[tuple[str, str, int | None]] = []
+
+    async def __aenter__(self) -> "_FakeRedisPipeline":
+        return self
+
+    async def __aexit__(self, *_args: object) -> None:
+        return None
+
+    def set(self, key: str, value: str, *, ex: int | None = None) -> "_FakeRedisPipeline":
+        self._ops.append((key, value, ex))
+        return self
+
+    async def execute(self) -> list[bool]:
+        if not self._redis.healthy:
+            raise ConnectionError("Redis unavailable")
+        for key, value, ex in self._ops:
+            self._redis.kv[key] = value
+            self._redis.kv_ttls[key] = ex
+        return [True] * len(self._ops)
 
 
 class FakeRedis:
-    """In-memory async Redis fake supporting ping and sliding-window Lua eval."""
+    """In-memory async Redis fake supporting ping, KV cache, and sliding-window Lua eval."""
 
     def __init__(self, *, healthy: bool = True) -> None:
         self.healthy = healthy
         self._windows: dict[str, list[tuple[str, int]]] = defaultdict(list)
+        self.kv: dict[str, str] = {}
+        self.kv_ttls: dict[str, int | None] = {}
 
     async def ping(self) -> bool:
         if not self.healthy:
             raise ConnectionError("Redis unavailable")
         return True
+
+    async def mget(self, keys: list[str]) -> list[str | None]:
+        if not self.healthy:
+            raise ConnectionError("Redis unavailable")
+        return [self.kv.get(key) for key in keys]
+
+    def pipeline(self, *, transaction: bool = False) -> _FakeRedisPipeline:
+        _ = transaction
+        return _FakeRedisPipeline(self)
 
     async def eval(
         self,
@@ -86,6 +122,7 @@ class FakeAsyncEngine:
 def isolate_settings_from_dotenv(monkeypatch: pytest.MonkeyPatch) -> None:
     """Prevent local .env files on disk from leaking into offline unit tests."""
     monkeypatch.setitem(Settings.model_config, "env_file", None)
+    get_settings.cache_clear()
 
 
 @pytest.fixture
@@ -123,6 +160,8 @@ def test_app(
     fake_db_engine: FakeAsyncEngine,
 ) -> FastAPI:
     """Create a FastAPI app wired with in-memory DB and Redis fakes."""
+    from chunk_me.main import create_app
+
     application = create_app(test_settings)
     application.state.redis_client = cast(Redis, fake_redis)
     application.state.db_engine = cast(AsyncEngine, fake_db_engine)

@@ -1,0 +1,192 @@
+"""PostgreSQL + pgvector ORM models for ChunkMe."""
+
+from datetime import datetime
+from typing import Any
+from uuid import UUID, uuid4
+
+from pgvector.sqlalchemy import Vector
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    Computed,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    text,
+)
+from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from chunk_me.db.base import Base, TimestampMixin
+
+EMBEDDING_DIMENSIONS = 768
+
+
+class Document(TimestampMixin, Base):
+    """Normalized source document text and extracted structural metadata."""
+
+    __tablename__ = "documents"
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
+    session_id: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
+    is_demo: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True)
+    filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    content_type: Mapped[str] = mapped_column(String(128), nullable=False)
+    byte_size: Mapped[int] = mapped_column(Integer, nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    raw_text: Mapped[str] = mapped_column(Text, nullable=False)
+    page_map: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list, nullable=False)
+    features: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    profiler_thread_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        index=True,
+    )
+
+    indexes: Mapped[list["DocumentIndex"]] = relationship(
+        back_populates="document",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+
+class DocumentIndex(TimestampMixin, Base):
+    """One chunking-strategy index keyed canonically by ``(document_id, config_hash)``."""
+
+    __tablename__ = "document_indexes"
+    __table_args__ = (
+        UniqueConstraint("document_id", "config_hash", name="uq_document_indexes_doc_config_hash"),
+        CheckConstraint(
+            "status IN ('pending', 'running', 'ready', 'failed')",
+            name="status_valid",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
+    document_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("documents.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    config_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    strategy: Mapped[str] = mapped_column(String(32), nullable=False)
+    config: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), default="pending", nullable=False)
+    total_chunks: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    embedded_chunks: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    document: Mapped["Document"] = relationship(back_populates="indexes")
+    chunks: Mapped[list["Chunk"]] = relationship(
+        back_populates="index",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+
+class Chunk(TimestampMixin, Base):
+    """Document chunk with optional parent-child link, 768d vector, and FTS tsvector."""
+
+    __tablename__ = "chunks"
+    __table_args__ = (
+        CheckConstraint(
+            "chunk_level IN ('standard', 'parent', 'child')",
+            name="chunk_level_valid",
+        ),
+        Index("ix_chunks_index_id_chunk_level", "index_id", "chunk_level"),
+        Index("ix_chunks_document_id", "document_id"),
+        Index("ix_chunks_parent_chunk_id", "parent_chunk_id"),
+        Index(
+            "ix_chunks_embedding_hnsw",
+            "embedding",
+            postgresql_using="hnsw",
+            postgresql_ops={"embedding": "vector_cosine_ops"},
+            postgresql_where=text("embedding IS NOT NULL"),
+        ),
+        Index("ix_chunks_tsv_gin", "tsv", postgresql_using="gin"),
+    )
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
+    index_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("document_indexes.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    document_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("documents.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    parent_chunk_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("chunks.id", ondelete="CASCADE"),
+        nullable=True,
+    )
+    chunk_level: Mapped[str] = mapped_column(String(16), default="standard", nullable=False)
+    chunk_index: Mapped[int] = mapped_column(Integer, nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    token_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    page_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    section_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    metadata_json: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
+    embedding: Mapped[list[float] | None] = mapped_column(
+        Vector(EMBEDDING_DIMENSIONS),
+        nullable=True,
+    )
+    tsv: Mapped[str] = mapped_column(
+        TSVECTOR,
+        Computed("to_tsvector('english', content)", persisted=True),
+        nullable=False,
+    )
+
+    index: Mapped["DocumentIndex"] = relationship(back_populates="chunks")
+
+
+class ArenaRun(TimestampMixin, Base):
+    """Persisted single-turn Arena comparison run, telemetry, and judge evaluation."""
+
+    __tablename__ = "arena_runs"
+    __table_args__ = (
+        CheckConstraint(
+            "mode IN ('model_comparison', 'strategy_comparison')",
+            name="mode_valid",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
+    session_id: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
+    document_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("documents.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    mode: Mapped[str] = mapped_column(String(32), nullable=False)
+    query: Mapped[str] = mapped_column(Text, nullable=False)
+    index_a_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("document_indexes.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    index_b_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("document_indexes.id", ondelete="CASCADE"),
+        nullable=True,
+    )
+    model_a: Mapped[str] = mapped_column(String(128), nullable=False)
+    model_b: Mapped[str] = mapped_column(String(128), nullable=False)
+    retrieval_a: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    retrieval_b: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    response_a: Mapped[str] = mapped_column(Text, nullable=False)
+    response_b: Mapped[str] = mapped_column(Text, nullable=False)
+    metrics_a: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    metrics_b: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    eval_result: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    langfuse_trace_id: Mapped[str | None] = mapped_column(String(128), nullable=True)

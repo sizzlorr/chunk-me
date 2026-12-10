@@ -1,0 +1,245 @@
+"""Asynchronous, idempotent document chunking and embedding indexing pipeline."""
+
+import asyncio
+from uuid import UUID
+
+from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from chunk_me.core.logging import get_logger
+from chunk_me.db.models import Chunk, Document, DocumentIndex
+from chunk_me.schemas.chunking import ChunkingConfig, compute_config_hash
+from chunk_me.schemas.documents import PageSpan
+from chunk_me.services.chunkers import ChunkDraft, create_chunker
+from chunk_me.services.embeddings import EmbeddingProvider
+
+
+class DocumentNotFoundError(LookupError):
+    """Raised when attempting to index a non-existent ``Document``."""
+
+
+class IndexingService:
+    """Orchestrates idempotent chunking, batched embedding, and PostgreSQL persistence."""
+
+    def __init__(
+        self,
+        session_factory: async_sessionmaker[AsyncSession],
+        embedding_provider: EmbeddingProvider,
+        *,
+        batch_size: int = 64,
+    ) -> None:
+        self._session_factory = session_factory
+        self._embedding_provider = embedding_provider
+        self._batch_size = max(1, batch_size)
+        self._active_tasks: set[asyncio.Task[DocumentIndex | None]] = set()
+        self._logger = get_logger(__name__)
+
+    async def get_or_create_index(
+        self,
+        session: AsyncSession,
+        *,
+        document_id: UUID,
+        config: ChunkingConfig,
+    ) -> tuple[DocumentIndex, bool]:
+        """Return an existing ``DocumentIndex`` or create a new ``pending`` one.
+
+        Returns ``(index, should_process)`` where ``should_process`` is ``False`` when
+        an index for ``(document_id, config_hash)`` is already ``ready``, ``pending``,
+        or ``running``. Failed indexes are reset and re-queued.
+        """
+        config_hash = compute_config_hash(config)
+        stmt = select(DocumentIndex).where(
+            DocumentIndex.document_id == document_id,
+            DocumentIndex.config_hash == config_hash,
+        )
+        existing = await session.scalar(stmt)
+        if existing is not None:
+            if existing.status == "failed":
+                await session.execute(delete(Chunk).where(Chunk.index_id == existing.id))
+                existing.status = "pending"
+                existing.total_chunks = 0
+                existing.embedded_chunks = 0
+                existing.error_message = None
+                await session.flush()
+                return existing, True
+            return existing, False
+
+        created = DocumentIndex(
+            document_id=document_id,
+            config_hash=config_hash,
+            strategy=config.strategy,
+            config=config.model_dump(mode="json"),
+            status="pending",
+            total_chunks=0,
+            embedded_chunks=0,
+        )
+        session.add(created)
+        try:
+            await session.flush()
+        except IntegrityError:
+            await session.rollback()
+            raced = await session.scalar(stmt)
+            if raced is None:
+                raise
+            return raced, False
+        return created, True
+
+    async def index_document(
+        self,
+        *,
+        document_id: UUID,
+        config: ChunkingConfig,
+    ) -> DocumentIndex:
+        """Chunk, embed, and persist chunks for ``(document_id, config)`` idempotently."""
+        async with self._session_factory() as session:
+            document = await session.get(Document, document_id)
+            if document is None:
+                raise DocumentNotFoundError(f"Document {document_id} does not exist.")
+
+            index, should_process = await self.get_or_create_index(
+                session,
+                document_id=document_id,
+                config=config,
+            )
+            if not should_process:
+                await session.commit()
+                return index
+
+            index_id = index.id
+            raw_text = document.raw_text
+            page_map = [PageSpan.model_validate(span) for span in document.page_map]
+
+            index.status = "running"
+            await session.commit()
+
+            try:
+                chunker = create_chunker(config, embedding_provider=self._embedding_provider)
+                drafts = await chunker.chunk(raw_text, page_map=page_map)
+
+                parent_drafts = [d for d in drafts if d.chunk_level == "parent"]
+                embeddable_drafts = [d for d in drafts if d.chunk_level != "parent"]
+
+                index.total_chunks = len(embeddable_drafts)
+                index.embedded_chunks = 0
+                await session.commit()
+
+                parent_id_map = await self._persist_parents(
+                    session,
+                    index_id=index_id,
+                    document_id=document_id,
+                    parent_drafts=parent_drafts,
+                )
+
+                for start in range(0, len(embeddable_drafts), self._batch_size):
+                    batch = embeddable_drafts[start : start + self._batch_size]
+                    vectors = await self._embedding_provider.embed_texts(
+                        [draft.content for draft in batch],
+                        task_type="RETRIEVAL_DOCUMENT",
+                    )
+                    rows = [
+                        self._draft_to_chunk_row(
+                            draft,
+                            index_id=index_id,
+                            document_id=document_id,
+                            parent_id_map=parent_id_map,
+                            embedding=vector,
+                        )
+                        for draft, vector in zip(batch, vectors, strict=True)
+                    ]
+                    session.add_all(rows)
+                    index.embedded_chunks += len(batch)
+                    await session.commit()
+
+                index.status = "ready"
+                await session.commit()
+                return index
+            except Exception as exc:
+                await session.rollback()
+                failed_index = await session.get(DocumentIndex, index_id)
+                if failed_index is not None:
+                    failed_index.status = "failed"
+                    failed_index.error_message = str(exc)[:2000]
+                    await session.commit()
+                self._logger.exception(
+                    "document_indexing_failed",
+                    document_id=str(document_id),
+                    index_id=str(index_id),
+                    strategy=config.strategy,
+                )
+                raise
+
+    def start_background_indexing(
+        self,
+        *,
+        document_id: UUID,
+        config: ChunkingConfig,
+    ) -> asyncio.Task[DocumentIndex | None]:
+        """Schedule indexing in the background and retain a strong task reference."""
+
+        async def _runner() -> DocumentIndex | None:
+            try:
+                return await self.index_document(document_id=document_id, config=config)
+            except Exception:
+                return None
+
+        task: asyncio.Task[DocumentIndex | None] = asyncio.create_task(_runner())
+        self._active_tasks.add(task)
+        task.add_done_callback(self._active_tasks.discard)
+        return task
+
+    async def _persist_parents(
+        self,
+        session: AsyncSession,
+        *,
+        index_id: UUID,
+        document_id: UUID,
+        parent_drafts: list[ChunkDraft],
+    ) -> dict[int, UUID]:
+        if not parent_drafts:
+            return {}
+        parent_rows = [
+            self._draft_to_chunk_row(
+                draft,
+                index_id=index_id,
+                document_id=document_id,
+                parent_id_map={},
+                embedding=None,
+            )
+            for draft in parent_drafts
+        ]
+        session.add_all(parent_rows)
+        await session.flush()
+        return {
+            draft.chunk_index: row.id for draft, row in zip(parent_drafts, parent_rows, strict=True)
+        }
+
+    @staticmethod
+    def _draft_to_chunk_row(
+        draft: ChunkDraft,
+        *,
+        index_id: UUID,
+        document_id: UUID,
+        parent_id_map: dict[int, UUID],
+        embedding: list[float] | None,
+    ) -> Chunk:
+        parent_uuid = (
+            parent_id_map[draft.parent_temp_index] if draft.parent_temp_index is not None else None
+        )
+        return Chunk(
+            index_id=index_id,
+            document_id=document_id,
+            parent_chunk_id=parent_uuid,
+            chunk_level=draft.chunk_level,
+            chunk_index=draft.chunk_index,
+            content=draft.content,
+            token_count=draft.token_count,
+            page_number=draft.page_number,
+            section_path=draft.section_path,
+            metadata_json={
+                "start_char": draft.start_char,
+                "end_char": draft.end_char,
+                **draft.metadata,
+            },
+            embedding=embedding,
+        )

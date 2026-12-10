@@ -1,1 +1,42 @@
-"""Pydantic schemas for API requests and responses."""
+"""Pydantic schemas for API requests, responses, and domain contracts."""
+
+from chunk_me.schemas.auth import LoginRequest, SessionClaims, SessionRole, TokenResponse
+from chunk_me.schemas.chunking import (
+    ChunkingConfig,
+    ChunkingConfigAdapter,
+    MarkdownConfig,
+    ParentChildConfig,
+    RecursiveConfig,
+    SemanticConfig,
+    compute_config_hash,
+)
+from chunk_me.schemas.common import DependencyStatus, ErrorResponse, HealthResponse
+from chunk_me.schemas.documents import (
+    DocumentSummary,
+    IndexJobStatus,
+    IndexStatus,
+    PageSpan,
+    ParseResult,
+)
+
+__all__ = [
+    "ChunkingConfig",
+    "ChunkingConfigAdapter",
+    "DependencyStatus",
+    "DocumentSummary",
+    "ErrorResponse",
+    "HealthResponse",
+    "IndexJobStatus",
+    "IndexStatus",
+    "LoginRequest",
+    "MarkdownConfig",
+    "PageSpan",
+    "ParentChildConfig",
+    "ParseResult",
+    "RecursiveConfig",
+    "SemanticConfig",
+    "SessionClaims",
+    "SessionRole",
+    "TokenResponse",
+    "compute_config_hash",
+]

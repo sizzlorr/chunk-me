@@ -1,0 +1,91 @@
+"""Unit tests for ChunkingConfig discriminated union and canonical hashing."""
+
+import pytest
+from pydantic import ValidationError
+
+from chunk_me.schemas.chunking import (
+    ChunkingConfigAdapter,
+    MarkdownConfig,
+    ParentChildConfig,
+    RecursiveConfig,
+    SemanticConfig,
+    compute_config_hash,
+)
+
+
+def test_discriminated_union_parses_all_variants() -> None:
+    """ChunkingConfigAdapter resolves all four strategy variants from raw dicts."""
+    rec = ChunkingConfigAdapter.validate_python(
+        {"strategy": "recursive", "chunk_size": 256, "chunk_overlap": 32}
+    )
+    pc = ChunkingConfigAdapter.validate_python(
+        {
+            "strategy": "parent_child",
+            "parent_chunk_size": 1000,
+            "child_chunk_size": 200,
+            "child_overlap": 20,
+        }
+    )
+    sem = ChunkingConfigAdapter.validate_python(
+        {"strategy": "semantic", "breakpoint_threshold": 0.8, "min_chunk_size": 64}
+    )
+    md = ChunkingConfigAdapter.validate_python(
+        {"strategy": "markdown", "headers_to_split_on": ["#", "##"], "strip_headers": True}
+    )
+
+    assert isinstance(rec, RecursiveConfig)
+    assert isinstance(pc, ParentChildConfig)
+    assert isinstance(sem, SemanticConfig)
+    assert isinstance(md, MarkdownConfig)
+
+
+def test_recursive_config_validation() -> None:
+    """RecursiveConfig rejects overlap >= size, empty separators, and extra fields."""
+    with pytest.raises(ValidationError):
+        RecursiveConfig(chunk_size=128, chunk_overlap=128)
+    with pytest.raises(ValidationError):
+        RecursiveConfig(chunk_size=128, chunk_overlap=200)
+    with pytest.raises(ValidationError):
+        RecursiveConfig(separators=[])
+    with pytest.raises(ValidationError):
+        ChunkingConfigAdapter.validate_python({"strategy": "recursive", "unknown_field": 1})
+
+
+def test_parent_child_config_validation() -> None:
+    """ParentChildConfig enforces child_overlap < child_chunk_size < parent_chunk_size."""
+    with pytest.raises(ValidationError):
+        ParentChildConfig(parent_chunk_size=512, child_chunk_size=512, child_overlap=16)
+    with pytest.raises(ValidationError):
+        ParentChildConfig(parent_chunk_size=512, child_chunk_size=128, child_overlap=128)
+
+
+def test_semantic_and_markdown_config_validation() -> None:
+    """SemanticConfig and MarkdownConfig enforce bounds and deduplicate ATX headers."""
+    with pytest.raises(ValidationError):
+        SemanticConfig(breakpoint_threshold=0.05)
+    with pytest.raises(ValidationError):
+        SemanticConfig(breakpoint_threshold=1.0)
+    with pytest.raises(ValidationError):
+        MarkdownConfig(headers_to_split_on=[])
+    with pytest.raises(ValidationError):
+        MarkdownConfig(headers_to_split_on=["H1"])
+
+    md = MarkdownConfig(headers_to_split_on=["#", "##", "#"])
+    assert md.headers_to_split_on == ["#", "##"]
+
+
+def test_compute_config_hash_is_deterministic_and_sensitive() -> None:
+    """Identical configs hash identically; any parameter change produces a distinct digest."""
+    c1 = RecursiveConfig(chunk_size=512, chunk_overlap=64)
+    c2 = ChunkingConfigAdapter.validate_python(
+        {"chunk_overlap": 64, "strategy": "recursive", "chunk_size": 512}
+    )
+    c3 = RecursiveConfig(chunk_size=512, chunk_overlap=32)
+
+    h1 = compute_config_hash(c1)
+    h2 = compute_config_hash(c2)
+    h3 = compute_config_hash(c3)
+
+    assert len(h1) == 64
+    assert h1 == h2
+    assert h1 != h3

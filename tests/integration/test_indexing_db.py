@@ -1,0 +1,247 @@
+"""PostgreSQL + pgvector integration tests for schema, indexes, and IndexingService."""
+
+import os
+from collections.abc import AsyncIterator, Sequence
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
+
+from chunk_me.core.database import create_session_factory, prepare_asyncpg_engine_args
+from chunk_me.db.models import Chunk, Document, DocumentIndex
+from chunk_me.schemas.chunking import ParentChildConfig, RecursiveConfig
+from chunk_me.schemas.documents import PageSpan
+from chunk_me.services.embeddings import EmbeddingTaskType
+from chunk_me.services.indexing import IndexingService
+
+_DEFAULT_LOCAL_DB_URL = "postgresql+asyncpg://chunkme:chunkme@localhost:5432/chunkme"
+
+
+def _resolve_integration_db_url() -> str:
+    env_url = os.environ.get("TEST_DATABASE_URL") or os.environ.get("DATABASE_URL")
+    if env_url:
+        return env_url
+    dotenv_path = Path(".env")
+    if dotenv_path.is_file():
+        for line in dotenv_path.read_text(encoding="utf-8").splitlines():
+            stripped = line.strip()
+            if stripped.startswith("DATABASE_URL="):
+                raw = stripped.split("=", 1)[1].strip().strip('"').strip("'")
+                if raw.startswith("postgresql+asyncpg://"):
+                    return raw
+    return _DEFAULT_LOCAL_DB_URL
+
+
+class _Deterministic768Provider:
+    """Offline 768-dim embedding provider for database integration tests."""
+
+    def __init__(self, *, fail_once: bool = False) -> None:
+        self.call_count = 0
+        self._fail_once = fail_once
+
+    @property
+    def model_name(self) -> str:
+        return "gemini-embedding-001"
+
+    @property
+    def dimensions(self) -> int:
+        return 768
+
+    async def embed_texts(
+        self,
+        texts: Sequence[str],
+        *,
+        task_type: EmbeddingTaskType = "RETRIEVAL_DOCUMENT",
+    ) -> list[list[float]]:
+        _ = task_type
+        self.call_count += 1
+        if self._fail_once and self.call_count == 1:
+            raise RuntimeError("Simulated embedding outage")
+        vectors: list[list[float]] = []
+        for idx, item in enumerate(texts):
+            vec = [0.0] * 768
+            vec[0] = float((len(item) % 97) + 1) / 100.0
+            vec[1] = float((idx % 53) + 1) / 100.0
+            vectors.append(vec)
+        return vectors
+
+    async def embed_query(self, query: str) -> list[float]:
+        return (await self.embed_texts([query], task_type="RETRIEVAL_QUERY"))[0]
+
+
+@pytest.fixture
+async def pg_session_factory() -> AsyncIterator[async_sessionmaker[AsyncSession]]:
+    """Provide an AsyncSession factory connected to a migrated Postgres+pgvector database."""
+    raw_url = _resolve_integration_db_url()
+    clean_url, connect_args = prepare_asyncpg_engine_args(raw_url)
+    engine: AsyncEngine = create_async_engine(clean_url, connect_args=connect_args)
+    try:
+        async with engine.connect() as conn:
+            await conn.execute(text("SELECT 1"))
+        yield create_session_factory(engine)
+    finally:
+        await engine.dispose()
+
+
+async def test_pgvector_extension_and_partial_hnsw_gin_indexes(
+    pg_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """Verify pgvector extension, partial HNSW index, and tsvector GIN index exist."""
+    async with pg_session_factory() as session:
+        ext = await session.scalar(
+            text("SELECT extname FROM pg_extension WHERE extname = 'vector'")
+        )
+        assert ext == "vector"
+
+        indexes_result = await session.execute(
+            text(
+                "SELECT indexname, indexdef FROM pg_indexes "
+                "WHERE tablename = 'chunks' "
+                "AND indexname IN ('ix_chunks_embedding_hnsw', 'ix_chunks_tsv_gin')"
+            )
+        )
+        index_defs = {row[0]: row[1] for row in indexes_result.all()}
+
+    assert "ix_chunks_embedding_hnsw" in index_defs
+    assert "USING hnsw" in index_defs["ix_chunks_embedding_hnsw"]
+    assert "WHERE (embedding IS NOT NULL)" in index_defs["ix_chunks_embedding_hnsw"]
+    assert "ix_chunks_tsv_gin" in index_defs
+    assert "USING gin" in index_defs["ix_chunks_tsv_gin"]
+
+
+async def test_indexing_service_recursive_idempotency_and_parent_child(
+    pg_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """End-to-end persistence for recursive (idempotent) and parent_child strategies."""
+    doc_id = uuid4()
+    page1 = " ".join(f"alpha{i}" for i in range(60))
+    page2 = " ".join(f"beta{i}" for i in range(60))
+    raw_text = f"{page1}\n\n{page2}"
+    page_map = [
+        PageSpan(page_number=1, start_char=0, end_char=len(page1)).model_dump(mode="json"),
+        PageSpan(page_number=2, start_char=len(page1) + 2, end_char=len(raw_text)).model_dump(
+            mode="json"
+        ),
+    ]
+
+    async with pg_session_factory() as session:
+        doc = Document(
+            id=doc_id,
+            session_id="integration-test",
+            is_demo=False,
+            filename="integration.md",
+            content_type="text/markdown",
+            byte_size=len(raw_text.encode("utf-8")),
+            sha256="a" * 64,
+            raw_text=raw_text,
+            page_map=page_map,
+        )
+        session.add(doc)
+        await session.commit()
+
+    try:
+        provider = _Deterministic768Provider()
+        service = IndexingService(pg_session_factory, provider, batch_size=2)
+
+        rec_cfg = RecursiveConfig(chunk_size=45, chunk_overlap=8)
+        idx1 = await service.index_document(document_id=doc_id, config=rec_cfg)
+        assert idx1.status == "ready"
+        assert idx1.total_chunks >= 3
+        assert idx1.embedded_chunks == idx1.total_chunks
+        calls_after_first = provider.call_count
+
+        # Idempotent second call must return the existing ready index without re-embedding.
+        idx2 = await service.index_document(document_id=doc_id, config=rec_cfg)
+        assert idx2.id == idx1.id
+        assert provider.call_count == calls_after_first
+
+        pc_cfg = ParentChildConfig(parent_chunk_size=100, child_chunk_size=40, child_overlap=8)
+        pc_idx = await service.index_document(document_id=doc_id, config=pc_cfg)
+        assert pc_idx.status == "ready"
+
+        async with pg_session_factory() as session:
+            chunks = list(
+                await session.scalars(
+                    select(Chunk)
+                    .where(Chunk.index_id == pc_idx.id)
+                    .order_by(Chunk.chunk_index.asc())
+                )
+            )
+            tsv_non_null = await session.scalar(
+                text("SELECT COUNT(*) FROM chunks WHERE index_id = :idx_id AND tsv IS NOT NULL"),
+                {"idx_id": pc_idx.id},
+            )
+
+        parents = [c for c in chunks if c.chunk_level == "parent"]
+        children = [c for c in chunks if c.chunk_level == "child"]
+        assert len(parents) >= 2
+        assert len(children) > len(parents)
+        assert all(p.embedding is None for p in parents)
+        parent_ids = {p.id for p in parents}
+        assert all(c.parent_chunk_id in parent_ids for c in children)
+        assert all(c.embedding is not None and len(c.embedding) == 768 for c in children)
+        assert tsv_non_null == len(chunks)
+    finally:
+        async with pg_session_factory() as session:
+            row = await session.get(Document, doc_id)
+            if row is not None:
+                await session.delete(row)
+                await session.commit()
+
+
+async def test_indexing_service_failed_index_can_be_retried(
+    pg_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """A failed DocumentIndex resets cleanly and succeeds on subsequent retry."""
+    doc_id = uuid4()
+    raw_text = " ".join(f"retry{i}" for i in range(40))
+
+    async with pg_session_factory() as session:
+        session.add(
+            Document(
+                id=doc_id,
+                session_id="integration-retry",
+                is_demo=False,
+                filename="retry.txt",
+                content_type="text/plain",
+                byte_size=len(raw_text),
+                sha256="b" * 64,
+                raw_text=raw_text,
+                page_map=[],
+            )
+        )
+        await session.commit()
+
+    try:
+        flaky_provider = _Deterministic768Provider(fail_once=True)
+        service = IndexingService(pg_session_factory, flaky_provider, batch_size=16)
+        cfg = RecursiveConfig(chunk_size=32, chunk_overlap=4)
+
+        with pytest.raises(RuntimeError, match="Simulated embedding outage"):
+            await service.index_document(document_id=doc_id, config=cfg)
+
+        async with pg_session_factory() as session:
+            failed_row = await session.scalar(
+                select(DocumentIndex).where(DocumentIndex.document_id == doc_id)
+            )
+            assert failed_row is not None
+            assert failed_row.status == "failed"
+            assert failed_row.error_message is not None
+
+        recovered = await service.index_document(document_id=doc_id, config=cfg)
+        assert recovered.status == "ready"
+        assert recovered.error_message is None
+        assert recovered.embedded_chunks == recovered.total_chunks > 0
+    finally:
+        async with pg_session_factory() as session:
+            row = await session.get(Document, doc_id)
+            if row is not None:
+                await session.delete(row)
+                await session.commit()

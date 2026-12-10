@@ -1,0 +1,73 @@
+"""Pydantic schemas for document parsing results, summaries, and index job status."""
+
+from datetime import datetime
+from typing import Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+IndexStatus = Literal["pending", "running", "ready", "failed"]
+
+
+class PageSpan(BaseModel):
+    """Character offset interval mapping a PDF page inside ``Document.raw_text``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    page_number: int = Field(ge=1)
+    start_char: int = Field(ge=0)
+    end_char: int = Field(ge=0)
+
+    @model_validator(mode="after")
+    def validate_bounds(self) -> "PageSpan":
+        """Ensure end_char >= start_char."""
+        if self.end_char < self.start_char:
+            raise ValueError("end_char must be greater than or equal to start_char")
+        return self
+
+
+class ParseResult(BaseModel):
+    """Normalized output produced by ``DocumentParser``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    filename: str = Field(min_length=1, max_length=255)
+    content_type: str = Field(min_length=1, max_length=128)
+    byte_size: int = Field(ge=1)
+    sha256: str = Field(min_length=64, max_length=64)
+    raw_text: str = Field(min_length=1)
+    page_map: list[PageSpan] = Field(default_factory=list)
+    page_count: int = Field(ge=1)
+
+
+class IndexJobStatus(BaseModel):
+    """Status and progress snapshot of a ``DocumentIndex`` job."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    document_id: UUID
+    config_hash: str
+    strategy: str
+    config: dict[str, object]
+    status: IndexStatus
+    total_chunks: int
+    embedded_chunks: int
+    error_message: str | None = None
+    created_at: datetime
+
+
+class DocumentSummary(BaseModel):
+    """Summary metadata for a stored document and its indexed strategies."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    filename: str
+    content_type: str
+    byte_size: int
+    sha256: str
+    is_demo: bool
+    session_id: str | None = None
+    created_at: datetime
+    indexes: list[IndexJobStatus] = Field(default_factory=list)
