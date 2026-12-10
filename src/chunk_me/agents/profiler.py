@@ -31,11 +31,17 @@ _PROFILER_SYSTEM_PROMPT = (
     "You are an expert RAG ingestion architect. Given structural document metrics and short "
     "representative excerpts, recommend the optimal chunking strategy from: "
     "'recursive', 'parent_child', 'semantic', or 'markdown'. "
-    "Guidelines: choose 'markdown' when the document has clear ATX heading hierarchy; "
-    "choose 'parent_child' for dense multi-page technical prose or PDFs where precise child "
-    "matching benefits from wider parent context; choose 'semantic' for narrative or multi-topic "
-    "documents lacking clear headings; choose 'recursive' for general short or uniform text. "
-    "Keep reasoning concise (1-3 sentences) referencing the observed metrics."
+    "Guidelines: when detected_format == 'pdf', remember ATX headers are layout-inferred by "
+    "pymupdf4llm and frequently miss bold sub-headers (bold_subheading_count) or merge multiple "
+    "entries into oversized sections (max_section_tokens). Prefer 'semantic' for PDFs with "
+    "bold_subheading_count >= 3 or multi-entry/topic-shifted layouts (such as resumes, specs, "
+    "or reports with skewed max_section_tokens > 800), and for narrative or multi-topic docs "
+    "lacking clear headings. Prefer 'parent_child' for dense multi-page narrative prose PDFs "
+    "where precise child matching benefits from wider parent context. Reserve 'markdown' "
+    "primarily for native 'markdown' documents or PDFs with balanced, fine-grained ATX "
+    "hierarchies (bold_subheading_count < 3 and max_section_tokens <= 800). Choose 'recursive' "
+    "for general short or uniform text. Keep reasoning concise (1-3 sentences) referencing the "
+    "observed metrics."
 )
 
 

@@ -57,6 +57,8 @@ class _FakeAsyncSession:
         self.deleted.append(obj)
         if isinstance(obj, Document):
             self.docs.pop(obj.id, None)
+        elif isinstance(obj, DocumentIndex):
+            self.indexes.pop(obj.id, None)
 
     async def get(self, model: Any, ident: UUID) -> Any:
         if model is Document:
@@ -311,5 +313,120 @@ async def test_demo_document_is_immutable_and_index_status_is_session_scoped(
         fake_db.next_scalar_queue.append(None)
         poll_404 = await async_client.get(f"/api/v1/indexes/{idx.id}", headers=headers)
         assert poll_404.status_code == 404
+    finally:
+        test_app.dependency_overrides.clear()
+
+
+async def test_delete_index_enforces_demo_immutability_running_guard_and_session_scope(
+    test_app: FastAPI,
+    async_client: AsyncClient,
+    test_settings: Settings,
+) -> None:
+    """DELETE /indexes/{id} deletes user indexes and guards demo, active, and foreign ones."""
+    fake_db = _FakeAsyncSession()
+    demo_doc = _make_doc(session_id=None, is_demo=True)
+    user_doc = _make_doc(session_id="sess-owner", is_demo=False)
+
+    ready_idx = DocumentIndex(
+        id=uuid4(),
+        document_id=user_doc.id,
+        config_hash="a" * 64,
+        strategy="recursive",
+        config={"strategy": "recursive", "chunk_size": 512, "chunk_overlap": 64},
+        status="ready",
+        total_chunks=5,
+        embedded_chunks=5,
+        document=user_doc,
+        created_at=datetime.now(tz=UTC),
+    )
+    failed_idx = DocumentIndex(
+        id=uuid4(),
+        document_id=user_doc.id,
+        config_hash="b" * 64,
+        strategy="semantic",
+        config={"strategy": "semantic", "breakpoint_threshold": 0.75, "min_chunk_size": 128},
+        status="failed",
+        total_chunks=0,
+        embedded_chunks=0,
+        document=user_doc,
+        created_at=datetime.now(tz=UTC),
+    )
+    running_idx = DocumentIndex(
+        id=uuid4(),
+        document_id=user_doc.id,
+        config_hash="c" * 64,
+        strategy="markdown",
+        config={"strategy": "markdown", "headers_to_split_on": ["#", "##"]},
+        status="running",
+        total_chunks=5,
+        embedded_chunks=2,
+        document=user_doc,
+        created_at=datetime.now(tz=UTC),
+    )
+    pending_idx = DocumentIndex(
+        id=uuid4(),
+        document_id=user_doc.id,
+        config_hash="d" * 64,
+        strategy="parent_child",
+        config={"strategy": "parent_child", "parent_chunk_size": 1200, "child_chunk_size": 256},
+        status="pending",
+        total_chunks=0,
+        embedded_chunks=0,
+        document=user_doc,
+        created_at=datetime.now(tz=UTC),
+    )
+    demo_idx = DocumentIndex(
+        id=uuid4(),
+        document_id=demo_doc.id,
+        config_hash="e" * 64,
+        strategy="recursive",
+        config={"strategy": "recursive", "chunk_size": 512, "chunk_overlap": 64},
+        status="ready",
+        total_chunks=8,
+        embedded_chunks=8,
+        document=demo_doc,
+        created_at=datetime.now(tz=UTC),
+    )
+    for idx in (ready_idx, failed_idx, running_idx, pending_idx, demo_idx):
+        fake_db.indexes[idx.id] = idx
+
+    async def _override_db() -> AsyncIterator[AsyncSession]:
+        yield fake_db  # type: ignore[misc]
+
+    test_app.dependency_overrides[get_db_session] = _override_db
+    headers = _auth_header(test_settings, session_id="sess-owner")
+
+    try:
+        fake_db.next_scalar_queue.append(ready_idx)
+        del_ready = await async_client.delete(f"/api/v1/indexes/{ready_idx.id}", headers=headers)
+        assert del_ready.status_code == 204
+        assert ready_idx in fake_db.deleted
+
+        fake_db.next_scalar_queue.append(failed_idx)
+        del_failed = await async_client.delete(f"/api/v1/indexes/{failed_idx.id}", headers=headers)
+        assert del_failed.status_code == 204
+        assert failed_idx in fake_db.deleted
+
+        fake_db.next_scalar_queue.append(demo_idx)
+        del_demo = await async_client.delete(f"/api/v1/indexes/{demo_idx.id}", headers=headers)
+        assert del_demo.status_code == 403
+
+        fake_db.next_scalar_queue.append(running_idx)
+        del_running = await async_client.delete(
+            f"/api/v1/indexes/{running_idx.id}",
+            headers=headers,
+        )
+        assert del_running.status_code == 409
+
+        fake_db.next_scalar_queue.append(pending_idx)
+        del_pending = await async_client.delete(
+            f"/api/v1/indexes/{pending_idx.id}",
+            headers=headers,
+        )
+        assert del_pending.status_code == 409
+
+        fake_db.next_scalar_queue.append(None)
+        del_404 = await async_client.delete(f"/api/v1/indexes/{uuid4()}", headers=headers)
+        assert del_404.status_code == 404
     finally:
         test_app.dependency_overrides.clear()

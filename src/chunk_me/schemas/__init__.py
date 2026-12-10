@@ -1,5 +1,15 @@
 """Pydantic schemas for API requests, responses, and domain contracts."""
 
+from chunk_me.schemas.arena import (
+    ArenaMode,
+    ArenaRetrySideRequest,
+    ArenaRunRead,
+    ArenaSide,
+    ArenaStreamRequest,
+    ModelCatalogItem,
+    RetrievalSnapshot,
+    SideMetrics,
+)
 from chunk_me.schemas.auth import LoginRequest, SessionClaims, SessionRole, TokenResponse
 from chunk_me.schemas.chunking import (
     ChunkingConfig,
@@ -34,6 +44,11 @@ from chunk_me.schemas.retrieval import (
 
 __all__ = [
     "ApproveIndexRequest",
+    "ArenaMode",
+    "ArenaRetrySideRequest",
+    "ArenaRunRead",
+    "ArenaSide",
+    "ArenaStreamRequest",
     "ChunkingConfig",
     "ChunkingConfigAdapter",
     "CreateIndexRequest",
@@ -46,11 +61,13 @@ __all__ = [
     "IndexStatus",
     "LoginRequest",
     "MarkdownConfig",
+    "ModelCatalogItem",
     "PageSpan",
     "ParentChildConfig",
     "ParseResult",
     "ProfilerRecommendation",
     "RecursiveConfig",
+    "RetrievalSnapshot",
     "RetrievalTelemetry",
     "RetrieveRequest",
     "RetrieveResponse",
@@ -58,6 +75,7 @@ __all__ = [
     "SemanticConfig",
     "SessionClaims",
     "SessionRole",
+    "SideMetrics",
     "TokenResponse",
     "UploadDocumentResponse",
     "compute_config_hash",

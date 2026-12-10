@@ -1,0 +1,332 @@
+import { AlertTriangle, Clock, Coins, Cpu, RefreshCw, Zap } from "lucide-react";
+import type { ReactNode } from "react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import type { ArenaSide, SideMetrics } from "../../api/types";
+import { Tooltip } from "../ui/Tooltip";
+
+interface StreamColumnProps {
+  side: ArenaSide;
+  title: string;
+  subtitle: string;
+  retrievalTooltip?: string;
+  content: string;
+  metrics: SideMetrics;
+  streaming: boolean;
+  retrying?: boolean;
+  retryDisabled?: boolean;
+  onRetry?: () => void;
+  onCitationClick: (citationNumber: number) => void;
+}
+
+function formatCost(cost: number): string {
+  if (cost === 0) {
+    return "$0.0000";
+  }
+  if (cost < 0.0001) {
+    return `$${cost.toFixed(6)}`;
+  }
+  return `$${cost.toFixed(4)}`;
+}
+
+function formatProviderError(
+  rawError: string,
+  modelName: string
+): { summary: string; hint: string; raw: string } {
+  const lower = rawError.toLowerCase();
+
+  if (
+    lower.includes("503") ||
+    lower.includes("unavailable") ||
+    lower.includes("high demand") ||
+    lower.includes("overloaded")
+  ) {
+    return {
+      summary: `${modelName} is temporarily overloaded (HTTP 503).`,
+      hint: "This is a temporary provider capacity spike — retry shortly or switch to another model.",
+      raw: rawError,
+    };
+  }
+
+  if (
+    lower.includes("429") ||
+    lower.includes("resource_exhausted") ||
+    lower.includes("rate limit") ||
+    lower.includes("quota")
+  ) {
+    return {
+      summary: `Rate limit or quota reached for ${modelName} (HTTP 429).`,
+      hint: "Wait a moment before retrying or choose a different model.",
+      raw: rawError,
+    };
+  }
+
+  if (
+    lower.includes("404") ||
+    lower.includes("not_found") ||
+    lower.includes("no longer available")
+  ) {
+    return {
+      summary: `${modelName} is unavailable or deprecated by the provider (HTTP 404).`,
+      hint: "Select another model from the dropdown.",
+      raw: rawError,
+    };
+  }
+
+  if (
+    lower.includes("401") ||
+    lower.includes("403") ||
+    lower.includes("unauthenticated") ||
+    lower.includes("permission_denied") ||
+    lower.includes("provider returned error")
+  ) {
+    const code = lower.includes("401") || lower.includes("unauthenticated") ? "401" : "403";
+    return {
+      summary: `Provider rejected the request for ${modelName} (HTTP ${code}).`,
+      hint: "Verify your API key/credits or try another model.",
+      raw: rawError,
+    };
+  }
+
+  if (lower.includes("timeout") || lower.includes("timed out") || lower.includes("deadline")) {
+    return {
+      summary: `${modelName} timed out before completing the response.`,
+      hint: "Click Retry or switch to a faster model.",
+      raw: rawError,
+    };
+  }
+
+  if (
+    lower.includes("connection") ||
+    lower.includes("network") ||
+    lower.includes("failed to fetch")
+  ) {
+    return {
+      summary: `Network error while streaming from ${modelName}.`,
+      hint: "Check connectivity and click Retry.",
+      raw: rawError,
+    };
+  }
+
+  const withoutPrefix = rawError
+    .replace(/^(?:Gemini|OpenRouter) streaming failed:\s*/i, "")
+    .trim();
+  const embeddedMsgMatch = withoutPrefix.match(/['"]message['"]\s*:\s*['"]([^'"]+)['"]/i);
+  const extracted = (embeddedMsgMatch?.[1] ?? withoutPrefix).trim();
+  const capped = extracted.length > 160 ? `${extracted.slice(0, 157)}...` : extracted;
+
+  return {
+    summary: capped || `${modelName} failed to generate a response.`,
+    hint: "Click Retry or switch to another model.",
+    raw: rawError,
+  };
+}
+
+function linkifyCitations(markdown: string): string {
+  // Convert inline [1] and [2, 5] markers outside code spans/blocks into individual citation links.
+  const segments = markdown.split(/(```[\s\S]*?```|`[^`\n]+`)/g);
+  return segments
+    .map((segment, index) => {
+      if (index % 2 === 1) {
+        return segment;
+      }
+      return segment.replace(
+        /(?<!!)\[(\d{1,2}(?:\s*[,;]\s*\d{1,2})*)\](?!\(|:)/g,
+        (_match, group: string) =>
+          group
+            .split(/\s*[,;]\s*/)
+            .map((num) => `[[${num.trim()}]](#cite-${num.trim()})`)
+            .join(" ")
+      );
+    })
+    .join("");
+}
+
+export function StreamColumn({
+  side,
+  title,
+  subtitle,
+  retrievalTooltip,
+  content,
+  metrics,
+  streaming,
+  retrying = false,
+  retryDisabled = false,
+  onRetry,
+  onCitationClick,
+}: StreamColumnProps) {
+  const accentBorder =
+    side === "a" ? "border-cyan-500/25 bg-slate-900/50" : "border-indigo-500/25 bg-slate-900/50";
+  const badgeStyle =
+    side === "a"
+      ? "bg-cyan-500/15 text-cyan-300 border-cyan-500/30"
+      : "bg-indigo-500/15 text-indigo-300 border-indigo-500/30";
+
+  const preparedMarkdown = linkifyCitations(content);
+  const canRetry = Boolean(metrics.error && onRetry);
+  const formattedError = metrics.error ? formatProviderError(metrics.error, title) : null;
+
+  return (
+    <div className={`flex min-w-0 flex-col rounded-xl border ${accentBorder}`}>
+      <div className="flex items-center justify-between gap-2 border-b border-slate-800/80 px-3 py-2">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <span
+              className={`shrink-0 whitespace-nowrap rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase ${badgeStyle}`}
+            >
+              Side {side.toUpperCase()}
+            </span>
+            <span className="truncate text-xs font-semibold text-slate-100">{title}</span>
+          </div>
+          <Tooltip
+            align="left"
+            position="bottom"
+            className="mt-0.5 max-w-full"
+            content={
+              retrievalTooltip ??
+              "Chunking strategy and number of retrieved document chunks injected into this model's context."
+            }
+          >
+            <span className="cursor-help truncate font-mono text-[10px] text-slate-500 transition-colors hover:text-slate-300">
+              {subtitle}
+            </span>
+          </Tooltip>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-2">
+          {(streaming || retrying) && !metrics.error && metrics.total_ms === 0 && (
+            <span className="inline-flex items-center gap-1 text-[10px] font-medium text-cyan-300">
+              <span className="h-1.5 w-1.5 animate-ping rounded-full bg-cyan-400" />
+              {retrying ? "Retrying" : "Streaming"}
+            </span>
+          )}
+
+          {canRetry && (
+            <button
+              type="button"
+              onClick={onRetry}
+              disabled={retryDisabled || retrying}
+              title="Retry this side"
+              aria-label={`Retry Side ${side.toUpperCase()}`}
+              className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-950/50 px-2 py-1 text-[10px] font-medium text-rose-200 transition hover:border-rose-400 hover:bg-rose-900/60 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3 w-3 ${retrying ? "animate-spin" : ""}`} />
+              <span>{retrying ? "Retrying" : "Retry"}</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="min-h-[92px] flex-1 px-3 py-2.5 text-xs leading-relaxed text-slate-200">
+        {content ? (
+          <div className="prose prose-invert prose-xs max-w-none space-y-2 break-words [&_code]:rounded [&_code]:bg-slate-800 [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[11px] [&_ol]:list-decimal [&_ol]:pl-4 [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:bg-slate-950 [&_pre]:p-2.5 [&_table]:w-full [&_table]:border-collapse [&_td]:border [&_td]:border-slate-800 [&_td]:px-2 [&_td]:py-1 [&_th]:border [&_th]:border-slate-800 [&_th]:bg-slate-900 [&_th]:px-2 [&_th]:py-1 [&_ul]:list-disc [&_ul]:pl-4">
+            <ReactMarkdown
+              remarkPlugins={[remarkGfm]}
+              components={{
+                a({ href, children }: { href?: string; children?: ReactNode }) {
+                  if (href && href.startsWith("#cite-")) {
+                    const num = Number(href.slice(6));
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => onCitationClick(num)}
+                        className="mx-0.5 inline-flex items-center rounded border border-cyan-500/40 bg-cyan-500/15 px-1.5 py-0.2 font-mono text-[10px] font-semibold text-cyan-200 transition hover:bg-cyan-400/25"
+                        title={`Inspect retrieved chunk [${num}]`}
+                      >
+                        {children}
+                      </button>
+                    );
+                  }
+                  return (
+                    <a
+                      href={href}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-cyan-300 underline hover:text-cyan-200"
+                    >
+                      {children}
+                    </a>
+                  );
+                },
+              }}
+            >
+              {preparedMarkdown}
+            </ReactMarkdown>
+          </div>
+        ) : metrics.error ? null : (
+          <span className="text-slate-500">
+            {retrying ? "Relaunching request..." : "Waiting for first token..."}
+          </span>
+        )}
+
+        {formattedError && (
+          <div className="mt-2 rounded-lg border border-rose-500/40 bg-rose-950/40 px-3 py-2.5 text-xs text-rose-200">
+            <div className="flex min-w-0 items-start gap-2">
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" />
+              <div className="min-w-0 flex-1 space-y-1">
+                <p className="font-medium text-rose-100">{formattedError.summary}</p>
+                <p className="text-[11px] leading-snug text-rose-200/80">{formattedError.hint}</p>
+                <details className="pt-1">
+                  <summary className="cursor-pointer select-none text-[10px] font-medium text-rose-300/75 hover:text-rose-200">
+                    Technical details
+                  </summary>
+                  <pre className="mt-1.5 overflow-x-auto whitespace-pre-wrap break-words rounded border border-rose-500/20 bg-slate-950/70 p-2 font-mono text-[10px] text-rose-200/85">
+                    {formattedError.raw}
+                  </pre>
+                </details>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-3 border-t border-slate-800/80 px-3 py-1.5 font-mono text-[10px] text-slate-400">
+        <Tooltip
+          align="left"
+          position="top"
+          content="Time To First Token — wait time from submitting the query until the first generated token streams in. Lower feels more responsive."
+        >
+          <span className="inline-flex cursor-help items-center gap-1 transition-colors hover:text-slate-200">
+            <Zap className="h-3 w-3 text-amber-400" />
+            TTFT {metrics.ttft_ms !== null ? `${Math.round(metrics.ttft_ms)}ms` : "—"}
+          </span>
+        </Tooltip>
+
+        <Tooltip
+          align="center"
+          position="top"
+          content="Total Generation Latency — end-to-end wall-clock time from request start until the model finishes streaming the complete response."
+        >
+          <span className="inline-flex cursor-help items-center gap-1 transition-colors hover:text-slate-200">
+            <Clock className="h-3 w-3 text-cyan-400" />
+            {metrics.total_ms > 0 ? `${Math.round(metrics.total_ms)}ms` : "—"}
+          </span>
+        </Tooltip>
+
+        <Tooltip
+          align="center"
+          position="top"
+          content="Prompt → Completion Tokens — input tokens sent to the model (system prompt + retrieved chunks + query) followed by output tokens generated."
+        >
+          <span className="inline-flex cursor-help items-center gap-1 transition-colors hover:text-slate-200">
+            <Cpu className="h-3 w-3 text-indigo-400" />
+            {metrics.input_tokens + metrics.output_tokens > 0
+              ? `${metrics.input_tokens}→${metrics.output_tokens} tok`
+              : "—"}
+          </span>
+        </Tooltip>
+
+        <Tooltip
+          align="right"
+          position="top"
+          content="Estimated Request Cost (USD) — calculated from prompt and completion token counts using the model's per-1M-token catalog pricing."
+        >
+          <span className="inline-flex cursor-help items-center gap-1 text-emerald-300 transition-colors hover:text-emerald-200">
+            <Coins className="h-3 w-3" />
+            {formatCost(metrics.cost_usd)}
+          </span>
+        </Tooltip>
+      </div>
+    </div>
+  );
+}

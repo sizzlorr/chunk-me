@@ -13,6 +13,7 @@
   4. Exact CLI commands to run tests and verify the milestone.
   5. **Agent's Critical Reflection & Trade-offs:** Honest engineering assessment of current limitations, bottlenecks, and shortcuts.
   6. **Future Improvements:** Concrete ideas on how to upgrade this milestone in a v2 or high-scale production setup.
+- **Engineering Post-Mortems (`docs/ENGINEERING_CHALLENGES.md`):** Append significant production bugs, RAG failure modes, and architectural trade-offs to [ENGINEERING_CHALLENGES.md](docs/ENGINEERING_CHALLENGES.md) using its structured 5-part template.
 
 ## 2. Locked-In Stack & Do-Not-Substitute Guardrails
 - **LLM & Embeddings:** Use the `LLMProvider` protocol (`google-genai` for Gemini + `openai.AsyncOpenAI` for OpenRouter) and `gemini-embedding-001` at **768 dims**. Do **not** add `litellm`.

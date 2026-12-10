@@ -65,7 +65,7 @@ class _MockProfilerLLM:
                 "chunk_overlap": 32,
             }
         )
-        return LLMResult(parsed=parsed, raw_text="{}", model="gemini-2.5-flash")
+        return LLMResult(parsed=parsed, raw_text="{}", model="gemini-3.5-flash-lite")
 
 
 class _Deterministic768Provider:

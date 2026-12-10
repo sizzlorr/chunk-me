@@ -40,6 +40,8 @@ class MarkdownHeaderChunker:
 
         current_section_path: str | None = None
         section_start: int | None = None
+        section_has_body = False
+        pending_header_lines: list[tuple[int, int]] = []
         offset = 0
         fence_char: str | None = None
         fence_len = 0
@@ -62,7 +64,7 @@ class MarkdownHeaderChunker:
 
             header_match = _ATX_HEADER_RE.match(stripped_line) if fence_char is None else None
             if header_match and header_match.group(1) in self._target_headers:
-                if section_start is not None and line_start > section_start:
+                if section_start is not None and line_start > section_start and section_has_body:
                     sections.append((current_section_path, section_start, line_start))
 
                 level = len(header_match.group(1))
@@ -71,16 +73,31 @@ class MarkdownHeaderChunker:
                     header_stack.pop()
                 header_stack.append((level, title))
                 current_section_path = " > ".join(item[1] for item in header_stack)
-                section_start = line_end if self._config.strip_headers else line_start
+
+                if section_has_body:
+                    section_has_body = False
+                    pending_header_lines = [(level, line_start)]
+                    section_start = line_end if self._config.strip_headers else line_start
+                else:
+                    # Merge parent header lines forward so empty headers never form orphan chunks.
+                    while pending_header_lines and pending_header_lines[-1][0] >= level:
+                        pending_header_lines.pop()
+                    pending_header_lines.append((level, line_start))
+                    section_start = (
+                        line_end if self._config.strip_headers else pending_header_lines[0][1]
+                    )
                 continue
 
-            if section_start is None and stripped_line.strip():
-                section_start = line_start
+            if stripped_line.strip():
+                section_has_body = True
+                if section_start is None:
+                    section_start = line_start
 
-        if section_start is not None and offset > section_start:
+        if section_start is not None and offset > section_start and section_has_body:
             sections.append((current_section_path, section_start, offset))
 
         drafts: list[ChunkDraft] = []
+        base_overlap = min(64, self._config.max_chunk_size // 8)
         for section_path, s_start, s_end in sections:
             raw_section = text[s_start:s_end]
             stripped_section = raw_section.strip()
@@ -105,19 +122,30 @@ class MarkdownHeaderChunker:
                     )
                 )
             else:
+                prefix = (
+                    f"[{section_path}]\n" if section_path and not self._config.strip_headers else ""
+                )
+                prefix_tokens = count_tokens(prefix) if prefix else 0
+                if prefix_tokens >= self._config.max_chunk_size // 2:
+                    prefix = ""
+                    prefix_tokens = 0
+                effective_chunk_size = self._config.max_chunk_size - prefix_tokens
+                effective_overlap = min(base_overlap, max(0, effective_chunk_size - 1))
+
                 sub_spans = split_text_recursive_with_offsets(
                     stripped_section,
-                    chunk_size=self._config.max_chunk_size,
-                    chunk_overlap=0,
+                    chunk_size=effective_chunk_size,
+                    chunk_overlap=effective_overlap,
                     separators=DEFAULT_SEPARATORS,
                     base_offset=adj_start,
                 )
-                for sub_text, sub_start, sub_end in sub_spans:
+                for sub_index, (sub_text, sub_start, sub_end) in enumerate(sub_spans):
+                    content = f"{prefix}{sub_text}" if (sub_index > 0 and prefix) else sub_text
                     drafts.append(
                         ChunkDraft(
                             chunk_index=len(drafts),
-                            content=sub_text,
-                            token_count=count_tokens(sub_text),
+                            content=content,
+                            token_count=count_tokens(content),
                             chunk_level="standard",
                             page_number=resolve_page_number(sub_start, page_map),
                             section_path=section_path,

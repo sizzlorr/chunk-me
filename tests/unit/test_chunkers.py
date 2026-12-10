@@ -192,6 +192,55 @@ async def test_markdown_chunker_tracks_hierarchy_fences_and_max_size() -> None:
     assert not any(d.content.startswith("### Details") for d in detail_chunks)
 
 
+async def test_markdown_chunker_eliminates_orphan_headers_and_preserves_hierarchy() -> None:
+    """MarkdownHeaderChunker merges empty ancestor headers forward and drops orphan headers."""
+    md_text = (
+        "## Empty Sibling\n\n"
+        "## Commercial Work Experience\n\n"
+        "### Trinetix\n"
+        "Built full-stack TypeScript and Python backend services.\n\n"
+        "## Empty Trailing Header\n"
+    )
+    chunker = MarkdownHeaderChunker(
+        MarkdownConfig(
+            headers_to_split_on=["#", "##", "###"],
+            max_chunk_size=512,
+            strip_headers=False,
+        )
+    )
+    drafts = await chunker.chunk(md_text)
+
+    assert len(drafts) == 1
+    assert drafts[0].section_path == "Commercial Work Experience > Trinetix"
+    assert drafts[0].content.startswith("## Commercial Work Experience")
+    assert "### Trinetix" in drafts[0].content
+    assert "Built full-stack TypeScript and Python backend services." in drafts[0].content
+    assert "Empty Sibling" not in drafts[0].content
+    assert "Empty Trailing Header" not in drafts[0].content
+
+
+async def test_markdown_chunker_oversized_section_adds_overlap_and_breadcrumbs() -> None:
+    """Oversized section sub-splits keep overlap and prepend [section_path] breadcrumbs."""
+    body = " ".join(f"experienceword{i}" for i in range(140))
+    md_text = f"## Commercial Work Experience\n\n{body}\n"
+    chunker = MarkdownHeaderChunker(
+        MarkdownConfig(
+            headers_to_split_on=["#", "##", "###"],
+            max_chunk_size=64,
+            strip_headers=False,
+        )
+    )
+    drafts = await chunker.chunk(md_text)
+
+    assert len(drafts) >= 3
+    assert all(count_tokens(d.content) <= 64 for d in drafts)
+    assert all(d.section_path == "Commercial Work Experience" for d in drafts)
+    assert drafts[0].content.startswith("## Commercial Work Experience")
+    assert not drafts[0].content.startswith("[Commercial Work Experience]")
+    assert all(d.content.startswith("[Commercial Work Experience]\n") for d in drafts[1:])
+    assert all(d.start_char < prev.end_char for prev, d in itertools.pairwise(drafts))
+
+
 def test_chunker_factory_dispatches_and_validates_dependencies() -> None:
     """create_chunker dispatches each variant and requires embedding_provider for semantic."""
     assert isinstance(create_chunker(RecursiveConfig()), RecursiveCharacterChunker)

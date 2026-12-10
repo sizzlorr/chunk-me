@@ -1,6 +1,7 @@
-"""Google Gemini LLM provider supporting Pydantic structured outputs."""
+"""Google Gemini LLM provider supporting Pydantic structured outputs and streaming."""
 
 import asyncio
+from collections.abc import AsyncIterator
 
 from google import genai
 from google.genai import errors as genai_errors
@@ -9,7 +10,12 @@ from pydantic import BaseModel, ValidationError
 from tenacity import AsyncRetrying, retry_if_exception, stop_after_attempt, wait_exponential_jitter
 
 from chunk_me.core.config import Settings
-from chunk_me.services.llm.base import LLMProviderError, LLMResult, MissingLLMApiKeyError
+from chunk_me.services.llm.base import (
+    LLMProviderError,
+    LLMResult,
+    LLMStreamEvent,
+    MissingLLMApiKeyError,
+)
 
 _TRANSIENT_HTTP_CODES = frozenset({429, 500, 502, 503, 504})
 
@@ -22,8 +28,19 @@ def _is_retryable_error(exc: BaseException) -> bool:
     return False
 
 
+def _extract_chunk_text(chunk: genai_types.GenerateContentResponse) -> str:
+    if not chunk.candidates:
+        return ""
+    content = chunk.candidates[0].content
+    if content is None or not content.parts:
+        return ""
+    return "".join(
+        part.text for part in content.parts if part.text and not getattr(part, "thought", False)
+    )
+
+
 class GeminiProvider:
-    """Async Gemini client using ``google-genai`` with structured output and retries."""
+    """Async Gemini client using ``google-genai`` with structured output and streaming."""
 
     def __init__(
         self,
@@ -41,6 +58,7 @@ class GeminiProvider:
         self._genai_client = genai_client
         self._default_model = default_model or settings.profiler_model
         self._timeout_seconds = settings.llm_timeout_seconds
+        self._stream_timeout_seconds = settings.arena_stream_timeout_seconds
         self._max_retries = max_retries
 
     def _get_client(self) -> genai.Client:
@@ -113,4 +131,67 @@ class GeminiProvider:
             model=target_model,
             input_tokens=input_tokens,
             output_tokens=output_tokens,
+        )
+
+    async def stream(
+        self,
+        *,
+        prompt: str,
+        system_prompt: str,
+        model: str,
+        temperature: float = 0.2,
+        max_tokens: int = 2048,
+    ) -> AsyncIterator[LLMStreamEvent]:
+        """Stream text deltas and token usage from Gemini ``generate_content_stream``."""
+        client = self._get_client()
+        config = genai_types.GenerateContentConfig(
+            system_instruction=system_prompt,
+            temperature=temperature,
+            max_output_tokens=max_tokens,
+        )
+
+        input_tokens = 0
+        output_tokens = 0
+        finish_reason: str | None = None
+
+        try:
+            async with asyncio.timeout(self._stream_timeout_seconds):
+                response_stream: AsyncIterator[genai_types.GenerateContentResponse] | None = None
+                async for attempt in AsyncRetrying(
+                    retry=retry_if_exception(_is_retryable_error),
+                    stop=stop_after_attempt(self._max_retries),
+                    wait=wait_exponential_jitter(initial=0.5, max=4.0),
+                    reraise=True,
+                ):
+                    with attempt:
+                        response_stream = await client.aio.models.generate_content_stream(
+                            model=model,
+                            contents=prompt,
+                            config=config,
+                        )
+
+                assert response_stream is not None
+                async for chunk in response_stream:
+                    usage = chunk.usage_metadata
+                    if usage is not None:
+                        if usage.prompt_token_count is not None:
+                            input_tokens = int(usage.prompt_token_count)
+                        if usage.candidates_token_count is not None:
+                            output_tokens = int(usage.candidates_token_count)
+                    if chunk.candidates and chunk.candidates[0].finish_reason is not None:
+                        finish_reason = str(chunk.candidates[0].finish_reason)
+
+                    delta = _extract_chunk_text(chunk)
+                    if delta:
+                        yield LLMStreamEvent(delta=delta)
+        except MissingLLMApiKeyError:
+            raise
+        except Exception as exc:
+            raise LLMProviderError(f"Gemini streaming failed: {exc}") from exc
+
+        yield LLMStreamEvent(
+            is_final=True,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            finish_reason=finish_reason,
         )

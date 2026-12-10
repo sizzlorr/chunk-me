@@ -1,0 +1,682 @@
+"""Unit tests for OpenRouterProvider, ArenaService, schemas, and Arena HTTP routes."""
+
+import asyncio
+import json
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from typing import Any
+from uuid import UUID, uuid4
+
+import pytest
+from fastapi import FastAPI
+from httpx import AsyncClient
+from pydantic import SecretStr, ValidationError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from chunk_me.api.v1.arena import get_arena_service
+from chunk_me.core.config import Settings
+from chunk_me.core.database import get_db_session
+from chunk_me.core.security import create_access_token
+from chunk_me.db.models import ArenaRun
+from chunk_me.schemas.arena import ArenaRetrySideRequest, ArenaStreamRequest
+from chunk_me.schemas.retrieval import RetrievalTelemetry, RetrievedChunk, RetrieveResponse
+from chunk_me.services.arena import (
+    ArenaRunNotFoundError,
+    ArenaService,
+    build_grounded_rag_prompt,
+)
+from chunk_me.services.llm.base import LLMStreamEvent, MissingLLMApiKeyError
+from chunk_me.services.llm.openrouter import OpenRouterProvider
+from chunk_me.services.retrieval import IndexNotFoundError, IndexNotReadyError
+
+
+def _parse_sse_frames(raw_sse: str) -> list[tuple[str, dict[str, Any]]]:
+    frames: list[tuple[str, dict[str, Any]]] = []
+    for block in raw_sse.strip().split("\n\n"):
+        if not block.strip():
+            continue
+        event_name = ""
+        data_line = "{}"
+        for line in block.splitlines():
+            if line.startswith("event:"):
+                event_name = line.split(":", 1)[1].strip()
+            elif line.startswith("data:"):
+                data_line = line.split(":", 1)[1].strip()
+        frames.append((event_name, json.loads(data_line)))
+    return frames
+
+
+def _sample_chunk(chunk_index: int = 0, text: str = "Hybrid RRF chunk.") -> RetrievedChunk:
+    cid = uuid4()
+    return RetrievedChunk(
+        chunk_id=cid,
+        source_chunk_id=cid,
+        chunk_level="standard",
+        chunk_index=chunk_index,
+        content=text,
+        token_count=6,
+        page_number=1,
+        section_path="Overview",
+        dense_score=0.91,
+        sparse_score=0.45,
+        rrf_score=0.032,
+        rerank_score=0.96,
+        raw_rank=1,
+        final_rank=1,
+    )
+
+
+def _sample_retrieval_response(doc_id: UUID, index_id: UUID, strategy: str) -> RetrieveResponse:
+    return RetrieveResponse(
+        document_id=doc_id,
+        index_id=index_id,
+        query="What is RRF?",
+        chunks=[_sample_chunk(0, f"Evidence from {strategy} index.")],
+        telemetry=RetrievalTelemetry(
+            embed_ms=5.0,
+            db_search_ms=8.0,
+            rerank_ms=10.0,
+            total_ms=23.0,
+            dense_candidates=5,
+            sparse_candidates=3,
+            fused_candidates=6,
+            hydrated_candidates=6,
+            reranker_enabled=True,
+            strategy=strategy,
+        ),
+    )
+
+
+def test_arena_stream_request_validation_and_grounded_prompt() -> None:
+    """ArenaStreamRequest enforces mode invariants and prompt formats numbered citations."""
+    doc_id = uuid4()
+    idx_a = uuid4()
+    idx_b = uuid4()
+
+    req_model = ArenaStreamRequest(
+        document_id=doc_id,
+        mode="model_comparison",
+        query="  Explain RRF  ",
+        index_a_id=idx_a,
+        index_b_id=idx_b,
+        model_a="gemini-3.5-flash-lite",
+        model_b="openai/gpt-4o-mini",
+    )
+    assert req_model.query == "Explain RRF"
+    assert req_model.index_b_id is None
+
+    req_strat = ArenaStreamRequest(
+        document_id=doc_id,
+        mode="strategy_comparison",
+        query="Explain RRF",
+        index_a_id=idx_a,
+        index_b_id=idx_b,
+        model_a="gemini-3.5-flash-lite",
+    )
+    assert req_strat.model_b == "gemini-3.5-flash-lite"
+
+    with pytest.raises(ValidationError):
+        ArenaStreamRequest(
+            document_id=doc_id,
+            mode="strategy_comparison",
+            query="Explain RRF",
+            index_a_id=idx_a,
+            index_b_id=idx_a,
+            model_a="gemini-3.5-flash-lite",
+        )
+
+    with pytest.raises(ValidationError):
+        ArenaStreamRequest(
+            document_id=doc_id,
+            mode="model_comparison",
+            query="Explain RRF",
+            index_a_id=idx_a,
+            model_a="unknown/model",
+            model_b="gemini-3.5-flash-lite",
+        )
+
+    sys_p, user_p = build_grounded_rag_prompt("Explain RRF", [_sample_chunk(0, "Chunk body")])
+    assert "[1]" in sys_p
+    assert "[1] (Page 1 | Section Overview)\nChunk body" in user_p
+
+
+async def test_openrouter_provider_streams_deltas_and_final_usage_chunk() -> None:
+    """OpenRouterProvider yields text deltas and extracts final usage when choices=[]."""
+    no_key = OpenRouterProvider(Settings(app_env="test", openrouter_api_key=None))
+    with pytest.raises(MissingLLMApiKeyError):
+        async for _ in no_key.stream(
+            prompt="hi",
+            system_prompt="sys",
+            model="openai/gpt-4o-mini",
+        ):
+            pass
+
+    async def _fake_stream() -> AsyncIterator[Any]:
+        yield SimpleNamespace(
+            choices=[SimpleNamespace(delta=SimpleNamespace(content="Hello "), finish_reason=None)],
+            usage=None,
+        )
+        yield SimpleNamespace(
+            choices=[SimpleNamespace(delta=SimpleNamespace(content="[1]."), finish_reason="stop")],
+            usage=None,
+        )
+        yield SimpleNamespace(
+            choices=[],
+            usage=SimpleNamespace(prompt_tokens=42, completion_tokens=11),
+        )
+
+    class _FakeCompletions:
+        async def create(self, **_kwargs: Any) -> AsyncIterator[Any]:
+            return _fake_stream()
+
+    fake_openai = SimpleNamespace(chat=SimpleNamespace(completions=_FakeCompletions()))
+    provider = OpenRouterProvider(
+        Settings(app_env="test", openrouter_api_key=SecretStr("sk-or-test")),
+        openai_client=fake_openai,  # type: ignore[arg-type]
+    )
+
+    events = [
+        ev
+        async for ev in provider.stream(
+            prompt="Explain",
+            system_prompt="Cite",
+            model="openai/gpt-4o-mini",
+        )
+    ]
+    assert [e.delta for e in events if e.delta] == ["Hello ", "[1]."]
+    final = events[-1]
+    assert final.is_final is True
+    assert final.input_tokens == 42
+    assert final.output_tokens == 11
+    assert final.finish_reason == "stop"
+
+
+class _FakeRetrievalService:
+    def __init__(self, responses_by_index: dict[UUID, RetrieveResponse]) -> None:
+        self._responses_by_index = responses_by_index
+        self.calls: list[UUID] = []
+
+    async def ensure_index_ready(
+        self,
+        _session: AsyncSession,
+        *,
+        document_id: UUID,
+        index_id: UUID,
+        session_id: str | None,
+    ) -> None:
+        _ = (document_id, session_id)
+        if index_id not in self._responses_by_index:
+            raise IndexNotFoundError("Missing index")
+
+    async def retrieve(
+        self,
+        _session: AsyncSession,
+        *,
+        document_id: UUID,
+        index_id: UUID,
+        query: str,
+        top_k: int = 5,
+        use_reranker: bool = True,
+        rrf_k: int = 60,
+        session_id: str | None = None,
+    ) -> RetrieveResponse:
+        _ = (document_id, query, top_k, use_reranker, rrf_k, session_id)
+        self.calls.append(index_id)
+        await asyncio.sleep(0.005)
+        return self._responses_by_index[index_id]
+
+
+class _FakeStreamingProvider:
+    def __init__(self, script_by_model: dict[str, list[str | Exception]]) -> None:
+        self._script_by_model = script_by_model
+
+    async def stream(
+        self,
+        *,
+        prompt: str,
+        system_prompt: str,
+        model: str,
+        temperature: float = 0.2,
+        max_tokens: int = 1024,
+    ) -> AsyncIterator[LLMStreamEvent]:
+        _ = (prompt, system_prompt, temperature, max_tokens)
+        steps = self._script_by_model[model]
+        for item in steps:
+            await asyncio.sleep(0.005)
+            if isinstance(item, Exception):
+                raise item
+            yield LLMStreamEvent(delta=item)
+        yield LLMStreamEvent(
+            is_final=True, input_tokens=100, output_tokens=20, finish_reason="stop"
+        )
+
+
+class _RecordingSession:
+    def __init__(self, saved_runs: list[ArenaRun]) -> None:
+        self._saved_runs = saved_runs
+
+    def add(self, obj: Any) -> None:
+        if isinstance(obj, ArenaRun):
+            self._saved_runs.append(obj)
+
+    async def commit(self) -> None:
+        return None
+
+
+def _make_recording_session_factory(saved_runs: list[ArenaRun]) -> Any:
+    @asynccontextmanager
+    async def _ctx() -> AsyncIterator[Any]:
+        yield _RecordingSession(saved_runs)
+
+    return _ctx
+
+
+async def test_arena_service_model_comparison_streams_and_persists() -> None:
+    """model_comparison runs 1 shared retrieval, interleaves deltas, and persists ArenaRun."""
+    doc_id = uuid4()
+    idx_a = uuid4()
+    saved_runs: list[ArenaRun] = []
+
+    retrieval = _FakeRetrievalService(
+        {idx_a: _sample_retrieval_response(doc_id, idx_a, "markdown")}
+    )
+    gemini_stub = _FakeStreamingProvider({"gemini-3.5-flash-lite": ["Gem ", "answer [1]."]})
+    openrouter_stub = _FakeStreamingProvider({"openai/gpt-4o-mini": ["GPT ", "reply [1]."]})
+
+    service = ArenaService(
+        session_factory=_make_recording_session_factory(saved_runs),
+        retrieval_service=retrieval,  # type: ignore[arg-type]
+        providers={"gemini": gemini_stub, "openrouter": openrouter_stub},
+    )
+    req = ArenaStreamRequest(
+        document_id=doc_id,
+        mode="model_comparison",
+        query="What is RRF?",
+        index_a_id=idx_a,
+        model_a="gemini-3.5-flash-lite",
+        model_b="openai/gpt-4o-mini",
+    )
+
+    raw_frames = [frame async for frame in service.stream_run(req, session_id="sess-1")]
+    parsed = _parse_sse_frames("".join(raw_frames))
+    event_names = [name for name, _ in parsed]
+
+    assert retrieval.calls == [idx_a]
+    assert event_names[0] == "run_started"
+    assert event_names[1] == "retrieval"
+    assert parsed[1][1]["side"] == "shared"
+    assert "streams_done" in event_names
+    assert event_names[-1] == "done"
+
+    deltas_a = [p["text"] for n, p in parsed if n == "delta" and p["side"] == "a"]
+    deltas_b = [p["text"] for n, p in parsed if n == "delta" and p["side"] == "b"]
+    assert "".join(deltas_a) == "Gem answer [1]."
+    assert "".join(deltas_b) == "GPT reply [1]."
+
+    metrics_by_side = {p["side"]: p for n, p in parsed if n == "metrics"}
+    assert metrics_by_side["a"]["ttft_ms"] > 0
+    assert metrics_by_side["a"]["input_tokens"] == 100
+    assert metrics_by_side["b"]["cost_usd"] > 0
+
+    assert len(saved_runs) == 1
+    assert saved_runs[0].mode == "model_comparison"
+    assert saved_runs[0].response_a == "Gem answer [1]."
+    assert saved_runs[0].response_b == "GPT reply [1]."
+
+
+async def test_arena_service_strategy_comparison_and_error_isolation() -> None:
+    """strategy_comparison runs 2 parallel retrievals and isolates Side A stream failure."""
+    doc_id = uuid4()
+    idx_a = uuid4()
+    idx_b = uuid4()
+    saved_runs: list[ArenaRun] = []
+
+    retrieval = _FakeRetrievalService(
+        {
+            idx_a: _sample_retrieval_response(doc_id, idx_a, "markdown"),
+            idx_b: _sample_retrieval_response(doc_id, idx_b, "recursive"),
+        }
+    )
+
+    class _SideAwareProvider:
+        async def stream(
+            self,
+            *,
+            prompt: str,
+            system_prompt: str,
+            model: str,
+            temperature: float = 0.2,
+            max_tokens: int = 1024,
+        ) -> AsyncIterator[LLMStreamEvent]:
+            _ = (system_prompt, model, temperature, max_tokens)
+            if "markdown index" in prompt:
+                yield LLMStreamEvent(delta="Partial ")
+                raise RuntimeError("Upstream 502 on Side A")
+            await asyncio.sleep(0.01)
+            yield LLMStreamEvent(delta="Complete answer [1].")
+            yield LLMStreamEvent(is_final=True, input_tokens=80, output_tokens=15)
+
+    service = ArenaService(
+        session_factory=_make_recording_session_factory(saved_runs),
+        retrieval_service=retrieval,  # type: ignore[arg-type]
+        providers={"gemini": _SideAwareProvider()},
+    )
+    req = ArenaStreamRequest(
+        document_id=doc_id,
+        mode="strategy_comparison",
+        query="Compare strategies",
+        index_a_id=idx_a,
+        index_b_id=idx_b,
+        model_a="gemini-3.5-flash-lite",
+    )
+
+    raw_frames = [frame async for frame in service.stream_run(req, session_id="sess-2")]
+    parsed = _parse_sse_frames("".join(raw_frames))
+
+    retrieval_sides = [p["side"] for n, p in parsed if n == "retrieval"]
+    assert retrieval_sides == ["a", "b"]
+    errors = [(p["side"], p["message"]) for n, p in parsed if n == "error"]
+    assert errors == [("a", "Upstream 502 on Side A")]
+
+    metrics_by_side = {p["side"]: p for n, p in parsed if n == "metrics"}
+    assert metrics_by_side["a"]["error"] == "Upstream 502 on Side A"
+    assert metrics_by_side["b"]["error"] is None
+    assert len(saved_runs) == 1
+    assert saved_runs[0].index_b_id == idx_b
+    assert saved_runs[0].retrieval_b is not None
+    assert saved_runs[0].response_b == "Complete answer [1]."
+
+
+async def test_arena_http_endpoints_auth_validation_and_sse(
+    test_app: FastAPI,
+    async_client: AsyncClient,
+    test_settings: Settings,
+) -> None:
+    """HTTP routes enforce auth, validate indexes before streaming, and emit SSE frames."""
+    token, _ = create_access_token(test_settings, role="demo", session_id="sess-http")
+    headers = {"Authorization": f"Bearer {token}"}
+    doc_id = uuid4()
+    idx_a = uuid4()
+
+    unauth = await async_client.get("/api/v1/models")
+    assert unauth.status_code == 401
+
+    models_resp = await async_client.get("/api/v1/models", headers=headers)
+    assert models_resp.status_code == 200
+    models_body = models_resp.json()
+    assert len(models_body) >= 5
+    assert all(m["available"] is False for m in models_body)
+
+    class _FakeDb:
+        async def scalars(self, _stmt: Any) -> list[ArenaRun]:
+            return [
+                ArenaRun(
+                    id=uuid4(),
+                    session_id="sess-http",
+                    document_id=doc_id,
+                    mode="model_comparison",
+                    query="Test query",
+                    index_a_id=idx_a,
+                    index_b_id=None,
+                    model_a="gemini-3.5-flash-lite",
+                    model_b="openai/gpt-4o-mini",
+                    retrieval_a={
+                        "chunks": [],
+                        "telemetry": {
+                            "embed_ms": 1.0,
+                            "db_search_ms": 2.0,
+                            "rerank_ms": 0.0,
+                            "total_ms": 3.0,
+                            "dense_candidates": 0,
+                            "sparse_candidates": 0,
+                            "fused_candidates": 0,
+                            "hydrated_candidates": 0,
+                            "reranker_enabled": False,
+                            "strategy": "recursive",
+                        },
+                    },
+                    retrieval_b=None,
+                    response_a="Answer A",
+                    response_b="Answer B",
+                    metrics_a={
+                        "side": "a",
+                        "model": "gemini-3.5-flash-lite",
+                        "ttft_ms": 50.0,
+                        "total_ms": 100.0,
+                        "input_tokens": 10,
+                        "output_tokens": 5,
+                        "cost_usd": 0.0001,
+                    },
+                    metrics_b={
+                        "side": "b",
+                        "model": "openai/gpt-4o-mini",
+                        "ttft_ms": 60.0,
+                        "total_ms": 120.0,
+                        "input_tokens": 10,
+                        "output_tokens": 5,
+                        "cost_usd": 0.0001,
+                    },
+                    eval_result=None,
+                    created_at=datetime.now(tz=UTC),
+                )
+            ]
+
+    async def _override_db() -> AsyncIterator[AsyncSession]:
+        yield _FakeDb()  # type: ignore[misc]
+
+    class _StubArenaService:
+        def __init__(self, *, validate_error: Exception | None = None) -> None:
+            self._validate_error = validate_error
+
+        async def validate_indexes(
+            self,
+            _db: AsyncSession,
+            *,
+            request: ArenaStreamRequest,
+            session_id: str,
+        ) -> None:
+            _ = (request, session_id)
+            if self._validate_error is not None:
+                raise self._validate_error
+
+        async def stream_run(
+            self,
+            _request: ArenaStreamRequest,
+            *,
+            session_id: str,
+        ) -> AsyncIterator[str]:
+            _ = session_id
+            yield 'event: run_started\ndata: {"run_id":"1"}\n\n'
+            yield 'event: done\ndata: {"run_id":"1"}\n\n'
+
+    test_app.dependency_overrides[get_db_session] = _override_db
+    try:
+        runs_resp = await async_client.get(
+            f"/api/v1/arena/runs?document_id={doc_id}",
+            headers=headers,
+        )
+        assert runs_resp.status_code == 200
+        assert len(runs_resp.json()) == 1
+
+        req_payload = {
+            "document_id": str(doc_id),
+            "mode": "model_comparison",
+            "query": "Test query",
+            "index_a_id": str(idx_a),
+            "model_a": "gemini-3.5-flash-lite",
+            "model_b": "openai/gpt-4o-mini",
+        }
+
+        test_app.dependency_overrides[get_arena_service] = lambda: _StubArenaService(
+            validate_error=IndexNotFoundError("not found")
+        )
+        r404 = await async_client.post("/api/v1/arena/stream", headers=headers, json=req_payload)
+        assert r404.status_code == 404
+
+        test_app.dependency_overrides[get_arena_service] = lambda: _StubArenaService(
+            validate_error=IndexNotReadyError("not ready")
+        )
+        r409 = await async_client.post("/api/v1/arena/stream", headers=headers, json=req_payload)
+        assert r409.status_code == 409
+
+        test_app.dependency_overrides[get_arena_service] = lambda: _StubArenaService()
+        r200 = await async_client.post("/api/v1/arena/stream", headers=headers, json=req_payload)
+        assert r200.status_code == 200
+        assert r200.headers["content-type"].startswith("text/event-stream")
+        frames = _parse_sse_frames(r200.text)
+        assert [name for name, _ in frames] == ["run_started", "done"]
+    finally:
+        test_app.dependency_overrides.clear()
+
+
+async def test_arena_retry_side_service_and_http_endpoint(
+    test_app: FastAPI,
+    async_client: AsyncClient,
+    test_settings: Settings,
+) -> None:
+    """Retry-side reuses stored retrieval context, updates only target side, and streams SSE."""
+    doc_id = uuid4()
+    idx_a = uuid4()
+    run_id = uuid4()
+
+    stored_run = ArenaRun(
+        id=run_id,
+        session_id="sess-retry",
+        document_id=doc_id,
+        mode="model_comparison",
+        query="What is RRF?",
+        index_a_id=idx_a,
+        index_b_id=None,
+        model_a="gemini-3.5-flash-lite",
+        model_b="deepseek/deepseek-chat-v3-0324",
+        retrieval_a=_sample_retrieval_response(doc_id, idx_a, "markdown").model_dump(
+            mode="json", exclude={"document_id", "index_id", "query"}
+        ),
+        retrieval_b=None,
+        response_a="Healthy side A answer [1].",
+        response_b="",
+        metrics_a={
+            "side": "a",
+            "model": "gemini-3.5-flash-lite",
+            "ttft_ms": 40.0,
+            "total_ms": 120.0,
+            "input_tokens": 50,
+            "output_tokens": 12,
+            "cost_usd": 0.00001,
+            "error": None,
+        },
+        metrics_b={
+            "side": "b",
+            "model": "deepseek/deepseek-chat-v3-0324",
+            "ttft_ms": None,
+            "total_ms": 50.0,
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "cost_usd": 0.0,
+            "error": "Error code: 403",
+        },
+        eval_result=None,
+        created_at=datetime.now(tz=UTC),
+    )
+
+    class _RunSession:
+        async def scalar(self, _stmt: Any) -> ArenaRun | None:
+            return stored_run
+
+        async def commit(self) -> None:
+            return None
+
+    def _make_run_session_factory() -> Any:
+        @asynccontextmanager
+        async def _ctx() -> AsyncIterator[Any]:
+            yield _RunSession()
+
+        return _ctx
+
+    openrouter_stub = _FakeStreamingProvider(
+        {"deepseek/deepseek-chat-v3-0324": ["Recovered ", "Side B [1]."]}
+    )
+    service = ArenaService(
+        session_factory=_make_run_session_factory(),
+        retrieval_service=_FakeRetrievalService({}),  # type: ignore[arg-type]
+        providers={"openrouter": openrouter_stub},
+    )
+
+    raw_frames = [
+        frame
+        async for frame in service.stream_retry_side(
+            run_id=run_id,
+            request=ArenaRetrySideRequest(side="b"),
+            session_id="sess-retry",
+        )
+    ]
+    parsed = _parse_sse_frames("".join(raw_frames))
+    assert [n for n, _ in parsed] == ["delta", "delta", "metrics", "done"]
+    assert stored_run.response_a == "Healthy side A answer [1]."
+    assert stored_run.response_b == "Recovered Side B [1]."
+    assert stored_run.metrics_b["error"] is None
+    assert stored_run.metrics_b["output_tokens"] == 20
+
+    # HTTP endpoint checks
+    token, _ = create_access_token(test_settings, role="demo", session_id="sess-retry")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    unauth = await async_client.post(f"/api/v1/arena/runs/{run_id}/retry-side", json={"side": "b"})
+    assert unauth.status_code == 401
+
+    class _StubRetryArenaService:
+        def __init__(self, *, missing: bool = False) -> None:
+            self._missing = missing
+
+        async def load_accessible_run(
+            self,
+            _db: AsyncSession,
+            *,
+            run_id: UUID,
+            session_id: str,
+        ) -> ArenaRun:
+            _ = (run_id, session_id)
+            if self._missing:
+                raise ArenaRunNotFoundError("not found")
+            return stored_run
+
+        async def stream_retry_side(
+            self,
+            *,
+            run_id: UUID,
+            request: ArenaRetrySideRequest,
+            session_id: str,
+        ) -> AsyncIterator[str]:
+            _ = (request, session_id)
+            yield 'event: delta\ndata: {"side":"b","text":"ok"}\n\n'
+            yield f'event: done\ndata: {{"run_id":"{run_id}","side":"b"}}\n\n'
+
+    async def _override_db() -> AsyncIterator[AsyncSession]:
+        yield _RunSession()  # type: ignore[misc]
+
+    test_app.dependency_overrides[get_db_session] = _override_db
+    try:
+        test_app.dependency_overrides[get_arena_service] = lambda: _StubRetryArenaService(
+            missing=True
+        )
+        r404 = await async_client.post(
+            f"/api/v1/arena/runs/{run_id}/retry-side",
+            headers=headers,
+            json={"side": "b"},
+        )
+        assert r404.status_code == 404
+
+        test_app.dependency_overrides[get_arena_service] = lambda: _StubRetryArenaService()
+        r200 = await async_client.post(
+            f"/api/v1/arena/runs/{run_id}/retry-side",
+            headers=headers,
+            json={"side": "b"},
+        )
+        assert r200.status_code == 200
+        assert r200.headers["content-type"].startswith("text/event-stream")
+        http_frames = _parse_sse_frames(r200.text)
+        assert [name for name, _ in http_frames] == ["delta", "done"]
+    finally:
+        test_app.dependency_overrides.clear()

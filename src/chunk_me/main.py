@@ -19,10 +19,13 @@ from chunk_me.core.config import Settings, get_settings
 from chunk_me.core.database import create_db_engine, create_session_factory
 from chunk_me.core.logging import configure_logging, get_logger
 from chunk_me.core.redis import create_redis_client
+from chunk_me.services.arena import ArenaService
 from chunk_me.services.embeddings import GeminiEmbeddingService
 from chunk_me.services.indexing import IndexingService
 from chunk_me.services.llm.gemini import GeminiProvider
+from chunk_me.services.llm.openrouter import OpenRouterProvider
 from chunk_me.services.reranker import FlashRankReranker
+from chunk_me.services.retrieval import HybridRetrievalService
 
 
 @asynccontextmanager
@@ -41,10 +44,23 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         max_length=settings.flashrank_max_length,
     )
     llm_provider = GeminiProvider(settings)
+    openrouter_provider = OpenRouterProvider(settings)
     indexing_service = IndexingService(
         db_session_factory,
         embedding_provider,
         batch_size=settings.embedding_batch_size,
+    )
+    retrieval_service = HybridRetrievalService(
+        embedding_provider=embedding_provider,
+        reranker=reranker,
+        candidate_multiplier=settings.retrieval_candidate_multiplier,
+        min_candidates=settings.retrieval_min_candidates,
+    )
+    arena_service = ArenaService(
+        session_factory=db_session_factory,
+        retrieval_service=retrieval_service,
+        providers={"gemini": llm_provider, "openrouter": openrouter_provider},
+        llm_concurrency=settings.arena_llm_concurrency,
     )
 
     checkpoint_pool: AsyncConnectionPool[AsyncConnection[DictRow]] = AsyncConnectionPool(
@@ -76,7 +92,10 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.embedding_provider = embedding_provider
     app.state.reranker = reranker
     app.state.llm_provider = llm_provider
+    app.state.openrouter_provider = openrouter_provider
     app.state.indexing_service = indexing_service
+    app.state.retrieval_service = retrieval_service
+    app.state.arena_service = arena_service
     app.state.checkpoint_pool = checkpoint_pool
     app.state.checkpointer = checkpointer
     app.state.profiler_agent = profiler_agent
@@ -89,6 +108,7 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
+        await openrouter_provider.aclose()
         await checkpoint_pool.close()
         await redis_client.aclose()
         await db_engine.dispose()

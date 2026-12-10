@@ -44,7 +44,7 @@ class _StubLLMProvider:
                 "child_overlap": 30,
             }
         )
-        return LLMResult(parsed=parsed, raw_text="{}", model="gemini-2.5-flash")
+        return LLMResult(parsed=parsed, raw_text="{}", model="gemini-3.5-flash-lite")
 
 
 class _StubIndexingService:

@@ -4,11 +4,17 @@ import re
 from pathlib import Path
 from typing import Literal
 
-from chunk_me.schemas.chunking import MarkdownConfig, ParentChildConfig, RecursiveConfig
+from chunk_me.schemas.chunking import (
+    MarkdownConfig,
+    ParentChildConfig,
+    RecursiveConfig,
+    SemanticConfig,
+)
 from chunk_me.schemas.profiler import DocumentFeatures, ProfilerRecommendation
 from chunk_me.services.chunkers.base import count_tokens
 
 _ATX_HEADER_RE = re.compile(r"^(#{1,6})\s+\S")
+_BOLD_SUBHEADING_RE = re.compile(r"^\s*\*\*[^*\n]{2,120}\*\*\s*$")
 _FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
 _TABLE_LINE_RE = re.compile(r"^\s*\|.+\|\s*$")
 _LIST_ITEM_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+\S")
@@ -84,6 +90,9 @@ class DocumentStructureAnalyzer:
         table_line_count = 0
         table_char_count = 0
         list_item_count = 0
+        bold_subheading_count = 0
+        max_section_tokens = 0
+        current_section_lines: list[str] = []
 
         fence_char: str | None = None
         fence_len = 0
@@ -100,17 +109,30 @@ class DocumentStructureAnalyzer:
                     fence_char = None
                     fence_len = 0
                 code_char_count += len(line) + 1
+                if header_count > 0:
+                    current_section_lines.append(line)
                 continue
 
             if fence_char is not None:
                 code_char_count += len(line) + 1
+                if header_count > 0:
+                    current_section_lines.append(line)
                 continue
 
             header_match = _ATX_HEADER_RE.match(line)
             if header_match:
+                if header_count > 0 and current_section_lines:
+                    max_section_tokens = max(
+                        max_section_tokens,
+                        count_tokens("\n".join(current_section_lines)),
+                    )
+                current_section_lines = [line]
                 header_count += 1
                 max_header_depth = max(max_header_depth, len(header_match.group(1)))
                 continue
+
+            if header_count > 0:
+                current_section_lines.append(line)
 
             if _TABLE_LINE_RE.match(line):
                 table_line_count += 1
@@ -119,6 +141,16 @@ class DocumentStructureAnalyzer:
 
             if _LIST_ITEM_RE.match(line):
                 list_item_count += 1
+                continue
+
+            if _BOLD_SUBHEADING_RE.match(line):
+                bold_subheading_count += 1
+
+        if header_count > 0 and current_section_lines:
+            max_section_tokens = max(
+                max_section_tokens,
+                count_tokens("\n".join(current_section_lines)),
+            )
 
         safe_chars = max(1, char_count)
         safe_tokens_k = max(0.1, token_count / 1000.0)
@@ -141,13 +173,22 @@ class DocumentStructureAnalyzer:
             table_line_count=table_line_count,
             table_ratio=table_ratio,
             list_item_count=list_item_count,
+            bold_subheading_count=bold_subheading_count,
+            max_section_tokens=max_section_tokens,
             detected_format=_detect_format(filename, content_type),
             sample_excerpts=_extract_sample_excerpts(raw_text),
         )
 
     def recommend_heuristic(self, features: DocumentFeatures) -> ProfilerRecommendation:
         """Deterministic fallback recommendation when LLM generation is unavailable."""
-        if features.header_count >= 3 and features.header_density_per_1k_tokens >= 2.0:
+        has_dense_headers = (
+            features.header_count >= 3 and features.header_density_per_1k_tokens >= 2.0
+        )
+        pdf_has_layout_skew = features.detected_format == "pdf" and (
+            features.bold_subheading_count >= 3 or features.max_section_tokens > 800
+        )
+
+        if has_dense_headers and not pdf_has_layout_skew:
             depth = max(1, min(3, features.max_header_depth or 3))
             headers = ["#", "##", "###"][:depth]
             return ProfilerRecommendation(
@@ -162,6 +203,21 @@ class DocumentStructureAnalyzer:
                     f"{features.detected_format}; Markdown header splitting preserves hierarchy."
                 ),
                 confidence=0.78,
+                used_fallback=True,
+            )
+
+        if features.detected_format == "pdf" and features.bold_subheading_count >= 3:
+            return ProfilerRecommendation(
+                recommended_config=SemanticConfig(
+                    breakpoint_threshold=0.75,
+                    min_chunk_size=128,
+                ),
+                reasoning=(
+                    f"Heuristic fallback: PDF contains {features.bold_subheading_count} bold "
+                    "sub-headings missed by layout-inferred ATX headers; semantic chunking "
+                    "separates topic shifts cleanly."
+                ),
+                confidence=0.79,
                 used_fallback=True,
             )
 
@@ -182,6 +238,21 @@ class DocumentStructureAnalyzer:
                     "matching with full parent context."
                 ),
                 confidence=0.74,
+                used_fallback=True,
+            )
+
+        if pdf_has_layout_skew:
+            return ProfilerRecommendation(
+                recommended_config=SemanticConfig(
+                    breakpoint_threshold=0.75,
+                    min_chunk_size=128,
+                ),
+                reasoning=(
+                    f"Heuristic fallback: PDF has coarse ATX sections up to "
+                    f"{features.max_section_tokens} tokens; semantic chunking avoids merging "
+                    "distinct topics into oversized chunks."
+                ),
+                confidence=0.76,
                 used_fallback=True,
             )
 

@@ -16,15 +16,21 @@ import { UploadDropzone } from "./UploadDropzone";
 interface LeftPaneProps {
   selectedDocumentId: string | null;
   onSelectDocument: (documentId: string | null) => void;
+  onDocumentChange?: (document: DocumentSummary | null) => void;
 }
 
-export function LeftPane({ selectedDocumentId, onSelectDocument }: LeftPaneProps) {
+export function LeftPane({
+  selectedDocumentId,
+  onSelectDocument,
+  onDocumentChange,
+}: LeftPaneProps) {
   const [documents, setDocuments] = useState<DocumentSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
   const [approving, setApproving] = useState(false);
   const [addingStrategy, setAddingStrategy] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [deletingIndexId, setDeletingIndexId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [recommendationsByDoc, setRecommendationsByDoc] = useState<
     Record<string, ProfilerRecommendation>
@@ -134,7 +140,31 @@ export function LeftPane({ selectedDocumentId, onSelectDocument }: LeftPaneProps
     }
   }
 
+  async function handleDeleteIndex(documentId: string, indexId: string) {
+    setDeletingIndexId(indexId);
+    setError(null);
+    try {
+      await apiClient.deleteIndex(indexId);
+      setDocuments((prev) =>
+        prev.map((doc) =>
+          doc.id === documentId
+            ? { ...doc, indexes: doc.indexes.filter((idx) => idx.id !== indexId) }
+            : doc
+        )
+      );
+    } catch (err) {
+      setError(err instanceof ApiError ? err.detail : "Failed to delete strategy.");
+    } finally {
+      setDeletingIndexId(null);
+    }
+  }
+
   const selectedDocument = documents.find((doc) => doc.id === selectedDocumentId) ?? null;
+
+  useEffect(() => {
+    onDocumentChange?.(selectedDocument);
+  }, [onDocumentChange, selectedDocument]);
+
   const activeRecommendation = selectedDocument
     ? recommendationsByDoc[selectedDocument.id] ?? null
     : null;
@@ -225,6 +255,8 @@ export function LeftPane({ selectedDocumentId, onSelectDocument }: LeftPaneProps
               onIndexUpdated={upsertIndexOnDocument}
               onAddStrategy={(cfg) => handleAddStrategy(selectedDocument.id, cfg)}
               addingStrategy={addingStrategy}
+              onDeleteIndex={(indexId) => void handleDeleteIndex(selectedDocument.id, indexId)}
+              deletingIndexId={deletingIndexId}
             />
           </div>
         )}

@@ -207,3 +207,50 @@ cd frontend && npm install && npm run build
 - **Persist `recommendation` or Fetch Pending Interrupt State:** Expose `GET /api/v1/documents/{id}/profiler` reading the checkpointed LangGraph state (`graph.aget_state(...)`) so a browser refresh mid-HITL restores the exact AI reasoning and suggested parameters.
 - **Upload Cancel / Retry Recovery:** Add an explicit retry trigger on `failed` `DocumentIndex` cards in `IndexList.tsx`.
 - **Frontend Unit & E2E Tests:** Add Vitest / Playwright coverage for `StrategyForm` validation, HITL approval flow, and `IndexList` progress polling.
+
+---
+
+## Milestone 5: Dual-Mode Parallel Arena, Multiplexed SSE & Chat UI (Part 2)
+
+### 1. Milestone Goal & Architecture Decisions
+- **Goal:** Deliver the side-by-side **Dual-Mode Arena** (`Model A vs B` and `Strategy A vs B`) with concurrent `asyncio.TaskGroup` token streaming over a single multiplexed `POST /api/v1/arena/stream` SSE endpoint, exact TTFT/latency/token/USD cost tracking, PostgreSQL `ArenaRun` persistence, and the React Center Arena Pane with native `fetch()` `ReadableStream` SSE parsing and clickable `[n]` citations.
+- **Session-Isolated Parallel Retrievals (`strategy_comparison`):** SQLAlchemy `AsyncSession` is not safe for concurrent operations across tasks, so `strategy_comparison` spawns two `asyncio.TaskGroup` tasks that each open their own `async with self._session_factory() as session:` when retrieving Index A and Index B in parallel.
+- **Per-Side Error Isolation Inside `asyncio.TaskGroup`:** `_stream_side` catches provider/network/API-key errors locally, emits `event: error` (`side: "a" | "b"`) and `event: metrics` with `error` populated, and returns cleanly so an upstream failure on Side A never cancels Side B inside the `TaskGroup`.
+- **Pre-Stream Validation (`404`/`409`) Before SSE Headers Flush:** `POST /api/v1/arena/stream` runs `validate_indexes()` before returning `StreamingResponse`, ensuring unauthorized, missing, or non-`ready` indexes fail with standard HTTP `404`/`409` JSON responses rather than mid-stream errors.
+- **Native `fetch()` + `ReadableStream` SSE Client:** Browser `EventSource` cannot send `POST` bodies or `Authorization: Bearer <token>` headers (required for HF Spaces iframe compatibility), so `useArenaStream.ts` streams via `fetch()` + `ReadableStream` + `AbortController`.
+
+### 2. Key Files & Code Walkthrough
+- `pyproject.toml`, `src/chunk_me/core/config.py`, `.env.example`: Added `openai>=1.58` and OpenRouter/Arena settings (`openrouter_base_url`, `openrouter_site_url`, `openrouter_app_name`, `arena_llm_concurrency`, `arena_stream_timeout_seconds`).
+- `src/chunk_me/services/llm/{base.py,catalog.py,gemini.py,openrouter.py,__init__.py}`: Added `LLMStreamEvent`, `StreamingLLMProvider` Protocol, curated `MODEL_CATALOG` + `calculate_cost_usd()` + `is_model_available()`, `GeminiProvider.stream()` (`generate_content_stream` with safe candidate/part extraction), and `OpenRouterProvider.stream()` (`AsyncOpenAI` with `stream_options={"include_usage": True}`).
+- `src/chunk_me/schemas/{arena.py,__init__.py}`: Added `ModelCatalogItem`, `ArenaStreamRequest` (mode-specific validation against `MODEL_CATALOG`), `SideMetrics`, `RetrievalSnapshot`, and `ArenaRunRead`.
+- `src/chunk_me/services/{arena.py,retrieval.py}`: Added `ensure_index_ready()` on `HybridRetrievalService`, `build_grounded_rag_prompt()` enforcing `[1]`, `[2]` citations, and `ArenaService` coordinating retrieval, `asyncio.Semaphore`-bounded concurrent streaming via `asyncio.TaskGroup` + `asyncio.Queue`, token fallback via `count_tokens()`, cost calculation, and `ArenaRun` persistence.
+- `src/chunk_me/api/v1/{arena.py,router.py}` & `src/chunk_me/main.py`: Mounted `GET /api/v1/models`, `GET /api/v1/arena/runs`, and `POST /api/v1/arena/stream` (per-session rate-limited), and wired `OpenRouterProvider`, `HybridRetrievalService`, and `ArenaService` into FastAPI lifespan.
+- `tests/unit/test_arena.py`: Tested `ArenaStreamRequest` invariants, `OpenRouterProvider` final `choices=[]` usage chunk handling, `model_comparison` (1 shared retrieval + interleaved deltas + persisted `ArenaRun`), `strategy_comparison` (2 parallel retrievals + per-side error isolation), and HTTP route auth/404/409/SSE responses.
+- `frontend/`: Added `react-markdown` + `remark-gfm`, mirrored Arena schemas in [types.ts](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/api/types.ts) & [client.ts](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/api/client.ts), and built [useArenaStream.ts](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/components/center-pane/useArenaStream.ts), [ArenaControls.tsx](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/components/center-pane/ArenaControls.tsx), [StreamColumn.tsx](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/components/center-pane/StreamColumn.tsx), [ArenaRunCard.tsx](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/components/center-pane/ArenaRunCard.tsx), [CenterArenaPane.tsx](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/components/center-pane/CenterArenaPane.tsx), and citation-preview wiring in [App.tsx](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/App.tsx).
+
+### 3. Python / AI Engineering Concepts Applied
+- **Multiplexed Dual-Stream SSE (`asyncio.TaskGroup` + `asyncio.Queue`):** Streams two heterogeneous providers (Gemini native SDK + OpenRouter OpenAI-compatible SDK) concurrently over one HTTP response without blocking either side.
+- **Per-1M Token Cost & TTFT Accounting:** Captures `perf_counter()` latency to the first non-empty delta token, total wall latency, provider-reported token counts (with deterministic `tiktoken` fallback), and catalog USD cost calculation.
+- **Zero-Cookie Streaming Client (`fetch` + `ReadableStream`):** Parses incremental UTF-8 SSE frames across arbitrary TCP chunk boundaries while supporting JWT `Authorization` headers and clean `AbortController` cancellation.
+
+### 4. Verification Steps
+```bash
+# Backend static analysis, formatting, strict typing, and test suite (69 tests)
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy .
+uv run pytest -v
+
+# Frontend TypeScript check + Vite production bundle
+npm --prefix frontend run build
+```
+
+### 5. Agent's Critical Reflection & Trade-offs
+- **Client-Side Stream Abort Behavior:** Clicking **Stop** triggers `AbortController.abort()` on the browser `fetch()`, which cancels the server generator cleanly via FastAPI disconnect, though any partially streamed run cancelled mid-flight is not persisted to `arena_runs` (persisted only once `_coordinate()` completes `streams_done`).
+- **Pre-Stream Retries Only (`AsyncRetrying`):** Retrying transient `429`/`5xx` errors happens when opening `generate_content_stream` / `chat.completions.create`, before the first delta is emitted; once tokens start streaming to the browser, mid-stream errors are emitted immediately as a side-scoped `error` event rather than replaying duplicate tokens.
+- **Minimal Right Pane Citation Preview:** Clicking `[n]` in Milestone 5 opens an inline chunk drawer and previews the cited chunk in the Right Pane shell; full latency waterfalls, rank-shift inspection, and live LLM-as-a-Judge verdicts are intentionally deferred to Milestone 6.
+
+### 6. Future Improvements
+- **Mid-Stream Partial Persistence on Disconnect:** Optionally persist partial `ArenaRun` outputs marked `cancelled` if a user stops a slow run mid-stream.
+- **Custom Model Parameters UI:** Expose temperature and max-tokens controls in `ArenaControls.tsx` for deeper model-behavior comparisons.
+- **Citation Verification Highlighting:** Color-code `[n]` pills green vs. red once Milestone 6's programmatic citation validator evaluates bounds and groundedness.

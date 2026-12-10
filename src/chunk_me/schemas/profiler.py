@@ -27,6 +27,8 @@ class DocumentFeatures(BaseModel):
     table_line_count: int = Field(ge=0)
     table_ratio: float = Field(ge=0.0, le=1.0)
     list_item_count: int = Field(ge=0)
+    bold_subheading_count: int = Field(default=0, ge=0)
+    max_section_tokens: int = Field(default=0, ge=0)
     detected_format: Literal["pdf", "markdown", "text"]
     sample_excerpts: list[str] = Field(default_factory=list)
 

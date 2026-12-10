@@ -1,4 +1,4 @@
-import { Loader2, Play } from "lucide-react";
+import { ChevronDown, Loader2, Play } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import type { ChunkingConfig, ChunkingStrategy } from "../../api/types";
 
@@ -122,17 +122,20 @@ export function StrategyForm({
         >
           Chunking Strategy
         </label>
-        <select
-          id="strategy-select"
-          value={config.strategy}
-          onChange={(event) => handleStrategyChange(event.target.value as ChunkingStrategy)}
-          className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-xs text-slate-100 focus:border-cyan-500 focus:outline-none"
-        >
-          <option value="recursive">Recursive (Token-Bounded)</option>
-          <option value="parent_child">Parent-Child Hydration</option>
-          <option value="markdown">Markdown Header Hierarchy</option>
-          <option value="semantic">Semantic Breakpoints</option>
-        </select>
+        <div className="relative">
+          <select
+            id="strategy-select"
+            value={config.strategy}
+            onChange={(event) => handleStrategyChange(event.target.value as ChunkingStrategy)}
+            className="w-full appearance-none rounded-lg border border-slate-700 bg-slate-950 py-2 pl-2.5 pr-8 text-xs text-slate-100 focus:border-cyan-500 focus:outline-none"
+          >
+            <option value="recursive">Recursive (Token-Bounded)</option>
+            <option value="parent_child">Parent-Child Hydration</option>
+            <option value="markdown">Markdown Header Hierarchy</option>
+            <option value="semantic">Semantic Breakpoints</option>
+          </select>
+          <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+        </div>
       </div>
 
       {config.strategy === "recursive" && (

@@ -1,6 +1,11 @@
 """Unit tests for DocumentStructureAnalyzer feature extraction and heuristic fallback."""
 
-from chunk_me.schemas.chunking import MarkdownConfig, ParentChildConfig, RecursiveConfig
+from chunk_me.schemas.chunking import (
+    MarkdownConfig,
+    ParentChildConfig,
+    RecursiveConfig,
+    SemanticConfig,
+)
 from chunk_me.schemas.profiler import DocumentFeatures
 from chunk_me.services.analyzer import DocumentStructureAnalyzer
 
@@ -94,3 +99,56 @@ def test_analyzer_heuristic_selects_strategy_by_structure() -> None:
     rec_rec = analyzer.recommend_heuristic(short_txt)
     assert isinstance(rec_rec.recommended_config, RecursiveConfig)
     assert rec_rec.used_fallback is True
+
+
+def test_analyzer_detects_pdf_bold_subheadings_and_recommends_semantic() -> None:
+    """PDF resumes with bold sub-headings or coarse ATX sections route to semantic, not markdown."""
+    analyzer = DocumentStructureAnalyzer()
+
+    pdf_resume = (
+        "## Summary\n"
+        "Senior full-stack engineer with 10+ years of experience.\n\n"
+        "## Commercial Work Experience\n"
+        "**Trinetix - Full-Stack Software Engineer**\n"
+        "Architected Python FastAPI microservices and React dashboards across deployments.\n\n"
+        "**Earlier Experience (Hotelfriend, STUDY.UA)**\n"
+        "Led booking engine modernization, payment gateways, and distributed SQL reporting.\n\n"
+        "**Acme Corp - Backend Engineer**\n"
+        "Built event-driven ETL workers and search indexes.\n\n"
+        "## Skills\n"
+        "Python, TypeScript, PostgreSQL, LangGraph.\n"
+    )
+    resume_features = analyzer.analyze(
+        raw_text=pdf_resume,
+        filename="Ihor_CV.pdf",
+        content_type="application/pdf",
+        page_count=2,
+    )
+    assert resume_features.detected_format == "pdf"
+    assert resume_features.bold_subheading_count >= 3
+    assert resume_features.max_section_tokens > 0
+
+    resume_rec = analyzer.recommend_heuristic(resume_features)
+    assert isinstance(resume_rec.recommended_config, SemanticConfig)
+    assert resume_rec.used_fallback is True
+
+    balanced_pdf = (
+        "## Section One\n"
+        "Concise overview paragraph for section one.\n\n"
+        "## Section Two\n"
+        "Concise overview paragraph for section two.\n\n"
+        "## Section Three\n"
+        "Concise overview paragraph for section three.\n"
+    )
+    balanced_pdf_features = analyzer.analyze(
+        raw_text=balanced_pdf,
+        filename="clean_spec.pdf",
+        content_type="application/pdf",
+        page_count=1,
+    )
+    assert balanced_pdf_features.bold_subheading_count == 0
+    assert balanced_pdf_features.max_section_tokens <= 800
+    assert isinstance(
+        analyzer.recommend_heuristic(balanced_pdf_features).recommended_config,
+        MarkdownConfig,
+    )

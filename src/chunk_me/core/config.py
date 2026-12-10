@@ -71,9 +71,16 @@ class Settings(BaseSettings):
     retrieval_min_candidates: int = Field(default=30, ge=5, le=200)
 
     # LangGraph Profiler Agent & Session Lifecycle (Milestone 4)
-    profiler_model: str = "gemini-2.5-flash"
+    profiler_model: str = "gemini-3.5-flash-lite"
     llm_timeout_seconds: float = Field(default=45.0, gt=0.0)
     session_document_ttl_hours: int = Field(default=24, ge=1, le=720)
+
+    # OpenRouter & Dual-Mode Arena (Milestone 5)
+    openrouter_base_url: str = "https://openrouter.ai/api/v1"
+    openrouter_site_url: str = "https://chunkme.local"
+    openrouter_app_name: str = "ChunkMe Workbench"
+    arena_llm_concurrency: int = Field(default=6, ge=1, le=32)
+    arena_stream_timeout_seconds: float = Field(default=90.0, gt=0.0)
 
     # CORS & Iframe compatibility
     cors_origins: list[str] = Field(

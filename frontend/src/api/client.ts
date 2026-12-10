@@ -1,7 +1,9 @@
 import type {
+  ArenaRunRead,
   ChunkingConfig,
   DocumentSummary,
   IndexJobStatus,
+  ModelCatalogItem,
   SessionRole,
   TokenResponse,
   UploadDocumentResponse,
@@ -58,6 +60,12 @@ let unauthorizedHandler: (() => void) | null = null;
 
 export function setUnauthorizedHandler(handler: (() => void) | null): void {
   unauthorizedHandler = handler;
+}
+
+export function triggerUnauthorized(): void {
+  if (unauthorizedHandler) {
+    unauthorizedHandler();
+  }
 }
 
 async function parseErrorDetail(response: Response): Promise<string> {
@@ -145,5 +153,21 @@ export const apiClient = {
 
   async getIndexStatus(indexId: string): Promise<IndexJobStatus> {
     return apiFetch<IndexJobStatus>(`/api/v1/indexes/${indexId}`);
+  },
+
+  async deleteIndex(indexId: string): Promise<void> {
+    await apiFetch<void>(`/api/v1/indexes/${indexId}`, {
+      method: "DELETE",
+    });
+  },
+
+  async listModels(): Promise<ModelCatalogItem[]> {
+    return apiFetch<ModelCatalogItem[]>("/api/v1/models");
+  },
+
+  async listArenaRuns(documentId: string, limit = 20): Promise<ArenaRunRead[]> {
+    return apiFetch<ArenaRunRead[]>(
+      `/api/v1/arena/runs?document_id=${encodeURIComponent(documentId)}&limit=${limit}`
+    );
   },
 };

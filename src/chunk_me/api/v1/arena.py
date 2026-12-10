@@ -1,0 +1,149 @@
+"""Arena catalog, run history, and multiplexed SSE streaming endpoints."""
+
+from typing import cast
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi.responses import StreamingResponse
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from chunk_me.core.config import Settings
+from chunk_me.core.database import get_db_session
+from chunk_me.core.rate_limit import require_session_rate_limit
+from chunk_me.core.security import get_app_settings, get_current_session
+from chunk_me.db.models import ArenaRun, Document
+from chunk_me.schemas.arena import (
+    ArenaRetrySideRequest,
+    ArenaRunRead,
+    ArenaStreamRequest,
+    ModelCatalogItem,
+)
+from chunk_me.schemas.auth import SessionClaims
+from chunk_me.services.arena import ArenaRunNotFoundError, ArenaService
+from chunk_me.services.llm.catalog import MODEL_CATALOG, is_model_available
+from chunk_me.services.retrieval import IndexNotFoundError, IndexNotReadyError
+
+router = APIRouter(tags=["arena"])
+
+
+def get_arena_service(request: Request) -> ArenaService:
+    """Retrieve the ``ArenaService`` singleton from FastAPI application state."""
+    return cast(ArenaService, request.app.state.arena_service)
+
+
+@router.get("/models", response_model=list[ModelCatalogItem])
+async def list_models(
+    _session: SessionClaims = Depends(get_current_session),
+    settings: Settings = Depends(get_app_settings),
+) -> list[ModelCatalogItem]:
+    """Return the curated allowlist of Arena models and API key availability."""
+    return [
+        ModelCatalogItem(
+            id=spec.id,
+            label=spec.label,
+            provider=spec.provider,
+            input_cost_per_1m=spec.input_cost_per_1m,
+            output_cost_per_1m=spec.output_cost_per_1m,
+            context_window=spec.context_window,
+            available=is_model_available(spec, settings),
+        )
+        for spec in MODEL_CATALOG
+    ]
+
+
+@router.get("/arena/runs", response_model=list[ArenaRunRead])
+async def list_arena_runs(
+    document_id: UUID,
+    limit: int = Query(default=20, ge=1, le=100),
+    session: SessionClaims = Depends(get_current_session),
+    db: AsyncSession = Depends(get_db_session),
+) -> list[ArenaRunRead]:
+    """Return recent single-turn Arena runs for the current session and document."""
+    stmt = (
+        select(ArenaRun)
+        .join(Document, ArenaRun.document_id == Document.id)
+        .where(
+            ArenaRun.document_id == document_id,
+            ArenaRun.session_id == session.session_id,
+            Document.is_demo.is_(True) | (Document.session_id == session.session_id),
+        )
+        .order_by(ArenaRun.created_at.desc())
+        .limit(limit)
+    )
+    runs = list(await db.scalars(stmt))
+    return [ArenaRunRead.model_validate(run) for run in runs]
+
+
+@router.post("/arena/stream")
+async def stream_arena_comparison(
+    payload: ArenaStreamRequest,
+    session: SessionClaims = Depends(get_current_session),
+    _rate_limit: None = Depends(require_session_rate_limit("arena")),
+    db: AsyncSession = Depends(get_db_session),
+    arena_service: ArenaService = Depends(get_arena_service),
+) -> StreamingResponse:
+    """Stream Side A and Side B answers concurrently over a single multiplexed SSE stream."""
+    try:
+        await arena_service.validate_indexes(
+            db,
+            request=payload,
+            session_id=session.session_id,
+        )
+    except IndexNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except IndexNotReadyError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(exc),
+        ) from exc
+
+    return StreamingResponse(
+        arena_service.stream_run(payload, session_id=session.session_id),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@router.post("/arena/runs/{run_id}/retry-side")
+async def retry_arena_run_side(
+    run_id: UUID,
+    payload: ArenaRetrySideRequest,
+    session: SessionClaims = Depends(get_current_session),
+    _rate_limit: None = Depends(require_session_rate_limit("arena")),
+    db: AsyncSession = Depends(get_db_session),
+    arena_service: ArenaService = Depends(get_arena_service),
+) -> StreamingResponse:
+    """Re-stream a single side of an existing ``ArenaRun`` using its saved retrieval context."""
+    try:
+        await arena_service.load_accessible_run(
+            db,
+            run_id=run_id,
+            session_id=session.session_id,
+        )
+    except ArenaRunNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+
+    return StreamingResponse(
+        arena_service.stream_retry_side(
+            run_id=run_id,
+            request=payload,
+            session_id=session.session_id,
+        ),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )

@@ -19,13 +19,15 @@ export function ProfilerCard({ features, recommendation }: ProfilerCardProps) {
   return (
     <div className="space-y-3 rounded-xl border border-indigo-500/30 bg-indigo-950/20 p-3">
       <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 text-xs font-semibold text-indigo-200">
-          <Bot className="h-4 w-4 text-indigo-400" />
-          <span>Document Structure &amp; Profiler</span>
+        <div className="flex min-w-0 items-center gap-1.5 text-xs font-semibold text-indigo-200">
+          <Bot className="h-4 w-4 shrink-0 text-indigo-400" />
+          <span className="truncate" title="Document Structure & Profiler">
+            Document Structure &amp; Profiler
+          </span>
         </div>
         {recommendation && (
-          <span className="inline-flex items-center gap-1 rounded-full border border-indigo-400/30 bg-indigo-500/15 px-2 py-0.5 text-[10px] font-medium text-indigo-200">
-            <Sparkles className="h-2.5 w-2.5" />
+          <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-indigo-400/30 bg-indigo-500/15 px-2 py-0.5 text-[10px] font-medium text-indigo-200">
+            <Sparkles className="h-2.5 w-2.5 shrink-0" />
             {recommendation.used_fallback ? "Heuristic" : "AI"} ·{" "}
             {Math.round(recommendation.confidence * 100)}%
           </span>

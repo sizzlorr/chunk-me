@@ -309,6 +309,22 @@ class HybridRetrievalService:
             telemetry=telemetry,
         )
 
+    async def ensure_index_ready(
+        self,
+        session: AsyncSession,
+        *,
+        document_id: UUID,
+        index_id: UUID,
+        session_id: str | None,
+    ) -> DocumentIndex:
+        """Verify document/index session access and ensure ``status == 'ready'``."""
+        return await self._load_authorized_index(
+            session,
+            document_id=document_id,
+            index_id=index_id,
+            session_id=session_id,
+        )
+
     async def _load_authorized_index(
         self,
         session: AsyncSession,

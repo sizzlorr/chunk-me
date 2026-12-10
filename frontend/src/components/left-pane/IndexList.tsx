@@ -1,4 +1,4 @@
-import { AlertCircle, CheckCircle2, Layers, Loader2, Plus } from "lucide-react";
+import { AlertCircle, CheckCircle2, Layers, Loader2, Plus, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { apiClient } from "../../api/client";
 import type { ChunkingConfig, DocumentSummary, IndexJobStatus } from "../../api/types";
@@ -9,6 +9,8 @@ interface IndexListProps {
   onIndexUpdated: (updated: IndexJobStatus) => void;
   onAddStrategy: (config: ChunkingConfig) => Promise<void>;
   addingStrategy: boolean;
+  onDeleteIndex: (indexId: string) => void;
+  deletingIndexId: string | null;
 }
 
 const DEFAULT_SECOND_STRATEGY: ChunkingConfig = {
@@ -36,6 +38,8 @@ export function IndexList({
   onIndexUpdated,
   onAddStrategy,
   addingStrategy,
+  onDeleteIndex,
+  deletingIndexId,
 }: IndexListProps) {
   const [showAddForm, setShowAddForm] = useState(false);
 
@@ -116,7 +120,9 @@ export function IndexList({
 
       {document.indexes.length === 0 ? (
         <p className="rounded-lg border border-dashed border-slate-800 px-3 py-2 text-xs text-slate-500">
-          No indexes created yet. Approve the Profiler recommendation to start indexing.
+          {document.profiler_thread_id
+            ? "No indexes created yet. Approve the Profiler recommendation to start indexing."
+            : "No indexes yet. Click Add Strategy above to index this document."}
         </p>
       ) : (
         <ul className="space-y-2">
@@ -125,6 +131,7 @@ export function IndexList({
               idx.total_chunks > 0
                 ? Math.min(100, Math.round((idx.embedded_chunks / idx.total_chunks) * 100))
                 : 0;
+            const isActiveJob = idx.status === "pending" || idx.status === "running";
             return (
               <li
                 key={idx.id}
@@ -140,26 +147,45 @@ export function IndexList({
                     </span>
                   </div>
 
-                  {idx.status === "ready" && (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
-                      <CheckCircle2 className="h-3 w-3" />
-                      Ready ({idx.total_chunks})
-                    </span>
-                  )}
-                  {(idx.status === "pending" || idx.status === "running") && (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-cyan-500/15 px-2 py-0.5 text-[10px] font-medium text-cyan-300">
-                      <Loader2 className="h-3 w-3 animate-spin" />
-                      {idx.status === "pending"
-                        ? "Queued"
-                        : `${idx.embedded_chunks}/${idx.total_chunks || "?"}`}
-                    </span>
-                  )}
-                  {idx.status === "failed" && (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 px-2 py-0.5 text-[10px] font-medium text-rose-300">
-                      <AlertCircle className="h-3 w-3" />
-                      Failed
-                    </span>
-                  )}
+                  <div className="flex items-center gap-1.5">
+                    {idx.status === "ready" && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
+                        <CheckCircle2 className="h-3 w-3" />
+                        Ready ({idx.total_chunks})
+                      </span>
+                    )}
+                    {isActiveJob && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-cyan-500/15 px-2 py-0.5 text-[10px] font-medium text-cyan-300">
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                        {idx.status === "pending"
+                          ? "Queued"
+                          : `${idx.embedded_chunks}/${idx.total_chunks || "?"}`}
+                      </span>
+                    )}
+                    {idx.status === "failed" && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 px-2 py-0.5 text-[10px] font-medium text-rose-300">
+                        <AlertCircle className="h-3 w-3" />
+                        Failed
+                      </span>
+                    )}
+
+                    {!document.is_demo && (
+                      <button
+                        type="button"
+                        onClick={() => onDeleteIndex(idx.id)}
+                        disabled={deletingIndexId === idx.id || isActiveJob}
+                        aria-label={`Delete ${idx.strategy} strategy`}
+                        title={
+                          isActiveJob
+                            ? "Wait for indexing to finish before deleting"
+                            : "Delete strategy"
+                        }
+                        className="rounded-lg p-1 text-slate-500 transition hover:bg-rose-950/60 hover:text-rose-300 disabled:opacity-40"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 <div className="mt-1 font-mono text-[11px] text-slate-400">

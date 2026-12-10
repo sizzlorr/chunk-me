@@ -14,6 +14,7 @@ dependencies = [
     "langgraph>=0.2.60",
     "langgraph-checkpoint-postgres>=2.0",
     "numpy>=2.1",
+    "openai>=1.58",
     "pgvector>=0.5.1",
     "psycopg[binary,pool]>=3.2",
     "pydantic>=2.14.4",
