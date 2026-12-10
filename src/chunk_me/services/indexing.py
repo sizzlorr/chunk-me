@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from chunk_me.core.logging import get_logger
 from chunk_me.db.models import Chunk, Document, DocumentIndex
-from chunk_me.schemas.chunking import ChunkingConfig, compute_config_hash
+from chunk_me.schemas.chunking import ChunkingConfig, ChunkingConfigAdapter, compute_config_hash
 from chunk_me.schemas.documents import PageSpan
 from chunk_me.services.chunkers import ChunkDraft, create_chunker
 from chunk_me.services.embeddings import EmbeddingProvider
@@ -102,11 +102,28 @@ class IndexingService:
                 document_id=document_id,
                 config=config,
             )
+            await session.commit()
             if not should_process:
-                await session.commit()
+                return index
+            index_id = index.id
+
+        return await self.process_index(index_id=index_id)
+
+    async def process_index(self, *, index_id: UUID) -> DocumentIndex:
+        """Execute chunking and batched embedding for an existing ``DocumentIndex`` row."""
+        async with self._session_factory() as session:
+            index = await session.get(DocumentIndex, index_id)
+            if index is None:
+                raise LookupError(f"DocumentIndex {index_id} does not exist.")
+            if index.status in {"ready", "running"}:
                 return index
 
-            index_id = index.id
+            document = await session.get(Document, index.document_id)
+            if document is None:
+                raise DocumentNotFoundError(f"Document {index.document_id} does not exist.")
+
+            config = ChunkingConfigAdapter.validate_python(index.config)
+            document_id = document.id
             raw_text = document.raw_text
             page_map = [PageSpan.model_validate(span) for span in document.page_map]
 
@@ -168,6 +185,24 @@ class IndexingService:
                     strategy=config.strategy,
                 )
                 raise
+
+    def start_background_indexing_for_index(
+        self,
+        *,
+        index_id: UUID,
+    ) -> asyncio.Task[DocumentIndex | None]:
+        """Schedule background chunking & embedding for an already-created ``DocumentIndex``."""
+
+        async def _runner() -> DocumentIndex | None:
+            try:
+                return await self.process_index(index_id=index_id)
+            except Exception:
+                return None
+
+        task: asyncio.Task[DocumentIndex | None] = asyncio.create_task(_runner())
+        self._active_tasks.add(task)
+        task.add_done_callback(self._active_tasks.discard)
+        return task
 
     def start_background_indexing(
         self,

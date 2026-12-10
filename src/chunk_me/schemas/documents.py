@@ -6,6 +6,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from chunk_me.schemas.chunking import ChunkingConfig
+
 IndexStatus = Literal["pending", "running", "ready", "failed"]
 
 
@@ -49,7 +51,7 @@ class IndexJobStatus(BaseModel):
     document_id: UUID
     config_hash: str
     strategy: str
-    config: dict[str, object]
+    config: ChunkingConfig
     status: IndexStatus
     total_chunks: int
     embedded_chunks: int
@@ -69,5 +71,7 @@ class DocumentSummary(BaseModel):
     sha256: str
     is_demo: bool
     session_id: str | None = None
+    features: dict[str, object] | None = None
+    profiler_thread_id: str | None = None
     created_at: datetime
     indexes: list[IndexJobStatus] = Field(default_factory=list)

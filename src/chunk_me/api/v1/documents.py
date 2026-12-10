@@ -1,0 +1,265 @@
+"""Document upload, listing, HITL profiler approval, and strategy indexing endpoints."""
+
+from datetime import UTC, datetime, timedelta
+from typing import cast
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile, status
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from chunk_me.agents.profiler import ProfilerAgent
+from chunk_me.core.config import Settings
+from chunk_me.core.database import get_db_session
+from chunk_me.core.rate_limit import require_session_rate_limit
+from chunk_me.core.security import get_app_settings, get_current_session
+from chunk_me.db.models import Document, DocumentIndex
+from chunk_me.schemas.auth import SessionClaims
+from chunk_me.schemas.documents import DocumentSummary, IndexJobStatus
+from chunk_me.schemas.profiler import (
+    ApproveIndexRequest,
+    CreateIndexRequest,
+    UploadDocumentResponse,
+)
+from chunk_me.services.indexing import IndexingService
+from chunk_me.services.parser import DocumentParseError, DocumentParser
+
+router = APIRouter(prefix="/documents", tags=["documents"])
+
+
+def get_profiler_agent(request: Request) -> ProfilerAgent:
+    """Retrieve the ``ProfilerAgent`` singleton from FastAPI application state."""
+    return cast(ProfilerAgent, request.app.state.profiler_agent)
+
+
+def get_indexing_service(request: Request) -> IndexingService:
+    """Retrieve the ``IndexingService`` singleton from FastAPI application state."""
+    return cast(IndexingService, request.app.state.indexing_service)
+
+
+async def _load_accessible_document(
+    db: AsyncSession,
+    *,
+    document_id: UUID,
+    session_id: str,
+) -> Document:
+    stmt = (
+        select(Document)
+        .options(selectinload(Document.indexes))
+        .where(
+            Document.id == document_id,
+            Document.is_demo.is_(True) | (Document.session_id == session_id),
+        )
+    )
+    doc = await db.scalar(stmt)
+    if doc is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Document {document_id} was not found.",
+        )
+    return doc
+
+
+@router.get("", response_model=list[DocumentSummary])
+async def list_documents(
+    session: SessionClaims = Depends(get_current_session),
+    db: AsyncSession = Depends(get_db_session),
+) -> list[DocumentSummary]:
+    """List pre-seeded demo documents and documents belonging to the current session."""
+    stmt = (
+        select(Document)
+        .options(selectinload(Document.indexes))
+        .where(Document.is_demo.is_(True) | (Document.session_id == session.session_id))
+        .order_by(Document.is_demo.desc(), Document.created_at.desc())
+    )
+    docs = list(await db.scalars(stmt))
+    return [DocumentSummary.model_validate(doc) for doc in docs]
+
+
+@router.get("/{document_id}", response_model=DocumentSummary)
+async def get_document(
+    document_id: UUID,
+    session: SessionClaims = Depends(get_current_session),
+    db: AsyncSession = Depends(get_db_session),
+) -> DocumentSummary:
+    """Retrieve metadata and index statuses for a single accessible document."""
+    doc = await _load_accessible_document(
+        db,
+        document_id=document_id,
+        session_id=session.session_id,
+    )
+    return DocumentSummary.model_validate(doc)
+
+
+@router.delete("/{document_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_document(
+    document_id: UUID,
+    session: SessionClaims = Depends(get_current_session),
+    db: AsyncSession = Depends(get_db_session),
+) -> Response:
+    """Delete a user-uploaded session document (pre-seeded demo docs are immutable)."""
+    doc = await _load_accessible_document(
+        db,
+        document_id=document_id,
+        session_id=session.session_id,
+    )
+    if doc.is_demo:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Demo documents are read-only and cannot be deleted.",
+        )
+    await db.delete(doc)
+    await db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/upload",
+    response_model=UploadDocumentResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def upload_document(
+    file: UploadFile = File(...),
+    session: SessionClaims = Depends(get_current_session),
+    _rate_limit: None = Depends(require_session_rate_limit("upload")),
+    settings: Settings = Depends(get_app_settings),
+    db: AsyncSession = Depends(get_db_session),
+    profiler_agent: ProfilerAgent = Depends(get_profiler_agent),
+) -> UploadDocumentResponse:
+    """Parse an uploaded document and pause at the LangGraph Profiler HITL approval gate."""
+    raw_bytes = await file.read()
+    parser = DocumentParser(max_bytes=settings.max_upload_bytes)
+    try:
+        parsed = await parser.parse(
+            filename=file.filename or "upload.txt",
+            content=raw_bytes,
+            content_type=file.content_type,
+        )
+    except DocumentParseError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+
+    doc = Document(
+        session_id=session.session_id,
+        is_demo=False,
+        filename=parsed.filename,
+        content_type=parsed.content_type,
+        byte_size=parsed.byte_size,
+        sha256=parsed.sha256,
+        raw_text=parsed.raw_text,
+        page_map=[span.model_dump(mode="json") for span in parsed.page_map],
+        expires_at=datetime.now(tz=UTC) + timedelta(hours=settings.session_document_ttl_hours),
+    )
+    db.add(doc)
+    await db.flush()
+
+    thread_id, features, recommendation = await profiler_agent.start_profile(
+        document_id=doc.id,
+        filename=parsed.filename,
+        content_type=parsed.content_type,
+        page_count=parsed.page_count,
+        raw_text=parsed.raw_text,
+    )
+    doc.features = features.model_dump(mode="json")
+    doc.profiler_thread_id = thread_id
+    await db.commit()
+
+    doc_summary = DocumentSummary(
+        id=doc.id,
+        filename=doc.filename,
+        content_type=doc.content_type,
+        byte_size=doc.byte_size,
+        sha256=doc.sha256,
+        is_demo=doc.is_demo,
+        session_id=doc.session_id,
+        features=doc.features,
+        profiler_thread_id=doc.profiler_thread_id,
+        created_at=doc.created_at,
+        indexes=[],
+    )
+    return UploadDocumentResponse(
+        document=doc_summary,
+        features=features,
+        recommendation=recommendation,
+        thread_id=thread_id,
+    )
+
+
+@router.post("/{document_id}/approve", response_model=IndexJobStatus)
+async def approve_document_index(
+    document_id: UUID,
+    payload: ApproveIndexRequest,
+    session: SessionClaims = Depends(get_current_session),
+    _rate_limit: None = Depends(require_session_rate_limit("index")),
+    db: AsyncSession = Depends(get_db_session),
+    profiler_agent: ProfilerAgent = Depends(get_profiler_agent),
+) -> IndexJobStatus:
+    """Resume the paused Profiler LangGraph thread with the approved ``ChunkingConfig``."""
+    doc = await _load_accessible_document(
+        db,
+        document_id=document_id,
+        session_id=session.session_id,
+    )
+    if doc.is_demo:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Demo documents are read-only and cannot be re-indexed.",
+        )
+    if not doc.profiler_thread_id:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Document has no pending Profiler approval thread.",
+        )
+
+    thread_id = doc.profiler_thread_id
+    index_id = await profiler_agent.approve_and_enqueue(
+        thread_id=thread_id,
+        approved_config=payload.config,
+    )
+    doc.profiler_thread_id = None
+    await db.commit()
+
+    index_row = await db.get(DocumentIndex, index_id)
+    if index_row is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Enqueued index {index_id} was not found.",
+        )
+    return IndexJobStatus.model_validate(index_row)
+
+
+@router.post(
+    "/{document_id}/indexes",
+    response_model=IndexJobStatus,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_document_index(
+    document_id: UUID,
+    payload: CreateIndexRequest,
+    session: SessionClaims = Depends(get_current_session),
+    _rate_limit: None = Depends(require_session_rate_limit("index")),
+    db: AsyncSession = Depends(get_db_session),
+    indexing_service: IndexingService = Depends(get_indexing_service),
+) -> IndexJobStatus:
+    """Create and enqueue an additional chunking strategy on an existing session document."""
+    doc = await _load_accessible_document(
+        db,
+        document_id=document_id,
+        session_id=session.session_id,
+    )
+    if doc.is_demo:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Demo documents are read-only and cannot be modified.",
+        )
+
+    index_row, should_process = await indexing_service.get_or_create_index(
+        db,
+        document_id=doc.id,
+        config=payload.config,
+    )
+    await db.commit()
+    if should_process:
+        indexing_service.start_background_indexing_for_index(index_id=index_row.id)
+
+    return IndexJobStatus.model_validate(index_row)

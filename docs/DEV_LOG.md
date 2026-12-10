@@ -154,3 +154,56 @@ uv run pytest -v
 - **Configurable Lexical Query Mode / Synonym Fallback:** Optionally fall back to `OR`-joined `tsquery` tokens when strict `websearch_to_tsquery` returns zero sparse hits on verbose user questions.
 - **Pre-Warming Hook & Rerank Timeout Guard:** Add an optional async startup pre-warm in non-test environments and a bounded `asyncio.timeout` around reranking that gracefully degrades to RRF ordering if CPU load spikes.
 - **Per-Stage Token/Candidate Observability Spans:** Wrap `embed_query`, `_execute_rrf_query`, and `rerank` in child Langfuse spans during Milestone 6.
+
+---
+
+## Milestone 4: LangGraph Ingestion Profiler Agent (HITL), Demo Seed & Frontend Shell (Part 1)
+
+### 1. Milestone Goal & Architecture Decisions
+- **Goal:** Deliver the complete document ingestion and strategy selection experience across backend and frontend: zero-LLM-cost structural document analyzer, initial `GeminiProvider` structured-output client, LangGraph `StateGraph` Profiler Agent with `AsyncPostgresSaver` and `interrupt()` HITL approval, document/index REST endpoints, an idempotent 3-document demo seeder, and the React 19 + TypeScript + Tailwind v4 frontend shell with Passcode Login Gate, fracturing `ChunkMe` logo, and the Left Pane.
+- **Two-Stage Indexing Refactor (`process_index` + `start_background_indexing_for_index`):** Splitting `DocumentIndex` row creation (`get_or_create_index`) from background execution (`process_index(index_id=...)`) ensures that when the Profiler's `enqueue_indexing_job` node or `POST /documents/{id}/indexes` commits a `pending` row and schedules an `asyncio` background task, the worker executes immediately instead of treating the `pending` row as an already-active duplicate.
+- **Flat Gemini Structured-Output Schema + Discriminated-Union Adapter:** Gemini's `response_schema` JSON Schema mode avoids `anyOf` discriminated-union edge cases when given a flat `_ProfilerLLMOutput` Pydantic model. `_llm_output_to_recommendation()` clamps and validates all parameters into the strict `ChunkingConfig` discriminated union, with automatic heuristic fallback (`DocumentStructureAnalyzer.recommend_heuristic`) if `GEMINI_API_KEY` is missing or the LLM fails.
+- **Neon-Safe `AsyncPostgresSaver` Pooling:** `main.py` initializes `AsyncConnectionPool[AsyncConnection[DictRow]]` with `open=False`, `autocommit=True`, `prepare_threshold=0`, and `row_factory=dict_row`, opening the pool and calling `await checkpointer.setup()` during FastAPI lifespan.
+
+### 2. Key Files & Code Walkthrough
+- `pyproject.toml`, `src/chunk_me/core/config.py`, `.env.example`: Added `langgraph`, `langgraph-checkpoint-postgres`, `psycopg[binary,pool]`, `python-multipart`, plus `profiler_model`, `llm_timeout_seconds`, and `session_document_ttl_hours`.
+- `src/chunk_me/schemas/{documents.py,profiler.py,__init__.py}`: Added `DocumentFeatures`, `ProfilerRecommendation`, `ApproveIndexRequest`, `CreateIndexRequest`, `UploadDocumentResponse`, and typed `IndexJobStatus.config` as `ChunkingConfig`.
+- `src/chunk_me/services/analyzer.py`: Implemented `DocumentStructureAnalyzer` extracting token/word/paragraph counts, fence-aware ATX header density, code/table ratios, list items, and compact `sample_excerpts` (`<=300` chars), plus deterministic heuristic recommendations.
+- `src/chunk_me/services/llm/{__init__.py,base.py,gemini.py}`: Added `LLMProvider` Protocol, `LLMResult[T]`, `ModelSpec`, `LLMChunk`, and `GeminiProvider.generate_structured` with `asyncio.timeout` and `tenacity` exponential jitter retries.
+- `src/chunk_me/services/indexing.py`: Added `process_index()` and `start_background_indexing_for_index()` while keeping `index_document()` backwards compatible.
+- `src/chunk_me/agents/{__init__.py,profiler.py}`: Built the 4-node `StateGraph` (`extract_features -> recommend_config -> human_approval [interrupt()] -> enqueue_indexing_job`) and `ProfilerAgent` (`start_profile`, `approve_and_enqueue` via `Command(resume=...)`).
+- `src/chunk_me/api/v1/{documents.py,indexes.py,router.py}` & `src/chunk_me/main.py`: Mounted `/api/v1/documents/{upload, list, get, delete, approve, indexes}` and `/api/v1/indexes/{index_id}` with session isolation and read-only `403` protection for `is_demo=True` documents.
+- `scripts/seed_demo.py`: Idempotently seeds 3 read-only demo Markdown docs (`rfc-hybrid-rag-architecture.md`, `chunkme-api-reference.md`, `rag-evaluation-handbook.md`), each indexed across 2 contrasting strategies.
+- `tests/unit/{test_analyzer.py,test_profiler_agent.py,test_documents_api.py}` & `tests/integration/test_profiler_postgres.py`: Unit tests for analyzer, LangGraph `interrupt()`/`Command(resume=...)`, API auth/immutability, and live Neon Postgres `AsyncPostgresSaver` checkpoint persistence across agent instances.
+- `frontend/`: Scaffolded Vite + React 19 + TypeScript (`strict: true`) + Tailwind CSS v4 + `lucide-react`, implementing [types.ts](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/api/types.ts), [client.ts](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/api/client.ts), [Header.tsx](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/components/Header.tsx), [LoginGate.tsx](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/components/LoginGate.tsx), [LeftPane.tsx](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/components/left-pane/LeftPane.tsx) (`DocumentSelector`, `UploadDropzone`, `ProfilerCard`, `StrategyForm`, `IndexList`), and [App.tsx](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/App.tsx).
+
+### 3. Python / AI Engineering Concepts Applied
+- **LangGraph Durable HITL Checkpointing (`interrupt()` + `Command(resume=...)`):** Persists graph state in PostgreSQL across the HTTP request boundary between `POST /documents/upload` and `POST /documents/{id}/approve`.
+- **Zero-Cost Pre-LLM Structural Profiling:** Computes structural metrics and bounded excerpts locally before invoking Gemini Flash, avoiding full-document prompt token costs during ingestion profiling.
+- **Strict Backend-Frontend Discriminated Union Parity:** Mirrors Python `ChunkingConfig` variants (`recursive`, `parent_child`, `semantic`, `markdown`) 1-to-1 in TypeScript with exhaustive `switch` form rendering and client-side invariant validation.
+
+### 4. Verification Steps
+```bash
+# Backend static analysis, formatting, strict typing, and test suite (64 tests)
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy .
+uv run pytest -v
+
+# Seed 3 demo documents x 2 strategies idempotently against Neon Postgres + Gemini
+uv run python scripts/seed_demo.py
+uv run python scripts/seed_demo.py
+
+# Frontend strict TypeScript check + Vite production bundle
+cd frontend && npm install && npm run build
+```
+
+### 5. Agent's Critical Reflection & Trade-offs
+- **In-Process Background Tasks (`asyncio.create_task`):** `start_background_indexing_for_index` tracks background tasks inside `IndexingService._active_tasks` on the FastAPI process. This keeps the `$0/mo` single-container footprint lean, though a container restart mid-indexing would leave an index stuck in `running` until retried or reset.
+- **Recommending Config Only on Upload:** The `ProfilerCard` displays the live `recommendation` returned from `POST /documents/upload` (held in client state while awaiting approval), whereas reloading the page mid-approval still shows extracted `features` and the pending HITL `StrategyForm` (defaulting parameters if client recommendation state was cleared) because `Document` stores `features` and `profiler_thread_id` rather than a duplicate `recommendation` JSON column.
+- **Unmocked Seeding Dependency on `GEMINI_API_KEY`:** `scripts/seed_demo.py` requires a configured `GEMINI_API_KEY` to generate the 768-dim demo chunk embeddings; once seeded, the 3 demo documents remain in Postgres across sessions without re-embedding.
+
+### 6. Future Improvements
+- **Persist `recommendation` or Fetch Pending Interrupt State:** Expose `GET /api/v1/documents/{id}/profiler` reading the checkpointed LangGraph state (`graph.aget_state(...)`) so a browser refresh mid-HITL restores the exact AI reasoning and suggested parameters.
+- **Upload Cancel / Retry Recovery:** Add an explicit retry trigger on `failed` `DocumentIndex` cards in `IndexList.tsx`.
+- **Frontend Unit & E2E Tests:** Add Vitest / Playwright coverage for `StrategyForm` validation, HITL approval flow, and `IndexList` progress polling.

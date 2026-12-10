@@ -1,0 +1,341 @@
+import { Loader2, Play } from "lucide-react";
+import { useEffect, useState, type FormEvent } from "react";
+import type { ChunkingConfig, ChunkingStrategy } from "../../api/types";
+
+interface StrategyFormProps {
+  initialConfig: ChunkingConfig;
+  submitLabel: string;
+  submitting: boolean;
+  onSubmit: (config: ChunkingConfig) => void;
+  onCancel?: () => void;
+}
+
+const DEFAULT_CONFIGS: Record<ChunkingStrategy, ChunkingConfig> = {
+  recursive: {
+    strategy: "recursive",
+    chunk_size: 512,
+    chunk_overlap: 64,
+    separators: ["\n\n", "\n", ". ", " ", ""],
+  },
+  parent_child: {
+    strategy: "parent_child",
+    parent_chunk_size: 1200,
+    child_chunk_size: 256,
+    child_overlap: 32,
+  },
+  semantic: {
+    strategy: "semantic",
+    breakpoint_threshold: 0.75,
+    min_chunk_size: 128,
+  },
+  markdown: {
+    strategy: "markdown",
+    headers_to_split_on: ["#", "##", "###"],
+    max_chunk_size: 800,
+    strip_headers: false,
+  },
+};
+
+const ATX_HEADER_OPTIONS = ["#", "##", "###", "####"];
+
+function validateConfig(config: ChunkingConfig): string | null {
+  switch (config.strategy) {
+    case "recursive":
+      if (config.chunk_size < 32 || config.chunk_size > 8192) {
+        return "chunk_size must be between 32 and 8192 tokens.";
+      }
+      if (config.chunk_overlap < 0 || config.chunk_overlap >= config.chunk_size) {
+        return "chunk_overlap must be >= 0 and strictly less than chunk_size.";
+      }
+      return null;
+    case "parent_child":
+      if (config.child_overlap < 0 || config.child_overlap >= config.child_chunk_size) {
+        return "child_overlap must be strictly less than child_chunk_size.";
+      }
+      if (config.child_chunk_size >= config.parent_chunk_size) {
+        return "child_chunk_size must be strictly less than parent_chunk_size.";
+      }
+      return null;
+    case "semantic":
+      if (config.breakpoint_threshold < 0.1 || config.breakpoint_threshold > 0.99) {
+        return "breakpoint_threshold must be between 0.10 and 0.99.";
+      }
+      if (config.min_chunk_size < 16) {
+        return "min_chunk_size must be at least 16 tokens.";
+      }
+      return null;
+    case "markdown":
+      if (config.headers_to_split_on.length === 0) {
+        return "Select at least one Markdown header level.";
+      }
+      if (config.max_chunk_size < 64 || config.max_chunk_size > 8192) {
+        return "max_chunk_size must be between 64 and 8192 tokens.";
+      }
+      return null;
+  }
+}
+
+export function StrategyForm({
+  initialConfig,
+  submitLabel,
+  submitting,
+  onSubmit,
+  onCancel,
+}: StrategyFormProps) {
+  const [config, setConfig] = useState<ChunkingConfig>(initialConfig);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setConfig(initialConfig);
+    setError(null);
+  }, [initialConfig]);
+
+  function handleStrategyChange(nextStrategy: ChunkingStrategy) {
+    if (nextStrategy === config.strategy) {
+      return;
+    }
+    setConfig(
+      nextStrategy === initialConfig.strategy
+        ? initialConfig
+        : structuredClone(DEFAULT_CONFIGS[nextStrategy])
+    );
+    setError(null);
+  }
+
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const validationError = validateConfig(config);
+    if (validationError) {
+      setError(validationError);
+      return;
+    }
+    setError(null);
+    onSubmit(config);
+  }
+
+  return (
+    <form onSubmit={handleSubmit} className="space-y-3">
+      <div>
+        <label
+          htmlFor="strategy-select"
+          className="mb-1 block text-[11px] font-medium text-slate-400"
+        >
+          Chunking Strategy
+        </label>
+        <select
+          id="strategy-select"
+          value={config.strategy}
+          onChange={(event) => handleStrategyChange(event.target.value as ChunkingStrategy)}
+          className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-xs text-slate-100 focus:border-cyan-500 focus:outline-none"
+        >
+          <option value="recursive">Recursive (Token-Bounded)</option>
+          <option value="parent_child">Parent-Child Hydration</option>
+          <option value="markdown">Markdown Header Hierarchy</option>
+          <option value="semantic">Semantic Breakpoints</option>
+        </select>
+      </div>
+
+      {config.strategy === "recursive" && (
+        <div className="grid grid-cols-2 gap-2">
+          <label className="space-y-1 text-[11px] text-slate-400">
+            <span>Chunk Size (tokens)</span>
+            <input
+              type="number"
+              min={32}
+              max={8192}
+              value={config.chunk_size}
+              onChange={(event) =>
+                setConfig({ ...config, chunk_size: Number(event.target.value) || 0 })
+              }
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100"
+            />
+          </label>
+          <label className="space-y-1 text-[11px] text-slate-400">
+            <span>Overlap (tokens)</span>
+            <input
+              type="number"
+              min={0}
+              max={4096}
+              value={config.chunk_overlap}
+              onChange={(event) =>
+                setConfig({ ...config, chunk_overlap: Number(event.target.value) || 0 })
+              }
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100"
+            />
+          </label>
+        </div>
+      )}
+
+      {config.strategy === "parent_child" && (
+        <div className="grid grid-cols-3 gap-2">
+          <label className="space-y-1 text-[11px] text-slate-400">
+            <span>Parent Size</span>
+            <input
+              type="number"
+              min={64}
+              max={16384}
+              value={config.parent_chunk_size}
+              onChange={(event) =>
+                setConfig({ ...config, parent_chunk_size: Number(event.target.value) || 0 })
+              }
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-100"
+            />
+          </label>
+          <label className="space-y-1 text-[11px] text-slate-400">
+            <span>Child Size</span>
+            <input
+              type="number"
+              min={32}
+              max={4096}
+              value={config.child_chunk_size}
+              onChange={(event) =>
+                setConfig({ ...config, child_chunk_size: Number(event.target.value) || 0 })
+              }
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-100"
+            />
+          </label>
+          <label className="space-y-1 text-[11px] text-slate-400">
+            <span>Overlap</span>
+            <input
+              type="number"
+              min={0}
+              max={2048}
+              value={config.child_overlap}
+              onChange={(event) =>
+                setConfig({ ...config, child_overlap: Number(event.target.value) || 0 })
+              }
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-100"
+            />
+          </label>
+        </div>
+      )}
+
+      {config.strategy === "semantic" && (
+        <div className="grid grid-cols-2 gap-2">
+          <label className="space-y-1 text-[11px] text-slate-400">
+            <span>Breakpoint Quantile</span>
+            <input
+              type="number"
+              step="0.01"
+              min={0.1}
+              max={0.99}
+              value={config.breakpoint_threshold}
+              onChange={(event) =>
+                setConfig({ ...config, breakpoint_threshold: Number(event.target.value) || 0 })
+              }
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100"
+            />
+          </label>
+          <label className="space-y-1 text-[11px] text-slate-400">
+            <span>Min Chunk Size</span>
+            <input
+              type="number"
+              min={16}
+              max={4096}
+              value={config.min_chunk_size}
+              onChange={(event) =>
+                setConfig({ ...config, min_chunk_size: Number(event.target.value) || 0 })
+              }
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100"
+            />
+          </label>
+        </div>
+      )}
+
+      {config.strategy === "markdown" && (
+        <div className="space-y-2.5">
+          <div>
+            <span className="mb-1 block text-[11px] text-slate-400">Split on Headers</span>
+            <div className="flex flex-wrap gap-1.5">
+              {ATX_HEADER_OPTIONS.map((hdr) => {
+                const active = config.headers_to_split_on.includes(hdr);
+                return (
+                  <button
+                    key={hdr}
+                    type="button"
+                    onClick={() => {
+                      const next = active
+                        ? config.headers_to_split_on.filter((item) => item !== hdr)
+                        : [...config.headers_to_split_on, hdr];
+                      setConfig({ ...config, headers_to_split_on: next });
+                    }}
+                    className={`rounded-md border px-2 py-1 font-mono text-[11px] transition ${
+                      active
+                        ? "border-cyan-500/60 bg-cyan-500/20 text-cyan-200"
+                        : "border-slate-700 bg-slate-950 text-slate-400 hover:border-slate-600"
+                    }`}
+                  >
+                    {hdr}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 items-end gap-2">
+            <label className="space-y-1 text-[11px] text-slate-400">
+              <span>Max Chunk Size</span>
+              <input
+                type="number"
+                min={64}
+                max={8192}
+                value={config.max_chunk_size}
+                onChange={(event) =>
+                  setConfig({ ...config, max_chunk_size: Number(event.target.value) || 0 })
+                }
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100"
+              />
+            </label>
+            <label className="flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-300">
+              <input
+                type="checkbox"
+                checked={config.strip_headers}
+                onChange={(event) => setConfig({ ...config, strip_headers: event.target.checked })}
+                className="rounded border-slate-600 bg-slate-900 text-cyan-500"
+              />
+              <span>Strip headers</span>
+            </label>
+          </div>
+        </div>
+      )}
+
+      {error && (
+        <div
+          role="alert"
+          className="rounded-lg border border-rose-500/40 bg-rose-950/40 px-2.5 py-1.5 text-xs text-rose-200"
+        >
+          {error}
+        </div>
+      )}
+
+      <div className="flex items-center gap-2">
+        <button
+          type="submit"
+          disabled={submitting}
+          className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-cyan-500 px-3 py-2 text-xs font-semibold text-slate-950 transition hover:bg-cyan-400 disabled:opacity-60"
+        >
+          {submitting ? (
+            <>
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              <span>Submitting...</span>
+            </>
+          ) : (
+            <>
+              <Play className="h-3.5 w-3.5" />
+              <span>{submitLabel}</span>
+            </>
+          )}
+        </button>
+        {onCancel && (
+          <button
+            type="button"
+            onClick={onCancel}
+            className="rounded-lg border border-slate-700 px-3 py-2 text-xs text-slate-300 hover:bg-slate-800"
+          >
+            Cancel
+          </button>
+        )}
+      </div>
+    </form>
+  );
+}

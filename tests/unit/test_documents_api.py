@@ -1,0 +1,315 @@
+"""Unit tests for /api/v1/documents and /api/v1/indexes endpoints."""
+
+from collections.abc import AsyncIterator
+from datetime import UTC, datetime
+from typing import Any
+from uuid import UUID, uuid4
+
+from fastapi import FastAPI
+from httpx import AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from chunk_me.api.v1.documents import get_indexing_service, get_profiler_agent
+from chunk_me.core.config import Settings
+from chunk_me.core.database import get_db_session
+from chunk_me.core.security import create_access_token
+from chunk_me.db.models import Document, DocumentIndex
+from chunk_me.schemas.chunking import ChunkingConfig, RecursiveConfig, compute_config_hash
+from chunk_me.schemas.profiler import DocumentFeatures, ProfilerRecommendation
+from chunk_me.services.analyzer import DocumentStructureAnalyzer
+
+
+class _FakeAsyncSession:
+    """In-memory AsyncSession substitute backed by explicit Document & DocumentIndex dicts."""
+
+    def __init__(self) -> None:
+        self.docs: dict[UUID, Document] = {}
+        self.indexes: dict[UUID, DocumentIndex] = {}
+        self.next_scalar_queue: list[Any] = []
+        self.next_scalars_list: list[Any] = []
+        self.deleted: list[Any] = []
+
+    def add(self, obj: Any) -> None:
+        now = datetime.now(tz=UTC)
+        state = obj.__dict__
+        if isinstance(obj, Document):
+            if state.get("id") is None:
+                obj.id = uuid4()
+            if state.get("created_at") is None:
+                obj.created_at = now
+            if state.get("indexes") is None:
+                obj.indexes = []
+            self.docs[obj.id] = obj
+        elif isinstance(obj, DocumentIndex):
+            if state.get("id") is None:
+                obj.id = uuid4()
+            if state.get("created_at") is None:
+                obj.created_at = now
+            self.indexes[obj.id] = obj
+
+    async def flush(self) -> None:
+        return None
+
+    async def commit(self) -> None:
+        return None
+
+    async def delete(self, obj: Any) -> None:
+        self.deleted.append(obj)
+        if isinstance(obj, Document):
+            self.docs.pop(obj.id, None)
+
+    async def get(self, model: Any, ident: UUID) -> Any:
+        if model is Document:
+            return self.docs.get(ident)
+        if model is DocumentIndex:
+            return self.indexes.get(ident)
+        return None
+
+    async def scalar(self, _stmt: Any) -> Any:
+        if self.next_scalar_queue:
+            return self.next_scalar_queue.pop(0)
+        return None
+
+    async def scalars(self, _stmt: Any) -> list[Any]:
+        return list(self.next_scalars_list)
+
+
+class _StubProfilerAgent:
+    def __init__(self, db: _FakeAsyncSession) -> None:
+        self._db = db
+        self.analyzer = DocumentStructureAnalyzer()
+
+    async def start_profile(
+        self,
+        *,
+        document_id: UUID,
+        filename: str,
+        content_type: str,
+        page_count: int,
+        raw_text: str,
+    ) -> tuple[str, DocumentFeatures, ProfilerRecommendation]:
+        _ = document_id
+        features = self.analyzer.analyze(
+            raw_text=raw_text,
+            filename=filename,
+            content_type=content_type,
+            page_count=page_count,
+        )
+        rec = self.analyzer.recommend_heuristic(features)
+        return "thread-hitl-1", features, rec
+
+    async def approve_and_enqueue(
+        self,
+        *,
+        thread_id: str,
+        approved_config: ChunkingConfig,
+    ) -> UUID:
+        _ = thread_id
+        idx = DocumentIndex(
+            id=uuid4(),
+            document_id=next(iter(self._db.docs)),
+            config_hash=compute_config_hash(approved_config),
+            strategy=approved_config.strategy,
+            config=approved_config.model_dump(mode="json"),
+            status="pending",
+            total_chunks=0,
+            embedded_chunks=0,
+            created_at=datetime.now(tz=UTC),
+        )
+        self._db.indexes[idx.id] = idx
+        return idx.id
+
+
+class _StubIndexingService:
+    def __init__(self, db: _FakeAsyncSession) -> None:
+        self._db = db
+        self.started: list[UUID] = []
+
+    async def get_or_create_index(
+        self,
+        _session: AsyncSession,
+        *,
+        document_id: UUID,
+        config: ChunkingConfig,
+    ) -> tuple[DocumentIndex, bool]:
+        idx = DocumentIndex(
+            id=uuid4(),
+            document_id=document_id,
+            config_hash=compute_config_hash(config),
+            strategy=config.strategy,
+            config=config.model_dump(mode="json"),
+            status="pending",
+            total_chunks=0,
+            embedded_chunks=0,
+            created_at=datetime.now(tz=UTC),
+        )
+        self._db.indexes[idx.id] = idx
+        return idx, True
+
+    def start_background_indexing_for_index(self, *, index_id: UUID) -> None:
+        self.started.append(index_id)
+
+
+def _auth_header(settings: Settings, session_id: str = "sess-a") -> dict[str, str]:
+    token, _ = create_access_token(settings, role="demo", session_id=session_id)
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _make_doc(*, session_id: str | None, is_demo: bool, thread_id: str | None = None) -> Document:
+    return Document(
+        id=uuid4(),
+        session_id=session_id,
+        is_demo=is_demo,
+        filename="demo.md" if is_demo else "user.md",
+        content_type="text/markdown",
+        byte_size=120,
+        sha256="a" * 64,
+        raw_text="# Title\nBody",
+        page_map=[],
+        features=None,
+        profiler_thread_id=thread_id,
+        created_at=datetime.now(tz=UTC),
+        indexes=[],
+    )
+
+
+async def test_documents_upload_approve_and_manual_index_flow(
+    test_app: FastAPI,
+    async_client: AsyncClient,
+    test_settings: Settings,
+) -> None:
+    """Upload pauses at HITL, approve enqueues index, and manual index triggers bg job."""
+    fake_db = _FakeAsyncSession()
+    profiler = _StubProfilerAgent(fake_db)
+    indexer = _StubIndexingService(fake_db)
+
+    async def _override_db() -> AsyncIterator[AsyncSession]:
+        yield fake_db  # type: ignore[misc]
+
+    test_app.dependency_overrides[get_db_session] = _override_db
+    test_app.dependency_overrides[get_profiler_agent] = lambda: profiler
+    test_app.dependency_overrides[get_indexing_service] = lambda: indexer
+    headers = _auth_header(test_settings, session_id="sess-owner")
+
+    try:
+        # Unauthenticated upload is rejected
+        unauth = await async_client.post(
+            "/api/v1/documents/upload",
+            files={"file": ("doc.md", b"# Hello\nWorld", "text/markdown")},
+        )
+        assert unauth.status_code == 401
+
+        # Unsupported extension returns 415
+        bad_ext = await async_client.post(
+            "/api/v1/documents/upload",
+            headers=headers,
+            files={"file": ("doc.exe", b"binary", "application/octet-stream")},
+        )
+        assert bad_ext.status_code == 415
+
+        # Valid markdown upload returns document + features + recommendation + thread_id
+        up_resp = await async_client.post(
+            "/api/v1/documents/upload",
+            headers=headers,
+            files={"file": ("notes.md", b"# Intro\nHybrid RAG notes.", "text/markdown")},
+        )
+        assert up_resp.status_code == 201
+        up_body = up_resp.json()
+        doc_id = UUID(up_body["document"]["id"])
+        assert up_body["thread_id"] == "thread-hitl-1"
+        assert up_body["features"]["detected_format"] == "markdown"
+
+        # Approve resumes graph and returns pending DocumentIndex
+        doc_obj = fake_db.docs[doc_id]
+        fake_db.next_scalar_queue.append(doc_obj)
+        cfg = RecursiveConfig(chunk_size=256, chunk_overlap=32)
+        app_resp = await async_client.post(
+            f"/api/v1/documents/{doc_id}/approve",
+            headers=headers,
+            json={"config": cfg.model_dump(mode="json")},
+        )
+        assert app_resp.status_code == 200
+        assert app_resp.json()["status"] == "pending"
+        assert doc_obj.profiler_thread_id is None
+
+        # Manual add-strategy creates a 2nd index and triggers background indexing
+        fake_db.next_scalar_queue.append(doc_obj)
+        add_resp = await async_client.post(
+            f"/api/v1/documents/{doc_id}/indexes",
+            headers=headers,
+            json={
+                "config": {
+                    "strategy": "markdown",
+                    "headers_to_split_on": ["#", "##"],
+                    "max_chunk_size": 400,
+                    "strip_headers": False,
+                }
+            },
+        )
+        assert add_resp.status_code == 201
+        assert len(indexer.started) == 1
+    finally:
+        test_app.dependency_overrides.clear()
+
+
+async def test_demo_document_is_immutable_and_index_status_is_session_scoped(
+    test_app: FastAPI,
+    async_client: AsyncClient,
+    test_settings: Settings,
+) -> None:
+    """Demo documents return 403 on delete/approve/add-index; missing indexes return 404."""
+    fake_db = _FakeAsyncSession()
+    demo_doc = _make_doc(session_id=None, is_demo=True)
+    user_doc = _make_doc(session_id="sess-owner", is_demo=False)
+    idx = DocumentIndex(
+        id=uuid4(),
+        document_id=user_doc.id,
+        config_hash="c" * 64,
+        strategy="recursive",
+        config={"strategy": "recursive", "chunk_size": 512, "chunk_overlap": 64},
+        status="running",
+        total_chunks=10,
+        embedded_chunks=4,
+        created_at=datetime.now(tz=UTC),
+    )
+
+    async def _override_db() -> AsyncIterator[AsyncSession]:
+        yield fake_db  # type: ignore[misc]
+
+    test_app.dependency_overrides[get_db_session] = _override_db
+    test_app.dependency_overrides[get_profiler_agent] = lambda: _StubProfilerAgent(fake_db)
+    test_app.dependency_overrides[get_indexing_service] = lambda: _StubIndexingService(fake_db)
+    headers = _auth_header(test_settings, session_id="sess-owner")
+
+    try:
+        fake_db.next_scalars_list = [demo_doc, user_doc]
+        list_resp = await async_client.get("/api/v1/documents", headers=headers)
+        assert list_resp.status_code == 200
+        assert len(list_resp.json()) == 2
+
+        fake_db.next_scalar_queue.append(demo_doc)
+        del_demo = await async_client.delete(
+            f"/api/v1/documents/{demo_doc.id}",
+            headers=headers,
+        )
+        assert del_demo.status_code == 403
+
+        fake_db.next_scalar_queue.append(demo_doc)
+        add_demo = await async_client.post(
+            f"/api/v1/documents/{demo_doc.id}/indexes",
+            headers=headers,
+            json={"config": {"strategy": "recursive", "chunk_size": 512, "chunk_overlap": 64}},
+        )
+        assert add_demo.status_code == 403
+
+        # Index polling returns 200 when accessible, 404 when filtered out by session
+        fake_db.next_scalar_queue.append(idx)
+        poll_ok = await async_client.get(f"/api/v1/indexes/{idx.id}", headers=headers)
+        assert poll_ok.status_code == 200
+        assert poll_ok.json()["embedded_chunks"] == 4
+
+        fake_db.next_scalar_queue.append(None)
+        poll_404 = await async_client.get(f"/api/v1/indexes/{idx.id}", headers=headers)
+        assert poll_404.status_code == 404
+    finally:
+        test_app.dependency_overrides.clear()

@@ -8,19 +8,26 @@ import structlog
 import uvicorn
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+from psycopg import AsyncConnection
+from psycopg.rows import DictRow, dict_row
+from psycopg_pool import AsyncConnectionPool
 
+from chunk_me.agents.profiler import ProfilerAgent
 from chunk_me.api.v1.router import api_v1_router
 from chunk_me.core.config import Settings, get_settings
 from chunk_me.core.database import create_db_engine, create_session_factory
 from chunk_me.core.logging import configure_logging, get_logger
 from chunk_me.core.redis import create_redis_client
 from chunk_me.services.embeddings import GeminiEmbeddingService
+from chunk_me.services.indexing import IndexingService
+from chunk_me.services.llm.gemini import GeminiProvider
 from chunk_me.services.reranker import FlashRankReranker
 
 
 @asynccontextmanager
 async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
-    """Initialize and cleanly dispose async DB and Redis pools across app lifetime."""
+    """Initialize and cleanly dispose async DB, Redis, and LangGraph pools."""
     settings: Settings = app.state.settings
     logger = get_logger(__name__)
 
@@ -33,12 +40,46 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         cache_dir=settings.flashrank_cache_dir,
         max_length=settings.flashrank_max_length,
     )
+    llm_provider = GeminiProvider(settings)
+    indexing_service = IndexingService(
+        db_session_factory,
+        embedding_provider,
+        batch_size=settings.embedding_batch_size,
+    )
+
+    checkpoint_pool: AsyncConnectionPool[AsyncConnection[DictRow]] = AsyncConnectionPool(
+        conninfo=settings.checkpoint_database_url,
+        connection_class=AsyncConnection[DictRow],
+        min_size=1,
+        max_size=5,
+        open=False,
+        kwargs={
+            "autocommit": True,
+            "prepare_threshold": 0,
+            "row_factory": dict_row,
+        },
+    )
+    await checkpoint_pool.open()
+    checkpointer = AsyncPostgresSaver(checkpoint_pool)
+    await checkpointer.setup()
+
+    profiler_agent = ProfilerAgent(
+        session_factory=db_session_factory,
+        indexing_service=indexing_service,
+        llm_provider=llm_provider,
+        checkpointer=checkpointer,
+    )
 
     app.state.db_engine = db_engine
     app.state.db_session_factory = db_session_factory
     app.state.redis_client = redis_client
     app.state.embedding_provider = embedding_provider
     app.state.reranker = reranker
+    app.state.llm_provider = llm_provider
+    app.state.indexing_service = indexing_service
+    app.state.checkpoint_pool = checkpoint_pool
+    app.state.checkpointer = checkpointer
+    app.state.profiler_agent = profiler_agent
 
     logger.info(
         "chunkme_startup",
@@ -48,6 +89,7 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
+        await checkpoint_pool.close()
         await redis_client.aclose()
         await db_engine.dispose()
         logger.info("chunkme_shutdown")

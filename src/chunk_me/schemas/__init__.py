@@ -18,6 +18,13 @@ from chunk_me.schemas.documents import (
     PageSpan,
     ParseResult,
 )
+from chunk_me.schemas.profiler import (
+    ApproveIndexRequest,
+    CreateIndexRequest,
+    DocumentFeatures,
+    ProfilerRecommendation,
+    UploadDocumentResponse,
+)
 from chunk_me.schemas.retrieval import (
     RetrievalTelemetry,
     RetrievedChunk,
@@ -26,9 +33,12 @@ from chunk_me.schemas.retrieval import (
 )
 
 __all__ = [
+    "ApproveIndexRequest",
     "ChunkingConfig",
     "ChunkingConfigAdapter",
+    "CreateIndexRequest",
     "DependencyStatus",
+    "DocumentFeatures",
     "DocumentSummary",
     "ErrorResponse",
     "HealthResponse",
@@ -39,6 +49,7 @@ __all__ = [
     "PageSpan",
     "ParentChildConfig",
     "ParseResult",
+    "ProfilerRecommendation",
     "RecursiveConfig",
     "RetrievalTelemetry",
     "RetrieveRequest",
@@ -48,5 +59,6 @@ __all__ = [
     "SessionClaims",
     "SessionRole",
     "TokenResponse",
+    "UploadDocumentResponse",
     "compute_config_hash",
 ]

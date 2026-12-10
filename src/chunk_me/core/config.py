@@ -70,6 +70,11 @@ class Settings(BaseSettings):
     retrieval_candidate_multiplier: int = Field(default=4, ge=1, le=20)
     retrieval_min_candidates: int = Field(default=30, ge=5, le=200)
 
+    # LangGraph Profiler Agent & Session Lifecycle (Milestone 4)
+    profiler_model: str = "gemini-2.5-flash"
+    llm_timeout_seconds: float = Field(default=45.0, gt=0.0)
+    session_document_ttl_hours: int = Field(default=24, ge=1, le=720)
+
     # CORS & Iframe compatibility
     cors_origins: list[str] = Field(
         default_factory=lambda: ["http://localhost:5173", "http://localhost:8000"]

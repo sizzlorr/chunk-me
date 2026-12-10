@@ -1,0 +1,69 @@
+"""Pydantic schemas for structural analysis, LangGraph Profiler HITL, and uploads."""
+
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from chunk_me.schemas.chunking import ChunkingConfig
+from chunk_me.schemas.documents import DocumentSummary
+
+
+class DocumentFeatures(BaseModel):
+    """Lightweight structural profile extracted without sending full text to an LLM."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    char_count: int = Field(ge=0)
+    word_count: int = Field(ge=0)
+    token_count: int = Field(ge=0)
+    page_count: int = Field(ge=1)
+    paragraph_count: int = Field(ge=0)
+    avg_paragraph_tokens: float = Field(ge=0.0)
+    header_count: int = Field(ge=0)
+    header_density_per_1k_tokens: float = Field(ge=0.0)
+    max_header_depth: int = Field(ge=0, le=6)
+    code_block_count: int = Field(ge=0)
+    code_ratio: float = Field(ge=0.0, le=1.0)
+    table_line_count: int = Field(ge=0)
+    table_ratio: float = Field(ge=0.0, le=1.0)
+    list_item_count: int = Field(ge=0)
+    detected_format: Literal["pdf", "markdown", "text"]
+    sample_excerpts: list[str] = Field(default_factory=list)
+
+
+class ProfilerRecommendation(BaseModel):
+    """Chunking strategy recommendation returned by the Profiler Agent."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    recommended_config: ChunkingConfig
+    reasoning: str = Field(min_length=1)
+    confidence: float = Field(ge=0.0, le=1.0)
+    used_fallback: bool = False
+
+
+class ApproveIndexRequest(BaseModel):
+    """Human-in-the-loop approval payload resuming a paused Profiler graph."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    config: ChunkingConfig
+
+
+class CreateIndexRequest(BaseModel):
+    """Manual indexing payload adding an additional strategy to an existing document."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    config: ChunkingConfig
+
+
+class UploadDocumentResponse(BaseModel):
+    """Response returned by ``POST /api/v1/documents/upload`` at the HITL pause."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    document: DocumentSummary
+    features: DocumentFeatures
+    recommendation: ProfilerRecommendation
+    thread_id: str

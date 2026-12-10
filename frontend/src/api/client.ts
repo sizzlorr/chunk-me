@@ -1,0 +1,149 @@
+import type {
+  ChunkingConfig,
+  DocumentSummary,
+  IndexJobStatus,
+  SessionRole,
+  TokenResponse,
+  UploadDocumentResponse,
+} from "./types";
+
+const TOKEN_KEY = "chunkme_jwt";
+const SESSION_KEY = "chunkme_session_id";
+const ROLE_KEY = "chunkme_role";
+
+export interface StoredAuth {
+  token: string;
+  sessionId: string;
+  role: SessionRole;
+}
+
+export class ApiError extends Error {
+  readonly status: number;
+  readonly detail: string;
+
+  constructor(status: number, detail: string) {
+    super(detail);
+    this.status = status;
+    this.detail = detail;
+  }
+}
+
+export function loadStoredAuth(): StoredAuth | null {
+  try {
+    const token = sessionStorage.getItem(TOKEN_KEY);
+    const sessionId = sessionStorage.getItem(SESSION_KEY);
+    const role = sessionStorage.getItem(ROLE_KEY) as SessionRole | null;
+    if (!token || !sessionId || (role !== "demo" && role !== "admin")) {
+      return null;
+    }
+    return { token, sessionId, role };
+  } catch {
+    return null;
+  }
+}
+
+export function saveStoredAuth(auth: StoredAuth): void {
+  sessionStorage.setItem(TOKEN_KEY, auth.token);
+  sessionStorage.setItem(SESSION_KEY, auth.sessionId);
+  sessionStorage.setItem(ROLE_KEY, auth.role);
+}
+
+export function clearStoredAuth(): void {
+  sessionStorage.removeItem(TOKEN_KEY);
+  sessionStorage.removeItem(SESSION_KEY);
+  sessionStorage.removeItem(ROLE_KEY);
+}
+
+let unauthorizedHandler: (() => void) | null = null;
+
+export function setUnauthorizedHandler(handler: (() => void) | null): void {
+  unauthorizedHandler = handler;
+}
+
+async function parseErrorDetail(response: Response): Promise<string> {
+  try {
+    const body = (await response.json()) as { detail?: unknown; message?: unknown };
+    if (typeof body.detail === "string") {
+      return body.detail;
+    }
+    if (typeof body.message === "string") {
+      return body.message;
+    }
+  } catch {
+    // ignore JSON parse failure
+  }
+  return `Request failed with HTTP ${response.status}`;
+}
+
+async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const auth = loadStoredAuth();
+  const headers = new Headers(init.headers);
+  if (auth && !headers.has("Authorization")) {
+    headers.set("Authorization", `Bearer ${auth.token}`);
+  }
+  if (!(init.body instanceof FormData) && init.body && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+
+  const response = await fetch(path, { ...init, headers });
+  if (!response.ok) {
+    if (response.status === 401 && auth && unauthorizedHandler) {
+      unauthorizedHandler();
+    }
+    throw new ApiError(response.status, await parseErrorDetail(response));
+  }
+  if (response.status === 204) {
+    return undefined as T;
+  }
+  return (await response.json()) as T;
+}
+
+export const apiClient = {
+  async login(passcode: string): Promise<TokenResponse> {
+    return apiFetch<TokenResponse>("/api/v1/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ passcode }),
+    });
+  },
+
+  async listDocuments(): Promise<DocumentSummary[]> {
+    return apiFetch<DocumentSummary[]>("/api/v1/documents");
+  },
+
+  async getDocument(documentId: string): Promise<DocumentSummary> {
+    return apiFetch<DocumentSummary>(`/api/v1/documents/${documentId}`);
+  },
+
+  async deleteDocument(documentId: string): Promise<void> {
+    await apiFetch<void>(`/api/v1/documents/${documentId}`, {
+      method: "DELETE",
+    });
+  },
+
+  async uploadDocument(file: File): Promise<UploadDocumentResponse> {
+    const formData = new FormData();
+    formData.append("file", file);
+    return apiFetch<UploadDocumentResponse>("/api/v1/documents/upload", {
+      method: "POST",
+      body: formData,
+    });
+  },
+
+  async approveDocumentIndex(documentId: string, config: ChunkingConfig): Promise<IndexJobStatus> {
+    return apiFetch<IndexJobStatus>(`/api/v1/documents/${documentId}/approve`, {
+      method: "POST",
+      body: JSON.stringify({ config }),
+    });
+  },
+
+  async createDocumentIndex(documentId: string, config: ChunkingConfig): Promise<IndexJobStatus> {
+    return apiFetch<IndexJobStatus>(`/api/v1/documents/${documentId}/indexes`, {
+      method: "POST",
+      body: JSON.stringify({ config }),
+    });
+  },
+
+  async getIndexStatus(indexId: string): Promise<IndexJobStatus> {
+    return apiFetch<IndexJobStatus>(`/api/v1/indexes/${indexId}`);
+  },
+};
