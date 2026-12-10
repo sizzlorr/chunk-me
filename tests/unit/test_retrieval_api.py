@@ -1,0 +1,176 @@
+"""Unit tests for POST /api/v1/documents/{document_id}/retrieve endpoint."""
+
+from collections.abc import AsyncIterator
+from uuid import UUID, uuid4
+
+from fastapi import FastAPI
+from httpx import AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from chunk_me.api.v1.retrieval import get_retrieval_service
+from chunk_me.core.config import Settings
+from chunk_me.core.database import get_db_session
+from chunk_me.core.security import create_access_token
+from chunk_me.schemas.retrieval import (
+    RetrievalTelemetry,
+    RetrievedChunk,
+    RetrieveResponse,
+)
+from chunk_me.services.embeddings import MissingEmbeddingApiKeyError
+from chunk_me.services.retrieval import IndexNotFoundError, IndexNotReadyError
+
+
+class _StubRetrievalService:
+    """Stub retrieval service returning canned responses or raising domain errors."""
+
+    def __init__(self, *, outcome: RetrieveResponse | Exception) -> None:
+        self._outcome = outcome
+        self.seen_session_id: str | None = None
+
+    async def retrieve(
+        self,
+        _session: AsyncSession,
+        *,
+        document_id: UUID,
+        index_id: UUID,
+        query: str,
+        top_k: int = 5,
+        use_reranker: bool = True,
+        rrf_k: int = 60,
+        session_id: str | None = None,
+    ) -> RetrieveResponse:
+        _ = (document_id, index_id, query, top_k, use_reranker, rrf_k)
+        self.seen_session_id = session_id
+        if isinstance(self._outcome, Exception):
+            raise self._outcome
+        return self._outcome
+
+
+async def _dummy_db() -> AsyncIterator[AsyncSession]:
+    yield None  # type: ignore[misc]
+
+
+def _auth_header(settings: Settings, session_id: str = "sess-123") -> dict[str, str]:
+    token, _ = create_access_token(settings, role="demo", session_id=session_id)
+    return {"Authorization": f"Bearer {token}"}
+
+
+async def test_retrieve_requires_auth_and_validates_payload(
+    test_app: FastAPI,
+    async_client: AsyncClient,
+    test_settings: Settings,
+) -> None:
+    """Retrieve endpoint enforces Bearer JWT auth and validates non-blank queries."""
+    doc_id = uuid4()
+    idx_id = uuid4()
+
+    test_app.dependency_overrides[get_db_session] = _dummy_db
+    test_app.dependency_overrides[get_retrieval_service] = lambda: _StubRetrievalService(
+        outcome=IndexNotFoundError("unused")
+    )
+    try:
+        unauth = await async_client.post(
+            f"/api/v1/documents/{doc_id}/retrieve",
+            json={"query": "hello", "index_id": str(idx_id)},
+        )
+        assert unauth.status_code == 401
+
+        blank_query = await async_client.post(
+            f"/api/v1/documents/{doc_id}/retrieve",
+            headers=_auth_header(test_settings),
+            json={"query": "   ", "index_id": str(idx_id)},
+        )
+        assert blank_query.status_code == 422
+    finally:
+        test_app.dependency_overrides.clear()
+
+
+async def test_retrieve_maps_domain_errors_and_returns_response(
+    test_app: FastAPI,
+    async_client: AsyncClient,
+    test_settings: Settings,
+) -> None:
+    """Endpoint maps 404/409/503 errors cleanly and returns typed RetrieveResponse."""
+    doc_id = uuid4()
+    idx_id = uuid4()
+    headers = _auth_header(test_settings, session_id="sess-xyz")
+    payload = {"query": "what is hybrid search?", "index_id": str(idx_id), "top_k": 3}
+
+    test_app.dependency_overrides[get_db_session] = _dummy_db
+    test_app.dependency_overrides[get_retrieval_service] = lambda: _StubRetrievalService(
+        outcome=IndexNotFoundError("unused")
+    )
+    try:
+        test_app.dependency_overrides[get_retrieval_service] = lambda: _StubRetrievalService(
+            outcome=IndexNotFoundError("not found")
+        )
+        r404 = await async_client.post(
+            f"/api/v1/documents/{doc_id}/retrieve", headers=headers, json=payload
+        )
+        assert r404.status_code == 404
+
+        test_app.dependency_overrides[get_retrieval_service] = lambda: _StubRetrievalService(
+            outcome=IndexNotReadyError("pending")
+        )
+        r409 = await async_client.post(
+            f"/api/v1/documents/{doc_id}/retrieve", headers=headers, json=payload
+        )
+        assert r409.status_code == 409
+
+        test_app.dependency_overrides[get_retrieval_service] = lambda: _StubRetrievalService(
+            outcome=MissingEmbeddingApiKeyError("missing key")
+        )
+        r503 = await async_client.post(
+            f"/api/v1/documents/{doc_id}/retrieve", headers=headers, json=payload
+        )
+        assert r503.status_code == 503
+
+        canned = RetrieveResponse(
+            document_id=doc_id,
+            index_id=idx_id,
+            query="what is hybrid search?",
+            chunks=[
+                RetrievedChunk(
+                    chunk_id=uuid4(),
+                    source_chunk_id=uuid4(),
+                    chunk_level="standard",
+                    chunk_index=0,
+                    content="Hybrid search combines pgvector and FTS via RRF.",
+                    token_count=10,
+                    page_number=1,
+                    dense_score=0.91,
+                    sparse_score=0.42,
+                    rrf_score=0.032,
+                    rerank_score=0.98,
+                    raw_rank=2,
+                    final_rank=1,
+                )
+            ],
+            telemetry=RetrievalTelemetry(
+                embed_ms=4.5,
+                db_search_ms=6.2,
+                rerank_ms=11.1,
+                total_ms=22.0,
+                dense_candidates=10,
+                sparse_candidates=4,
+                fused_candidates=11,
+                hydrated_candidates=11,
+                reranker_enabled=True,
+                strategy="recursive",
+            ),
+        )
+        stub = _StubRetrievalService(outcome=canned)
+        test_app.dependency_overrides[get_retrieval_service] = lambda: stub
+
+        r200 = await async_client.post(
+            f"/api/v1/documents/{doc_id}/retrieve", headers=headers, json=payload
+        )
+        assert r200.status_code == 200
+        assert stub.seen_session_id == "sess-xyz"
+        body = r200.json()
+        assert body["document_id"] == str(doc_id)
+        assert body["telemetry"]["reranker_enabled"] is True
+        assert body["chunks"][0]["final_rank"] == 1
+        assert body["chunks"][0]["raw_rank"] == 2
+    finally:
+        test_app.dependency_overrides.clear()

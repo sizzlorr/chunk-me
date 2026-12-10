@@ -18,6 +18,12 @@ from chunk_me.schemas.documents import (
     PageSpan,
     ParseResult,
 )
+from chunk_me.schemas.retrieval import (
+    RetrievalTelemetry,
+    RetrievedChunk,
+    RetrieveRequest,
+    RetrieveResponse,
+)
 
 __all__ = [
     "ChunkingConfig",
@@ -34,6 +40,10 @@ __all__ = [
     "ParentChildConfig",
     "ParseResult",
     "RecursiveConfig",
+    "RetrievalTelemetry",
+    "RetrieveRequest",
+    "RetrieveResponse",
+    "RetrievedChunk",
     "SemanticConfig",
     "SessionClaims",
     "SessionRole",

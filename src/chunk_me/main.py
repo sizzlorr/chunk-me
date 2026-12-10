@@ -14,6 +14,8 @@ from chunk_me.core.config import Settings, get_settings
 from chunk_me.core.database import create_db_engine, create_session_factory
 from chunk_me.core.logging import configure_logging, get_logger
 from chunk_me.core.redis import create_redis_client
+from chunk_me.services.embeddings import GeminiEmbeddingService
+from chunk_me.services.reranker import FlashRankReranker
 
 
 @asynccontextmanager
@@ -25,10 +27,18 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     db_engine = create_db_engine(settings)
     db_session_factory = create_session_factory(db_engine)
     redis_client = create_redis_client(settings)
+    embedding_provider = GeminiEmbeddingService(settings, redis_client=redis_client)
+    reranker = FlashRankReranker(
+        model_name=settings.flashrank_model_name,
+        cache_dir=settings.flashrank_cache_dir,
+        max_length=settings.flashrank_max_length,
+    )
 
     app.state.db_engine = db_engine
     app.state.db_session_factory = db_session_factory
     app.state.redis_client = redis_client
+    app.state.embedding_provider = embedding_provider
+    app.state.reranker = reranker
 
     logger.info(
         "chunkme_startup",

@@ -109,3 +109,48 @@ uv run pytest -v
 - **Lazy FastAPI App Factory (`--factory`):** Serve `chunk_me.main:create_app` with Uvicorn's `--factory` flag so module imports never read `.env` or instantiate settings prematurely.
 - **Chunk Batch Copy / `pgvector` Bulk Tuning:** Switch high-volume chunk inserts to async `COPY` or larger tuned batches if multi-hundred-page PDFs are supported beyond the current ~10 MB limit.
 - **Distributed Worker Queue:** Move `start_background_indexing` from in-process `asyncio.create_task` to an external worker (e.g., ARQ / Redis Streams) if ChunkMe scales beyond a single container instance.
+
+---
+
+## Milestone 3: Hybrid Search (RRF), Parent-Child Hydration & FlashRank Reranking
+
+### 1. Milestone Goal & Architecture Decisions
+- **Goal:** Build the two-stage retrieval pipeline combining dense `pgvector` cosine similarity and sparse PostgreSQL Full-Text Search via Reciprocal Rank Fusion (RRF), parent-child context hydration, local ONNX Cross-Encoder reranking via `FlashRank`, structured `RetrievalTelemetry`, and the debug/inspection retrieval endpoint (`POST /api/v1/documents/{document_id}/retrieve`).
+- **Single-Query PostgreSQL CTE RRF Fusion:** Executing the dense vector CTE (`embedding <=> CAST(:query_vec AS vector)`), lexical FTS CTE (`tsv @@ websearch_to_tsquery('english', :query_text)`), and `FULL OUTER JOIN` RRF scoring in one database round-trip minimizes latency against remote serverless Postgres (Neon) while keeping queries strictly scoped to `index_id = :index_id AND embedding IS NOT NULL`.
+- **Parent-Child Hydration Before Reranking:** Matched child chunks are bulk-hydrated with their parent rows (`SELECT ... FROM chunks WHERE id IN (...)`) and deduplicated by `parent_chunk_id` **before** FlashRank runs. Keeping the highest-scoring matched child's scores (`dense_score`, `sparse_score`, `rrf_score`) and `matched_excerpt` while passing full parent `content` to FlashRank gives the cross-encoder complete context without redundant parent scoring.
+- **Lazy, Thread-Safe ONNX Reranker (`FlashRankReranker`):** Initializing `flashrank.Ranker` lazily behind a `threading.Lock` avoids slowing FastAPI startup or requiring model weights in offline unit tests, while `asyncio.to_thread(...)` ensures ONNX Runtime CPU inference never blocks the event loop. Using fresh passage dicts isolates callers from FlashRank's in-place dict mutation, and casting `numpy.float32` scores to Python `float` guarantees clean JSON/Pydantic serialization.
+
+### 2. Key Files & Code Walkthrough
+- `pyproject.toml`, `src/chunk_me/core/config.py`, `.env.example`: Added `flashrank>=0.2.10`, targeted `[[tool.mypy.overrides]]` for untyped `flashrank`, and retrieval/reranker settings (`flashrank_model_name`, `flashrank_cache_dir`, `flashrank_max_length`, `retrieval_default_top_k`, `retrieval_rrf_k`, `retrieval_candidate_multiplier`, `retrieval_min_candidates`).
+- `src/chunk_me/main.py`: Wired `app.state.embedding_provider` (`GeminiEmbeddingService`) and lazy `app.state.reranker` (`FlashRankReranker`) in `_lifespan`.
+- `src/chunk_me/schemas/{retrieval.py,__init__.py}`: Added `RetrieveRequest`, `RetrievedChunk` (preserving `raw_rank` vs `final_rank`, `dense_score`, `sparse_score`, `rrf_score`, `rerank_score`, `matched_excerpt`), `RetrievalTelemetry`, and `RetrieveResponse`.
+- `src/chunk_me/services/reranker.py`: Defined `Reranker` Protocol, `RerankCandidate`/`RerankScore` dataclasses, and `FlashRankReranker` with fast-paths for empty/blank/non-positive `top_k` inputs and `asyncio.to_thread` offloading.
+- `src/chunk_me/services/retrieval.py`: Implemented `HybridRetrievalService` (session-scoped authorization, `IndexNotFoundError`/`IndexNotReadyError`, RRF CTE query, bulk parent hydration via `hydrate_parent_child_candidates()`, optional FlashRank reranking, and timing/funnel telemetry).
+- `src/chunk_me/api/v1/{retrieval.py,router.py}`: Added `POST /api/v1/documents/{document_id}/retrieve` gated by Bearer JWT auth and per-session Redis rate limiting, mapping domain errors to `404`/`409`/`503`.
+- `tests/unit/{test_reranker.py,test_hydration.py,test_retrieval_api.py}` & `tests/integration/test_hybrid_retrieval.py`: Tested FlashRank thread offloading & ONNX scoring, parent-child deduplication, endpoint auth/error mapping, and live Neon Postgres+`pgvector` RRF + hydration + reranking + session isolation.
+
+### 3. Python / AI Engineering Concepts Applied
+- **Two-Stage Hybrid Retrieval (Bi-Encoder + BM25 RRF -> Cross-Encoder):** Combines dense semantic recall (`pgvector` HNSW cosine distance) and exact-token recall (`tsvector` GIN `ts_rank_cd`) via `1 / (rrf_k + rank)` fusion, then refines top candidates with an ONNX cross-encoder (`ms-marco-MiniLM-L-12-v2`).
+- **Event-Loop Protection (`asyncio.to_thread` + Double-Checked Locking):** Offloads CPU-bound ONNX tokenization/inference to a worker thread and serializes first-time model initialization safely across concurrent requests.
+- **Explicit Rank Telemetry (`raw_rank` vs `final_rank`):** Preserves both pre-rerank RRF rank and post-rerank rank alongside per-stage latencies (`embed_ms`, `db_search_ms`, `rerank_ms`, `total_ms`) for downstream Arena inspection in Milestones 5–6.
+
+### 4. Verification Steps
+```bash
+# Static analysis, formatting, and strict typing
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy .
+
+# Full test suite (57 tests: unit + live Neon Postgres+pgvector integration tests)
+uv run pytest -v
+```
+
+### 5. Agent's Critical Reflection & Trade-offs
+- **`asyncpg` Vector Parameter Binding in Raw SQL CTEs:** Raw SQL `text()` requires `CAST(:query_vec AS vector)` paired with `bindparam("query_vec", type_=Vector(dims))` because `asyncpg` otherwise receives a plain string parameter without `pgvector`'s SQLAlchemy Core `bind_expression`. Keeping the CTE in raw SQL gives full control over `FULL OUTER JOIN` + `ROW_NUMBER()` RRF scoring at the cost of verifying SQL syntax via live Postgres integration tests rather than SQLite mocks.
+- **Lexical Query Strictness (`websearch_to_tsquery`):** `websearch_to_tsquery('english', :query_text)` treats multi-word queries as logical `AND` across stemmed tokens, which ensures high lexical precision when terms match but yields `0` sparse candidates on long natural-language questions containing rare extra words. Dense vector search still guarantees recall via `FULL OUTER JOIN`, while an `OR`-relaxed fallback query could boost sparse recall further if needed.
+- **Runtime Model Download on First Cold Rerank:** Until Milestone 7's `Dockerfile` pre-bakes `ms-marco-MiniLM-L-12-v2` into `FLASHRANK_CACHE_DIR`, the very first `FlashRankReranker` call downloads ~21.6 MB from Hugging Face into `.cache/flashrank`.
+
+### 6. Future Improvements
+- **Configurable Lexical Query Mode / Synonym Fallback:** Optionally fall back to `OR`-joined `tsquery` tokens when strict `websearch_to_tsquery` returns zero sparse hits on verbose user questions.
+- **Pre-Warming Hook & Rerank Timeout Guard:** Add an optional async startup pre-warm in non-test environments and a bounded `asyncio.timeout` around reranking that gracefully degrades to RRF ordering if CPU load spikes.
+- **Per-Stage Token/Candidate Observability Spans:** Wrap `embed_query`, `_execute_rrf_query`, and `rerank` in child Langfuse spans during Milestone 6.

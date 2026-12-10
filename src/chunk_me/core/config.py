@@ -61,6 +61,15 @@ class Settings(BaseSettings):
     embedding_cache_ttl_seconds: int = Field(default=60 * 60 * 24 * 7, ge=60)
     embedding_timeout_seconds: float = Field(default=30.0, gt=0.0)
 
+    # Hybrid Retrieval & FlashRank Reranking (Milestone 3)
+    flashrank_model_name: str = "ms-marco-MiniLM-L-12-v2"
+    flashrank_cache_dir: str = ".cache/flashrank"
+    flashrank_max_length: int = Field(default=512, ge=64, le=2048)
+    retrieval_default_top_k: int = Field(default=5, ge=1, le=50)
+    retrieval_rrf_k: int = Field(default=60, ge=1, le=1000)
+    retrieval_candidate_multiplier: int = Field(default=4, ge=1, le=20)
+    retrieval_min_candidates: int = Field(default=30, ge=5, le=200)
+
     # CORS & Iframe compatibility
     cors_origins: list[str] = Field(
         default_factory=lambda: ["http://localhost:5173", "http://localhost:8000"]
