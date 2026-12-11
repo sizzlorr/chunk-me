@@ -1,11 +1,21 @@
 """Unit tests for FlashRankReranker adapter, thread offloading, and ONNX smoke check."""
 
+import asyncio
 import threading
+import time
 from typing import Any
+from uuid import uuid4
 
 import numpy as np
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from chunk_me.services.reranker import FlashRankReranker, RerankCandidate
+from chunk_me.db.models import DocumentIndex
+from chunk_me.services.reranker import FlashRankReranker, RerankCandidate, RerankScore
+from chunk_me.services.retrieval import (
+    FusedCandidate,
+    HybridRetrievalService,
+    build_relaxed_or_query,
+)
 
 
 class _SpyRanker:
@@ -87,3 +97,126 @@ async def test_flashrank_real_onnx_smoke() -> None:
     assert len(results) == 2
     assert results[0].id == "relevant"
     assert results[0].score > results[1].score
+
+
+async def test_flashrank_warmup_loads_ranker_off_thread() -> None:
+    spy = _SpyRanker({})
+    reranker = FlashRankReranker(ranker=spy)
+    await reranker.warmup()
+    assert reranker._get_ranker_sync() is spy
+
+
+def test_build_relaxed_or_query_sanitizes_and_strips_operators() -> None:
+    assert (
+        build_relaxed_or_query("What is RRF and how does FlashRank work?")
+        == "What OR is OR RRF OR how OR does OR FlashRank OR work"
+    )
+    assert build_relaxed_or_query("... !!! ???") == ""
+    assert build_relaxed_or_query("and or not") == ""
+
+
+class _DummyEmbeddingProvider:
+    model_name = "dummy"
+    dimensions = 768
+
+    async def embed_texts(
+        self,
+        texts: Any,
+        *,
+        task_type: str = "RETRIEVAL_DOCUMENT",
+    ) -> list[list[float]]:
+        _ = (texts, task_type)
+        return []
+
+    async def embed_query(self, query: str) -> list[float]:
+        _ = query
+        return [0.1] * 768
+
+
+class _SlowReranker:
+    async def rerank(
+        self,
+        query: str,
+        candidates: Any,
+        *,
+        top_k: int,
+    ) -> list[RerankScore]:
+        _ = (query, candidates, top_k)
+        await asyncio.sleep(0.25)
+        return []
+
+
+class _TimeoutTestRetrievalService(HybridRetrievalService):
+    async def _load_authorized_index(
+        self,
+        session: AsyncSession,
+        *,
+        document_id: Any,
+        index_id: Any,
+        session_id: str | None,
+    ) -> DocumentIndex:
+        _ = (session, session_id)
+        return DocumentIndex(
+            id=index_id,
+            document_id=document_id,
+            config_hash="a" * 64,
+            strategy="recursive",
+            config={"strategy": "recursive", "chunk_size": 512, "chunk_overlap": 64},
+            status="ready",
+            total_chunks=1,
+            embedded_chunks=1,
+        )
+
+    async def _execute_rrf_query(
+        self,
+        session: AsyncSession,
+        *,
+        index_id: Any,
+        query_text: str,
+        query_vec: list[float],
+        candidate_k: int,
+        rrf_k: int,
+    ) -> list[FusedCandidate]:
+        _ = (session, index_id, query_text, query_vec, candidate_k, rrf_k)
+        return [
+            FusedCandidate(
+                chunk_id=uuid4(),
+                parent_chunk_id=None,
+                chunk_level="standard",
+                chunk_index=0,
+                content="First RRF chunk.",
+                token_count=4,
+                page_number=1,
+                section_path=None,
+                dense_score=0.9,
+                sparse_score=0.5,
+                rrf_score=0.032,
+            )
+        ]
+
+    async def _fetch_parents(self, session: AsyncSession, parent_ids: set[Any]) -> dict[Any, Any]:
+        _ = (session, parent_ids)
+        return {}
+
+
+async def test_retrieval_rerank_timeout_falls_back_to_rrf() -> None:
+    service = _TimeoutTestRetrievalService(
+        embedding_provider=_DummyEmbeddingProvider(),
+        reranker=_SlowReranker(),
+        rerank_timeout_seconds=0.02,
+    )
+    started = time.perf_counter()
+    res = await service.retrieve(
+        None,  # type: ignore[arg-type]
+        document_id=uuid4(),
+        index_id=uuid4(),
+        query="RRF fallback",
+        top_k=5,
+        use_reranker=True,
+    )
+    elapsed = time.perf_counter() - started
+    assert elapsed < 0.2
+    assert res.telemetry.reranker_enabled is False
+    assert len(res.chunks) == 1
+    assert res.chunks[0].rerank_score is None
+    assert res.chunks[0].final_rank == 1

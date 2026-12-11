@@ -455,3 +455,83 @@ async def test_retrieval_enforces_session_isolation_and_ready_status(
             if row is not None:
                 await session.delete(row)
                 await session.commit()
+
+
+async def test_hybrid_rrf_uses_relaxed_or_sparse_fallback_on_verbose_query(
+    pg_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """Verbose natural-language queries with extra unmatched words fall back to OR sparse FTS."""
+    doc_id = uuid4()
+    index_id = uuid4()
+
+    async with pg_session_factory() as session:
+        session.add(
+            Document(
+                id=doc_id,
+                session_id="relaxed-or-session",
+                is_demo=False,
+                filename="relaxed_fts.md",
+                content_type="text/markdown",
+                byte_size=256,
+                sha256="f" * 64,
+                raw_text="relaxed fts fallback test",
+                page_map=[],
+            )
+        )
+        session.add(
+            DocumentIndex(
+                id=index_id,
+                document_id=doc_id,
+                config_hash="z" * 64,
+                strategy="recursive",
+                config={"strategy": "recursive", "chunk_size": 512, "chunk_overlap": 64},
+                status="ready",
+                total_chunks=1,
+                embedded_chunks=1,
+            )
+        )
+        await session.flush()
+
+        chunk = Chunk(
+            id=uuid4(),
+            index_id=index_id,
+            document_id=doc_id,
+            chunk_level="standard",
+            chunk_index=0,
+            content="Reciprocal rank fusion combines pgvector cosine similarity with GIN FTS.",
+            token_count=12,
+            page_number=1,
+            metadata_json={},
+            embedding=_basis_vector(0.0, 1.0),
+        )
+        session.add(chunk)
+        await session.commit()
+
+    try:
+        service = HybridRetrievalService(
+            embedding_provider=_QueryBasisEmbeddingProvider(),
+            reranker=None,
+            candidate_multiplier=1,
+            min_candidates=5,
+        )
+        async with pg_session_factory() as session:
+            response = await service.retrieve(
+                session,
+                document_id=doc_id,
+                index_id=index_id,
+                query="How does pgvector cosine similarity work alongside nonexistenttokenxyz?",
+                top_k=5,
+                use_reranker=False,
+                session_id="relaxed-or-session",
+            )
+
+        assert response.telemetry.sparse_candidates == 1
+        assert len(response.chunks) == 1
+        assert response.chunks[0].sparse_score is not None
+        assert response.chunks[0].sparse_score > 0.0
+    finally:
+        async with pg_session_factory() as session:
+            row = await session.get(Document, doc_id)
+            if row is not None:
+                await session.delete(row)
+                await session.commit()

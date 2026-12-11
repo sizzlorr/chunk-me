@@ -2,7 +2,7 @@ import { AlertTriangle, Clock, Coins, Cpu, RefreshCw, Zap } from "lucide-react";
 import type { ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import type { ArenaSide, SideMetrics } from "../../api/types";
+import type { ArenaSide, CitationCheckResult, SideMetrics } from "../../api/types";
 import { Tooltip } from "../ui/Tooltip";
 
 interface StreamColumnProps {
@@ -12,6 +12,8 @@ interface StreamColumnProps {
   retrievalTooltip?: string;
   content: string;
   metrics: SideMetrics;
+  citationCheck?: CitationCheckResult | null;
+  maxCitationIndex?: number;
   streaming: boolean;
   retrying?: boolean;
   retryDisabled?: boolean;
@@ -149,6 +151,8 @@ export function StreamColumn({
   retrievalTooltip,
   content,
   metrics,
+  citationCheck = null,
+  maxCitationIndex,
   streaming,
   retrying = false,
   retryDisabled = false,
@@ -226,12 +230,31 @@ export function StreamColumn({
                 a({ href, children }: { href?: string; children?: ReactNode }) {
                   if (href && href.startsWith("#cite-")) {
                     const num = Number(href.slice(6));
+                    const isInvalid =
+                      (citationCheck?.invalid_indices.includes(num) ?? false) ||
+                      (maxCitationIndex !== undefined && (num < 1 || num > maxCitationIndex));
+                    const isVerified =
+                      !isInvalid &&
+                      citationCheck !== null &&
+                      citationCheck !== undefined &&
+                      citationCheck.valid_indices.includes(num);
+                    const pillStyle = isInvalid
+                      ? "border-rose-500/50 bg-rose-500/15 text-rose-200 hover:bg-rose-500/25"
+                      : isVerified
+                        ? "border-emerald-500/45 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25"
+                        : "border-cyan-500/40 bg-cyan-500/15 text-cyan-200 hover:bg-cyan-400/25";
+                    const pillTitle = isInvalid
+                      ? `Out-of-range citation [${num}] — no matching retrieved chunk`
+                      : isVerified
+                        ? `Verified citation [${num}] — click to inspect chunk`
+                        : `Inspect retrieved chunk [${num}]`;
+
                     return (
                       <button
                         type="button"
                         onClick={() => onCitationClick(num)}
-                        className="mx-0.5 inline-flex items-center rounded border border-cyan-500/40 bg-cyan-500/15 px-1.5 py-0.5 font-mono text-xs font-semibold text-cyan-200 transition hover:bg-cyan-400/25"
-                        title={`Inspect retrieved chunk [${num}]`}
+                        className={`mx-0.5 inline-flex items-center rounded border px-1.5 py-0.5 font-mono text-xs font-semibold transition ${pillStyle}`}
+                        title={pillTitle}
                       >
                         {children}
                       </button>

@@ -1,6 +1,7 @@
 """Asynchronous, idempotent document chunking and embedding indexing pipeline."""
 
 import asyncio
+from datetime import UTC, datetime
 from uuid import UUID
 
 from sqlalchemy import delete, select
@@ -35,6 +36,21 @@ class IndexingService:
         self._active_tasks: set[asyncio.Task[DocumentIndex | None]] = set()
         self._logger = get_logger(__name__)
 
+    async def retry_failed_index(
+        self,
+        session: AsyncSession,
+        *,
+        index_row: DocumentIndex,
+    ) -> None:
+        """Delete partial chunks and reset a failed ``DocumentIndex`` to ``pending``."""
+        await session.execute(delete(Chunk).where(Chunk.index_id == index_row.id))
+        index_row.status = "pending"
+        index_row.total_chunks = 0
+        index_row.embedded_chunks = 0
+        index_row.error_message = None
+        index_row.created_at = datetime.now(tz=UTC)
+        await session.flush()
+
     async def get_or_create_index(
         self,
         session: AsyncSession,
@@ -56,12 +72,7 @@ class IndexingService:
         existing = await session.scalar(stmt)
         if existing is not None:
             if existing.status == "failed":
-                await session.execute(delete(Chunk).where(Chunk.index_id == existing.id))
-                existing.status = "pending"
-                existing.total_chunks = 0
-                existing.embedded_chunks = 0
-                existing.error_message = None
-                await session.flush()
+                await self.retry_failed_index(session, index_row=existing)
                 return existing, True
             return existing, False
 

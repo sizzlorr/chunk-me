@@ -31,6 +31,7 @@ export function LeftPane({
   const [addingStrategy, setAddingStrategy] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deletingIndexId, setDeletingIndexId] = useState<string | null>(null);
+  const [retryingIndexId, setRetryingIndexId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [recommendationsByDoc, setRecommendationsByDoc] = useState<
     Record<string, ProfilerRecommendation>
@@ -159,6 +160,19 @@ export function LeftPane({
     }
   }
 
+  async function handleRetryIndex(indexId: string) {
+    setRetryingIndexId(indexId);
+    setError(null);
+    try {
+      const updated = await apiClient.retryIndex(indexId);
+      upsertIndexOnDocument(updated);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.detail : "Failed to retry failed strategy.");
+    } finally {
+      setRetryingIndexId(null);
+    }
+  }
+
   const selectedDocument = documents.find((doc) => doc.id === selectedDocumentId) ?? null;
 
   useEffect(() => {
@@ -168,6 +182,35 @@ export function LeftPane({
   const activeRecommendation = selectedDocument
     ? recommendationsByDoc[selectedDocument.id] ?? null
     : null;
+
+  const selectedDocId = selectedDocument?.id ?? null;
+  const selectedThreadId = selectedDocument?.profiler_thread_id ?? null;
+  const hasSelectedRecommendation = selectedDocId
+    ? Boolean(recommendationsByDoc[selectedDocId])
+    : false;
+
+  useEffect(() => {
+    if (!selectedDocId || !selectedThreadId || hasSelectedRecommendation) {
+      return;
+    }
+    let cancelled = false;
+    void apiClient
+      .getDocumentProfilerState(selectedDocId)
+      .then((state) => {
+        if (!cancelled) {
+          setRecommendationsByDoc((prev) => ({
+            ...prev,
+            [selectedDocId]: state.recommendation,
+          }));
+        }
+      })
+      .catch(() => {
+        // Keep safe default StrategyForm fallback if checkpoint state is unavailable
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedDocId, selectedThreadId, hasSelectedRecommendation]);
 
   return (
     <aside className="flex h-full flex-col border-r border-slate-800/90 bg-slate-950/70">
@@ -235,6 +278,7 @@ export function LeftPane({
                   background Gemini embeddings.
                 </p>
                 <StrategyForm
+                  key={`${selectedDocument.id}-${activeRecommendation ? "hydrated" : "fallback"}`}
                   initialConfig={
                     activeRecommendation?.recommended_config ?? {
                       strategy: "recursive",
@@ -257,6 +301,8 @@ export function LeftPane({
               addingStrategy={addingStrategy}
               onDeleteIndex={(indexId) => void handleDeleteIndex(selectedDocument.id, indexId)}
               deletingIndexId={deletingIndexId}
+              onRetryIndex={(indexId) => void handleRetryIndex(indexId)}
+              retryingIndexId={retryingIndexId}
             />
           </div>
         )}

@@ -11,7 +11,11 @@ from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 import chunk_me.core.cleanup as cleanup_module
-from chunk_me.core.cleanup import SessionCleanupWorker, purge_expired_session_documents
+from chunk_me.core.cleanup import (
+    SessionCleanupWorker,
+    purge_expired_session_documents,
+    recover_stale_indexes,
+)
 
 
 class _FakeScalarResult:
@@ -104,3 +108,35 @@ async def test_session_cleanup_worker_survives_errors_and_stops_cleanly(
 
     await worker.stop()
     assert calls >= 3
+
+
+async def test_recover_stale_indexes_compiles_startup_and_periodic_updates() -> None:
+    startup_session = _StubCleanupSession([uuid4()])
+    startup_factory = cast(async_sessionmaker[AsyncSession], lambda: startup_session)
+
+    recovered_startup = await recover_stale_indexes(startup_factory, older_than_seconds=0)
+    assert recovered_startup == 1
+    assert startup_session.committed is True
+    startup_sql = str(
+        startup_session.statements[0].compile(dialect=cast(Any, postgresql.dialect)()),
+    )
+    assert "UPDATE document_indexes" in startup_sql
+    assert "document_indexes.status =" in startup_sql
+
+    periodic_session = _StubCleanupSession([uuid4(), uuid4()])
+    periodic_factory = cast(async_sessionmaker[AsyncSession], lambda: periodic_session)
+    fixed_now = datetime(2026, 12, 11, 12, 0, tzinfo=UTC)
+
+    recovered_periodic = await recover_stale_indexes(
+        periodic_factory,
+        older_than_seconds=900,
+        now=fixed_now,
+    )
+    assert recovered_periodic == 2
+    assert periodic_session.committed is True
+    periodic_sql = str(
+        periodic_session.statements[0].compile(dialect=cast(Any, postgresql.dialect)()),
+    )
+    assert "UPDATE document_indexes" in periodic_sql
+    assert "document_indexes.status IN" in periodic_sql
+    assert "document_indexes.created_at <" in periodic_sql

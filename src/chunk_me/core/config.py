@@ -65,6 +65,8 @@ class Settings(BaseSettings):
     flashrank_model_name: str = "ms-marco-MiniLM-L-12-v2"
     flashrank_cache_dir: str = ".cache/flashrank"
     flashrank_max_length: int = Field(default=512, ge=64, le=2048)
+    flashrank_timeout_seconds: float = Field(default=8.0, gt=0.0)
+    flashrank_prewarm: bool = True
     retrieval_default_top_k: int = Field(default=5, ge=1, le=50)
     retrieval_rrf_k: int = Field(default=60, ge=1, le=1000)
     retrieval_candidate_multiplier: int = Field(default=4, ge=1, le=20)

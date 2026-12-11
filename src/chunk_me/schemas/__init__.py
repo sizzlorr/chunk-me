@@ -33,6 +33,7 @@ from chunk_me.schemas.profiler import (
     CreateIndexRequest,
     DocumentFeatures,
     ProfilerRecommendation,
+    ProfilerStateResponse,
     UploadDocumentResponse,
 )
 from chunk_me.schemas.retrieval import (
@@ -66,6 +67,7 @@ __all__ = [
     "ParentChildConfig",
     "ParseResult",
     "ProfilerRecommendation",
+    "ProfilerStateResponse",
     "RecursiveConfig",
     "RetrievalSnapshot",
     "RetrievalTelemetry",

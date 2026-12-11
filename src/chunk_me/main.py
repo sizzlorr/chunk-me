@@ -19,7 +19,7 @@ from psycopg_pool import AsyncConnectionPool
 from chunk_me.agents.profiler import ProfilerAgent
 from chunk_me.api.v1.router import api_v1_router
 from chunk_me.core.budget import DailyBudgetTracker
-from chunk_me.core.cleanup import SessionCleanupWorker
+from chunk_me.core.cleanup import SessionCleanupWorker, recover_stale_indexes
 from chunk_me.core.config import Settings, get_settings
 from chunk_me.core.database import create_db_engine, create_session_factory
 from chunk_me.core.logging import configure_logging, get_logger
@@ -76,6 +76,7 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         reranker=reranker,
         candidate_multiplier=settings.retrieval_candidate_multiplier,
         min_candidates=settings.retrieval_min_candidates,
+        rerank_timeout_seconds=settings.flashrank_timeout_seconds,
     )
     arena_service = ArenaService(
         session_factory=db_session_factory,
@@ -111,11 +112,23 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         observability=observability,
     )
 
+    if settings.flashrank_prewarm and settings.app_env != "test":
+        try:
+            await reranker.warmup()
+        except Exception as exc:
+            logger.warning("flashrank_prewarm_failed", error=str(exc))
+
+    try:
+        await recover_stale_indexes(db_session_factory, older_than_seconds=0)
+    except Exception as exc:
+        logger.warning("startup_stale_index_recovery_failed", error=str(exc))
+
     cleanup_worker: SessionCleanupWorker | None = None
     if settings.session_cleanup_enabled:
         cleanup_worker = SessionCleanupWorker(
             db_session_factory,
             interval_seconds=settings.session_cleanup_interval_seconds,
+            stale_index_timeout_seconds=settings.session_cleanup_interval_seconds,
         )
         cleanup_worker.start()
 

@@ -107,6 +107,13 @@ export interface UploadDocumentResponse {
   thread_id: string;
 }
 
+export interface ProfilerStateResponse {
+  document_id: string;
+  thread_id: string;
+  features: DocumentFeatures;
+  recommendation: ProfilerRecommendation;
+}
+
 export type ArenaMode = "model_comparison" | "strategy_comparison";
 export type ArenaSide = "a" | "b";
 

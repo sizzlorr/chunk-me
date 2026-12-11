@@ -316,6 +316,24 @@ class ProfilerAgent:
         recommendation = ProfilerRecommendation.model_validate(result["recommendation"])
         return resolved_thread_id, features, recommendation
 
+    async def get_pending_profile(
+        self,
+        *,
+        thread_id: str,
+    ) -> tuple[DocumentFeatures, ProfilerRecommendation] | None:
+        """Read pending ``(features, recommendation)`` from the LangGraph checkpoint."""
+        snapshot = await self._graph.aget_state(
+            config={"configurable": {"thread_id": thread_id}},
+        )
+        values = (
+            snapshot.values if snapshot is not None and isinstance(snapshot.values, dict) else {}
+        )
+        if "features" not in values or "recommendation" not in values:
+            return None
+        features = DocumentFeatures.model_validate(values["features"])
+        recommendation = ProfilerRecommendation.model_validate(values["recommendation"])
+        return features, recommendation
+
     async def approve_and_enqueue(
         self,
         *,

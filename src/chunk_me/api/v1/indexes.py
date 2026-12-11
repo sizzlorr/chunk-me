@@ -1,19 +1,28 @@
 """Index status polling and deletion endpoints."""
 
+from typing import cast
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from chunk_me.core.budget import require_daily_budget
 from chunk_me.core.database import get_db_session
+from chunk_me.core.rate_limit import require_session_rate_limit
 from chunk_me.core.security import get_current_session
 from chunk_me.db.models import Document, DocumentIndex
 from chunk_me.schemas.auth import SessionClaims
 from chunk_me.schemas.documents import IndexJobStatus
+from chunk_me.services.indexing import IndexingService
 
 router = APIRouter(prefix="/indexes", tags=["indexes"])
+
+
+def get_indexing_service(request: Request) -> IndexingService:
+    """Retrieve the ``IndexingService`` singleton from FastAPI application state."""
+    return cast(IndexingService, request.app.state.indexing_service)
 
 
 @router.get("/{index_id}", response_model=IndexJobStatus)
@@ -75,3 +84,45 @@ async def delete_index(
     await db.delete(index_row)
     await db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/{index_id}/retry", response_model=IndexJobStatus)
+async def retry_failed_index(
+    index_id: UUID,
+    session: SessionClaims = Depends(get_current_session),
+    _rate_limit: None = Depends(require_session_rate_limit("index")),
+    _budget: None = Depends(require_daily_budget),
+    db: AsyncSession = Depends(get_db_session),
+    indexing_service: IndexingService = Depends(get_indexing_service),
+) -> IndexJobStatus:
+    """Re-queue a ``failed`` chunking strategy index on a user-uploaded document."""
+    stmt = (
+        select(DocumentIndex)
+        .options(selectinload(DocumentIndex.document))
+        .join(Document, DocumentIndex.document_id == Document.id)
+        .where(
+            DocumentIndex.id == index_id,
+            Document.is_demo.is_(True) | (Document.session_id == session.session_id),
+        )
+    )
+    index_row = await db.scalar(stmt)
+    if index_row is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Index {index_id} was not found.",
+        )
+    if index_row.document.is_demo:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Demo documents are read-only and their indexes cannot be retried.",
+        )
+    if index_row.status != "failed":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Only failed indexes can be retried (status={index_row.status}).",
+        )
+
+    await indexing_service.retry_failed_index(db, index_row=index_row)
+    await db.commit()
+    indexing_service.start_background_indexing_for_index(index_id=index_row.id)
+    return IndexJobStatus.model_validate(index_row)

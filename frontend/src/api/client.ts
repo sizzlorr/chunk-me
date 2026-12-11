@@ -4,6 +4,7 @@ import type {
   DocumentSummary,
   IndexJobStatus,
   ModelCatalogItem,
+  ProfilerStateResponse,
   SessionRole,
   TokenResponse,
   UploadDocumentResponse,
@@ -122,6 +123,10 @@ export const apiClient = {
     return apiFetch<DocumentSummary>(`/api/v1/documents/${documentId}`);
   },
 
+  async getDocumentProfilerState(documentId: string): Promise<ProfilerStateResponse> {
+    return apiFetch<ProfilerStateResponse>(`/api/v1/documents/${documentId}/profiler`);
+  },
+
   async deleteDocument(documentId: string): Promise<void> {
     await apiFetch<void>(`/api/v1/documents/${documentId}`, {
       method: "DELETE",
@@ -158,6 +163,12 @@ export const apiClient = {
   async deleteIndex(indexId: string): Promise<void> {
     await apiFetch<void>(`/api/v1/indexes/${indexId}`, {
       method: "DELETE",
+    });
+  },
+
+  async retryIndex(indexId: string): Promise<IndexJobStatus> {
+    return apiFetch<IndexJobStatus>(`/api/v1/indexes/${indexId}/retry`, {
+      method: "POST",
     });
   },
 

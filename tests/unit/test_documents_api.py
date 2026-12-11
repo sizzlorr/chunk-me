@@ -10,6 +10,7 @@ from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from chunk_me.api.v1.documents import get_indexing_service, get_profiler_agent
+from chunk_me.api.v1.indexes import get_indexing_service as get_indexes_indexing_service
 from chunk_me.core.config import Settings
 from chunk_me.core.database import get_db_session
 from chunk_me.core.security import create_access_token
@@ -100,6 +101,21 @@ class _StubProfilerAgent:
         rec = self.analyzer.recommend_heuristic(features)
         return "thread-hitl-1", features, rec
 
+    async def get_pending_profile(
+        self,
+        *,
+        thread_id: str,
+    ) -> tuple[DocumentFeatures, ProfilerRecommendation] | None:
+        if thread_id == "missing-thread":
+            return None
+        features = self.analyzer.analyze(
+            raw_text="# Title\nBody paragraph.",
+            filename="user.md",
+            content_type="text/markdown",
+            page_count=1,
+        )
+        return features, self.analyzer.recommend_heuristic(features)
+
     async def approve_and_enqueue(
         self,
         *,
@@ -147,6 +163,17 @@ class _StubIndexingService:
         )
         self._db.indexes[idx.id] = idx
         return idx, True
+
+    async def retry_failed_index(
+        self,
+        _session: AsyncSession,
+        *,
+        index_row: DocumentIndex,
+    ) -> None:
+        index_row.status = "pending"
+        index_row.total_chunks = 0
+        index_row.embedded_chunks = 0
+        index_row.error_message = None
 
     def start_background_indexing_for_index(self, *, index_id: UUID) -> None:
         self.started.append(index_id)
@@ -428,5 +455,119 @@ async def test_delete_index_enforces_demo_immutability_running_guard_and_session
         fake_db.next_scalar_queue.append(None)
         del_404 = await async_client.delete(f"/api/v1/indexes/{uuid4()}", headers=headers)
         assert del_404.status_code == 404
+    finally:
+        test_app.dependency_overrides.clear()
+
+
+async def test_get_document_profiler_state_and_retry_failed_index(
+    test_app: FastAPI,
+    async_client: AsyncClient,
+    test_settings: Settings,
+) -> None:
+    """Verify HITL profiler hydration on refresh and POST /indexes/{id}/retry guards."""
+    fake_db = _FakeAsyncSession()
+    profiler = _StubProfilerAgent(fake_db)
+    indexer = _StubIndexingService(fake_db)
+
+    pending_doc = _make_doc(session_id="sess-owner", is_demo=False, thread_id="thread-hitl-1")
+    approved_doc = _make_doc(session_id="sess-owner", is_demo=False, thread_id=None)
+    demo_doc = _make_doc(session_id=None, is_demo=True, thread_id=None)
+
+    failed_idx = DocumentIndex(
+        id=uuid4(),
+        document_id=approved_doc.id,
+        config_hash="f" * 64,
+        strategy="recursive",
+        config={"strategy": "recursive", "chunk_size": 512, "chunk_overlap": 64},
+        status="failed",
+        total_chunks=5,
+        embedded_chunks=2,
+        error_message="429 RESOURCE_EXHAUSTED",
+        document=approved_doc,
+        created_at=datetime.now(tz=UTC),
+    )
+    ready_idx = DocumentIndex(
+        id=uuid4(),
+        document_id=approved_doc.id,
+        config_hash="g" * 64,
+        strategy="semantic",
+        config={"strategy": "semantic", "breakpoint_threshold": 0.75, "min_chunk_size": 128},
+        status="ready",
+        total_chunks=4,
+        embedded_chunks=4,
+        document=approved_doc,
+        created_at=datetime.now(tz=UTC),
+    )
+    demo_failed_idx = DocumentIndex(
+        id=uuid4(),
+        document_id=demo_doc.id,
+        config_hash="h" * 64,
+        strategy="recursive",
+        config={"strategy": "recursive", "chunk_size": 512, "chunk_overlap": 64},
+        status="failed",
+        total_chunks=0,
+        embedded_chunks=0,
+        document=demo_doc,
+        created_at=datetime.now(tz=UTC),
+    )
+
+    async def _override_db() -> AsyncIterator[AsyncSession]:
+        yield fake_db  # type: ignore[misc]
+
+    test_app.dependency_overrides[get_db_session] = _override_db
+    test_app.dependency_overrides[get_profiler_agent] = lambda: profiler
+    test_app.dependency_overrides[get_indexes_indexing_service] = lambda: indexer
+    headers = _auth_header(test_settings, session_id="sess-owner")
+
+    try:
+        fake_db.next_scalar_queue.append(pending_doc)
+        prof_ok = await async_client.get(
+            f"/api/v1/documents/{pending_doc.id}/profiler",
+            headers=headers,
+        )
+        assert prof_ok.status_code == 200
+        prof_body = prof_ok.json()
+        assert prof_body["document_id"] == str(pending_doc.id)
+        assert prof_body["thread_id"] == "thread-hitl-1"
+        assert "recommended_config" in prof_body["recommendation"]
+
+        fake_db.next_scalar_queue.append(approved_doc)
+        prof_no_thread = await async_client.get(
+            f"/api/v1/documents/{approved_doc.id}/profiler",
+            headers=headers,
+        )
+        assert prof_no_thread.status_code == 404
+
+        fake_db.next_scalar_queue.append(failed_idx)
+        retry_ok = await async_client.post(
+            f"/api/v1/indexes/{failed_idx.id}/retry",
+            headers=headers,
+        )
+        assert retry_ok.status_code == 200
+        retry_body = retry_ok.json()
+        assert retry_body["status"] == "pending"
+        assert retry_body["error_message"] is None
+        assert indexer.started == [failed_idx.id]
+
+        fake_db.next_scalar_queue.append(ready_idx)
+        retry_ready = await async_client.post(
+            f"/api/v1/indexes/{ready_idx.id}/retry",
+            headers=headers,
+        )
+        assert retry_ready.status_code == 409
+
+        fake_db.next_scalar_queue.append(demo_failed_idx)
+        retry_demo = await async_client.post(
+            f"/api/v1/indexes/{demo_failed_idx.id}/retry",
+            headers=headers,
+        )
+        assert retry_demo.status_code == 403
+
+        fake_db.next_scalar_queue.append(None)
+        retry_404 = await async_client.post(
+            f"/api/v1/indexes/{uuid4()}/retry",
+            headers=headers,
+        )
+        assert retry_404.status_code == 404
     finally:
         test_app.dependency_overrides.clear()

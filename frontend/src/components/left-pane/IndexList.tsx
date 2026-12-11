@@ -1,4 +1,4 @@
-import { AlertCircle, CheckCircle2, Layers, Loader2, Plus, Trash2 } from "lucide-react";
+import { AlertCircle, CheckCircle2, Layers, Loader2, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { apiClient } from "../../api/client";
 import type { ChunkingConfig, DocumentSummary, IndexJobStatus } from "../../api/types";
@@ -11,6 +11,8 @@ interface IndexListProps {
   addingStrategy: boolean;
   onDeleteIndex: (indexId: string) => void;
   deletingIndexId: string | null;
+  onRetryIndex?: (indexId: string) => void;
+  retryingIndexId?: string | null;
 }
 
 const DEFAULT_SECOND_STRATEGY: ChunkingConfig = {
@@ -40,6 +42,8 @@ export function IndexList({
   addingStrategy,
   onDeleteIndex,
   deletingIndexId,
+  onRetryIndex,
+  retryingIndexId = null,
 }: IndexListProps) {
   const [showAddForm, setShowAddForm] = useState(false);
 
@@ -167,6 +171,22 @@ export function IndexList({
                         <AlertCircle className="h-3 w-3" />
                         Failed
                       </span>
+                    )}
+
+                    {idx.status === "failed" && !document.is_demo && onRetryIndex && (
+                      <button
+                        type="button"
+                        onClick={() => onRetryIndex(idx.id)}
+                        disabled={retryingIndexId === idx.id || deletingIndexId === idx.id}
+                        aria-label={`Retry ${idx.strategy} strategy`}
+                        title="Retry failed indexing"
+                        className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-950/40 px-2 py-0.5 text-[11px] font-medium text-amber-200 transition hover:border-amber-400 hover:bg-amber-900/50 disabled:opacity-50"
+                      >
+                        <RefreshCw
+                          className={`h-3 w-3 ${retryingIndexId === idx.id ? "animate-spin" : ""}`}
+                        />
+                        <span>Retry</span>
+                      </button>
                     )}
 
                     {!document.is_demo && (

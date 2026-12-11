@@ -154,3 +154,30 @@ async def test_profiler_agent_falls_back_to_heuristic_when_llm_unavailable() -> 
 
     assert recommendation.used_fallback is True
     assert isinstance(recommendation.recommended_config, RecursiveConfig)
+
+
+async def test_profiler_agent_get_pending_profile_hydrates_paused_state() -> None:
+    """get_pending_profile restores paused features and recommendation for refresh recovery."""
+    llm = _StubLLMProvider(fail=False)
+    indexer = _StubIndexingService()
+    agent = ProfilerAgent(
+        session_factory=_fake_session_factory(),
+        indexing_service=indexer,  # type: ignore[arg-type]
+        llm_provider=llm,
+        checkpointer=MemorySaver(),
+    )
+
+    assert await agent.get_pending_profile(thread_id="missing-thread-id") is None
+
+    thread_id, expected_features, expected_rec = await agent.start_profile(
+        document_id=uuid4(),
+        filename="spec.pdf",
+        content_type="application/pdf",
+        page_count=4,
+        raw_text="# Spec\nDetailed engineering architecture narrative.\n\nMore prose.",
+    )
+    restored = await agent.get_pending_profile(thread_id=thread_id)
+    assert restored is not None
+    restored_features, restored_rec = restored
+    assert restored_features == expected_features
+    assert restored_rec == expected_rec

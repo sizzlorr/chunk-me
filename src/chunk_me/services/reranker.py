@@ -86,6 +86,10 @@ class FlashRankReranker:
         scored.sort(key=lambda item: item.score, reverse=True)
         return scored[:top_k]
 
+    async def warmup(self) -> None:
+        """Load the FlashRank ONNX model on a worker thread prior to serving traffic."""
+        await asyncio.to_thread(self._get_ranker_sync)
+
     async def rerank(
         self,
         query: str,

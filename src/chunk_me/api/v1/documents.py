@@ -21,6 +21,7 @@ from chunk_me.schemas.documents import DocumentSummary, IndexJobStatus
 from chunk_me.schemas.profiler import (
     ApproveIndexRequest,
     CreateIndexRequest,
+    ProfilerStateResponse,
     UploadDocumentResponse,
 )
 from chunk_me.services.indexing import IndexingService
@@ -91,6 +92,40 @@ async def get_document(
         session_id=session.session_id,
     )
     return DocumentSummary.model_validate(doc)
+
+
+@router.get("/{document_id}/profiler", response_model=ProfilerStateResponse)
+async def get_document_profiler_state(
+    document_id: UUID,
+    session: SessionClaims = Depends(get_current_session),
+    db: AsyncSession = Depends(get_db_session),
+    profiler_agent: ProfilerAgent = Depends(get_profiler_agent),
+) -> ProfilerStateResponse:
+    """Return pending HITL Profiler features and recommendation for page-refresh recovery."""
+    doc = await _load_accessible_document(
+        db,
+        document_id=document_id,
+        session_id=session.session_id,
+    )
+    if not doc.profiler_thread_id:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Document has no pending Profiler approval thread.",
+        )
+
+    pending = await profiler_agent.get_pending_profile(thread_id=doc.profiler_thread_id)
+    if pending is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Profiler checkpoint state was not found.",
+        )
+    features, recommendation = pending
+    return ProfilerStateResponse(
+        document_id=doc.id,
+        thread_id=doc.profiler_thread_id,
+        features=features,
+        recommendation=recommendation,
+    )
 
 
 @router.delete("/{document_id}", status_code=status.HTTP_204_NO_CONTENT)

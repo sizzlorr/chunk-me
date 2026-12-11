@@ -1,5 +1,7 @@
 """Hybrid dense + sparse (RRF) retrieval, parent-child hydration, and reranking."""
 
+import asyncio
+import re
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -10,6 +12,7 @@ from pgvector.sqlalchemy import Vector
 from sqlalchemy import bindparam, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from chunk_me.core.logging import get_logger
 from chunk_me.db.models import Chunk, Document, DocumentIndex
 from chunk_me.schemas.retrieval import (
     RetrievalTelemetry,
@@ -20,6 +23,26 @@ from chunk_me.services.embeddings import EmbeddingProvider
 from chunk_me.services.reranker import RerankCandidate, Reranker
 
 ChunkLevel = Literal["standard", "parent", "child"]
+_SPARSE_OPERATORS = frozenset({"and", "or", "not"})
+
+
+def build_relaxed_or_query(query_text: str) -> str:
+    """Build an ``OR``-joined keyword query for fallback when strict FTS returns 0 hits."""
+    raw_tokens = re.findall(r"[A-Za-z0-9_]+", query_text)
+    filtered = [tok for tok in raw_tokens if tok.lower() not in _SPARSE_OPERATORS]
+    long_tokens = [tok for tok in filtered if len(tok) >= 2]
+    candidates = long_tokens if long_tokens else filtered
+
+    deduped: list[str] = []
+    seen: set[str] = set()
+    for tok in candidates:
+        lowered = tok.lower()
+        if lowered not in seen:
+            seen.add(lowered)
+            deduped.append(tok)
+            if len(deduped) >= 24:
+                break
+    return " OR ".join(deduped)
 
 
 class IndexNotFoundError(LookupError):
@@ -166,7 +189,7 @@ WITH dense_candidates AS (
     ORDER BY (embedding <=> CAST(:query_vec AS vector)) ASC, id ASC
     LIMIT :candidate_k
 ),
-sparse_candidates AS (
+strict_sparse AS (
     SELECT
         id AS chunk_id,
         ts_rank_cd(tsv, websearch_to_tsquery('english', :query_text)) AS sparse_score,
@@ -179,6 +202,28 @@ sparse_candidates AS (
       AND tsv @@ websearch_to_tsquery('english', :query_text)
     ORDER BY ts_rank_cd(tsv, websearch_to_tsquery('english', :query_text)) DESC, id ASC
     LIMIT :candidate_k
+),
+relaxed_sparse AS (
+    SELECT
+        id AS chunk_id,
+        ts_rank_cd(tsv, websearch_to_tsquery('english', :relaxed_query_text)) AS sparse_score,
+        ROW_NUMBER() OVER (
+            ORDER BY ts_rank_cd(tsv, websearch_to_tsquery('english', :relaxed_query_text)) DESC,
+            id ASC
+        ) AS sparse_rank
+    FROM chunks
+    WHERE index_id = :index_id
+      AND embedding IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM strict_sparse)
+      AND CAST(:relaxed_query_text AS text) <> ''
+      AND tsv @@ websearch_to_tsquery('english', :relaxed_query_text)
+    ORDER BY ts_rank_cd(tsv, websearch_to_tsquery('english', :relaxed_query_text)) DESC, id ASC
+    LIMIT :candidate_k
+),
+sparse_candidates AS (
+    SELECT chunk_id, sparse_score, sparse_rank FROM strict_sparse
+    UNION ALL
+    SELECT chunk_id, sparse_score, sparse_rank FROM relaxed_sparse
 ),
 fused AS (
     SELECT
@@ -222,6 +267,7 @@ class HybridRetrievalService:
         min_candidates: int = 30,
         rerank_pool_multiplier: int = 3,
         min_rerank_pool: int = 20,
+        rerank_timeout_seconds: float = 8.0,
     ) -> None:
         self._embedding_provider = embedding_provider
         self._reranker = reranker
@@ -229,6 +275,8 @@ class HybridRetrievalService:
         self._min_candidates = max(1, min_candidates)
         self._rerank_pool_multiplier = max(1, rerank_pool_multiplier)
         self._min_rerank_pool = max(1, min_rerank_pool)
+        self._rerank_timeout_seconds = max(0.01, rerank_timeout_seconds)
+        self._logger = get_logger(__name__)
 
     async def retrieve(
         self,
@@ -275,7 +323,7 @@ class HybridRetrievalService:
 
         reranker_active = bool(use_reranker and self._reranker is not None)
         rerank_started = time.perf_counter()
-        final_chunks = await self._apply_reranking(
+        final_chunks, reranker_applied = await self._apply_reranking(
             query=query,
             hydrated=hydrated,
             top_k=top_k,
@@ -298,7 +346,7 @@ class HybridRetrievalService:
             sparse_candidates=sparse_count,
             fused_candidates=len(fused_candidates),
             hydrated_candidates=len(hydrated),
-            reranker_enabled=reranker_active,
+            reranker_enabled=reranker_applied,
             strategy=index_row.strategy,
         )
         return RetrieveResponse(
@@ -371,6 +419,7 @@ class HybridRetrievalService:
             {
                 "index_id": index_id,
                 "query_text": query_text,
+                "relaxed_query_text": build_relaxed_or_query(query_text),
                 "query_vec": query_vec,
                 "candidate_k": candidate_k,
                 "rrf_k": rrf_k,
@@ -430,11 +479,11 @@ class HybridRetrievalService:
         hydrated: list[HydratedCandidate],
         top_k: int,
         use_reranker: bool,
-    ) -> list[RetrievedChunk]:
+    ) -> tuple[list[RetrievedChunk], bool]:
         if not hydrated:
-            return []
+            return [], False
 
-        if not use_reranker or self._reranker is None:
+        def _rrf_fallback() -> list[RetrievedChunk]:
             return [
                 RetrievedChunk(
                     chunk_id=item.chunk_id,
@@ -457,13 +506,26 @@ class HybridRetrievalService:
                 for item in hydrated[:top_k]
             ]
 
+        if not use_reranker or self._reranker is None:
+            return _rrf_fallback(), False
+
         pool_size = max(top_k * self._rerank_pool_multiplier, self._min_rerank_pool)
         pool = hydrated[:pool_size]
-        reranked = await self._reranker.rerank(
-            query,
-            [RerankCandidate(id=str(item.chunk_id), text=item.content) for item in pool],
-            top_k=top_k,
-        )
+        try:
+            async with asyncio.timeout(self._rerank_timeout_seconds):
+                reranked = await self._reranker.rerank(
+                    query,
+                    [RerankCandidate(id=str(item.chunk_id), text=item.content) for item in pool],
+                    top_k=top_k,
+                )
+        except TimeoutError:
+            self._logger.warning(
+                "reranker_timeout_fallback",
+                timeout_seconds=self._rerank_timeout_seconds,
+                pool_size=len(pool),
+            )
+            return _rrf_fallback(), False
+
         by_id = {str(item.chunk_id): item for item in pool}
         results: list[RetrievedChunk] = []
         for final_rank, scored in enumerate(reranked, start=1):
@@ -490,4 +552,4 @@ class HybridRetrievalService:
                     final_rank=final_rank,
                 )
             )
-        return results
+        return results, True

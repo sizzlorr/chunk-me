@@ -145,6 +145,8 @@ export function ArenaRunCard({
           retrievalTooltip={formatRetrievalTooltip(run.retrieval_a)}
           content={run.response_a}
           metrics={run.metrics_a}
+          citationCheck={run.eval_result?.side_a.citation_check ?? null}
+          maxCitationIndex={run.retrieval_a.chunks.length}
           streaming={streaming}
           retrying={retryingSide === "a"}
           retryDisabled={retryDisabled}
@@ -158,6 +160,8 @@ export function ArenaRunCard({
           retrievalTooltip={formatRetrievalTooltip(snapshotB)}
           content={run.response_b}
           metrics={run.metrics_b}
+          citationCheck={run.eval_result?.side_b.citation_check ?? null}
+          maxCitationIndex={snapshotB.chunks.length}
           streaming={streaming}
           retrying={retryingSide === "b"}
           retryDisabled={retryDisabled}

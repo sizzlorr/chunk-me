@@ -1,6 +1,7 @@
 """Pydantic schemas for structural analysis, LangGraph Profiler HITL, and uploads."""
 
 from typing import Literal
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -69,3 +70,14 @@ class UploadDocumentResponse(BaseModel):
     features: DocumentFeatures
     recommendation: ProfilerRecommendation
     thread_id: str
+
+
+class ProfilerStateResponse(BaseModel):
+    """Hydrated pending HITL Profiler state for an unapproved uploaded document."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    document_id: UUID
+    thread_id: str
+    features: DocumentFeatures
+    recommendation: ProfilerRecommendation
