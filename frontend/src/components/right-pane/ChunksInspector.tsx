@@ -1,6 +1,7 @@
 import { ArrowUpRight, ChevronDown, Layers } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { ActiveCitationPreview, ArenaRunRead, ArenaSide, RetrievedChunk } from "../../api/types";
+import { CopyButton } from "../ui/CopyButton";
 import { Tooltip } from "../ui/Tooltip";
 
 interface ChunksInspectorProps {
@@ -145,23 +146,29 @@ export function ChunksInspector({ run, highlightedCitation }: ChunksInspectorPro
                         )}
                       </div>
 
-                      {rankDelta !== 0 && (
-                        <Tooltip
-                          align="right"
-                          position="bottom"
-                          content="Rank shift from raw Hybrid RRF order to final FlashRank Cross-Encoder order."
-                        >
-                          <span
-                            className={`inline-flex cursor-help items-center gap-0.5 rounded px-1.5 py-0.5 font-mono text-[11px] ${
-                              rankDelta > 0
-                                ? "bg-emerald-500/15 text-emerald-300"
-                                : "bg-slate-800 text-slate-400"
-                            }`}
+                      <div className="flex items-center gap-1.5">
+                        {rankDelta !== 0 && (
+                          <Tooltip
+                            align="right"
+                            position="bottom"
+                            content="Rank shift from raw Hybrid RRF order to final FlashRank Cross-Encoder order."
                           >
-                            <ArrowUpRight className="h-3 w-3" />#{chunk.raw_rank}→#{chunk.final_rank}
-                          </span>
-                        </Tooltip>
-                      )}
+                            <span
+                              className={`inline-flex cursor-help items-center gap-0.5 rounded px-1.5 py-0.5 font-mono text-[11px] ${
+                                rankDelta > 0
+                                  ? "bg-emerald-500/15 text-emerald-300"
+                                  : "bg-slate-800 text-slate-400"
+                              }`}
+                            >
+                              <ArrowUpRight className="h-3 w-3" />#{chunk.raw_rank}→#{chunk.final_rank}
+                            </span>
+                          </Tooltip>
+                        )}
+                        <CopyButton
+                          text={chunk.content}
+                          label={`Copy chunk [${citeNumber}] text`}
+                        />
+                      </div>
                     </div>
 
                     {chunk.section_path && (

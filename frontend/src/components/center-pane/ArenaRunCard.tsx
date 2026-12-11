@@ -7,6 +7,7 @@ import type {
   RetrievalSnapshot,
   RetrievedChunk,
 } from "../../api/types";
+import { CopyButton } from "../ui/CopyButton";
 import { Tooltip } from "../ui/Tooltip";
 import { StreamColumn } from "./StreamColumn";
 
@@ -189,14 +190,25 @@ export function ArenaRunCard({
                 </span>
               )}
             </div>
-            <button
-              type="button"
-              onClick={() => setSelectedCite(null)}
-              aria-label="Close citation preview"
-              className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
-            >
-              <X className="h-4 w-4" />
-            </button>
+            <div className="flex shrink-0 items-center gap-1">
+              {selectedCite.chunk && (
+                <CopyButton
+                  text={selectedCite.chunk.content}
+                  label={`Copy citation [${selectedCite.num}] text`}
+                />
+              )}
+              <button
+                type="button"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  setSelectedCite(null);
+                }}
+                aria-label="Close citation preview"
+                className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
           </div>
           {selectedCite.chunk ? (
             <p className="max-h-48 overflow-y-auto whitespace-pre-wrap text-sm leading-relaxed text-slate-300">
