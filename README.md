@@ -1,3 +1,13 @@
+---
+title: ChunkMe Workbench
+emoji: 🧩
+colorFrom: cyan
+colorTo: indigo
+sdk: docker
+app_port: 7860
+pinned: false
+---
+
 # ChunkMe — Adaptive RAG & Model Arena Workbench
 
 ChunkMe is an end-to-end Adaptive RAG & Model Arena Workbench built to inspect, compare, and evaluate how document chunking strategies, hybrid retrieval + reranking, and LLM providers impact answer quality, latency, and cost.

@@ -18,7 +18,7 @@ Synthesized from the **Agent's Critical Reflection & Trade-offs** and **Future I
 | | **Low Risk** | **Medium Risk** | **High Risk** |
 | :--- | :--- | :--- | :--- |
 | **High Impact** | **Quick Wins — Do First** (`IMP-01` – `IMP-05` **Resolved**) | **Strategic Hardening — Plan Next** (`IMP-06` – `IMP-10`) | **V2 Scale-Out** (`IMP-17`) |
-| **Medium Impact** | **Polish & DX** (`IMP-11` – `IMP-15`) | **Analytics Upgrade** (`IMP-16`) | **Complex Lifecycle Changes** (`IMP-18`, `IMP-19`) |
+| **Medium Impact** | **Polish & DX** (`IMP-11` – `IMP-14`; `IMP-15` **Resolved**) | **Analytics Upgrade** (`IMP-16`) | **Complex Lifecycle Changes** (`IMP-18`, `IMP-19`) |
 | **Low Impact** | — | — | **Defer Until >10 MB Scale** (`IMP-20`) |
 
 ---
@@ -47,7 +47,6 @@ Synthesized from the **Agent's Critical Reflection & Trade-offs** and **Future I
 | `IMP-12` | M2 | **Lazy ASGI `--factory` (`chunk_me.main:create_app`)** | Module-level `app = create_app()` eagerly loads `Settings()`/`.env` on import instead of deferring to Uvicorn server startup. | Medium | Low | [main.py](../src/chunk_me/main.py), [entrypoint.sh](../scripts/entrypoint.sh) |
 | `IMP-13` | M5 | **Custom generation parameters (`temperature`, `max_tokens`)** in Arena UI | Backend schemas support custom `temperature`, while `ArenaControls.tsx` fixes generation defaults. | Medium | Low | [ArenaControls.tsx](../frontend/src/components/center-pane/ArenaControls.tsx) |
 | `IMP-14` | M7 | **Admin spend & session telemetry endpoint** (`GET /api/v1/admin/usage`) | No API/UI visibility into current `budget:daily:{date}` spend or active non-demo session uploads for `admin` sessions. | Medium | Low | [router.py](../src/chunk_me/api/v1/router.py), [budget.py](../src/chunk_me/core/budget.py) |
-| `IMP-15` | M7 | **GitHub Actions CI + multi-arch (`amd64`/`arm64`) Docker Buildx pipeline** | Lint, strict `mypy`, `pytest`, Vite build, and image pushes are currently triggered manually from developer machines. | Medium | Low | `.github/workflows/` |
 
 ### Medium Impact · Medium Risk (Data & Analytics Upgrade)
 
@@ -79,11 +78,12 @@ Synthesized from the **Agent's Critical Reflection & Trade-offs** and **Future I
 | **`IMP-03` (M4):** Failed index retry & stale `running` index recovery | Post-M7 | Added `POST /api/v1/indexes/{id}/retry`, UI Retry button in [IndexList.tsx](../frontend/src/components/left-pane/IndexList.tsx), and `recover_stale_indexes()` startup/periodic sweeps in [cleanup.py](../src/chunk_me/core/cleanup.py). |
 | **`IMP-04` (M3):** FlashRank rerank timeout guard & startup pre-warm | Post-M7 | Added `FLASHRANK_TIMEOUT_SECONDS` (`asyncio.timeout` -> RRF fallback) in [retrieval.py](../src/chunk_me/services/retrieval.py) and `FlashRankReranker.warmup()` in [main.py](../src/chunk_me/main.py). |
 | **`IMP-05` (M5/M6):** Color-coded `[n]` citation pills in Arena responses | Post-M7 | Styled verified citations emerald and out-of-range/invalid citations rose in [StreamColumn.tsx](../frontend/src/components/center-pane/StreamColumn.tsx) & [ArenaRunCard.tsx](../frontend/src/components/center-pane/ArenaRunCard.tsx). |
+| **`IMP-15` (M7):** GitHub Actions CI + `linux/amd64` Docker Buildx verification | Post-M7 | Added [.github/workflows/ci.yml](../.github/workflows/ci.yml) running `ruff`, `mypy --strict`, Alembic + `pytest` (`pgvector`), Vite build, and `linux/amd64` container smoke verification. |
 
 ---
 
 ## 5. Recommended Execution Order
 
 1. ~~**Phase 1 — Pre-Launch Quick Wins:** Implement `IMP-01`–`IMP-05`.~~ *(Completed)*
-2. **Phase 2 — Production Reliability & Automated Quality:** Add `IMP-06` (trusted proxy CIDRs), `IMP-08` (pre-reserved budget accounting), `IMP-15` (GitHub Actions CI), `IMP-09` (Vitest/Playwright), and `IMP-10` (live Redis Lua tests).
+2. **Phase 2 — Production Reliability & Automated Quality:** Add `IMP-06` (trusted proxy CIDRs), `IMP-08` (pre-reserved budget accounting), `IMP-09` (Vitest/Playwright), and `IMP-10` (live Redis Lua tests). *(Completed: `IMP-15`)*
 3. **Phase 3 — V2 Scale-Out (Only When Traffic Requires Replicas):** Introduce `IMP-17` (ARQ workers), `IMP-16` (SQL benchmarks endpoint), `IMP-18` (partial cancel + async eval), and `IMP-19` (JWT revocation).
