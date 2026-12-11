@@ -73,3 +73,58 @@ Unlike SQLAlchemy's engine (`pool_pre_ping=True`, `pool_recycle=300`), the inlin
 ### Verification / Impact
 - Added unit regression test `test_create_checkpoint_pool_enables_neon_pre_ping_and_idle_recycling` in [tests/unit/test_config.py](../tests/unit/test_config.py).
 - Verified `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy .`, and `uv run pytest -v` (including live Neon integration tests in [tests/integration/test_profiler_postgres.py](../tests/integration/test_profiler_postgres.py)).
+
+
+---
+
+## Case #3: Free-Tier Embedding Quota Exhaustion (`429 RESOURCE_EXHAUSTED`) on 50-Page PDF with Semantic Chunking
+
+### Context
+Indexing a 7 MB, 50-page digital PDF using the `semantic` chunking strategy against Gemini Free Tier (`gemini-embedding-001`, 100 `EmbedContent` requests/minute limit).
+
+### Symptom
+- `DocumentIndex` transitioned to `failed` with a raw multi-line Google RPC JSON payload overflowing horizontally off the Left Pane strategy card (`429 RESOURCE_EXHAUSTED ... EmbedContentRequestsPerMinutePerUserPerProjectPerModel-FreeTier, limit: 100, retryDelay: '56s'`).
+
+### Root Cause
+1. **Unwindowed sentence probes in `SemanticChunker` ([src/chunk_me/services/chunkers/semantic.py](../src/chunk_me/services/chunkers/semantic.py)):** `pymupdf4llm` Markdown on a 50-page PDF yields thousands of line-break/sentence fragments (`>2,000+` items), triggering ~35–50 embedding batches just to compute breakpoints—followed by another pass to embed final chunks.
+2. **Short jitter retries vs. 60-second API quota windows ([src/chunk_me/services/embeddings.py](../src/chunk_me/services/embeddings.py)):** `GeminiEmbeddingService` retried `429` with `tenacity` exponential jitter capped at `8.0s` (total ~10s across 3 attempts) while concurrent batches fired in parallel via `asyncio.gather`, failing long before Gemini's `retryDelay: 56s` window reset.
+3. **All-or-nothing Redis cache write:** Redis `MSET` happened only after all `asyncio.gather` batches finished, discarding vectors from already-completed batches when a later batch hit `429`.
+4. **Raw RPC exception string in `IndexList.tsx`:** Failed index cards dumped unformatted trace/JSON strings with unbroken URLs that clipped past the sidebar width.
+
+### Solution
+1. **Adaptive Probe Windowing ([src/chunk_me/services/chunkers/semantic.py](../src/chunk_me/services/chunkers/semantic.py)):** When a document exceeds `80` sentences, `_group_sentences_into_windows()` coalesces consecutive fragments into compact ~`48–96` token probe windows before embedding, reducing embedding API requests by an order of magnitude while keeping exact character offsets.
+2. **Quota-Aware `retryDelay` Backoff, Shared Cooldown & Per-Batch Redis Caching ([src/chunk_me/services/embeddings.py](../src/chunk_me/services/embeddings.py)):**
+   - Added `extract_quota_retry_delay()` parsing Gemini `retryDelay` / `retry in` hints (`+2s` buffer) and a shared `_cooldown_until` gate across concurrent batches.
+   - Moved Redis cache persistence (`_write_cache`) and spend recording inside each batch worker so completed batches survive partial failures and skip re-embedding on **Retry**.
+3. **Friendly Wrapped Indexing Errors ([frontend/src/components/left-pane/IndexList.tsx](../frontend/src/components/left-pane/IndexList.tsx)):** Added `formatIndexError()` translating `429`/`503`/`401` errors into actionable messages with a wrapped, expandable **Technical details** toggle.
+
+### Verification / Impact
+- Added regression tests in [tests/unit/test_chunkers.py](../tests/unit/test_chunkers.py) (`test_semantic_chunker_groups_large_document_sentences_into_windows`) and [tests/unit/test_embeddings.py](../tests/unit/test_embeddings.py) (`test_embedding_persists_completed_batches_on_partial_failure`, `test_embedding_respects_quota_429_retry_delay`).
+- Verified `npm --prefix frontend run build`, `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy .`, and `uv run pytest -v`.
+
+
+---
+
+## Case #4: LLM-as-a-Judge False-Positive Hallucinations from Context Truncation & Joint Pairwise Prompting
+
+### Context
+Live evaluation in the Arena (`ArenaEvaluator` in [src/chunk_me/services/evaluator.py](../src/chunk_me/services/evaluator.py)) grades Side A and Side B responses against retrieved chunks immediately after `streams_done` and emits `event: eval_result`.
+
+### Symptom
+- Models generating completely factual, grounded answers with valid `[n]` citations—especially when paraphrasing or synthesizing across retrieved chunks—were flagged with low faithfulness or false-positive hallucination notes.
+- In `strategy_comparison` mode (where Side A and Side B retrieve different chunk sets `[1..k]`), the judge occasionally mixed up passage numbers across sides or contradicted `CitationCheckResult`.
+
+### Root Cause
+1. **Asymmetric context truncation (`_CHUNK_EXCERPT_CHARS = 600`):** `build_grounded_rag_prompt()` sent full chunks plus `(Page X | Section Y)` headers to the generators, whereas `_format_passages()` in `evaluator.py` truncated every chunk at `600` characters, collapsed newlines into spaces, and stripped page/section metadata—hiding 70–90% of cited evidence from the judge.
+2. **Score-before-reasoning schema (`_JudgeLLMOutput`):** Emitting `faithfulness` floats before `notes`/`reasoning` caused lightweight models to guess a penalty first and post-hoc rationalize it.
+3. **Uncalibrated pairwise prompt:** Grading Side A and Side B together in one `gemini-3.5-flash-lite` prompt lacked explicit paraphrasing/entailment/abstention rules and induced cross-side context bleed and artificial score contrast.
+
+### Solution
+1. **Context Parity (`format_retrieved_passages`):** Aligned judge passage formatting 1-to-1 with `build_grounded_rag_prompt()` (`[idx] (Page X | Section Y)\n<content>`, full text preserved up to a `12,000`-char safety ceiling).
+2. **Decoupled Parallel Single-Side Evaluation (Option B):** Replaced the joint pairwise call with two independent parallel single-side calls in `asyncio.TaskGroup` (`_SingleSideJudgeOutput`), eliminating cross-side `[n]` confusion and position bias, then derived a score-consistent `winner` and summary `reasoning`.
+3. **Evidence-First Schema & Calibrated Rubric:** Reordered `_SingleSideJudgeOutput` to output `is_abstention`, `unsupported_claims`, and `notes` *before* numeric scores, explicitly permitting paraphrasing/cross-chunk synthesis and honest abstentions (`is_abstention=true` → `faithfulness=1.0` without zeroing `citation_accuracy`).
+4. **Judge Model Selector + Multi-Provider Support:** Implemented `OpenRouterProvider.generate_structured()`, added `judge_model` override support on `ArenaStreamRequest` / `ArenaRetrySideRequest` (defaulting to `gemini-3.5-flash-lite`), and exposed a **Judge Model** dropdown in [ArenaControls.tsx](../frontend/src/components/center-pane/ArenaControls.tsx).
+
+### Verification / Impact
+- Updated [tests/unit/test_evaluator.py](../tests/unit/test_evaluator.py) and [tests/unit/test_arena.py](../tests/unit/test_arena.py) verifying full-context parity past 1,000 chars, abstention citation handling, single-side judge fallback isolation, and OpenRouter structured judge routing.
+- Verified `npm --prefix frontend run build`, `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy .`, and `uv run pytest -v`.

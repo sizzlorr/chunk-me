@@ -1,6 +1,7 @@
-import { Activity, BarChart3, Layers } from "lucide-react";
+import { Activity, BarChart3, Layers, PanelRightClose } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { ActiveCitationPreview, ArenaRunRead } from "../../api/types";
+import { Tooltip } from "../ui/Tooltip";
 import { ChunksInspector } from "./ChunksInspector";
 import { EvalVerdictCard } from "./EvalVerdictCard";
 import { LatencyBreakdown } from "./LatencyBreakdown";
@@ -11,6 +12,7 @@ interface RightTelemetryPaneProps {
   runs: ArenaRunRead[];
   evaluating: boolean;
   highlightedCitation: ActiveCitationPreview | null;
+  onCollapse?: () => void;
 }
 
 type TelemetryTab = "inspector" | "benchmarks";
@@ -20,6 +22,7 @@ export function RightTelemetryPane({
   runs,
   evaluating,
   highlightedCitation,
+  onCollapse,
 }: RightTelemetryPaneProps) {
   const [tab, setTab] = useState<TelemetryTab>("inspector");
 
@@ -39,7 +42,7 @@ export function RightTelemetryPane({
       : selectedRun?.model_b || "Side B";
 
   return (
-    <aside className="flex h-full min-h-0 flex-col bg-slate-950/70">
+    <aside className="flex h-full min-h-0 flex-col border-l border-slate-800/90 bg-slate-950">
       <div className="flex items-center justify-between gap-2 border-b border-slate-800/80 px-4 py-3">
         <div className="flex items-center gap-2">
           <Activity className="h-4 w-4 text-indigo-400" />
@@ -52,6 +55,23 @@ export function RightTelemetryPane({
             </p>
           </div>
         </div>
+        {onCollapse && (
+          <Tooltip
+            align="right"
+            position="bottom"
+            focusable={false}
+            content="Hide Telemetry & Evals panel"
+          >
+            <button
+              type="button"
+              onClick={onCollapse}
+              aria-label="Hide Telemetry & Evals panel"
+              className="rounded-lg border border-slate-800 p-1.5 text-slate-400 transition hover:bg-slate-900 hover:text-slate-200"
+            >
+              <PanelRightClose className="h-3.5 w-3.5" />
+            </button>
+          </Tooltip>
+        )}
       </div>
 
       <div className="grid grid-cols-2 gap-1 border-b border-slate-800/80 bg-slate-950/80 px-4 py-2 text-xs">

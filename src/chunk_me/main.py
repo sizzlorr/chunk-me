@@ -64,6 +64,7 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     observability = ObservabilityClient.from_settings(settings)
     evaluator = ArenaEvaluator(
         llm_provider=llm_provider,
+        providers={"gemini": llm_provider, "openrouter": openrouter_provider},
         judge_model=settings.judge_model,
         timeout_seconds=settings.eval_timeout_seconds,
     )

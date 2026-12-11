@@ -1,7 +1,8 @@
 import { AlertCircle, CheckCircle2, Layers, Loader2, Plus, RefreshCw, Trash2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { apiClient } from "../../api/client";
 import type { ChunkingConfig, DocumentSummary, IndexJobStatus } from "../../api/types";
+import { Tooltip } from "../ui/Tooltip";
 import { StrategyForm } from "./StrategyForm";
 
 interface IndexListProps {
@@ -35,6 +36,46 @@ function describeConfig(config: ChunkingConfig): string {
   }
 }
 
+function formatIndexError(rawError: string): { summary: string; hint: string; raw: string } {
+  const lower = rawError.toLowerCase();
+
+  if (
+    lower.includes("429") ||
+    lower.includes("resource_exhausted") ||
+    lower.includes("quota") ||
+    lower.includes("rate limit")
+  ) {
+    return {
+      summary: "Gemini embedding quota limit reached (HTTP 429).",
+      hint: "Large documents can exceed the free-tier per-minute embedding limit. Wait ~60s and click Retry (completed batches stay cached), or use Recursive / Markdown chunking.",
+      raw: rawError,
+    };
+  }
+
+  if (lower.includes("503") || lower.includes("unavailable") || lower.includes("overloaded")) {
+    return {
+      summary: "Gemini embedding service is temporarily overloaded (HTTP 503).",
+      hint: "Wait a moment and click Retry.",
+      raw: rawError,
+    };
+  }
+
+  if (lower.includes("401") || lower.includes("403") || lower.includes("api_key")) {
+    return {
+      summary: "Gemini API key was rejected (HTTP 401/403).",
+      hint: "Verify GEMINI_API_KEY configuration before retrying.",
+      raw: rawError,
+    };
+  }
+
+  const capped = rawError.length > 160 ? `${rawError.slice(0, 157)}...` : rawError;
+  return {
+    summary: capped || "Indexing failed unexpectedly.",
+    hint: "Click Retry or delete and re-add the strategy.",
+    raw: rawError,
+  };
+}
+
 export function IndexList({
   document,
   onIndexUpdated,
@@ -46,6 +87,8 @@ export function IndexList({
   retryingIndexId = null,
 }: IndexListProps) {
   const [showAddForm, setShowAddForm] = useState(false);
+  const onIndexUpdatedRef = useRef(onIndexUpdated);
+  onIndexUpdatedRef.current = onIndexUpdated;
 
   const activeJobIdsKey = document.indexes
     .filter((idx) => idx.status === "pending" || idx.status === "running")
@@ -59,27 +102,39 @@ export function IndexList({
     }
     const activeIds = activeJobIdsKey.split(",");
     let cancelled = false;
+    let timerId: number | undefined;
 
-    const timer = window.setInterval(() => {
-      void Promise.all(
+    const pollOnce = async () => {
+      await Promise.all(
         activeIds.map(async (id) => {
           try {
             const latest = await apiClient.getIndexStatus(id);
             if (!cancelled) {
-              onIndexUpdated(latest);
+              onIndexUpdatedRef.current(latest);
             }
           } catch {
             // keep polling silently on transient blips
           }
         })
       );
-    }, 1000);
+      if (!cancelled) {
+        timerId = window.setTimeout(() => {
+          void pollOnce();
+        }, 2000);
+      }
+    };
+
+    timerId = window.setTimeout(() => {
+      void pollOnce();
+    }, 2000);
 
     return () => {
       cancelled = true;
-      window.clearInterval(timer);
+      if (timerId !== undefined) {
+        window.clearTimeout(timerId);
+      }
     };
-  }, [activeJobIdsKey, onIndexUpdated]);
+  }, [activeJobIdsKey]);
 
   useEffect(() => {
     setShowAddForm(false);
@@ -146,9 +201,15 @@ export function IndexList({
                     <span className="font-semibold text-slate-100">
                       {idx.strategy.replace("_", "-")}
                     </span>
-                    <span className="font-mono text-[11px] text-slate-500">
-                      #{idx.config_hash.slice(0, 8)}
-                    </span>
+                    <Tooltip
+                      align="left"
+                      position="top"
+                      content="Deterministic SHA-256 hash of this chunking configuration — ensures idempotent indexing and distinguishes parameter variants."
+                    >
+                      <span className="cursor-help font-mono text-[11px] text-slate-500 transition-colors hover:text-slate-300">
+                        #{idx.config_hash.slice(0, 8)}
+                      </span>
+                    </Tooltip>
                   </div>
 
                   <div className="flex items-center gap-1.5">
@@ -163,7 +224,11 @@ export function IndexList({
                         <Loader2 className="h-3 w-3 animate-spin" />
                         {idx.status === "pending"
                           ? "Queued"
-                          : `${idx.embedded_chunks}/${idx.total_chunks || "?"}`}
+                          : idx.total_chunks > 0
+                            ? `${idx.embedded_chunks}/${idx.total_chunks}`
+                            : idx.strategy === "semantic"
+                              ? "Analyzing..."
+                              : "Chunking..."}
                       </span>
                     )}
                     {idx.status === "failed" && (
@@ -209,7 +274,15 @@ export function IndexList({
                 </div>
 
                 <div className="mt-1 font-mono text-xs text-slate-400">
-                  {describeConfig(idx.config)}
+                  <Tooltip
+                    align="left"
+                    position="top"
+                    content="Stored chunking parameters for this index (chunk sizes, overlap, semantic breakpoint threshold, or Markdown split headers)."
+                  >
+                    <span className="cursor-help transition-colors hover:text-slate-200">
+                      {describeConfig(idx.config)}
+                    </span>
+                  </Tooltip>
                 </div>
 
                 {(idx.status === "pending" || idx.status === "running") && (
@@ -221,9 +294,25 @@ export function IndexList({
                   </div>
                 )}
 
-                {idx.status === "failed" && idx.error_message && (
-                  <p className="mt-1.5 text-xs text-rose-300">{idx.error_message}</p>
-                )}
+                {idx.status === "failed" && idx.error_message && (() => {
+                  const formatted = formatIndexError(idx.error_message);
+                  return (
+                    <div className="mt-2 overflow-hidden rounded-lg border border-rose-500/30 bg-rose-950/30 p-2.5 text-xs text-rose-200">
+                      <p className="font-medium break-words">{formatted.summary}</p>
+                      <p className="mt-0.5 text-[11px] leading-relaxed text-rose-200/80 break-words">
+                        {formatted.hint}
+                      </p>
+                      <details className="mt-1.5">
+                        <summary className="cursor-pointer text-[11px] text-rose-300/70 hover:text-rose-200">
+                          Technical details
+                        </summary>
+                        <pre className="mt-1 max-h-28 overflow-auto whitespace-pre-wrap break-all rounded bg-slate-950/70 p-2 font-mono text-[10px] text-rose-200/85">
+                          {formatted.raw}
+                        </pre>
+                      </details>
+                    </div>
+                  );
+                })()}
               </li>
             );
           })}

@@ -1,50 +1,59 @@
-"""Programmatic citation auditing and fast structured LLM-as-a-Judge Arena evaluation."""
+"""Programmatic citation auditing and decoupled parallel LLM-as-a-Judge evaluation."""
 
 import asyncio
 import re
 import time
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Literal
 
 from pydantic import BaseModel, Field
 
 from chunk_me.core.logging import get_logger
-from chunk_me.schemas.arena import ArenaMode
+from chunk_me.schemas.arena import ArenaMode, ArenaSide
 from chunk_me.schemas.evals import ArenaEvalResult, CitationCheckResult, SideEvalScore
 from chunk_me.schemas.retrieval import RetrievedChunk
 from chunk_me.services.llm.base import LLMProvider, LLMProviderError, MissingLLMApiKeyError
+from chunk_me.services.llm.catalog import get_model_spec
 
 _CODE_SEGMENT_RE = re.compile(r"```[\s\S]*?```|`[^`\n]+`")
 _CITATION_GROUP_RE = re.compile(r"(?<!!)\[(\d{1,3}(?:\s*[,;]\s*\d{1,3})*)\](?!\(|:)")
-_CHUNK_EXCERPT_CHARS = 600
+_MAX_CHUNK_CHARS = 12_000
+_TIE_EPSILON = 0.03
 
-_JUDGE_SYSTEM_PROMPT = (
-    "You are an impartial, strict RAG evaluation judge comparing two assistant answers "
-    "(Side A and Side B) against retrieved evidence passages.\n"
-    "Score each side on [0.0, 1.0]:\n"
-    "- faithfulness: every factual claim is directly supported by that side's retrieved chunks "
-    "(1.0 = fully grounded, 0.0 = fabricated/unsupported or failed).\n"
-    "- answer_relevancy: directly and completely answers the user's query.\n"
-    "- citation_accuracy: inline [n] citations accurately point to supporting chunk numbers "
-    "(penalize uncited factual claims or out-of-range indices).\n"
-    "Choose overall winner ('a', 'b', or 'tie' when both are essentially equal or both failed). "
-    "Keep reasoning and per-side notes concise (1-2 sentences)."
+_SINGLE_SIDE_JUDGE_PROMPT = (
+    "You are an objective, calibrated RAG evaluation judge grading ONE assistant answer "
+    "against its retrieved context passages.\n\n"
+    "Rules:\n"
+    "1. Natural paraphrasing, summarization, reasonable logical entailment, and combining "
+    "facts across multiple retrieved chunks (e.g. [1, 2]) are VALID and faithful — do NOT "
+    "require verbatim wording.\n"
+    "2. An honest abstention stating that the retrieved passages do not contain enough "
+    "information to answer should set is_abstention=true and faithfulness=1.0 (not 0.0).\n"
+    "3. First list any genuinely unsupported or contradicted claims in unsupported_claims "
+    "(quote each claim briefly, or return [] if every factual claim is entailed by the "
+    "retrieved passages or chunk metadata).\n"
+    "4. Write concise 1-2 sentence notes explaining your assessment BEFORE assigning scores.\n"
+    "5. Score using these anchors on [0.0, 1.0]:\n"
+    "   - faithfulness: 1.0 = all claims supported (unsupported_claims=[]); "
+    "0.8 = minor ungrounded detail; 0.5 = mix of grounded and unsupported claims; "
+    "0.2 = mostly unsupported; 0.0 = fabricated or contradicts context.\n"
+    "   - answer_relevancy: 1.0 = directly and completely answers the query; "
+    "0.7 = partially answers or misses secondary parts; 0.3 = tangential; 0.0 = off-topic.\n"
+    "   - citation_accuracy: 1.0 = inline [n] citations accurately point to supporting "
+    "passages (or is_abstention=true with no invalid indices); penalize uncited factual "
+    "claims or citing wrong/out-of-range chunk numbers."
 )
 
 
-class _JudgeLLMOutput(BaseModel):
-    """Flat structured-output schema for fast Gemini Flash judge verdicts."""
+class _SingleSideJudgeOutput(BaseModel):
+    """Evidence-first structured judge schema (reasoning precedes numeric scores)."""
 
-    faithfulness_a: float = Field(ge=0.0, le=1.0)
-    answer_relevancy_a: float = Field(ge=0.0, le=1.0)
-    citation_accuracy_a: float = Field(ge=0.0, le=1.0)
-    notes_a: str = ""
-    faithfulness_b: float = Field(ge=0.0, le=1.0)
-    answer_relevancy_b: float = Field(ge=0.0, le=1.0)
-    citation_accuracy_b: float = Field(ge=0.0, le=1.0)
-    notes_b: str = ""
-    winner: Literal["a", "b", "tie"]
-    reasoning: str = Field(min_length=1)
+    is_abstention: bool = False
+    unsupported_claims: list[str] = Field(default_factory=list)
+    notes: str = ""
+    faithfulness: float = Field(ge=0.0, le=1.0)
+    answer_relevancy: float = Field(ge=0.0, le=1.0)
+    citation_accuracy: float = Field(ge=0.0, le=1.0)
 
 
 def _clamp01(value: float) -> float:
@@ -84,51 +93,43 @@ def check_citations(answer: str, num_chunks: int) -> CitationCheckResult:
     )
 
 
-def _format_passages(chunks: Sequence[RetrievedChunk]) -> str:
+def format_retrieved_passages(chunks: Sequence[RetrievedChunk]) -> str:
+    """Format retrieved chunks identically to the Arena generator prompt (context parity)."""
     if not chunks:
-        return "(no chunks retrieved)"
-    lines: list[str] = []
+        return "(No matching passages were retrieved from the document.)"
+
+    formatted_passages: list[str] = []
     for idx, chunk in enumerate(chunks, start=1):
-        text = " ".join(chunk.content.split())
-        if len(text) > _CHUNK_EXCERPT_CHARS:
-            text = text[: _CHUNK_EXCERPT_CHARS - 3].rstrip() + "..."
-        lines.append(f"[{idx}] {text}")
-    return "\n".join(lines)
+        meta_parts: list[str] = []
+        if chunk.page_number is not None:
+            meta_parts.append(f"Page {chunk.page_number}")
+        if chunk.section_path:
+            meta_parts.append(f"Section {chunk.section_path}")
+        meta_label = " | ".join(meta_parts) if meta_parts else "Excerpt"
+
+        content = chunk.content
+        if len(content) > _MAX_CHUNK_CHARS:
+            content = content[: _MAX_CHUNK_CHARS - 3].rstrip() + "..."
+        formatted_passages.append(f"[{idx}] ({meta_label})\n{content}")
+
+    return "\n\n".join(formatted_passages)
 
 
-def _build_judge_prompt(
+def _build_single_side_prompt(
     *,
+    side: ArenaSide,
     query: str,
-    mode: ArenaMode,
-    chunks_a: Sequence[RetrievedChunk],
-    chunks_b: Sequence[RetrievedChunk],
-    response_a: str,
-    response_b: str,
-    error_a: str | None,
-    error_b: str | None,
-    check_a: CitationCheckResult,
-    check_b: CitationCheckResult,
+    chunks: Sequence[RetrievedChunk],
+    response: str,
+    check: CitationCheckResult,
 ) -> str:
-    if mode == "model_comparison":
-        context_section = f"Shared Retrieved Context:\n{_format_passages(chunks_a)}"
-    else:
-        context_section = (
-            f"Side A Retrieved Context:\n{_format_passages(chunks_a)}\n\n"
-            f"Side B Retrieved Context:\n{_format_passages(chunks_b)}"
-        )
-
-    ans_a = response_a.strip() if response_a.strip() else f"(No response; error={error_a})"
-    ans_b = response_b.strip() if response_b.strip() else f"(No response; error={error_b})"
-
+    passages_block = format_retrieved_passages(chunks)
     return (
         f"Query:\n{query}\n\n"
-        f"{context_section}\n\n"
-        f"Side A Response (citation audit: valid={check_a.valid_indices}, "
-        f"invalid={check_a.invalid_indices}, syntax_accuracy={check_a.syntax_accuracy}, "
-        f"error={error_a}):\n{ans_a}\n\n"
-        f"Side B Response (citation audit: valid={check_b.valid_indices}, "
-        f"invalid={check_b.invalid_indices}, syntax_accuracy={check_b.syntax_accuracy}, "
-        f"error={error_b}):\n{ans_b}"
+        f"Retrieved Context Passages (Side {side.upper()}):\n{passages_block}\n\n"
+        f"Assistant Response (Side {side.upper()}, citation audit: "
+        f"valid={check.valid_indices}, invalid={check.invalid_indices}, "
+        f"syntax_accuracy={check.syntax_accuracy}):\n{response.strip()}"
     )
 
 
@@ -161,25 +162,109 @@ def _fallback_side_score(
     )
 
 
+def _composite_score(score: SideEvalScore) -> float:
+    return (
+        0.45 * score.faithfulness + 0.35 * score.answer_relevancy + 0.20 * score.citation_accuracy
+    )
+
+
 class ArenaEvaluator:
-    """Runs programmatic citation checks + structured LLM-as-a-Judge verdicts."""
+    """Runs programmatic citation checks + parallel single-side LLM-as-a-Judge grading."""
 
     def __init__(
         self,
         *,
-        llm_provider: LLMProvider | None,
+        llm_provider: LLMProvider | None = None,
+        providers: Mapping[str, LLMProvider] | None = None,
         judge_model: str = "gemini-3.5-flash-lite",
         timeout_seconds: float = 12.0,
     ) -> None:
         self._llm_provider = llm_provider
+        self._providers = dict(providers) if providers is not None else {}
         self._judge_model = judge_model
         self._timeout_seconds = max(1.0, timeout_seconds)
         self._logger = get_logger(__name__)
 
     @property
     def judge_model(self) -> str:
-        """Return the configured judge model identifier."""
+        """Return the default configured judge model identifier."""
         return self._judge_model
+
+    def _resolve_provider(self, model_id: str) -> LLMProvider | None:
+        spec = get_model_spec(model_id)
+        if spec is not None and spec.provider in self._providers:
+            return self._providers[spec.provider]
+        if self._llm_provider is not None:
+            return self._llm_provider
+        if spec is None and self._providers:
+            return next(iter(self._providers.values()))
+        return None
+
+    async def _evaluate_side(
+        self,
+        *,
+        side: ArenaSide,
+        query: str,
+        chunks: Sequence[RetrievedChunk],
+        response: str,
+        error: str | None,
+        check: CitationCheckResult,
+        provider: LLMProvider | None,
+        judge_model: str,
+    ) -> tuple[SideEvalScore, bool]:
+        if error is not None or not response.strip():
+            return (
+                _fallback_side_score(response=response, error=error, citation_check=check),
+                False,
+            )
+
+        if provider is None:
+            return (
+                _fallback_side_score(response=response, error=error, citation_check=check),
+                True,
+            )
+
+        prompt = _build_single_side_prompt(
+            side=side,
+            query=query,
+            chunks=chunks,
+            response=response,
+            check=check,
+        )
+        try:
+            async with asyncio.timeout(self._timeout_seconds):
+                result = await provider.generate_structured(
+                    prompt=prompt,
+                    system_prompt=_SINGLE_SIDE_JUDGE_PROMPT,
+                    response_model=_SingleSideJudgeOutput,
+                    model=judge_model,
+                    temperature=0.0,
+                )
+            parsed = result.parsed
+        except (TimeoutError, LLMProviderError, MissingLLMApiKeyError, ValueError) as exc:
+            self._logger.warning(
+                "arena_judge_side_fallback",
+                side=side,
+                judge_model=judge_model,
+                error=str(exc),
+            )
+            return (
+                _fallback_side_score(response=response, error=error, citation_check=check),
+                True,
+            )
+
+        score = self._normalize_side_score(
+            faithfulness=parsed.faithfulness,
+            relevancy=parsed.answer_relevancy,
+            citation_accuracy=parsed.citation_accuracy,
+            notes=parsed.notes,
+            failed=False,
+            error=error,
+            check=check,
+            num_chunks=len(chunks),
+            is_abstention=parsed.is_abstention,
+        )
+        return score, False
 
     async def evaluate_run(
         self,
@@ -192,9 +277,14 @@ class ArenaEvaluator:
         response_b: str,
         error_a: str | None = None,
         error_b: str | None = None,
+        judge_model: str | None = None,
     ) -> ArenaEvalResult:
-        """Audit inline citations and compute a structured winner + per-side scorecard."""
+        """Audit inline citations and grade Side A and Side B independently in parallel."""
+        _ = mode
         started = time.perf_counter()
+        active_judge_model = judge_model or self._judge_model
+        provider = self._resolve_provider(active_judge_model)
+
         check_a = check_citations(response_a, len(chunks_a))
         check_b = check_citations(response_b, len(chunks_b))
 
@@ -212,96 +302,57 @@ class ArenaEvaluator:
                 ),
                 winner="tie",
                 reasoning="Both sides failed or produced empty responses.",
-                judge_model=self._judge_model,
+                judge_model=active_judge_model,
                 eval_ms=elapsed_ms,
                 used_fallback=True,
             )
 
-        if self._llm_provider is not None:
-            prompt = _build_judge_prompt(
-                query=query,
-                mode=mode,
-                chunks_a=chunks_a,
-                chunks_b=chunks_b,
-                response_a=response_a,
-                response_b=response_b,
-                error_a=error_a,
-                error_b=error_b,
-                check_a=check_a,
-                check_b=check_b,
-            )
-            try:
-                async with asyncio.timeout(self._timeout_seconds):
-                    result = await self._llm_provider.generate_structured(
-                        prompt=prompt,
-                        system_prompt=_JUDGE_SYSTEM_PROMPT,
-                        response_model=_JudgeLLMOutput,
-                        model=self._judge_model,
-                        temperature=0.0,
-                    )
-                parsed = result.parsed
-                score_a = self._normalize_side_score(
-                    faithfulness=parsed.faithfulness_a,
-                    relevancy=parsed.answer_relevancy_a,
-                    citation_accuracy=parsed.citation_accuracy_a,
-                    notes=parsed.notes_a,
-                    failed=a_failed,
+        async with asyncio.TaskGroup() as tg:
+            task_a = tg.create_task(
+                self._evaluate_side(
+                    side="a",
+                    query=query,
+                    chunks=chunks_a,
+                    response=response_a,
                     error=error_a,
                     check=check_a,
-                    num_chunks=len(chunks_a),
+                    provider=provider,
+                    judge_model=active_judge_model,
                 )
-                score_b = self._normalize_side_score(
-                    faithfulness=parsed.faithfulness_b,
-                    relevancy=parsed.answer_relevancy_b,
-                    citation_accuracy=parsed.citation_accuracy_b,
-                    notes=parsed.notes_b,
-                    failed=b_failed,
+            )
+            task_b = tg.create_task(
+                self._evaluate_side(
+                    side="b",
+                    query=query,
+                    chunks=chunks_b,
+                    response=response_b,
                     error=error_b,
                     check=check_b,
-                    num_chunks=len(chunks_b),
+                    provider=provider,
+                    judge_model=active_judge_model,
                 )
-                winner = self._resolve_winner(
-                    llm_winner=parsed.winner,
-                    a_failed=a_failed,
-                    b_failed=b_failed,
-                )
-                elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
-                return ArenaEvalResult(
-                    side_a=score_a,
-                    side_b=score_b,
-                    winner=winner,
-                    reasoning=parsed.reasoning.strip(),
-                    judge_model=self._judge_model,
-                    eval_ms=elapsed_ms,
-                    used_fallback=False,
-                )
-            except (TimeoutError, LLMProviderError, MissingLLMApiKeyError, ValueError) as exc:
-                self._logger.warning("arena_judge_fallback", error=str(exc))
+            )
 
-        score_a = _fallback_side_score(response=response_a, error=error_a, citation_check=check_a)
-        score_b = _fallback_side_score(response=response_b, error=error_b, citation_check=check_b)
-        fallback_winner = self._fallback_winner(
+        score_a, llm_fallback_a = task_a.result()
+        score_b, llm_fallback_b = task_b.result()
+
+        used_fallback = llm_fallback_a or llm_fallback_b
+        winner, reasoning = self._derive_verdict(
             a_failed=a_failed,
             b_failed=b_failed,
             score_a=score_a,
             score_b=score_b,
-        )
-        reasoning = (
-            "Programmatic evaluation fallback: Side A succeeded while Side B failed."
-            if b_failed and not a_failed
-            else "Programmatic evaluation fallback: Side B succeeded while Side A failed."
-            if a_failed and not b_failed
-            else "Programmatic evaluation fallback based on citation grounding audit."
+            used_fallback=used_fallback,
         )
         elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
         return ArenaEvalResult(
             side_a=score_a,
             side_b=score_b,
-            winner=fallback_winner,
+            winner=winner,
             reasoning=reasoning,
-            judge_model=self._judge_model,
+            judge_model=active_judge_model,
             eval_ms=elapsed_ms,
-            used_fallback=True,
+            used_fallback=used_fallback,
         )
 
     @staticmethod
@@ -315,6 +366,7 @@ class ArenaEvaluator:
         error: str | None,
         check: CitationCheckResult,
         num_chunks: int,
+        is_abstention: bool = False,
     ) -> SideEvalScore:
         if failed:
             return SideEvalScore(
@@ -326,7 +378,9 @@ class ArenaEvaluator:
             )
 
         norm_citation = _clamp01(citation_accuracy)
-        if check.invalid_indices or (num_chunks > 0 and not check.has_citations):
+        if check.invalid_indices or (
+            not is_abstention and num_chunks > 0 and not check.has_citations
+        ):
             norm_citation = min(norm_citation, check.syntax_accuracy)
 
         return SideEvalScore(
@@ -338,32 +392,40 @@ class ArenaEvaluator:
         )
 
     @staticmethod
-    def _resolve_winner(
-        *,
-        llm_winner: Literal["a", "b", "tie"],
-        a_failed: bool,
-        b_failed: bool,
-    ) -> Literal["a", "b", "tie"]:
-        if a_failed and not b_failed:
-            return "b"
-        if b_failed and not a_failed:
-            return "a"
-        return llm_winner
-
-    @staticmethod
-    def _fallback_winner(
+    def _derive_verdict(
         *,
         a_failed: bool,
         b_failed: bool,
         score_a: SideEvalScore,
         score_b: SideEvalScore,
-    ) -> Literal["a", "b", "tie"]:
+        used_fallback: bool,
+    ) -> tuple[Literal["a", "b", "tie"], str]:
         if a_failed and not b_failed:
-            return "b"
+            return "b", "Side B won because Side A failed to generate a response."
         if b_failed and not a_failed:
-            return "a"
-        avg_a = (score_a.faithfulness + score_a.answer_relevancy + score_a.citation_accuracy) / 3.0
-        avg_b = (score_b.faithfulness + score_b.answer_relevancy + score_b.citation_accuracy) / 3.0
-        if abs(avg_a - avg_b) < 0.05:
-            return "tie"
-        return "a" if avg_a > avg_b else "b"
+            return "a", "Side A won because Side B failed to generate a response."
+
+        comp_a = _composite_score(score_a)
+        comp_b = _composite_score(score_b)
+        prefix = "Programmatic fallback: " if used_fallback else ""
+
+        if abs(comp_a - comp_b) < _TIE_EPSILON:
+            return (
+                "tie",
+                f"{prefix}Both sides scored comparably on faithfulness, relevancy, and citations.",
+            )
+
+        winner: Literal["a", "b"] = "a" if comp_a > comp_b else "b"
+        win_score = score_a if winner == "a" else score_b
+        lose_score = score_b if winner == "a" else score_a
+        label = "Side A" if winner == "a" else "Side B"
+        return (
+            winner,
+            (
+                f"{prefix}{label} outperformed on overall quality "
+                f"(faithfulness {round(win_score.faithfulness * 100)}% vs "
+                f"{round(lose_score.faithfulness * 100)}%, "
+                f"relevancy {round(win_score.answer_relevancy * 100)}% vs "
+                f"{round(lose_score.answer_relevancy * 100)}%)."
+            ),
+        )

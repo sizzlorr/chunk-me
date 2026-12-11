@@ -279,14 +279,16 @@ class ArenaService:
         response_b: str,
         error_a: str | None,
         error_b: str | None,
+        judge_model: str | None = None,
     ) -> ArenaEvalResult | None:
         if self._evaluator is None:
             return None
 
+        active_judge = judge_model or self._evaluator.judge_model
         judge_span = trace.start_span(
             "llm_judge",
             input_data={"query": query, "mode": mode},
-            metadata={"judge_model": self._evaluator.judge_model},
+            metadata={"judge_model": active_judge},
         )
         eval_result = await self._evaluator.evaluate_run(
             query=query,
@@ -297,6 +299,7 @@ class ArenaService:
             response_b=response_b,
             error_a=error_a,
             error_b=error_b,
+            judge_model=active_judge,
         )
         judge_span.update(
             output=eval_result.model_dump(mode="json"),
@@ -479,6 +482,7 @@ class ArenaService:
                     response_b=response_b,
                     error_a=metrics_a.error,
                     error_b=metrics_b.error,
+                    judge_model=request.judge_model,
                 )
                 if eval_result is not None:
                     await queue.put(("eval_result", eval_result.model_dump(mode="json")))
@@ -594,6 +598,7 @@ class ArenaService:
                             response_b=refreshed.response_b,
                             error_a=metrics_a_obj.error,
                             error_b=metrics_b_obj.error,
+                            judge_model=request.judge_model,
                         )
                         if eval_result is not None:
                             await self._update_run_eval(

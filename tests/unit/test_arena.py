@@ -114,8 +114,21 @@ def test_arena_stream_request_validation_and_grounded_prompt() -> None:
         index_a_id=idx_a,
         index_b_id=idx_b,
         model_a="gemini-3.5-flash-lite",
+        judge_model="openai/gpt-4o-mini",
     )
     assert req_strat.model_b == "gemini-3.5-flash-lite"
+    assert req_strat.judge_model == "openai/gpt-4o-mini"
+
+    with pytest.raises(ValidationError):
+        ArenaStreamRequest(
+            document_id=doc_id,
+            mode="model_comparison",
+            query="Explain RRF",
+            index_a_id=idx_a,
+            model_a="gemini-3.5-flash-lite",
+            model_b="openai/gpt-4o-mini",
+            judge_model="unknown/not-allowlisted",
+        )
 
     with pytest.raises(ValidationError):
         ArenaStreamRequest(
@@ -828,21 +841,27 @@ async def test_arena_service_streams_live_eval_result_and_persists_trace_scores(
             model: str | None = None,
             temperature: float = 0.0,
         ) -> LLMResult[T]:
-            _ = (prompt, system_prompt, temperature)
-            parsed = response_model.model_validate(
+            is_side_b = "(Side B" in prompt
+            payload = (
                 {
-                    "faithfulness_a": 0.95,
-                    "answer_relevancy_a": 0.90,
-                    "citation_accuracy_a": 1.0,
-                    "notes_a": "Accurate.",
-                    "faithfulness_b": 0.85,
-                    "answer_relevancy_b": 0.88,
-                    "citation_accuracy_b": 1.0,
-                    "notes_b": "Accurate.",
-                    "winner": "a",
-                    "reasoning": "Side A was slightly more faithful.",
+                    "is_abstention": False,
+                    "unsupported_claims": [],
+                    "notes": "Accurate.",
+                    "faithfulness": 0.85,
+                    "answer_relevancy": 0.88,
+                    "citation_accuracy": 1.0,
+                }
+                if is_side_b
+                else {
+                    "is_abstention": False,
+                    "unsupported_claims": [],
+                    "notes": "Accurate.",
+                    "faithfulness": 0.95,
+                    "answer_relevancy": 0.90,
+                    "citation_accuracy": 1.0,
                 }
             )
+            parsed = response_model.model_validate(payload)
             return LLMResult(
                 parsed=parsed,
                 raw_text=parsed.model_dump_json(),

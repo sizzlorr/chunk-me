@@ -160,6 +160,41 @@ async def test_semantic_chunker_handles_uniform_sentences_and_empty_text() -> No
     assert len(drafts) == 1
 
 
+async def test_semantic_chunker_groups_large_document_sentences_into_windows() -> None:
+    """Large documents (>80 sentences) group probe sentences into windows to cut API calls."""
+    postgres_block = [
+        f"Postgres relational table {i} accelerates vector queries cleanly." for i in range(75)
+    ]
+    baking_block = [
+        f"Sourdough loaf {i} ferments slowly inside a hot Dutch oven." for i in range(75)
+    ]
+    text = " ".join(postgres_block + baking_block)
+
+    class _CountingEmbeddingProvider(_FakeEmbeddingProvider):
+        def __init__(self) -> None:
+            self.embedded_count = 0
+
+        async def embed_texts(
+            self,
+            texts: Sequence[str],
+            *,
+            task_type: EmbeddingTaskType = "RETRIEVAL_DOCUMENT",
+        ) -> list[list[float]]:
+            self.embedded_count += len(texts)
+            return await super().embed_texts(texts, task_type=task_type)
+
+    provider = _CountingEmbeddingProvider()
+    chunker = SemanticChunker(
+        SemanticConfig(breakpoint_threshold=0.75, min_chunk_size=128),
+        embedding_provider=provider,
+    )
+    drafts = await chunker.chunk(text)
+
+    assert provider.embedded_count < 60
+    assert len(drafts) >= 2
+    assert all(text[d.start_char : d.end_char] == d.content for d in drafts)
+
+
 async def test_markdown_chunker_tracks_hierarchy_fences_and_max_size() -> None:
     """MarkdownHeaderChunker builds section_path, ignores fenced #, and caps chunk size."""
     md_text = (

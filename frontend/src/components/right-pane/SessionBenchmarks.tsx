@@ -1,5 +1,6 @@
 import { BarChart3 } from "lucide-react";
 import type { ArenaRunRead } from "../../api/types";
+import { Tooltip } from "../ui/Tooltip";
 
 interface SessionBenchmarksProps {
   runs: ArenaRunRead[];
@@ -104,18 +105,32 @@ export function SessionBenchmarks({ runs }: SessionBenchmarksProps) {
           <span>Session Overview</span>
         </div>
         <div className="grid grid-cols-2 gap-2 text-xs">
-          <div className="rounded-lg border border-slate-800/80 bg-slate-950/60 p-2.5">
-            <div className="text-slate-500">Loaded Runs</div>
-            <div className="mt-0.5 font-mono text-sm font-semibold text-slate-100">
-              {runs.length}
+          <Tooltip
+            align="left"
+            position="bottom"
+            className="w-full"
+            content="Total Arena comparison runs currently loaded for this document in your session."
+          >
+            <div className="w-full cursor-help rounded-lg border border-slate-800/80 bg-slate-950/60 p-2.5 transition-colors hover:border-slate-700">
+              <div className="text-slate-500">Loaded Runs</div>
+              <div className="mt-0.5 font-mono text-sm font-semibold text-slate-100">
+                {runs.length}
+              </div>
             </div>
-          </div>
-          <div className="rounded-lg border border-slate-800/80 bg-slate-950/60 p-2.5">
-            <div className="text-slate-500">Judged Runs</div>
-            <div className="mt-0.5 font-mono text-sm font-semibold text-indigo-200">
-              {judgedCount}
+          </Tooltip>
+          <Tooltip
+            align="right"
+            position="bottom"
+            className="w-full"
+            content="Loaded runs that have completed automated LLM-as-a-Judge evaluation."
+          >
+            <div className="w-full cursor-help rounded-lg border border-slate-800/80 bg-slate-950/60 p-2.5 transition-colors hover:border-slate-700">
+              <div className="text-slate-500">Judged Runs</div>
+              <div className="mt-0.5 font-mono text-sm font-semibold text-indigo-200">
+                {judgedCount}
+              </div>
             </div>
-          </div>
+          </Tooltip>
         </div>
       </div>
 
@@ -135,20 +150,64 @@ export function SessionBenchmarks({ runs }: SessionBenchmarksProps) {
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="truncate font-semibold text-slate-100">{row.label}</span>
-                <span className="shrink-0 rounded-full border border-slate-700 bg-slate-950 px-2 py-0.5 font-mono text-[11px] text-cyan-300">
-                  {row.wins}W · {row.ties}T ({row.trials})
-                </span>
+                <Tooltip
+                  align="right"
+                  position="top"
+                  content="Judge wins (W), ties (T), and total Arena trials for this model across loaded runs."
+                >
+                  <span className="shrink-0 cursor-help rounded-full border border-slate-700 bg-slate-950 px-2 py-0.5 font-mono text-[11px] text-cyan-300 transition-colors hover:border-slate-600">
+                    {row.wins}W · {row.ties}T ({row.trials})
+                  </span>
+                </Tooltip>
               </div>
 
               <div className="grid grid-cols-2 gap-1.5 font-mono text-[11px] text-slate-400">
-                <div>Avg TTFT: {avgTtft !== null ? `${avgTtft}ms` : "—"}</div>
-                <div>Avg Total: {avgTotal}ms</div>
-                <div>Faithfulness: {avgFaith !== null ? `${avgFaith}%` : "—"}</div>
-                <div>Relevancy: {avgRel !== null ? `${avgRel}%` : "—"}</div>
+                <Tooltip
+                  align="left"
+                  position="top"
+                  content="Average Time to First Token across trials — lower means faster stream start."
+                >
+                  <span className="cursor-help hover:text-slate-200">
+                    Avg TTFT: {avgTtft !== null ? `${avgTtft}ms` : "—"}
+                  </span>
+                </Tooltip>
+                <Tooltip
+                  align="right"
+                  position="top"
+                  content="Average full end-to-end streaming duration per response."
+                >
+                  <span className="cursor-help hover:text-slate-200">
+                    Avg Total: {avgTotal}ms
+                  </span>
+                </Tooltip>
+                <Tooltip
+                  align="left"
+                  position="top"
+                  content="Mean LLM-as-a-Judge faithfulness score — share of factual claims grounded in retrieved chunks."
+                >
+                  <span className="cursor-help hover:text-slate-200">
+                    Faithfulness: {avgFaith !== null ? `${avgFaith}%` : "—"}
+                  </span>
+                </Tooltip>
+                <Tooltip
+                  align="right"
+                  position="top"
+                  content="Mean LLM-as-a-Judge answer relevancy score — how directly answers address the question."
+                >
+                  <span className="cursor-help hover:text-slate-200">
+                    Relevancy: {avgRel !== null ? `${avgRel}%` : "—"}
+                  </span>
+                </Tooltip>
               </div>
-              <div className="font-mono text-[11px] text-emerald-300">
-                Total Spend: ${row.totalCostUsd.toFixed(4)}
-              </div>
+              <Tooltip
+                align="left"
+                position="top"
+                content="Cumulative estimated USD API cost for this model across loaded runs based on token counts and catalog pricing."
+              >
+                <span className="cursor-help font-mono text-[11px] text-emerald-300 hover:text-emerald-200">
+                  Total Spend: ${row.totalCostUsd.toFixed(4)}
+                </span>
+              </Tooltip>
             </li>
           );
         })}

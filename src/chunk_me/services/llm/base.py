@@ -25,6 +25,7 @@ class ModelSpec:
     input_cost_per_1m: float
     output_cost_per_1m: float
     context_window: int = 128_000
+    supports_temperature: bool = True
 
 
 @dataclass(frozen=True, slots=True)

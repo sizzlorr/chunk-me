@@ -1,8 +1,10 @@
 """Unit tests for programmatic citation auditing, ArenaEvaluator, and Langfuse adapter."""
 
+from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
+import openai
 from pydantic import BaseModel, SecretStr
 
 from chunk_me.core.config import Settings
@@ -10,6 +12,7 @@ from chunk_me.observability import ObservabilityClient, SpanHandle, TraceHandle
 from chunk_me.schemas.retrieval import RetrievedChunk
 from chunk_me.services.evaluator import ArenaEvaluator, check_citations
 from chunk_me.services.llm.base import LLMProviderError, LLMResult
+from chunk_me.services.llm.openrouter import OpenRouterProvider
 
 
 def _chunk(text: str, idx: int = 0) -> RetrievedChunk:
@@ -34,11 +37,20 @@ def _chunk(text: str, idx: int = 0) -> RetrievedChunk:
 
 class _StubJudgeProvider:
     def __init__(
-        self, *, payload: dict[str, Any] | None = None, error: Exception | None = None
+        self,
+        *,
+        payload: dict[str, Any] | None = None,
+        payload_by_side: dict[str, dict[str, Any]] | None = None,
+        error: Exception | None = None,
+        error_by_side: dict[str, Exception] | None = None,
     ) -> None:
         self._payload = payload
+        self._payload_by_side = payload_by_side or {}
         self._error = error
+        self._error_by_side = error_by_side or {}
         self.calls: int = 0
+        self.prompts: list[str] = []
+        self.models: list[str] = []
 
     async def generate_structured[T: BaseModel](
         self,
@@ -49,12 +61,20 @@ class _StubJudgeProvider:
         model: str | None = None,
         temperature: float = 0.0,
     ) -> LLMResult[T]:
-        _ = (prompt, system_prompt, temperature)
+        _ = (system_prompt, temperature)
         self.calls += 1
+        self.prompts.append(prompt)
+        self.models.append(model or "gemini-3.5-flash-lite")
+
+        side = "b" if "(Side B" in prompt else "a"
+        if side in self._error_by_side:
+            raise self._error_by_side[side]
         if self._error is not None:
             raise self._error
-        assert self._payload is not None
-        parsed = response_model.model_validate(self._payload)
+
+        payload = self._payload_by_side.get(side, self._payload)
+        assert payload is not None
+        parsed = response_model.model_validate(payload)
         return LLMResult(
             parsed=parsed,
             raw_text=parsed.model_dump_json(),
@@ -94,23 +114,33 @@ def test_check_citations_validates_single_multi_code_and_out_of_range() -> None:
 
 
 async def test_evaluator_parses_structured_judge_and_caps_bad_citations() -> None:
-    """ArenaEvaluator parses judge scores and caps citation_accuracy on invalid [99] refs."""
+    """ArenaEvaluator runs decoupled parallel side grading with full context and caps [99]."""
     provider = _StubJudgeProvider(
-        payload={
-            "faithfulness_a": 0.94,
-            "answer_relevancy_a": 0.92,
-            "citation_accuracy_a": 0.95,
-            "notes_a": "Well-grounded with exact citations.",
-            "faithfulness_b": 0.70,
-            "answer_relevancy_b": 0.85,
-            "citation_accuracy_b": 0.98,  # LLM over-scored despite [99]
-            "notes_b": "Included unsupported citation.",
-            "winner": "a",
-            "reasoning": "Side A grounded every statement cleanly.",
+        payload_by_side={
+            "a": {
+                "is_abstention": False,
+                "unsupported_claims": [],
+                "notes": "Well-grounded with exact citations.",
+                "faithfulness": 0.94,
+                "answer_relevancy": 0.92,
+                "citation_accuracy": 0.95,
+            },
+            "b": {
+                "is_abstention": False,
+                "unsupported_claims": ["uses magic"],
+                "notes": "Included unsupported citation.",
+                "faithfulness": 0.70,
+                "answer_relevancy": 0.85,
+                "citation_accuracy": 0.98,  # LLM over-scored despite [99]
+            },
         }
     )
     evaluator = ArenaEvaluator(llm_provider=provider, judge_model="gemini-3.5-flash-lite")
-    chunks = [_chunk("RRF combines dense and sparse ranks."), _chunk("k defaults to 60.", idx=1)]
+    long_chunk = ("A" * 950) + " TAIL_EVIDENCE_PAST_600_CHARS"
+    chunks = [
+        _chunk(long_chunk),
+        _chunk("k defaults to 60.", idx=1),
+    ]
 
     result = await evaluator.evaluate_run(
         query="How does RRF work?",
@@ -121,6 +151,9 @@ async def test_evaluator_parses_structured_judge_and_caps_bad_citations() -> Non
         response_b="RRF merges rankings [1] and also uses magic [99].",
     )
 
+    assert provider.calls == 2
+    assert all("TAIL_EVIDENCE_PAST_600_CHARS" in p for p in provider.prompts)
+    assert all("Page 1 | Section Section" in p for p in provider.prompts)
     assert result.used_fallback is False
     assert result.winner == "a"
     assert result.side_a.faithfulness == 0.94
@@ -152,19 +185,15 @@ async def test_evaluator_handles_single_failure_both_failure_and_llm_fallback() 
     assert both_failed.side_a.faithfulness == 0.0
     assert both_failed.side_b.faithfulness == 0.0
 
-    # Single-side error forces winner to healthy side even if judge returned tie
+    # Single-side error skips LLM call for failing Side B and awards winner to healthy Side A
     bias_provider = _StubJudgeProvider(
         payload={
-            "faithfulness_a": 0.8,
-            "answer_relevancy_a": 0.8,
-            "citation_accuracy_a": 0.8,
-            "notes_a": "Ok",
-            "faithfulness_b": 0.5,
-            "answer_relevancy_b": 0.5,
-            "citation_accuracy_b": 0.5,
-            "notes_b": "Errored",
-            "winner": "tie",
-            "reasoning": "Only Side A answered.",
+            "is_abstention": False,
+            "unsupported_claims": [],
+            "notes": "Ok",
+            "faithfulness": 0.8,
+            "answer_relevancy": 0.8,
+            "citation_accuracy": 0.8,
         }
     )
     single_err_eval = ArenaEvaluator(llm_provider=bias_provider)
@@ -178,6 +207,8 @@ async def test_evaluator_handles_single_failure_both_failure_and_llm_fallback() 
         error_a=None,
         error_b="OpenRouter 403",
     )
+    assert bias_provider.calls == 1
+    assert one_failed.used_fallback is False
     assert one_failed.winner == "a"
     assert one_failed.side_b.faithfulness == 0.0
     assert one_failed.side_b.citation_accuracy == 0.0
@@ -197,6 +228,92 @@ async def test_evaluator_handles_single_failure_both_failure_and_llm_fallback() 
     assert fb.winner == "a"
     assert fb.side_a.citation_accuracy == 1.0
     assert fb.side_b.citation_accuracy == 0.0
+
+
+async def test_evaluator_abstention_and_openrouter_judge_routing() -> None:
+    """Abstentions keep citation score and custom judge_model routes to matching provider."""
+    gemini_judge = _StubJudgeProvider(error=LLMProviderError("Gemini should not be called"))
+    openrouter_judge = _StubJudgeProvider(
+        payload_by_side={
+            "a": {
+                "is_abstention": True,
+                "unsupported_claims": [],
+                "notes": "Honest abstention stating missing info.",
+                "faithfulness": 1.0,
+                "answer_relevancy": 0.9,
+                "citation_accuracy": 1.0,
+            },
+        },
+        error_by_side={"b": LLMProviderError("Transient error on side B")},
+    )
+    evaluator = ArenaEvaluator(
+        llm_provider=gemini_judge,
+        providers={"gemini": gemini_judge, "openrouter": openrouter_judge},
+        judge_model="gemini-3.5-flash-lite",
+    )
+    chunks = [_chunk("Postgres uses pgvector."), _chunk("Redis caches vectors.", idx=1)]
+
+    result = await evaluator.evaluate_run(
+        query="What is the SLA?",
+        mode="model_comparison",
+        chunks_a=chunks,
+        chunks_b=chunks,
+        response_a="The provided passages do not state an SLA.",
+        response_b="The SLA is 99.9% [1].",
+        judge_model="openai/gpt-4o-mini",
+    )
+
+    assert gemini_judge.calls == 0
+    assert openrouter_judge.calls == 2
+    assert openrouter_judge.models == ["openai/gpt-4o-mini", "openai/gpt-4o-mini"]
+    assert result.judge_model == "openai/gpt-4o-mini"
+    assert result.side_a.faithfulness == 1.0
+    assert result.side_a.citation_accuracy == 1.0
+    # Side B hit judge error -> fallback score only on Side B
+    assert result.used_fallback is True
+    assert result.side_b.faithfulness == 0.75
+
+
+async def test_openrouter_provider_generate_structured_parses_fenced_json() -> None:
+    """OpenRouterProvider.generate_structured strips code fences and extracts usage."""
+
+    class _SampleSchema(BaseModel):
+        score: float
+        notes: str
+
+    class _FakeCompletions:
+        async def create(self, **_kwargs: Any) -> Any:
+            return SimpleNamespace(
+                choices=[
+                    SimpleNamespace(
+                        message=SimpleNamespace(
+                            content='```json\n{"score": 0.92, "notes": "Grounded"}\n```'
+                        )
+                    )
+                ],
+                usage=SimpleNamespace(prompt_tokens=120, completion_tokens=18),
+            )
+
+    fake_openai = SimpleNamespace(
+        chat=SimpleNamespace(completions=_FakeCompletions()),
+    )
+    settings = Settings(
+        app_env="test",
+        openrouter_api_key=SecretStr("or-test-key"),
+        jwt_secret_key=SecretStr("test-jwt-secret-key-at-least-32-bytes-long"),
+    )
+    provider = OpenRouterProvider(settings, openai_client=fake_openai)  # type: ignore[arg-type]
+
+    res = await provider.generate_structured(
+        prompt="Grade response",
+        system_prompt="Return JSON",
+        response_model=_SampleSchema,
+        model="openai/gpt-4o-mini",
+    )
+    assert res.parsed.score == 0.92
+    assert res.parsed.notes == "Grounded"
+    assert res.input_tokens == 120
+    assert res.output_tokens == 18
 
 
 def test_observability_client_degrades_safely_without_langfuse_keys() -> None:
@@ -229,3 +346,71 @@ def test_observability_client_degrades_safely_without_langfuse_keys() -> None:
     trace.end()
     client.flush()
     client.shutdown()
+
+
+async def test_openrouter_omits_temperature_when_model_does_not_support_it() -> None:
+    """OpenRouterProvider passes ``openai.omit`` for models with ``supports_temperature=False``."""
+
+    class _SampleSchema(BaseModel):
+        score: float
+
+    captured_kwargs: list[dict[str, Any]] = []
+
+    async def _empty_stream() -> Any:
+        yield SimpleNamespace(
+            usage=SimpleNamespace(prompt_tokens=10, completion_tokens=5),
+            choices=[
+                SimpleNamespace(
+                    finish_reason="stop",
+                    delta=SimpleNamespace(content="ok"),
+                )
+            ],
+        )
+
+    class _FakeCompletions:
+        async def create(self, **kwargs: Any) -> Any:
+            captured_kwargs.append(kwargs)
+            if kwargs.get("stream"):
+                return _empty_stream()
+            return SimpleNamespace(
+                choices=[SimpleNamespace(message=SimpleNamespace(content='{"score": 0.9}'))],
+                usage=SimpleNamespace(prompt_tokens=15, completion_tokens=4),
+            )
+
+    fake_openai = SimpleNamespace(chat=SimpleNamespace(completions=_FakeCompletions()))
+    settings = Settings(
+        app_env="test",
+        openrouter_api_key=SecretStr("or-test-key"),
+        jwt_secret_key=SecretStr("test-jwt-secret-key-at-least-32-bytes-long"),
+    )
+    provider = OpenRouterProvider(settings, openai_client=fake_openai)  # type: ignore[arg-type]
+
+    await provider.generate_structured(
+        prompt="Grade",
+        system_prompt="Return JSON",
+        response_model=_SampleSchema,
+        model="anthropic/claude-haiku-5.5",
+        temperature=0.0,
+    )
+    events = [
+        ev
+        async for ev in provider.stream(
+            prompt="Hi",
+            system_prompt="Sys",
+            model="anthropic/claude-haiku-5.5",
+            temperature=0.2,
+        )
+    ]
+    await provider.generate_structured(
+        prompt="Grade",
+        system_prompt="Return JSON",
+        response_model=_SampleSchema,
+        model="openai/gpt-4o-mini",
+        temperature=0.0,
+    )
+
+    assert len(captured_kwargs) == 3
+    assert captured_kwargs[0]["temperature"] is openai.omit
+    assert captured_kwargs[1]["temperature"] is openai.omit
+    assert captured_kwargs[2]["temperature"] == 0.0
+    assert events[-1].is_final is True

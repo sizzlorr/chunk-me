@@ -15,6 +15,7 @@ from chunk_me.services.embeddings import (
     GeminiEmbeddingService,
     MissingEmbeddingApiKeyError,
     build_embedding_cache_key,
+    extract_quota_retry_delay,
 )
 from tests.conftest import FakeRedis
 
@@ -164,3 +165,84 @@ async def test_embedding_error_conditions() -> None:
     )
     with pytest.raises(EmbeddingServiceError, match="128-dim"):
         await bad_dim_service.embed_texts(["hello"])
+
+
+async def test_embedding_persists_completed_batches_on_partial_failure(
+    fake_redis: FakeRedis,
+) -> None:
+    """Completed batches write to Redis immediately so a retry skips already-embedded texts."""
+    seen_batches: list[list[str]] = []
+    fail_gamma = True
+
+    async def flaky_second_batch(
+        batch: Sequence[str],
+        _task_type: EmbeddingTaskType,
+    ) -> list[list[float]]:
+        nonlocal fail_gamma
+        batch_list = list(batch)
+        seen_batches.append(batch_list)
+        if fail_gamma and "gamma" in batch_list:
+            raise ValueError("simulated permanent batch 2 failure")
+        return [_make_vec(float(len(item))) for item in batch_list]
+
+    service = GeminiEmbeddingService(
+        _make_settings(batch_size=2, concurrency=1),
+        redis_client=cast(Redis, fake_redis),
+        batch_embed_fn=flaky_second_batch,
+        max_retries=1,
+    )
+
+    with pytest.raises(ValueError, match="batch 2 failure"):
+        await service.embed_texts(["alpha", "beta", "gamma", "delta"])
+
+    alpha_key = build_embedding_cache_key(
+        model="gemini-embedding-001",
+        dimensions=128,
+        task_type="RETRIEVAL_DOCUMENT",
+        text="alpha",
+    )
+    gamma_key = build_embedding_cache_key(
+        model="gemini-embedding-001",
+        dimensions=128,
+        task_type="RETRIEVAL_DOCUMENT",
+        text="gamma",
+    )
+    assert alpha_key in fake_redis.kv
+    assert gamma_key not in fake_redis.kv
+
+    fail_gamma = False
+    seen_batches.clear()
+    vectors = await service.embed_texts(["alpha", "beta", "gamma", "delta"])
+    assert len(vectors) == 4
+    assert seen_batches == [["gamma", "delta"]]
+
+
+async def test_embedding_respects_quota_429_retry_delay() -> None:
+    """429 RESOURCE_EXHAUSTED errors parse retryDelay and retry cleanly."""
+    assert extract_quota_retry_delay(
+        RuntimeError("429 RESOURCE_EXHAUSTED. Please retry in 56.6s. 'retryDelay': '56s'")
+    ) == pytest.approx(58.6)
+    assert extract_quota_retry_delay(RuntimeError("429 RESOURCE_EXHAUSTED")) == 60.0
+    assert extract_quota_retry_delay(RuntimeError("generic failure")) is None
+
+    attempts = 0
+
+    async def quota_then_ok(
+        batch: Sequence[str],
+        _task_type: EmbeddingTaskType,
+    ) -> list[list[float]]:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise RuntimeError("429 RESOURCE_EXHAUSTED. Please retry in 56s.")
+        return [_make_vec(1.0) for _ in batch]
+
+    service = GeminiEmbeddingService(
+        _make_settings(batch_size=2, concurrency=1),
+        batch_embed_fn=quota_then_ok,
+        max_retries=2,
+        max_quota_retry_wait_seconds=0.01,
+    )
+    vectors = await service.embed_texts(["one", "two"])
+    assert attempts == 2
+    assert len(vectors) == 2

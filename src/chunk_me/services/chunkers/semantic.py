@@ -11,6 +11,7 @@ from chunk_me.services.chunkers.base import ChunkDraft, count_tokens, resolve_pa
 from chunk_me.services.embeddings import EmbeddingProvider
 
 _SENTENCE_SPLIT_RE = re.compile(r"[^.!?\n]+(?:[.!?]+|\n+|$)")
+_LARGE_DOC_SENTENCE_THRESHOLD = 80
 
 
 def _split_sentences_with_offsets(text: str) -> list[tuple[str, int, int]]:
@@ -25,6 +26,35 @@ def _split_sentences_with_offsets(text: str) -> list[tuple[str, int, int]]:
         trailing = len(raw) - len(raw.rstrip())
         sentences.append((stripped, match.start() + leading, match.end() - trailing))
     return sentences
+
+
+def _group_sentences_into_windows(
+    sentences: Sequence[tuple[str, int, int]],
+    text: str,
+    *,
+    target_tokens: int,
+) -> list[tuple[str, int, int]]:
+    """Coalesce adjacent sentences into bounded probe windows for large documents."""
+    if len(sentences) <= _LARGE_DOC_SENTENCE_THRESHOLD:
+        return list(sentences)
+
+    windows: list[tuple[str, int, int]] = []
+    win_start = sentences[0][1]
+    win_end = sentences[0][2]
+
+    for _sent_text, start, end in sentences[1:]:
+        candidate = text[win_start:end].strip()
+        if count_tokens(candidate) <= target_tokens:
+            win_end = end
+        else:
+            windows.append((text[win_start:win_end].strip(), win_start, win_end))
+            win_start = start
+            win_end = end
+
+    tail = text[win_start:win_end].strip()
+    if tail:
+        windows.append((tail, win_start, win_end))
+    return windows
 
 
 def _compute_adjacent_cosine_distances(vectors: Sequence[list[float]]) -> np.ndarray:
@@ -51,9 +81,12 @@ class SemanticChunker:
         page_map: Sequence[PageSpan] = (),
     ) -> list[ChunkDraft]:
         """Split ``text`` into semantically coherent chunks bounded by ``min_chunk_size``."""
-        sentences = _split_sentences_with_offsets(text)
-        if not sentences:
+        raw_sentences = _split_sentences_with_offsets(text)
+        if not raw_sentences:
             return []
+
+        probe_target = max(48, min(96, self._config.min_chunk_size // 2))
+        sentences = _group_sentences_into_windows(raw_sentences, text, target_tokens=probe_target)
         if len(sentences) == 1:
             sent_text, start, end = sentences[0]
             return [

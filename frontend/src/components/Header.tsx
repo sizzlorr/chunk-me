@@ -1,16 +1,60 @@
-import { LogOut, ShieldCheck } from "lucide-react";
+import {
+  LogOut,
+  PanelLeftClose,
+  PanelLeftOpen,
+  PanelRightClose,
+  PanelRightOpen,
+  ShieldCheck,
+} from "lucide-react";
 import type { SessionRole } from "../api/types";
+import { Tooltip } from "./ui/Tooltip";
 
 interface HeaderProps {
   role: SessionRole;
   sessionId: string;
+  leftOpen: boolean;
+  rightOpen: boolean;
+  onToggleLeft: () => void;
+  onToggleRight: () => void;
   onLogout: () => void;
 }
 
-export function Header({ role, sessionId, onLogout }: HeaderProps) {
+export function Header({
+  role,
+  sessionId,
+  leftOpen,
+  rightOpen,
+  onToggleLeft,
+  onToggleRight,
+  onLogout,
+}: HeaderProps) {
   return (
-    <header className="flex h-14 shrink-0 items-center justify-between border-b border-slate-800/90 bg-slate-950/90 px-4 backdrop-blur">
-      <div className="flex items-center gap-4">
+    <header className="relative z-40 flex h-14 shrink-0 items-center justify-between border-b border-slate-800/90 bg-slate-950/90 px-4 backdrop-blur">
+      <div className="flex items-center gap-3">
+        <Tooltip
+          align="left"
+          position="bottom"
+          focusable={false}
+          content={leftOpen ? "Hide Documents panel" : "Show Documents panel"}
+        >
+          <button
+            type="button"
+            onClick={onToggleLeft}
+            aria-label={leftOpen ? "Hide Documents panel" : "Show Documents panel"}
+            aria-expanded={leftOpen}
+            className={`inline-flex items-center justify-center rounded-lg border p-1.5 transition ${
+              leftOpen
+                ? "border-cyan-500/35 bg-cyan-500/10 text-cyan-200 hover:border-cyan-400/60"
+                : "border-slate-800 bg-slate-900 text-slate-400 hover:border-slate-700 hover:text-slate-200"
+            }`}
+          >
+            {leftOpen ? (
+              <PanelLeftClose className="h-4 w-4" />
+            ) : (
+              <PanelLeftOpen className="h-4 w-4" />
+            )}
+          </button>
+        </Tooltip>
         <a
           href="#top"
           onClick={(event) => event.preventDefault()}
@@ -52,14 +96,17 @@ export function Header({ role, sessionId, onLogout }: HeaderProps) {
       </div>
 
       <div className="flex items-center gap-3">
-        <div
-          className="hidden items-center gap-1.5 rounded-full border border-slate-800 bg-slate-900/80 px-2.5 py-1 text-[13px] text-slate-300 sm:flex"
-          title={`Session ID: ${sessionId}`}
+        <Tooltip
+          align="right"
+          position="bottom"
+          content={`Isolated ${role} workspace session (${sessionId}). Uploaded documents, indexes, and Arena runs are scoped to this session.`}
         >
-          <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
-          <span className="capitalize">{role}</span>
-          <span className="font-mono text-xs text-slate-500">{sessionId.slice(0, 8)}</span>
-        </div>
+          <div className="hidden cursor-help items-center gap-1.5 rounded-full border border-slate-800 bg-slate-900/80 px-2.5 py-1 text-[13px] text-slate-300 transition-colors hover:border-slate-700 sm:flex">
+            <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
+            <span className="capitalize">{role}</span>
+            <span className="font-mono text-xs text-slate-500">{sessionId.slice(0, 8)}</span>
+          </div>
+        </Tooltip>
 
         <button
           type="button"
@@ -69,6 +116,31 @@ export function Header({ role, sessionId, onLogout }: HeaderProps) {
           <LogOut className="h-3.5 w-3.5" />
           <span>Sign out</span>
         </button>
+
+        <Tooltip
+          align="right"
+          position="bottom"
+          focusable={false}
+          content={rightOpen ? "Hide Telemetry & Evals panel" : "Show Telemetry & Evals panel"}
+        >
+          <button
+            type="button"
+            onClick={onToggleRight}
+            aria-label={rightOpen ? "Hide Telemetry & Evals panel" : "Show Telemetry & Evals panel"}
+            aria-expanded={rightOpen}
+            className={`inline-flex items-center justify-center rounded-lg border p-1.5 transition ${
+              rightOpen
+                ? "border-indigo-500/35 bg-indigo-500/10 text-indigo-200 hover:border-indigo-400/60"
+                : "border-slate-800 bg-slate-900 text-slate-400 hover:border-slate-700 hover:text-slate-200"
+            }`}
+          >
+            {rightOpen ? (
+              <PanelRightClose className="h-4 w-4" />
+            ) : (
+              <PanelRightOpen className="h-4 w-4" />
+            )}
+          </button>
+        </Tooltip>
       </div>
     </header>
   );

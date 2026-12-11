@@ -44,6 +44,7 @@ class ArenaStreamRequest(BaseModel):
     use_reranker: bool = True
     rrf_k: int = Field(default=60, ge=1, le=1000)
     temperature: float = Field(default=0.2, ge=0.0, le=1.5)
+    judge_model: str | None = Field(default=None, max_length=128)
 
     @field_validator("query")
     @classmethod
@@ -59,6 +60,8 @@ class ArenaStreamRequest(BaseModel):
         """Validate mode-specific index/model pairing against the curated catalog."""
         if get_model_spec(self.model_a) is None:
             raise ValueError(f"Unsupported model_a '{self.model_a}'.")
+        if self.judge_model is not None and get_model_spec(self.judge_model) is None:
+            raise ValueError(f"Unsupported judge_model '{self.judge_model}'.")
 
         if self.mode == "model_comparison":
             if not self.model_b or get_model_spec(self.model_b) is None:
@@ -111,12 +114,15 @@ class ArenaRetrySideRequest(BaseModel):
     side: ArenaSide
     model: str | None = Field(default=None, max_length=128)
     temperature: float = Field(default=0.2, ge=0.0, le=1.5)
+    judge_model: str | None = Field(default=None, max_length=128)
 
     @model_validator(mode="after")
     def validate_optional_model(self) -> "ArenaRetrySideRequest":
         """Ensure an explicit override model belongs to ``MODEL_CATALOG``."""
         if self.model is not None and get_model_spec(self.model) is None:
             raise ValueError(f"Unsupported model '{self.model}'.")
+        if self.judge_model is not None and get_model_spec(self.judge_model) is None:
+            raise ValueError(f"Unsupported judge_model '{self.judge_model}'.")
         return self
 
 

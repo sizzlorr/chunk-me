@@ -1,6 +1,7 @@
 import { ChevronDown, Loader2, Play } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import type { ChunkingConfig, ChunkingStrategy } from "../../api/types";
+import { Tooltip } from "../ui/Tooltip";
 
 interface StrategyFormProps {
   initialConfig: ChunkingConfig;
@@ -120,7 +121,16 @@ export function StrategyForm({
           htmlFor="strategy-select"
           className="mb-1 block text-xs font-medium text-slate-400"
         >
-          Chunking Strategy
+          <Tooltip
+            align="left"
+            position="top"
+            focusable={false}
+            content="Algorithm used to split document text into searchable passages before embedding into PostgreSQL pgvector."
+          >
+            <span className="cursor-help transition-colors hover:text-slate-200">
+              Chunking Strategy
+            </span>
+          </Tooltip>
         </label>
         <div className="relative">
           <select
@@ -141,7 +151,16 @@ export function StrategyForm({
       {config.strategy === "recursive" && (
         <div className="grid grid-cols-2 gap-2">
           <label className="space-y-1 text-xs text-slate-400">
-            <span>Chunk Size (tokens)</span>
+            <Tooltip
+              align="left"
+              position="top"
+              focusable={false}
+              content="Maximum token length per chunk. Larger chunks preserve more context; smaller chunks give tighter retrieval precision."
+            >
+              <span className="cursor-help transition-colors hover:text-slate-200">
+                Chunk Size (tokens)
+              </span>
+            </Tooltip>
             <input
               type="number"
               min={32}
@@ -154,7 +173,16 @@ export function StrategyForm({
             />
           </label>
           <label className="space-y-1 text-xs text-slate-400">
-            <span>Overlap (tokens)</span>
+            <Tooltip
+              align="right"
+              position="top"
+              focusable={false}
+              content="Tokens repeated between adjacent chunks so facts spanning a split boundary are not lost."
+            >
+              <span className="cursor-help transition-colors hover:text-slate-200">
+                Overlap (tokens)
+              </span>
+            </Tooltip>
             <input
               type="number"
               min={0}
@@ -172,7 +200,16 @@ export function StrategyForm({
       {config.strategy === "parent_child" && (
         <div className="grid grid-cols-3 gap-2">
           <label className="space-y-1 text-xs text-slate-400">
-            <span>Parent Size</span>
+            <Tooltip
+              align="left"
+              position="top"
+              focusable={false}
+              content="Larger context window (tokens) hydrated and sent to the LLM once one of its child chunks matches."
+            >
+              <span className="cursor-help transition-colors hover:text-slate-200">
+                Parent Size
+              </span>
+            </Tooltip>
             <input
               type="number"
               min={64}
@@ -185,7 +222,16 @@ export function StrategyForm({
             />
           </label>
           <label className="space-y-1 text-xs text-slate-400">
-            <span>Child Size</span>
+            <Tooltip
+              align="center"
+              position="top"
+              focusable={false}
+              content="Smaller chunk size (tokens) embedded and searched for high-precision dense + sparse matching."
+            >
+              <span className="cursor-help transition-colors hover:text-slate-200">
+                Child Size
+              </span>
+            </Tooltip>
             <input
               type="number"
               min={32}
@@ -198,7 +244,14 @@ export function StrategyForm({
             />
           </label>
           <label className="space-y-1 text-xs text-slate-400">
-            <span>Overlap</span>
+            <Tooltip
+              align="right"
+              position="top"
+              focusable={false}
+              content="Token overlap between consecutive child chunks inside the same parent passage."
+            >
+              <span className="cursor-help transition-colors hover:text-slate-200">Overlap</span>
+            </Tooltip>
             <input
               type="number"
               min={0}
@@ -216,7 +269,16 @@ export function StrategyForm({
       {config.strategy === "semantic" && (
         <div className="grid grid-cols-2 gap-2">
           <label className="space-y-1 text-xs text-slate-400">
-            <span>Breakpoint Quantile</span>
+            <Tooltip
+              align="left"
+              position="top"
+              focusable={false}
+              content="Cosine-distance quantile (0.10–0.99) where topic shifts create a new chunk. Higher values produce fewer, larger chunks."
+            >
+              <span className="cursor-help transition-colors hover:text-slate-200">
+                Breakpoint Quantile
+              </span>
+            </Tooltip>
             <input
               type="number"
               step="0.01"
@@ -230,7 +292,16 @@ export function StrategyForm({
             />
           </label>
           <label className="space-y-1 text-xs text-slate-400">
-            <span>Min Chunk Size</span>
+            <Tooltip
+              align="right"
+              position="top"
+              focusable={false}
+              content="Minimum tokens per semantic chunk — smaller adjacent segments are merged to avoid noisy fragments."
+            >
+              <span className="cursor-help transition-colors hover:text-slate-200">
+                Min Chunk Size
+              </span>
+            </Tooltip>
             <input
               type="number"
               min={16}
@@ -248,7 +319,17 @@ export function StrategyForm({
       {config.strategy === "markdown" && (
         <div className="space-y-2.5">
           <div>
-            <span className="mb-1 block text-xs text-slate-400">Split on Headers</span>
+            <Tooltip
+              align="left"
+              position="top"
+              focusable={false}
+              className="mb-1"
+              content="ATX Markdown heading levels (# to ####) that start new logical sections while preserving section breadcrumbs."
+            >
+              <span className="cursor-help text-xs text-slate-400 transition-colors hover:text-slate-200">
+                Split on Headers
+              </span>
+            </Tooltip>
             <div className="flex flex-wrap gap-1.5">
               {ATX_HEADER_OPTIONS.map((hdr) => {
                 const active = config.headers_to_split_on.includes(hdr);
@@ -277,7 +358,16 @@ export function StrategyForm({
 
           <div className="grid grid-cols-2 items-end gap-2">
             <label className="space-y-1 text-xs text-slate-400">
-              <span>Max Chunk Size</span>
+              <Tooltip
+                align="left"
+                position="top"
+                focusable={false}
+                content="Upper token cap per section — oversized sections are recursively subdivided with overlap and header breadcrumbs."
+              >
+                <span className="cursor-help transition-colors hover:text-slate-200">
+                  Max Chunk Size
+                </span>
+              </Tooltip>
               <input
                 type="number"
                 min={64}
@@ -296,7 +386,16 @@ export function StrategyForm({
                 onChange={(event) => setConfig({ ...config, strip_headers: event.target.checked })}
                 className="rounded border-slate-600 bg-slate-900 text-cyan-500"
               />
-              <span>Strip headers</span>
+              <Tooltip
+                align="right"
+                position="top"
+                focusable={false}
+                content="Remove heading lines from chunk body text while keeping the full heading path in chunk metadata."
+              >
+                <span className="cursor-help transition-colors hover:text-white">
+                  Strip headers
+                </span>
+              </Tooltip>
             </label>
           </div>
         </div>

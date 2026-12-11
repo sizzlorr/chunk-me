@@ -4,6 +4,9 @@ import asyncio
 import hashlib
 import inspect
 import json
+import random
+import re
+import time
 from collections.abc import Awaitable, Callable, Sequence
 from typing import Any, Literal, Protocol
 
@@ -11,7 +14,6 @@ from google import genai
 from google.genai import errors as genai_errors
 from google.genai import types as genai_types
 from redis.asyncio import Redis
-from tenacity import AsyncRetrying, retry_if_exception, stop_after_attempt, wait_exponential_jitter
 
 from chunk_me.core.budget import EMBEDDING_COST_PER_1M_TOKENS_USD, DailyBudgetTracker
 from chunk_me.core.config import Settings
@@ -21,6 +23,11 @@ EmbeddingTaskType = Literal["RETRIEVAL_DOCUMENT", "RETRIEVAL_QUERY", "SEMANTIC_S
 BatchEmbedFn = Callable[[Sequence[str], EmbeddingTaskType], Awaitable[list[list[float]]]]
 
 _TRANSIENT_HTTP_CODES = frozenset({429, 500, 502, 503, 504})
+_RETRY_IN_RE = re.compile(r"retry in (\d+(?:\.\d+)?)s", re.IGNORECASE)
+_RETRY_DELAY_RE = re.compile(
+    r"retryDelay['\"]?\s*[:=]\s*['\"]?(\d+(?:\.\d+)?)s",
+    re.IGNORECASE,
+)
 
 
 class EmbeddingServiceError(RuntimeError):
@@ -67,6 +74,25 @@ def _is_retryable_error(exc: BaseException) -> bool:
     return False
 
 
+def extract_quota_retry_delay(
+    exc: BaseException,
+    *,
+    max_wait_seconds: float = 75.0,
+) -> float | None:
+    """Parse Gemini's retryDelay hint (+2s buffer) on 429 / RESOURCE_EXHAUSTED errors."""
+    is_quota = isinstance(exc, genai_errors.APIError) and exc.code == 429
+    text = str(exc)
+    if not is_quota and "429" not in text and "RESOURCE_EXHAUSTED" not in text:
+        return None
+
+    for pattern in (_RETRY_IN_RE, _RETRY_DELAY_RE):
+        match = pattern.search(text)
+        if match is not None:
+            hinted = float(match.group(1)) + 2.0
+            return min(max(hinted, 5.0), max_wait_seconds)
+    return min(60.0, max_wait_seconds)
+
+
 def build_embedding_cache_key(
     *,
     model: str,
@@ -90,7 +116,8 @@ class GeminiEmbeddingService:
         genai_client: genai.Client | None = None,
         batch_embed_fn: BatchEmbedFn | None = None,
         budget_tracker: DailyBudgetTracker | None = None,
-        max_retries: int = 3,
+        max_retries: int = 4,
+        max_quota_retry_wait_seconds: float = 75.0,
     ) -> None:
         self._model = settings.embedding_model
         self._dimensions = settings.embedding_dimensions
@@ -98,7 +125,8 @@ class GeminiEmbeddingService:
         self._concurrency = settings.embedding_concurrency
         self._cache_ttl_seconds = settings.embedding_cache_ttl_seconds
         self._timeout_seconds = settings.embedding_timeout_seconds
-        self._max_retries = max_retries
+        self._max_retries = max(1, max_retries)
+        self._max_quota_retry_wait_seconds = max(0.0, max_quota_retry_wait_seconds)
         self._redis = redis_client
         self._genai_client = genai_client
         self._batch_embed_fn = batch_embed_fn
@@ -109,6 +137,7 @@ class GeminiEmbeddingService:
             else None
         )
         self._semaphore = asyncio.Semaphore(self._concurrency)
+        self._cooldown_until = 0.0
         self._logger = get_logger(__name__)
 
     @property
@@ -162,16 +191,42 @@ class GeminiEmbeddingService:
         batch: Sequence[str],
         task_type: EmbeddingTaskType,
     ) -> list[list[float]]:
-        async with self._semaphore:
-            async for attempt in AsyncRetrying(
-                retry=retry_if_exception(_is_retryable_error),
-                stop=stop_after_attempt(self._max_retries),
-                wait=wait_exponential_jitter(initial=0.5, max=8.0),
-                reraise=True,
-            ):
-                with attempt:
-                    async with asyncio.timeout(self._timeout_seconds):
-                        vectors = await self._call_provider_batch(batch, task_type)
+        vectors: list[list[float]] = []
+        for attempt in range(self._max_retries):
+            cooldown_remaining = self._cooldown_until - time.monotonic()
+            if cooldown_remaining > 0.0:
+                await asyncio.sleep(cooldown_remaining)
+
+            try:
+                async with self._semaphore, asyncio.timeout(self._timeout_seconds):
+                    vectors = await self._call_provider_batch(batch, task_type)
+                break
+            except Exception as exc:
+                is_last = attempt + 1 >= self._max_retries
+                quota_delay = extract_quota_retry_delay(
+                    exc,
+                    max_wait_seconds=self._max_quota_retry_wait_seconds,
+                )
+                if quota_delay is not None:
+                    if is_last:
+                        raise
+                    self._logger.warning(
+                        "embedding_quota_backoff",
+                        attempt=attempt + 1,
+                        delay_seconds=round(quota_delay, 2),
+                    )
+                    self._cooldown_until = max(
+                        self._cooldown_until,
+                        time.monotonic() + quota_delay,
+                    )
+                    await asyncio.sleep(quota_delay)
+                    continue
+
+                if not _is_retryable_error(exc) or is_last:
+                    raise
+
+                jitter_delay = min(8.0, 0.5 * (2**attempt)) + random.uniform(0.0, 0.5)
+                await asyncio.sleep(jitter_delay)
 
         if len(vectors) != len(batch):
             raise EmbeddingServiceError(
@@ -253,29 +308,19 @@ class GeminiEmbeddingService:
                 missing_keys[i : i + self._batch_size]
                 for i in range(0, len(missing_keys), self._batch_size)
             ]
-            batch_results = await asyncio.gather(
-                *[
-                    self._embed_batch_with_retry(
-                        [unique_text_by_key[key] for key in batch_keys],
-                        task_type,
-                    )
-                    for batch_keys in batches
-                ]
-            )
-            newly_computed: dict[str, list[float]] = {}
-            for batch_keys, vectors in zip(batches, batch_results, strict=True):
-                for key, vector in zip(batch_keys, vectors, strict=True):
-                    cached_vectors[key] = vector
-                    newly_computed[key] = vector
 
-            await self._write_cache(newly_computed)
-            if self._budget_tracker is not None:
-                est_tokens = max(
-                    1,
-                    sum(len(unique_text_by_key[key]) for key in missing_keys) // 4,
-                )
-                est_cost = (est_tokens / 1_000_000.0) * EMBEDDING_COST_PER_1M_TOKENS_USD
-                await self._budget_tracker.record_spend(est_cost)
+            async def _run_and_cache_batch(batch_keys: list[str]) -> None:
+                batch_texts = [unique_text_by_key[key] for key in batch_keys]
+                vectors = await self._embed_batch_with_retry(batch_texts, task_type)
+                newly_computed = dict(zip(batch_keys, vectors, strict=True))
+                cached_vectors.update(newly_computed)
+                await self._write_cache(newly_computed)
+                if self._budget_tracker is not None:
+                    est_tokens = max(1, sum(len(text) for text in batch_texts) // 4)
+                    est_cost = (est_tokens / 1_000_000.0) * EMBEDDING_COST_PER_1M_TOKENS_USD
+                    await self._budget_tracker.record_spend(est_cost)
+
+            await asyncio.gather(*[_run_and_cache_batch(batch_keys) for batch_keys in batches])
 
         return [cached_vectors[key] for key in input_keys]
 

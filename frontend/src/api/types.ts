@@ -139,6 +139,7 @@ export interface ArenaStreamRequest {
   use_reranker: boolean;
   rrf_k?: number;
   temperature?: number;
+  judge_model?: string | null;
 }
 
 export interface RetrievedChunk {

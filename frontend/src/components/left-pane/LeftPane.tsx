@@ -1,4 +1,4 @@
-import { Loader2, RefreshCw } from "lucide-react";
+import { Loader2, PanelLeftClose, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, apiClient } from "../../api/client";
 import type {
@@ -7,6 +7,7 @@ import type {
   IndexJobStatus,
   ProfilerRecommendation,
 } from "../../api/types";
+import { Tooltip } from "../ui/Tooltip";
 import { DocumentSelector } from "./DocumentSelector";
 import { IndexList } from "./IndexList";
 import { ProfilerCard } from "./ProfilerCard";
@@ -17,12 +18,14 @@ interface LeftPaneProps {
   selectedDocumentId: string | null;
   onSelectDocument: (documentId: string | null) => void;
   onDocumentChange?: (document: DocumentSummary | null) => void;
+  onCollapse?: () => void;
 }
 
 export function LeftPane({
   selectedDocumentId,
   onSelectDocument,
   onDocumentChange,
+  onCollapse,
 }: LeftPaneProps) {
   const [documents, setDocuments] = useState<DocumentSummary[]>([]);
   const [loading, setLoading] = useState(true);
@@ -96,7 +99,7 @@ export function LeftPane({
     }
   }
 
-  function upsertIndexOnDocument(updatedIndex: IndexJobStatus) {
+  const upsertIndexOnDocument = useCallback((updatedIndex: IndexJobStatus) => {
     setDocuments((prev) =>
       prev.map((doc) => {
         if (doc.id !== updatedIndex.document_id) {
@@ -113,7 +116,7 @@ export function LeftPane({
         };
       })
     );
-  }
+  }, []);
 
   async function handleApprove(documentId: string, config: ChunkingConfig) {
     setApproving(true);
@@ -213,7 +216,7 @@ export function LeftPane({
   }, [selectedDocId, selectedThreadId, hasSelectedRecommendation]);
 
   return (
-    <aside className="flex h-full flex-col border-r border-slate-800/90 bg-slate-950/70">
+    <aside className="flex h-full flex-col border-r border-slate-800/90 bg-slate-950">
       <div className="flex items-center justify-between border-b border-slate-800/80 px-4 py-3">
         <div>
           <h2 className="text-[13px] font-semibold uppercase tracking-wider text-slate-200">
@@ -221,15 +224,34 @@ export function LeftPane({
           </h2>
           <p className="text-xs text-slate-500">Demo docs + HITL Profiler</p>
         </div>
-        <button
-          type="button"
-          onClick={() => void fetchDocuments()}
-          disabled={loading}
-          aria-label="Refresh documents"
-          className="rounded-lg border border-slate-800 p-1.5 text-slate-400 transition hover:bg-slate-900 hover:text-slate-200 disabled:opacity-50"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-        </button>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => void fetchDocuments()}
+            disabled={loading}
+            aria-label="Refresh documents"
+            className="rounded-lg border border-slate-800 p-1.5 text-slate-400 transition hover:bg-slate-900 hover:text-slate-200 disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+          </button>
+          {onCollapse && (
+            <Tooltip
+              align="right"
+              position="bottom"
+              focusable={false}
+              content="Hide Documents panel"
+            >
+              <button
+                type="button"
+                onClick={onCollapse}
+                aria-label="Hide Documents panel"
+                className="rounded-lg border border-slate-800 p-1.5 text-slate-400 transition hover:bg-slate-900 hover:text-slate-200"
+              >
+                <PanelLeftClose className="h-3.5 w-3.5" />
+              </button>
+            </Tooltip>
+          )}
+        </div>
       </div>
 
       <div className="flex-1 space-y-5 overflow-y-auto p-4">

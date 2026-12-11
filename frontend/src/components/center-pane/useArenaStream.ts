@@ -326,7 +326,12 @@ export function useArenaStream() {
   );
 
   const retrySide = useCallback(
-    async (runId: string, side: ArenaSide, callbacks: RetryCallbacks) => {
+    async (
+      runId: string,
+      side: ArenaSide,
+      callbacks: RetryCallbacks,
+      judgeModel?: string | null
+    ) => {
       abortControllerRef.current?.abort();
       const controller = new AbortController();
       abortControllerRef.current = controller;
@@ -344,7 +349,7 @@ export function useArenaStream() {
       try {
         await consumeSsePost(
           `/api/v1/arena/runs/${encodeURIComponent(runId)}/retry-side`,
-          { side },
+          judgeModel ? { side, judge_model: judgeModel } : { side },
           auth.token,
           controller.signal,
           (eventName, rawJson) => {

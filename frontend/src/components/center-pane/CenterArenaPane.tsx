@@ -57,6 +57,7 @@ export function CenterArenaPane({
   const [indexBId, setIndexBId] = useState("");
   const [modelA, setModelA] = useState("");
   const [modelB, setModelB] = useState("");
+  const [judgeModel, setJudgeModel] = useState("gemini-3.5-flash-lite");
   const [topK, setTopK] = useState(5);
   const [useReranker, setUseReranker] = useState(true);
   const [query, setQuery] = useState("");
@@ -107,6 +108,13 @@ export function CenterArenaPane({
         }
         if (second) {
           setModelB((prev) => prev || second.id);
+        }
+        const preferredJudge =
+          available.find((m) => m.id === "gemini-3.5-flash-lite") ?? first;
+        if (preferredJudge) {
+          setJudgeModel((prev) =>
+            catalog.some((m) => m.id === prev && m.available) ? prev : preferredJudge.id
+          );
         }
       } catch {
         // non-fatal; surfaced when user tries to run
@@ -356,6 +364,7 @@ export function CenterArenaPane({
         model_b: mode === "model_comparison" ? modelB : modelA,
         top_k: topK,
         use_reranker: useReranker,
+        judge_model: judgeModel || null,
       },
       {
         onComplete: (completedRun) => {
@@ -450,7 +459,9 @@ export function CenterArenaPane({
           })
         );
       },
-    });
+    },
+    judgeModel || null
+    );
   }
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -496,7 +507,7 @@ export function CenterArenaPane({
 
   if (!selectedDocument) {
     return (
-      <section className="flex h-full flex-col items-center justify-center border-b border-slate-800/80 bg-slate-950 p-6 text-center lg:border-r lg:border-b-0">
+      <section className="flex h-full flex-col items-center justify-center border-b border-slate-800/80 bg-slate-950 p-6 text-center lg:border-b-0">
         <div className="max-w-md space-y-2 rounded-2xl border border-dashed border-slate-800 bg-slate-900/30 p-6">
           <Columns2 className="mx-auto h-7 w-7 text-cyan-400/80" />
           <h2 className="text-base font-semibold text-slate-200">Select or Upload a Document</h2>
@@ -510,7 +521,7 @@ export function CenterArenaPane({
   }
 
   return (
-    <section className="flex h-full min-h-0 flex-col border-b border-slate-800/80 bg-slate-950 lg:border-r lg:border-b-0">
+    <section className="flex h-full min-h-0 flex-col border-b border-slate-800/80 bg-slate-950 lg:border-b-0">
       <ArenaControls
         mode={mode}
         onModeChange={setMode}
@@ -520,6 +531,7 @@ export function CenterArenaPane({
         indexBId={indexBId}
         modelA={modelA}
         modelB={modelB}
+        judgeModel={judgeModel}
         topK={topK}
         useReranker={useReranker}
         disabled={streaming}
@@ -529,6 +541,7 @@ export function CenterArenaPane({
         onIndexBChange={setIndexBId}
         onModelAChange={setModelA}
         onModelBChange={setModelB}
+        onJudgeModelChange={setJudgeModel}
         onTopKChange={setTopK}
         onUseRerankerChange={setUseReranker}
         onClearHistory={() => void handleClearHistory()}

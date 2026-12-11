@@ -9,16 +9,6 @@ interface EvalVerdictCardProps {
   labelB: string;
 }
 
-function scoreBarColor(score: number): string {
-  if (score >= 0.8) {
-    return "bg-emerald-400";
-  }
-  if (score >= 0.55) {
-    return "bg-amber-400";
-  }
-  return "bg-rose-400";
-}
-
 function ScoreMetricRow({
   label,
   tooltip,
@@ -32,33 +22,76 @@ function ScoreMetricRow({
 }) {
   const pctA = Math.round(scoreA * 100);
   const pctB = Math.round(scoreB * 100);
+  const diff = pctA - pctB;
+  const total = pctA + pctB;
+  const shareA = total > 0 ? (pctA / total) * 100 : 0;
+  const shareB = total > 0 ? (pctB / total) * 100 : 0;
+
+  const deltaBadge =
+    diff > 0
+      ? {
+          text: `+${diff}% A`,
+          classes: "border-cyan-500/30 bg-cyan-500/10 text-cyan-300",
+        }
+      : diff < 0
+        ? {
+            text: `+${Math.abs(diff)}% B`,
+            classes: "border-indigo-500/30 bg-indigo-500/10 text-indigo-300",
+          }
+        : {
+            text: "Tie",
+            classes: "border-slate-700/80 bg-slate-800/60 text-slate-400",
+          };
+
   return (
-    <div className="space-y-1">
-      <div className="flex items-center justify-between text-xs">
+    <div className="space-y-1.5 rounded-lg border border-slate-800/70 bg-slate-950/40 px-2.5 py-2">
+      <div className="flex items-center justify-between gap-2 text-xs">
         <Tooltip align="left" position="bottom" content={tooltip}>
-          <span className="cursor-help text-slate-300 transition-colors hover:text-white">
+          <span className="cursor-help font-medium text-slate-200 transition-colors hover:text-white">
             {label}
           </span>
         </Tooltip>
-        <div className="flex items-center gap-2 font-mono text-xs">
-          <span className="text-cyan-300">A {pctA}%</span>
-          <span className="text-slate-600">·</span>
-          <span className="text-indigo-300">B {pctB}%</span>
-        </div>
+        <Tooltip
+          align="right"
+          position="top"
+          content="Percentage-point lead between Side A and Side B on this metric. The unified bar below shows their relative score share."
+        >
+          <span
+            className={`cursor-help rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${deltaBadge.classes}`}
+          >
+            {deltaBadge.text}
+          </span>
+        </Tooltip>
       </div>
 
-      <div className="grid grid-cols-2 gap-1.5">
-        <div className="h-1.5 overflow-hidden rounded-full bg-slate-800">
-          <div
-            className={`h-full transition-all duration-300 ${scoreBarColor(scoreA)}`}
-            style={{ width: `${pctA}%` }}
-          />
+      <div className="space-y-1">
+        <div className="flex items-center justify-between font-mono text-xs tabular-nums">
+          <span className={pctA >= pctB ? "font-semibold text-cyan-200" : "text-cyan-300/75"}>
+            A {pctA}%
+          </span>
+          <span className={pctB >= pctA ? "font-semibold text-indigo-200" : "text-indigo-300/75"}>
+            B {pctB}%
+          </span>
         </div>
-        <div className="h-1.5 overflow-hidden rounded-full bg-slate-800">
-          <div
-            className={`h-full transition-all duration-300 ${scoreBarColor(scoreB)}`}
-            style={{ width: `${pctB}%` }}
-          />
+
+        <div className="flex h-2 w-full overflow-hidden rounded-full bg-slate-800/90">
+          {total > 0 && (
+            <>
+              <div
+                className={`h-full transition-all duration-300 ${
+                  pctA >= pctB ? "bg-cyan-400" : "bg-cyan-400/55"
+                }`}
+                style={{ width: `${shareA}%` }}
+              />
+              {pctA > 0 && pctB > 0 && <div className="h-full w-px shrink-0 bg-slate-950" />}
+              <div
+                className={`h-full transition-all duration-300 ${
+                  pctB >= pctA ? "bg-indigo-400" : "bg-indigo-400/55"
+                }`}
+                style={{ width: `${shareB}%` }}
+              />
+            </>
+          )}
         </div>
       </div>
     </div>
@@ -120,12 +153,12 @@ export function EvalVerdictCard({
   const winnerBadge =
     evalResult.winner === "a"
       ? {
-          text: `Side A Wins · ${labelA}`,
+          text: "Side A Wins",
           classes: "border-cyan-500/40 bg-cyan-500/15 text-cyan-200",
         }
       : evalResult.winner === "b"
         ? {
-            text: `Side B Wins · ${labelB}`,
+            text: "Side B Wins",
             classes: "border-indigo-500/40 bg-indigo-500/15 text-indigo-200",
           }
         : {
@@ -145,8 +178,25 @@ export function EvalVerdictCard({
           className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-semibold ${winnerBadge.classes}`}
         >
           <Award className="h-3.5 w-3.5 shrink-0" />
-          <span className="max-w-[180px] truncate">{winnerBadge.text}</span>
+          <span>{winnerBadge.text}</span>
         </span>
+      </div>
+
+      <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+        <div
+          className="flex min-w-0 items-center gap-1.5 rounded-md border border-cyan-500/20 bg-cyan-950/20 px-2 py-1"
+          title={`Side A: ${labelA}`}
+        >
+          <span className="shrink-0 font-mono font-bold text-cyan-300">A</span>
+          <span className="truncate text-slate-300">{labelA}</span>
+        </div>
+        <div
+          className="flex min-w-0 items-center gap-1.5 rounded-md border border-indigo-500/20 bg-indigo-950/20 px-2 py-1"
+          title={`Side B: ${labelB}`}
+        >
+          <span className="shrink-0 font-mono font-bold text-indigo-300">B</span>
+          <span className="truncate text-slate-300">{labelB}</span>
+        </div>
       </div>
 
       <div className="space-y-2.5">
@@ -188,11 +238,29 @@ export function EvalVerdictCard({
       </div>
 
       <div className="flex items-center justify-between font-mono text-[11px] text-slate-500">
-        <span>
-          Judge: {evalResult.judge_model}
-          {evalResult.used_fallback ? " (fallback)" : ""}
-        </span>
-        <span>{Math.round(evalResult.eval_ms)}ms</span>
+        <Tooltip
+          align="left"
+          position="top"
+          content={
+            evalResult.used_fallback
+              ? "The configured LLM judge failed or timed out, so scores were computed from deterministic citation checks as a fallback."
+              : "Model used for decoupled LLM-as-a-Judge grading — each side is scored independently on full context to avoid position bias."
+          }
+        >
+          <span className="cursor-help transition-colors hover:text-slate-300">
+            Judge: {evalResult.judge_model}
+            {evalResult.used_fallback ? " (fallback)" : ""}
+          </span>
+        </Tooltip>
+        <Tooltip
+          align="right"
+          position="top"
+          content="Total wall-clock time for parallel LLM-as-a-Judge grading of both sides."
+        >
+          <span className="cursor-help transition-colors hover:text-slate-300">
+            {Math.round(evalResult.eval_ms)}ms
+          </span>
+        </Tooltip>
       </div>
     </div>
   );
