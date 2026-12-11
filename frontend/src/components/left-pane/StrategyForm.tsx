@@ -118,7 +118,7 @@ export function StrategyForm({
       <div>
         <label
           htmlFor="strategy-select"
-          className="mb-1 block text-[11px] font-medium text-slate-400"
+          className="mb-1 block text-xs font-medium text-slate-400"
         >
           Chunking Strategy
         </label>
@@ -127,7 +127,7 @@ export function StrategyForm({
             id="strategy-select"
             value={config.strategy}
             onChange={(event) => handleStrategyChange(event.target.value as ChunkingStrategy)}
-            className="w-full appearance-none rounded-lg border border-slate-700 bg-slate-950 py-2 pl-2.5 pr-8 text-xs text-slate-100 focus:border-cyan-500 focus:outline-none"
+            className="w-full appearance-none rounded-lg border border-slate-700 bg-slate-950 py-2 pl-2.5 pr-8 text-[13px] text-slate-100 focus:border-cyan-500 focus:outline-none"
           >
             <option value="recursive">Recursive (Token-Bounded)</option>
             <option value="parent_child">Parent-Child Hydration</option>
@@ -140,7 +140,7 @@ export function StrategyForm({
 
       {config.strategy === "recursive" && (
         <div className="grid grid-cols-2 gap-2">
-          <label className="space-y-1 text-[11px] text-slate-400">
+          <label className="space-y-1 text-xs text-slate-400">
             <span>Chunk Size (tokens)</span>
             <input
               type="number"
@@ -150,10 +150,10 @@ export function StrategyForm({
               onChange={(event) =>
                 setConfig({ ...config, chunk_size: Number(event.target.value) || 0 })
               }
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100"
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-[13px] text-slate-100"
             />
           </label>
-          <label className="space-y-1 text-[11px] text-slate-400">
+          <label className="space-y-1 text-xs text-slate-400">
             <span>Overlap (tokens)</span>
             <input
               type="number"
@@ -163,7 +163,7 @@ export function StrategyForm({
               onChange={(event) =>
                 setConfig({ ...config, chunk_overlap: Number(event.target.value) || 0 })
               }
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100"
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-[13px] text-slate-100"
             />
           </label>
         </div>
@@ -171,7 +171,7 @@ export function StrategyForm({
 
       {config.strategy === "parent_child" && (
         <div className="grid grid-cols-3 gap-2">
-          <label className="space-y-1 text-[11px] text-slate-400">
+          <label className="space-y-1 text-xs text-slate-400">
             <span>Parent Size</span>
             <input
               type="number"
@@ -181,10 +181,10 @@ export function StrategyForm({
               onChange={(event) =>
                 setConfig({ ...config, parent_chunk_size: Number(event.target.value) || 0 })
               }
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-100"
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-[13px] text-slate-100"
             />
           </label>
-          <label className="space-y-1 text-[11px] text-slate-400">
+          <label className="space-y-1 text-xs text-slate-400">
             <span>Child Size</span>
             <input
               type="number"
@@ -194,10 +194,10 @@ export function StrategyForm({
               onChange={(event) =>
                 setConfig({ ...config, child_chunk_size: Number(event.target.value) || 0 })
               }
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-100"
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-[13px] text-slate-100"
             />
           </label>
-          <label className="space-y-1 text-[11px] text-slate-400">
+          <label className="space-y-1 text-xs text-slate-400">
             <span>Overlap</span>
             <input
               type="number"
@@ -207,7 +207,7 @@ export function StrategyForm({
               onChange={(event) =>
                 setConfig({ ...config, child_overlap: Number(event.target.value) || 0 })
               }
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-100"
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-[13px] text-slate-100"
             />
           </label>
         </div>
@@ -215,7 +215,7 @@ export function StrategyForm({
 
       {config.strategy === "semantic" && (
         <div className="grid grid-cols-2 gap-2">
-          <label className="space-y-1 text-[11px] text-slate-400">
+          <label className="space-y-1 text-xs text-slate-400">
             <span>Breakpoint Quantile</span>
             <input
               type="number"
@@ -226,10 +226,10 @@ export function StrategyForm({
               onChange={(event) =>
                 setConfig({ ...config, breakpoint_threshold: Number(event.target.value) || 0 })
               }
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100"
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-[13px] text-slate-100"
             />
           </label>
-          <label className="space-y-1 text-[11px] text-slate-400">
+          <label className="space-y-1 text-xs text-slate-400">
             <span>Min Chunk Size</span>
             <input
               type="number"
@@ -239,7 +239,7 @@ export function StrategyForm({
               onChange={(event) =>
                 setConfig({ ...config, min_chunk_size: Number(event.target.value) || 0 })
               }
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100"
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-[13px] text-slate-100"
             />
           </label>
         </div>
@@ -248,7 +248,7 @@ export function StrategyForm({
       {config.strategy === "markdown" && (
         <div className="space-y-2.5">
           <div>
-            <span className="mb-1 block text-[11px] text-slate-400">Split on Headers</span>
+            <span className="mb-1 block text-xs text-slate-400">Split on Headers</span>
             <div className="flex flex-wrap gap-1.5">
               {ATX_HEADER_OPTIONS.map((hdr) => {
                 const active = config.headers_to_split_on.includes(hdr);
@@ -262,7 +262,7 @@ export function StrategyForm({
                         : [...config.headers_to_split_on, hdr];
                       setConfig({ ...config, headers_to_split_on: next });
                     }}
-                    className={`rounded-md border px-2 py-1 font-mono text-[11px] transition ${
+                    className={`rounded-md border px-2.5 py-1 font-mono text-xs transition ${
                       active
                         ? "border-cyan-500/60 bg-cyan-500/20 text-cyan-200"
                         : "border-slate-700 bg-slate-950 text-slate-400 hover:border-slate-600"
@@ -276,7 +276,7 @@ export function StrategyForm({
           </div>
 
           <div className="grid grid-cols-2 items-end gap-2">
-            <label className="space-y-1 text-[11px] text-slate-400">
+            <label className="space-y-1 text-xs text-slate-400">
               <span>Max Chunk Size</span>
               <input
                 type="number"
@@ -286,10 +286,10 @@ export function StrategyForm({
                 onChange={(event) =>
                   setConfig({ ...config, max_chunk_size: Number(event.target.value) || 0 })
                 }
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100"
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-[13px] text-slate-100"
               />
             </label>
-            <label className="flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-300">
+            <label className="flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-[13px] text-slate-300">
               <input
                 type="checkbox"
                 checked={config.strip_headers}
@@ -305,7 +305,7 @@ export function StrategyForm({
       {error && (
         <div
           role="alert"
-          className="rounded-lg border border-rose-500/40 bg-rose-950/40 px-2.5 py-1.5 text-xs text-rose-200"
+          className="rounded-lg border border-rose-500/40 bg-rose-950/40 px-2.5 py-1.5 text-[13px] text-rose-200"
         >
           {error}
         </div>
@@ -315,7 +315,7 @@ export function StrategyForm({
         <button
           type="submit"
           disabled={submitting}
-          className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-cyan-500 px-3 py-2 text-xs font-semibold text-slate-950 transition hover:bg-cyan-400 disabled:opacity-60"
+          className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-cyan-500 px-3 py-2 text-[13px] font-semibold text-slate-950 transition hover:bg-cyan-400 disabled:opacity-60"
         >
           {submitting ? (
             <>
@@ -333,7 +333,7 @@ export function StrategyForm({
           <button
             type="button"
             onClick={onCancel}
-            className="rounded-lg border border-slate-700 px-3 py-2 text-xs text-slate-300 hover:bg-slate-800"
+            className="rounded-lg border border-slate-700 px-3 py-2 text-[13px] text-slate-300 hover:bg-slate-800"
           >
             Cancel
           </button>

@@ -77,15 +77,15 @@ export function UploadDropzone({ uploading, onUpload }: UploadDropzoneProps) {
         {uploading ? (
           <>
             <Loader2 className="h-5 w-5 animate-spin text-cyan-400" />
-            <span className="text-xs font-medium text-cyan-200">
+            <span className="text-sm font-medium text-cyan-200">
               Parsing &amp; running Profiler Agent...
             </span>
           </>
         ) : (
           <>
             <UploadCloud className="h-5 w-5 text-cyan-400" />
-            <span className="text-xs font-medium">Drop PDF, Markdown, or TXT</span>
-            <span className="text-[11px] text-slate-500">Digital text up to 10 MB</span>
+            <span className="text-sm font-medium">Drop PDF, Markdown, or TXT</span>
+            <span className="text-xs text-slate-500">Digital text up to 10 MB</span>
           </>
         )}
       </button>

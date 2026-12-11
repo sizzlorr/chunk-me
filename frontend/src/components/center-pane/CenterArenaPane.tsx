@@ -1,5 +1,15 @@
 import { Columns2, Loader2, Send, Square } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+  type UIEvent,
+} from "react";
 import { ApiError, apiClient } from "../../api/client";
 import type {
   ActiveCitationPreview,
@@ -13,15 +23,20 @@ import { ArenaControls } from "./ArenaControls";
 import { ArenaRunCard } from "./ArenaRunCard";
 import { useArenaStream } from "./useArenaStream";
 
+const ARENA_PAGE_SIZE = 10;
+
 interface CenterArenaPaneProps {
   selectedDocument: DocumentSummary | null;
-  onSelectCitation?: (preview: ActiveCitationPreview) => void;
+  onSelectCitation?: (preview: ActiveCitationPreview | null) => void;
 }
 
 export function CenterArenaPane({ selectedDocument, onSelectCitation }: CenterArenaPaneProps) {
   const [models, setModels] = useState<ModelCatalogItem[]>([]);
   const [runs, setRuns] = useState<ArenaRunRead[]>([]);
   const [loadingRuns, setLoadingRuns] = useState(false);
+  const [loadingMoreRuns, setLoadingMoreRuns] = useState(false);
+  const [hasMoreRuns, setHasMoreRuns] = useState(false);
+  const [clearingHistory, setClearingHistory] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
 
   const [mode, setMode] = useState<ArenaMode>("model_comparison");
@@ -33,7 +48,17 @@ export function CenterArenaPane({ selectedDocument, onSelectCitation }: CenterAr
   const [useReranker, setUseReranker] = useState(true);
   const [query, setQuery] = useState("");
 
+  const feedContainerRef = useRef<HTMLDivElement | null>(null);
+  const topSentinelRef = useRef<HTMLDivElement | null>(null);
   const feedBottomRef = useRef<HTMLDivElement | null>(null);
+  const shouldScrollToBottomRef = useRef(false);
+  const pendingScrollRestoreRef = useRef<{
+    prevScrollHeight: number;
+    prevScrollTop: number;
+  } | null>(null);
+  const loadingMoreRef = useRef(false);
+  const activeDocIdRef = useRef<string | null>(null);
+  const requestSeqRef = useRef(0);
   const {
     streaming,
     retryingTarget,
@@ -102,29 +127,174 @@ export function CenterArenaPane({ selectedDocument, onSelectCitation }: CenterAr
     }
   }, [mode, readyIndexes]);
 
-  // Load persisted single-turn Arena history when the active document changes.
+  const selectedDocumentId = selectedDocument?.id ?? null;
+  const indexIdsKey = (selectedDocument?.indexes ?? [])
+    .map((idx) => idx.id)
+    .sort()
+    .join(",");
+  activeDocIdRef.current = selectedDocumentId;
+
+  // Load newest Arena history page when switching documents or changing index set.
   const loadHistory = useCallback(async (documentId: string) => {
+    const reqSeq = ++requestSeqRef.current;
+    loadingMoreRef.current = false;
+    pendingScrollRestoreRef.current = null;
+    shouldScrollToBottomRef.current = true;
     setLoadingRuns(true);
+    setLoadingMoreRuns(false);
+    setHasMoreRuns(false);
     setHistoryError(null);
+    setRuns([]);
+
     try {
-      const history = await apiClient.listArenaRuns(documentId);
-      // Display oldest -> newest so the active trial appends naturally at the bottom.
-      setRuns([...history].reverse());
+      const history = await apiClient.listArenaRuns(documentId, {
+        limit: ARENA_PAGE_SIZE + 1,
+      });
+      if (reqSeq !== requestSeqRef.current) {
+        return;
+      }
+      setHasMoreRuns(history.length > ARENA_PAGE_SIZE);
+      // Display oldest -> newest so the latest trial sits at the bottom.
+      setRuns(history.slice(0, ARENA_PAGE_SIZE).reverse());
     } catch (err) {
+      if (reqSeq !== requestSeqRef.current) {
+        return;
+      }
+      shouldScrollToBottomRef.current = false;
       setHistoryError(err instanceof ApiError ? err.detail : "Failed to load Arena history.");
     } finally {
-      setLoadingRuns(false);
+      if (reqSeq === requestSeqRef.current) {
+        setLoadingRuns(false);
+      }
     }
   }, []);
 
-  useEffect(() => {
-    clearActiveRun();
-    if (!selectedDocument) {
-      setRuns([]);
+  const loadOlderRuns = useCallback(async () => {
+    if (
+      !selectedDocumentId ||
+      !hasMoreRuns ||
+      loadingMoreRef.current ||
+      loadingRuns ||
+      shouldScrollToBottomRef.current ||
+      runs.length === 0
+    ) {
       return;
     }
-    void loadHistory(selectedDocument.id);
-  }, [clearActiveRun, loadHistory, selectedDocument]);
+
+    const oldest = runs[0];
+    const reqSeq = requestSeqRef.current;
+    loadingMoreRef.current = true;
+    setLoadingMoreRuns(true);
+
+    try {
+      const olderPage = await apiClient.listArenaRuns(selectedDocumentId, {
+        limit: ARENA_PAGE_SIZE + 1,
+        beforeCreatedAt: oldest.created_at,
+        beforeId: oldest.id,
+      });
+      if (
+        reqSeq !== requestSeqRef.current ||
+        activeDocIdRef.current !== selectedDocumentId
+      ) {
+        return;
+      }
+
+      const nextHasMore = olderPage.length > ARENA_PAGE_SIZE;
+      const olderChronological = olderPage.slice(0, ARENA_PAGE_SIZE).reverse();
+      if (feedContainerRef.current) {
+        pendingScrollRestoreRef.current = {
+          prevScrollHeight: feedContainerRef.current.scrollHeight,
+          prevScrollTop: feedContainerRef.current.scrollTop,
+        };
+      }
+      setHasMoreRuns(nextHasMore);
+      setRuns((prev) => {
+        const seen = new Set(prev.map((item) => item.id));
+        const uniqueOlder = olderChronological.filter((item) => !seen.has(item.id));
+        return uniqueOlder.length > 0 ? [...uniqueOlder, ...prev] : prev;
+      });
+    } catch (err) {
+      if (reqSeq === requestSeqRef.current) {
+        setHistoryError(err instanceof ApiError ? err.detail : "Failed to load older runs.");
+      }
+    } finally {
+      if (reqSeq === requestSeqRef.current) {
+        loadingMoreRef.current = false;
+        setLoadingMoreRuns(false);
+      }
+    }
+  }, [hasMoreRuns, loadingRuns, runs, selectedDocumentId]);
+
+  useEffect(() => {
+    clearActiveRun();
+    if (!selectedDocumentId) {
+      requestSeqRef.current += 1;
+      setRuns([]);
+      setHasMoreRuns(false);
+      setLoadingMoreRuns(false);
+      return;
+    }
+    void loadHistory(selectedDocumentId);
+  }, [clearActiveRun, indexIdsKey, loadHistory, selectedDocumentId]);
+
+  // Keep viewport anchored when prepending older runs, or snap to bottom on document switch.
+  useLayoutEffect(() => {
+    const container = feedContainerRef.current;
+    if (!container) {
+      return;
+    }
+
+    if (pendingScrollRestoreRef.current) {
+      const { prevScrollHeight, prevScrollTop } = pendingScrollRestoreRef.current;
+      container.scrollTop = prevScrollTop + (container.scrollHeight - prevScrollHeight);
+      pendingScrollRestoreRef.current = null;
+      return;
+    }
+
+    if (shouldScrollToBottomRef.current && !loadingRuns) {
+      container.scrollTop = container.scrollHeight;
+      const rafId = window.requestAnimationFrame(() => {
+        if (feedContainerRef.current) {
+          feedContainerRef.current.scrollTop = feedContainerRef.current.scrollHeight;
+        }
+        shouldScrollToBottomRef.current = false;
+      });
+      return () => {
+        window.cancelAnimationFrame(rafId);
+      };
+    }
+  }, [runs, loadingRuns, selectedDocumentId]);
+
+  // Upward infinite-scroll observer near the top of the Arena feed.
+  useEffect(() => {
+    const root = feedContainerRef.current;
+    const target = topSentinelRef.current;
+    if (!root || !target || !hasMoreRuns) {
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting && !shouldScrollToBottomRef.current) {
+          void loadOlderRuns();
+        }
+      },
+      {
+        root,
+        rootMargin: "120px 0px 0px 0px",
+        threshold: 0,
+      }
+    );
+
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [hasMoreRuns, loadOlderRuns]);
+
+  function handleFeedScroll(event: UIEvent<HTMLDivElement>) {
+    if (!shouldScrollToBottomRef.current && hasMoreRuns && event.currentTarget.scrollTop < 120) {
+      void loadOlderRuns();
+    }
+  }
 
   useEffect(() => {
     if (streaming || activeRun) {
@@ -255,6 +425,26 @@ export function CenterArenaPane({ selectedDocument, onSelectCitation }: CenterAr
     void submitQuery();
   }
 
+  async function handleClearHistory() {
+    if (!selectedDocument || streaming || clearingHistory) {
+      return;
+    }
+    setClearingHistory(true);
+    setHistoryError(null);
+    try {
+      await apiClient.clearArenaRuns(selectedDocument.id);
+      setRuns([]);
+      setHasMoreRuns(false);
+      setLoadingMoreRuns(false);
+      clearActiveRun();
+      onSelectCitation?.(null);
+    } catch (err) {
+      setHistoryError(err instanceof ApiError ? err.detail : "Failed to clear Arena history.");
+    } finally {
+      setClearingHistory(false);
+    }
+  }
+
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
@@ -275,8 +465,8 @@ export function CenterArenaPane({ selectedDocument, onSelectCitation }: CenterAr
       <section className="flex h-full flex-col items-center justify-center border-b border-slate-800/80 bg-slate-950 p-6 text-center lg:border-r lg:border-b-0">
         <div className="max-w-md space-y-2 rounded-2xl border border-dashed border-slate-800 bg-slate-900/30 p-6">
           <Columns2 className="mx-auto h-7 w-7 text-cyan-400/80" />
-          <h2 className="text-sm font-semibold text-slate-200">Select or Upload a Document</h2>
-          <p className="text-xs leading-relaxed text-slate-400">
+          <h2 className="text-base font-semibold text-slate-200">Select or Upload a Document</h2>
+          <p className="text-sm leading-relaxed text-slate-400">
             Choose one of the pre-indexed demo documents or upload your own file in the Left Pane to
             run side-by-side RAG evaluations.
           </p>
@@ -299,36 +489,43 @@ export function CenterArenaPane({ selectedDocument, onSelectCitation }: CenterAr
         topK={topK}
         useReranker={useReranker}
         disabled={streaming}
+        runCount={runs.length}
+        clearingHistory={clearingHistory}
         onIndexAChange={setIndexAId}
         onIndexBChange={setIndexBId}
         onModelAChange={setModelA}
         onModelBChange={setModelB}
         onTopKChange={setTopK}
         onUseRerankerChange={setUseReranker}
+        onClearHistory={() => void handleClearHistory()}
       />
 
-      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
+      <div
+        ref={feedContainerRef}
+        onScroll={handleFeedScroll}
+        className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4"
+      >
         {readyIndexes.length === 0 && (
-          <div className="rounded-xl border border-amber-500/30 bg-amber-950/20 px-3.5 py-2.5 text-xs text-amber-200">
+          <div className="rounded-xl border border-amber-500/30 bg-amber-950/20 px-4 py-3 text-sm text-amber-200">
             This document has no <span className="font-semibold">ready</span> index yet. Approve the
             Profiler configuration or wait for indexing to finish in the Left Pane.
           </div>
         )}
 
         {historyError && (
-          <div className="rounded-xl border border-rose-500/40 bg-rose-950/40 px-3.5 py-2.5 text-xs text-rose-200">
+          <div className="rounded-xl border border-rose-500/40 bg-rose-950/40 px-4 py-3 text-sm text-rose-200">
             {historyError}
           </div>
         )}
 
         {streamError && (
-          <div className="rounded-xl border border-rose-500/40 bg-rose-950/40 px-3.5 py-2.5 text-xs text-rose-200">
+          <div className="rounded-xl border border-rose-500/40 bg-rose-950/40 px-4 py-3 text-sm text-rose-200">
             {streamError}
           </div>
         )}
 
         {loadingRuns && runs.length === 0 ? (
-          <div className="flex items-center gap-2 py-6 text-xs text-slate-400">
+          <div className="flex items-center gap-2 py-6 text-sm text-slate-400">
             <Loader2 className="h-4 w-4 animate-spin text-cyan-400" />
             <span>Loading Arena run history...</span>
           </div>
@@ -336,10 +533,10 @@ export function CenterArenaPane({ selectedDocument, onSelectCitation }: CenterAr
           <div className="flex h-full min-h-[220px] flex-col items-center justify-center text-center">
             <div className="max-w-md space-y-2 rounded-2xl border border-dashed border-slate-800/90 bg-slate-900/25 p-6">
               <Columns2 className="mx-auto h-6 w-6 text-cyan-400/80" />
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-200">
+              <h3 className="text-sm font-semibold uppercase tracking-wider text-slate-200">
                 Dual-Mode Side-by-Side Arena
               </h3>
-              <p className="text-xs leading-relaxed text-slate-400">
+              <p className="text-sm leading-relaxed text-slate-400">
                 Ask a grounded question about <span className="text-slate-200">{selectedDocument.filename}</span> to
                 compare {mode === "model_comparison" ? "two models over shared retrieval" : "two chunking strategies side-by-side"}.
               </p>
@@ -347,6 +544,25 @@ export function CenterArenaPane({ selectedDocument, onSelectCitation }: CenterAr
           </div>
         ) : (
           <>
+            <div ref={topSentinelRef} className="flex justify-center">
+              {loadingMoreRuns ? (
+                <div className="inline-flex items-center gap-2 rounded-full border border-slate-800 bg-slate-900/70 px-3 py-1 text-xs text-slate-400">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-cyan-400" />
+                  <span>Loading older runs...</span>
+                </div>
+              ) : hasMoreRuns ? (
+                <button
+                  type="button"
+                  onClick={() => void loadOlderRuns()}
+                  className="rounded-full border border-slate-800 bg-slate-900/60 px-3 py-1 text-xs text-slate-400 transition hover:border-slate-700 hover:text-slate-200"
+                >
+                  Load older runs
+                </button>
+              ) : runs.length > ARENA_PAGE_SIZE ? (
+                <span className="text-xs text-slate-600">Beginning of Arena history</span>
+              ) : null}
+            </div>
+
             {runs.map((run) => (
               <ArenaRunCard
                 key={run.id}
@@ -387,14 +603,14 @@ export function CenterArenaPane({ selectedDocument, onSelectCitation }: CenterAr
                 ? `Ask ${selectedDocument.filename} (Enter to run both sides, Shift+Enter for newline)...`
                 : "Index a strategy first to enable Arena queries..."
             }
-            className="min-h-[44px] max-h-32 flex-1 resize-none rounded-xl border border-slate-800 bg-slate-900 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-cyan-500 focus:outline-none disabled:opacity-50"
+            className="min-h-[48px] max-h-36 flex-1 resize-none rounded-xl border border-slate-800 bg-slate-900 px-3.5 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 focus:border-cyan-500 focus:outline-none disabled:opacity-50"
           />
 
           {streaming ? (
             <button
               type="button"
               onClick={abortStream}
-              className="inline-flex shrink-0 self-stretch items-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/15 px-3.5 text-xs font-semibold text-rose-200 transition hover:bg-rose-500/25"
+              className="inline-flex shrink-0 self-stretch items-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/15 px-4 text-sm font-semibold text-rose-200 transition hover:bg-rose-500/25"
             >
               <Square className="h-3.5 w-3.5 fill-current" />
               <span>Stop</span>
@@ -403,7 +619,7 @@ export function CenterArenaPane({ selectedDocument, onSelectCitation }: CenterAr
             <button
               type="submit"
               disabled={!canSend}
-              className="inline-flex shrink-0 self-stretch items-center gap-1.5 rounded-xl bg-cyan-500 px-4 text-xs font-semibold text-slate-950 transition hover:bg-cyan-400 disabled:cursor-not-allowed disabled:opacity-45"
+              className="inline-flex shrink-0 self-stretch items-center gap-1.5 rounded-xl bg-cyan-500 px-4 text-sm font-semibold text-slate-950 transition hover:bg-cyan-400 disabled:cursor-not-allowed disabled:opacity-45"
             >
               <Send className="h-3.5 w-3.5" />
               <span>Compare</span>

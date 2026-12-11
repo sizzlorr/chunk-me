@@ -44,33 +44,27 @@ export function Header({ role, sessionId, onLogout }: HeaderProps) {
             <span className="chunk-piece chunk-piece-b inline-block text-cyan-300">nk</span>
             <span className="chunk-piece chunk-piece-c inline-block text-indigo-300">Me</span>
           </span>
-
-          <span className="chunk-badge pointer-events-none hidden items-center gap-1 rounded border border-cyan-500/40 bg-cyan-950/80 px-1.5 py-0.5 font-mono text-[10px] text-cyan-200 sm:inline-flex">
-            <span>768d</span>
-            <span className="text-slate-500">·</span>
-            <span>RRF</span>
-          </span>
         </a>
 
-        <span className="hidden rounded-full border border-slate-800 bg-slate-900/90 px-2.5 py-0.5 text-xs font-medium text-slate-400 md:inline-block">
+        <span className="hidden rounded-full border border-slate-800 bg-slate-900/90 px-2.5 py-0.5 text-[13px] font-medium text-slate-400 md:inline-block">
           Adaptive RAG &amp; Model Arena
         </span>
       </div>
 
       <div className="flex items-center gap-3">
         <div
-          className="hidden items-center gap-1.5 rounded-full border border-slate-800 bg-slate-900/80 px-2.5 py-1 text-xs text-slate-300 sm:flex"
+          className="hidden items-center gap-1.5 rounded-full border border-slate-800 bg-slate-900/80 px-2.5 py-1 text-[13px] text-slate-300 sm:flex"
           title={`Session ID: ${sessionId}`}
         >
           <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
           <span className="capitalize">{role}</span>
-          <span className="font-mono text-[11px] text-slate-500">{sessionId.slice(0, 8)}</span>
+          <span className="font-mono text-xs text-slate-500">{sessionId.slice(0, 8)}</span>
         </div>
 
         <button
           type="button"
           onClick={onLogout}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:border-slate-700 hover:bg-slate-800 hover:text-white"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-[13px] font-medium text-slate-300 transition hover:border-slate-700 hover:bg-slate-800 hover:text-white"
         >
           <LogOut className="h-3.5 w-3.5" />
           <span>Sign out</span>

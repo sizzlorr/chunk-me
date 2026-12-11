@@ -44,7 +44,7 @@ export default function App() {
     <div className="flex h-screen flex-col overflow-hidden bg-slate-950 text-slate-100">
       <Header role={auth.role} sessionId={auth.sessionId} onLogout={handleLogout} />
 
-      <main className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[340px_minmax(0,1fr)_320px]">
+      <main className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[350px_minmax(0,1fr)_340px] 2xl:grid-cols-[390px_minmax(0,1fr)_380px]">
         <div className="min-h-0 overflow-hidden">
           <LeftPane
             selectedDocumentId={selectedDocumentId}
@@ -64,17 +64,17 @@ export default function App() {
           <div className="mb-3 flex items-center gap-2 border-b border-slate-800/80 pb-3">
             <Activity className="h-4 w-4 text-indigo-400" />
             <div>
-              <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-200">
+              <h2 className="text-[13px] font-semibold uppercase tracking-wider text-slate-200">
                 Telemetry &amp; Evals
               </h2>
-              <p className="text-[11px] text-slate-500">Full inspector arriving in Milestone 6</p>
+              <p className="text-xs text-slate-500">Full inspector arriving in Milestone 6</p>
             </div>
           </div>
 
           {citationPreview ? (
-            <div className="space-y-2 rounded-xl border border-cyan-500/30 bg-slate-900/60 p-3 text-xs">
-              <div className="flex items-center gap-1.5 font-semibold text-cyan-200">
-                <BookOpen className="h-3.5 w-3.5 text-cyan-400" />
+            <div className="space-y-2.5 rounded-xl border border-cyan-500/30 bg-slate-900/60 p-3.5 text-sm">
+              <div className="flex items-center gap-1.5 text-sm font-semibold text-cyan-200">
+                <BookOpen className="h-4 w-4 text-cyan-400" />
                 <span>
                   Cited Chunk [{citationPreview.citationIndex}] · Side{" "}
                   {citationPreview.side.toUpperCase()}
@@ -82,7 +82,7 @@ export default function App() {
               </div>
               {citationPreview.chunk ? (
                 <>
-                  <div className="flex flex-wrap items-center gap-2 font-mono text-[10px] text-slate-400">
+                  <div className="flex flex-wrap items-center gap-2 font-mono text-xs text-slate-400">
                     <Tooltip
                       align="left"
                       position="bottom"
@@ -115,12 +115,12 @@ export default function App() {
                       </Tooltip>
                     )}
                   </div>
-                  <p className="max-h-72 overflow-y-auto whitespace-pre-wrap text-[11px] leading-relaxed text-slate-200">
+                  <p className="max-h-96 overflow-y-auto whitespace-pre-wrap text-sm leading-relaxed text-slate-200">
                     {citationPreview.chunk.content}
                   </p>
                 </>
               ) : (
-                <p className="text-[11px] text-rose-300">
+                <p className="text-xs text-rose-300">
                   Citation index [{citationPreview.citationIndex}] was outside retrieved chunks.
                 </p>
               )}
@@ -129,7 +129,7 @@ export default function App() {
             <div className="flex flex-1 items-center justify-center p-4 text-center">
               <div className="space-y-2 rounded-2xl border border-dashed border-slate-800 bg-slate-900/30 p-5">
                 <Activity className="mx-auto h-6 w-6 text-indigo-400/80" />
-                <p className="text-xs leading-relaxed text-slate-400">
+                <p className="text-sm leading-relaxed text-slate-400">
                   Click any <span className="font-mono text-cyan-300">[n]</span> citation badge in
                   the Arena to preview its retrieved evidence here. Full latency waterfalls,
                   chunk-rank comparisons, and live LLM Judge verdicts arrive in Milestone 6.

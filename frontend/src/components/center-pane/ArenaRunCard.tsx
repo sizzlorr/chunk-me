@@ -67,8 +67,8 @@ export function ArenaRunCard({
   return (
     <article className="space-y-3 rounded-2xl border border-slate-800/90 bg-slate-900/35 p-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <p className="text-sm font-medium text-slate-100">{run.query}</p>
-        <div className="flex items-center gap-2 text-[10px]">
+        <p className="text-[15px] font-semibold text-slate-100">{run.query}</p>
+        <div className="flex items-center gap-2 text-xs">
           <Tooltip
             align="right"
             position="bottom"
@@ -121,15 +121,15 @@ export function ArenaRunCard({
       </div>
 
       {selectedCite && (
-        <div className="rounded-xl border border-cyan-500/30 bg-slate-950/90 p-3 text-xs">
+        <div className="rounded-xl border border-cyan-500/30 bg-slate-950/90 p-3.5 text-sm">
           <div className="mb-1.5 flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 font-semibold text-cyan-200">
-              <BookOpen className="h-3.5 w-3.5 text-cyan-400" />
+              <BookOpen className="h-4 w-4 text-cyan-400" />
               <span>
                 Citation [{selectedCite.num}] (Side {selectedCite.side.toUpperCase()})
               </span>
               {selectedCite.chunk && (
-                <span className="font-mono text-[10px] text-slate-400">
+                <span className="font-mono text-xs text-slate-400">
                   {selectedCite.chunk.page_number !== null
                     ? `Page ${selectedCite.chunk.page_number}`
                     : "No page"}
@@ -145,15 +145,15 @@ export function ArenaRunCard({
               aria-label="Close citation preview"
               className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
             >
-              <X className="h-3.5 w-3.5" />
+              <X className="h-4 w-4" />
             </button>
           </div>
           {selectedCite.chunk ? (
-            <p className="max-h-36 overflow-y-auto whitespace-pre-wrap text-[11px] leading-relaxed text-slate-300">
+            <p className="max-h-48 overflow-y-auto whitespace-pre-wrap text-sm leading-relaxed text-slate-300">
               {selectedCite.chunk.content}
             </p>
           ) : (
-            <p className="text-[11px] text-rose-300">
+            <p className="text-xs text-rose-300">
               Out-of-range citation [{selectedCite.num}] — no matching chunk was retrieved.
             </p>
           )}

@@ -33,7 +33,7 @@ export function Tooltip({
       {children}
       <span
         role="tooltip"
-        className={`pointer-events-none invisible absolute z-50 w-56 rounded-lg border border-slate-700/90 bg-slate-900/95 px-2.5 py-2 text-left font-sans text-[11px] font-normal normal-case tracking-normal leading-snug text-slate-200 opacity-0 shadow-xl backdrop-blur-sm transition-all duration-150 group-hover/tooltip:visible group-hover/tooltip:opacity-100 group-focus-within/tooltip:visible group-focus-within/tooltip:opacity-100 ${positionClasses} ${alignClasses}`}
+        className={`pointer-events-none invisible absolute z-50 w-64 rounded-lg border border-slate-700/90 bg-slate-900/95 px-3 py-2 text-left font-sans text-xs font-normal normal-case tracking-normal leading-snug text-slate-200 opacity-0 shadow-xl backdrop-blur-sm transition-all duration-150 group-hover/tooltip:visible group-hover/tooltip:opacity-100 group-focus-within/tooltip:visible group-focus-within/tooltip:opacity-100 ${positionClasses} ${alignClasses}`}
       >
         {content}
       </span>

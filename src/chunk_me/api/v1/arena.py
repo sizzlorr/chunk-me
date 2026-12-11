@@ -1,11 +1,12 @@
 """Arena catalog, run history, and multiplexed SSE streaming endpoints."""
 
+from datetime import datetime
 from typing import cast
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import StreamingResponse
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from chunk_me.core.config import Settings
@@ -56,10 +57,12 @@ async def list_models(
 async def list_arena_runs(
     document_id: UUID,
     limit: int = Query(default=20, ge=1, le=100),
+    before_created_at: datetime | None = Query(default=None),
+    before_id: UUID | None = Query(default=None),
     session: SessionClaims = Depends(get_current_session),
     db: AsyncSession = Depends(get_db_session),
 ) -> list[ArenaRunRead]:
-    """Return recent single-turn Arena runs for the current session and document."""
+    """Return paginated Arena runs (newest first) for the current session and document."""
     stmt = (
         select(ArenaRun)
         .join(Document, ArenaRun.document_id == Document.id)
@@ -68,11 +71,47 @@ async def list_arena_runs(
             ArenaRun.session_id == session.session_id,
             Document.is_demo.is_(True) | (Document.session_id == session.session_id),
         )
-        .order_by(ArenaRun.created_at.desc())
-        .limit(limit)
     )
+    if before_created_at is not None:
+        if before_id is not None:
+            stmt = stmt.where(
+                (ArenaRun.created_at < before_created_at)
+                | ((ArenaRun.created_at == before_created_at) & (ArenaRun.id < before_id))
+            )
+        else:
+            stmt = stmt.where(ArenaRun.created_at < before_created_at)
+
+    stmt = stmt.order_by(ArenaRun.created_at.desc(), ArenaRun.id.desc()).limit(limit)
     runs = list(await db.scalars(stmt))
     return [ArenaRunRead.model_validate(run) for run in runs]
+
+
+@router.delete("/arena/runs", status_code=status.HTTP_204_NO_CONTENT)
+async def clear_arena_runs(
+    document_id: UUID,
+    session: SessionClaims = Depends(get_current_session),
+    db: AsyncSession = Depends(get_db_session),
+) -> Response:
+    """Delete all saved Arena runs for the current session on an accessible document."""
+    doc_stmt = select(Document.id).where(
+        Document.id == document_id,
+        Document.is_demo.is_(True) | (Document.session_id == session.session_id),
+    )
+    accessible_doc_id = await db.scalar(doc_stmt)
+    if accessible_doc_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Document {document_id} was not found.",
+        )
+
+    await db.execute(
+        delete(ArenaRun).where(
+            ArenaRun.document_id == document_id,
+            ArenaRun.session_id == session.session_id,
+        )
+    )
+    await db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post("/arena/stream")

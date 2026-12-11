@@ -173,10 +173,10 @@ export function LeftPane({
     <aside className="flex h-full flex-col border-r border-slate-800/90 bg-slate-950/70">
       <div className="flex items-center justify-between border-b border-slate-800/80 px-4 py-3">
         <div>
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-200">
+          <h2 className="text-[13px] font-semibold uppercase tracking-wider text-slate-200">
             Documents &amp; Ingestion
           </h2>
-          <p className="text-[11px] text-slate-500">Demo docs + HITL Profiler</p>
+          <p className="text-xs text-slate-500">Demo docs + HITL Profiler</p>
         </div>
         <button
           type="button"
@@ -193,7 +193,7 @@ export function LeftPane({
         {error && (
           <div
             role="alert"
-            className="rounded-lg border border-rose-500/40 bg-rose-950/40 px-3 py-2 text-xs text-rose-200"
+            className="rounded-lg border border-rose-500/40 bg-rose-950/40 px-3 py-2 text-[13px] text-rose-200"
           >
             {error}
           </div>
@@ -202,7 +202,7 @@ export function LeftPane({
         <UploadDropzone uploading={uploading} onUpload={(file) => void handleUpload(file)} />
 
         {loading && documents.length === 0 ? (
-          <div className="flex items-center gap-2 py-4 text-xs text-slate-400">
+          <div className="flex items-center gap-2 py-4 text-[13px] text-slate-400">
             <Loader2 className="h-4 w-4 animate-spin text-cyan-400" />
             <span>Loading documents...</span>
           </div>
@@ -227,10 +227,10 @@ export function LeftPane({
 
             {selectedDocument.profiler_thread_id && (
               <div className="space-y-2.5 rounded-xl border border-amber-500/40 bg-amber-950/20 p-3">
-                <div className="text-xs font-semibold text-amber-200">
+                <div className="text-sm font-semibold text-amber-200">
                   Human-in-the-Loop Approval
                 </div>
-                <p className="text-[11px] text-amber-100/80">
+                <p className="text-xs leading-relaxed text-amber-100/80">
                   Review or customize the Profiler Agent&apos;s chunking parameters before starting
                   background Gemini embeddings.
                 </p>

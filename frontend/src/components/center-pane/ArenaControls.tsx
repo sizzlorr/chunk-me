@@ -1,6 +1,7 @@
-import { ChevronDown, Columns2, GitCompareArrows, SlidersHorizontal } from "lucide-react";
+import { ChevronDown, Columns2, GitCompareArrows, SlidersHorizontal, Trash2 } from "lucide-react";
 import type { ArenaMode, IndexJobStatus, ModelCatalogItem } from "../../api/types";
 import { Tooltip } from "../ui/Tooltip";
+import { ModelSelect } from "./ModelSelect";
 
 interface ArenaControlsProps {
   mode: ArenaMode;
@@ -14,12 +15,15 @@ interface ArenaControlsProps {
   topK: number;
   useReranker: boolean;
   disabled: boolean;
+  runCount: number;
+  clearingHistory: boolean;
   onIndexAChange: (id: string) => void;
   onIndexBChange: (id: string) => void;
   onModelAChange: (id: string) => void;
   onModelBChange: (id: string) => void;
   onTopKChange: (k: number) => void;
   onUseRerankerChange: (enabled: boolean) => void;
+  onClearHistory: () => void;
 }
 
 function formatIndexOption(idx: IndexJobStatus): string {
@@ -38,12 +42,15 @@ export function ArenaControls({
   topK,
   useReranker,
   disabled,
+  runCount,
+  clearingHistory,
   onIndexAChange,
   onIndexBChange,
   onModelAChange,
   onModelBChange,
   onTopKChange,
   onUseRerankerChange,
+  onClearHistory,
 }: ArenaControlsProps) {
   const canCompareStrategies = readyIndexes.length >= 2;
 
@@ -55,7 +62,7 @@ export function ArenaControls({
             type="button"
             disabled={disabled}
             onClick={() => onModeChange("model_comparison")}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition ${
+            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[13px] font-medium transition ${
               mode === "model_comparison"
                 ? "bg-cyan-500/20 text-cyan-200"
                 : "text-slate-400 hover:text-slate-200"
@@ -73,7 +80,7 @@ export function ArenaControls({
                 : "Requires at least 2 ready indexes on this document"
             }
             onClick={() => onModeChange("strategy_comparison")}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-45 ${
+            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[13px] font-medium transition disabled:cursor-not-allowed disabled:opacity-45 ${
               mode === "strategy_comparison"
                 ? "bg-indigo-500/20 text-indigo-200"
                 : "text-slate-400 hover:text-slate-200"
@@ -84,7 +91,7 @@ export function ArenaControls({
           </button>
         </div>
 
-        <div className="flex items-center gap-3 text-xs">
+        <div className="flex items-center gap-3 text-[13px]">
           <Tooltip
             align="right"
             position="bottom"
@@ -99,7 +106,7 @@ export function ArenaControls({
                   value={topK}
                   disabled={disabled}
                   onChange={(event) => onTopKChange(Number(event.target.value))}
-                  className="appearance-none rounded-lg border border-slate-800 bg-slate-900 py-1 pl-2.5 pr-7 text-xs text-slate-200 focus:border-cyan-500 focus:outline-none"
+                  className="appearance-none rounded-lg border border-slate-800 bg-slate-900 py-1.5 pl-2.5 pr-7 text-[13px] text-slate-200 focus:border-cyan-500 focus:outline-none"
                 >
                   {[3, 5, 8, 10].map((k) => (
                     <option key={k} value={k}>
@@ -129,19 +136,39 @@ export function ArenaControls({
               <span>FlashRank Rerank</span>
             </label>
           </Tooltip>
+
+          {runCount > 0 && (
+            <Tooltip
+              align="right"
+              position="bottom"
+              focusable={false}
+              content="Delete all saved Arena comparison runs for this document in your current session."
+            >
+              <button
+                type="button"
+                disabled={disabled || clearingHistory}
+                onClick={onClearHistory}
+                aria-label="Clear Arena history"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900/70 px-2.5 py-1 text-[13px] text-slate-300 transition hover:border-rose-500/40 hover:bg-rose-950/50 hover:text-rose-200 disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>{clearingHistory ? "Clearing..." : "Clear History"}</span>
+              </button>
+            </Tooltip>
+          )}
         </div>
       </div>
 
       {mode === "model_comparison" ? (
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-          <label className="space-y-1 text-[11px] text-slate-400">
+          <label className="space-y-1 text-xs text-slate-400">
             <span>Shared Strategy Index</span>
             <div className="relative">
               <select
                 value={indexAId}
                 disabled={disabled || readyIndexes.length === 0}
                 onChange={(event) => onIndexAChange(event.target.value)}
-                className="w-full appearance-none rounded-lg border border-slate-800 bg-slate-900 py-1.5 pl-2.5 pr-8 text-xs text-slate-100 focus:border-cyan-500 focus:outline-none"
+                className="w-full appearance-none rounded-lg border border-slate-800 bg-slate-900 py-2 pl-2.5 pr-8 text-[13px] text-slate-100 focus:border-cyan-500 focus:outline-none"
               >
                 {readyIndexes.map((idx) => (
                   <option key={idx.id} value={idx.id}>
@@ -153,56 +180,40 @@ export function ArenaControls({
             </div>
           </label>
 
-          <label className="space-y-1 text-[11px] text-cyan-300">
+          <div className="space-y-1 text-xs text-cyan-300">
             <span>Model A</span>
-            <div className="relative">
-              <select
-                value={modelA}
-                disabled={disabled}
-                onChange={(event) => onModelAChange(event.target.value)}
-                className="w-full appearance-none rounded-lg border border-cyan-500/30 bg-slate-900 py-1.5 pl-2.5 pr-8 text-xs text-slate-100 focus:border-cyan-400 focus:outline-none"
-              >
-                {models.map((model) => (
-                  <option key={model.id} value={model.id} disabled={!model.available}>
-                    {model.label}
-                    {!model.available ? " (API key missing)" : ""}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-            </div>
-          </label>
+            <ModelSelect
+              models={models}
+              value={modelA}
+              disabled={disabled}
+              accent="cyan"
+              ariaLabel="Model A"
+              onChange={onModelAChange}
+            />
+          </div>
 
-          <label className="space-y-1 text-[11px] text-indigo-300">
+          <div className="space-y-1 text-xs text-indigo-300">
             <span>Model B</span>
-            <div className="relative">
-              <select
-                value={modelB}
-                disabled={disabled}
-                onChange={(event) => onModelBChange(event.target.value)}
-                className="w-full appearance-none rounded-lg border border-indigo-500/30 bg-slate-900 py-1.5 pl-2.5 pr-8 text-xs text-slate-100 focus:border-indigo-400 focus:outline-none"
-              >
-                {models.map((model) => (
-                  <option key={model.id} value={model.id} disabled={!model.available}>
-                    {model.label}
-                    {!model.available ? " (API key missing)" : ""}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-            </div>
-          </label>
+            <ModelSelect
+              models={models}
+              value={modelB}
+              disabled={disabled}
+              accent="indigo"
+              ariaLabel="Model B"
+              onChange={onModelBChange}
+            />
+          </div>
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-          <label className="space-y-1 text-[11px] text-cyan-300">
+          <label className="space-y-1 text-xs text-cyan-300">
             <span>Strategy A</span>
             <div className="relative">
               <select
                 value={indexAId}
                 disabled={disabled}
                 onChange={(event) => onIndexAChange(event.target.value)}
-                className="w-full appearance-none rounded-lg border border-cyan-500/30 bg-slate-900 py-1.5 pl-2.5 pr-8 text-xs text-slate-100 focus:border-cyan-400 focus:outline-none"
+                className="w-full appearance-none rounded-lg border border-cyan-500/30 bg-slate-900 py-2 pl-2.5 pr-8 text-[13px] text-slate-100 focus:border-cyan-400 focus:outline-none"
               >
                 {readyIndexes.map((idx) => (
                   <option key={idx.id} value={idx.id}>
@@ -214,14 +225,14 @@ export function ArenaControls({
             </div>
           </label>
 
-          <label className="space-y-1 text-[11px] text-indigo-300">
+          <label className="space-y-1 text-xs text-indigo-300">
             <span>Strategy B</span>
             <div className="relative">
               <select
                 value={indexBId}
                 disabled={disabled}
                 onChange={(event) => onIndexBChange(event.target.value)}
-                className="w-full appearance-none rounded-lg border border-indigo-500/30 bg-slate-900 py-1.5 pl-2.5 pr-8 text-xs text-slate-100 focus:border-indigo-400 focus:outline-none"
+                className="w-full appearance-none rounded-lg border border-indigo-500/30 bg-slate-900 py-2 pl-2.5 pr-8 text-[13px] text-slate-100 focus:border-indigo-400 focus:outline-none"
               >
                 {readyIndexes.map((idx) => (
                   <option key={idx.id} value={idx.id}>
@@ -233,25 +244,17 @@ export function ArenaControls({
             </div>
           </label>
 
-          <label className="space-y-1 text-[11px] text-slate-400">
+          <div className="space-y-1 text-xs text-slate-400">
             <span>Shared Model</span>
-            <div className="relative">
-              <select
-                value={modelA}
-                disabled={disabled}
-                onChange={(event) => onModelAChange(event.target.value)}
-                className="w-full appearance-none rounded-lg border border-slate-800 bg-slate-900 py-1.5 pl-2.5 pr-8 text-xs text-slate-100 focus:border-cyan-500 focus:outline-none"
-              >
-                {models.map((model) => (
-                  <option key={model.id} value={model.id} disabled={!model.available}>
-                    {model.label}
-                    {!model.available ? " (API key missing)" : ""}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-            </div>
-          </label>
+            <ModelSelect
+              models={models}
+              value={modelA}
+              disabled={disabled}
+              accent="slate"
+              ariaLabel="Shared Model"
+              onChange={onModelAChange}
+            />
+          </div>
         </div>
       )}
     </div>

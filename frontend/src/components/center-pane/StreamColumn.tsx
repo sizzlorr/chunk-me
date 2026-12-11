@@ -172,11 +172,11 @@ export function StreamColumn({
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <span
-              className={`shrink-0 whitespace-nowrap rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase ${badgeStyle}`}
+              className={`shrink-0 whitespace-nowrap rounded border px-1.5 py-0.5 font-mono text-[11px] font-semibold uppercase ${badgeStyle}`}
             >
               Side {side.toUpperCase()}
             </span>
-            <span className="truncate text-xs font-semibold text-slate-100">{title}</span>
+            <span className="truncate text-sm font-semibold text-slate-100">{title}</span>
           </div>
           <Tooltip
             align="left"
@@ -187,7 +187,7 @@ export function StreamColumn({
               "Chunking strategy and number of retrieved document chunks injected into this model's context."
             }
           >
-            <span className="cursor-help truncate font-mono text-[10px] text-slate-500 transition-colors hover:text-slate-300">
+            <span className="cursor-help truncate font-mono text-xs text-slate-400 transition-colors hover:text-slate-200">
               {subtitle}
             </span>
           </Tooltip>
@@ -195,7 +195,7 @@ export function StreamColumn({
 
         <div className="flex shrink-0 items-center gap-2">
           {(streaming || retrying) && !metrics.error && metrics.total_ms === 0 && (
-            <span className="inline-flex items-center gap-1 text-[10px] font-medium text-cyan-300">
+            <span className="inline-flex items-center gap-1 text-xs font-medium text-cyan-300">
               <span className="h-1.5 w-1.5 animate-ping rounded-full bg-cyan-400" />
               {retrying ? "Retrying" : "Streaming"}
             </span>
@@ -208,18 +208,18 @@ export function StreamColumn({
               disabled={retryDisabled || retrying}
               title="Retry this side"
               aria-label={`Retry Side ${side.toUpperCase()}`}
-              className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-950/50 px-2 py-1 text-[10px] font-medium text-rose-200 transition hover:border-rose-400 hover:bg-rose-900/60 disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-950/50 px-2.5 py-1 text-xs font-medium text-rose-200 transition hover:border-rose-400 hover:bg-rose-900/60 disabled:cursor-not-allowed disabled:opacity-50"
             >
-              <RefreshCw className={`h-3 w-3 ${retrying ? "animate-spin" : ""}`} />
+              <RefreshCw className={`h-3.5 w-3.5 ${retrying ? "animate-spin" : ""}`} />
               <span>{retrying ? "Retrying" : "Retry"}</span>
             </button>
           )}
         </div>
       </div>
 
-      <div className="min-h-[92px] flex-1 px-3 py-2.5 text-xs leading-relaxed text-slate-200">
+      <div className="min-h-[92px] flex-1 px-3.5 py-3 text-sm leading-relaxed text-slate-200">
         {content ? (
-          <div className="prose prose-invert prose-xs max-w-none space-y-2 break-words [&_code]:rounded [&_code]:bg-slate-800 [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[11px] [&_ol]:list-decimal [&_ol]:pl-4 [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:bg-slate-950 [&_pre]:p-2.5 [&_table]:w-full [&_table]:border-collapse [&_td]:border [&_td]:border-slate-800 [&_td]:px-2 [&_td]:py-1 [&_th]:border [&_th]:border-slate-800 [&_th]:bg-slate-900 [&_th]:px-2 [&_th]:py-1 [&_ul]:list-disc [&_ul]:pl-4">
+          <div className="prose prose-invert prose-sm max-w-none space-y-2.5 break-words [&_code]:rounded [&_code]:bg-slate-800 [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-xs [&_ol]:list-decimal [&_ol]:pl-5 [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:bg-slate-950 [&_pre]:p-3 [&_table]:w-full [&_table]:border-collapse [&_td]:border [&_td]:border-slate-800 [&_td]:px-2.5 [&_td]:py-1.5 [&_th]:border [&_th]:border-slate-800 [&_th]:bg-slate-900 [&_th]:px-2.5 [&_th]:py-1.5 [&_ul]:list-disc [&_ul]:pl-5">
             <ReactMarkdown
               remarkPlugins={[remarkGfm]}
               components={{
@@ -230,7 +230,7 @@ export function StreamColumn({
                       <button
                         type="button"
                         onClick={() => onCitationClick(num)}
-                        className="mx-0.5 inline-flex items-center rounded border border-cyan-500/40 bg-cyan-500/15 px-1.5 py-0.2 font-mono text-[10px] font-semibold text-cyan-200 transition hover:bg-cyan-400/25"
+                        className="mx-0.5 inline-flex items-center rounded border border-cyan-500/40 bg-cyan-500/15 px-1.5 py-0.5 font-mono text-xs font-semibold text-cyan-200 transition hover:bg-cyan-400/25"
                         title={`Inspect retrieved chunk [${num}]`}
                       >
                         {children}
@@ -260,17 +260,17 @@ export function StreamColumn({
         )}
 
         {formattedError && (
-          <div className="mt-2 rounded-lg border border-rose-500/40 bg-rose-950/40 px-3 py-2.5 text-xs text-rose-200">
+          <div className="mt-2 rounded-lg border border-rose-500/40 bg-rose-950/40 px-3 py-2.5 text-sm text-rose-200">
             <div className="flex min-w-0 items-start gap-2">
-              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" />
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
               <div className="min-w-0 flex-1 space-y-1">
-                <p className="font-medium text-rose-100">{formattedError.summary}</p>
-                <p className="text-[11px] leading-snug text-rose-200/80">{formattedError.hint}</p>
+                <p className="text-sm font-medium text-rose-100">{formattedError.summary}</p>
+                <p className="text-xs leading-snug text-rose-200/80">{formattedError.hint}</p>
                 <details className="pt-1">
-                  <summary className="cursor-pointer select-none text-[10px] font-medium text-rose-300/75 hover:text-rose-200">
+                  <summary className="cursor-pointer select-none text-[11px] font-medium text-rose-300/75 hover:text-rose-200">
                     Technical details
                   </summary>
-                  <pre className="mt-1.5 overflow-x-auto whitespace-pre-wrap break-words rounded border border-rose-500/20 bg-slate-950/70 p-2 font-mono text-[10px] text-rose-200/85">
+                  <pre className="mt-1.5 overflow-x-auto whitespace-pre-wrap break-words rounded border border-rose-500/20 bg-slate-950/70 p-2 font-mono text-[11px] text-rose-200/85">
                     {formattedError.raw}
                   </pre>
                 </details>
@@ -280,14 +280,14 @@ export function StreamColumn({
         )}
       </div>
 
-      <div className="flex flex-wrap items-center gap-3 border-t border-slate-800/80 px-3 py-1.5 font-mono text-[10px] text-slate-400">
+      <div className="flex flex-wrap items-center gap-3.5 border-t border-slate-800/80 px-3.5 py-2 font-mono text-xs text-slate-400">
         <Tooltip
           align="left"
           position="top"
-          content="Time To First Token — wait time from submitting the query until the first generated token streams in. Lower feels more responsive."
+          content="Time to First Token — how long before the model starts streaming its answer. Lower = faster perceived response."
         >
           <span className="inline-flex cursor-help items-center gap-1 transition-colors hover:text-slate-200">
-            <Zap className="h-3 w-3 text-amber-400" />
+            <Zap className="h-3.5 w-3.5 text-amber-400" />
             TTFT {metrics.ttft_ms !== null ? `${Math.round(metrics.ttft_ms)}ms` : "—"}
           </span>
         </Tooltip>
@@ -295,10 +295,10 @@ export function StreamColumn({
         <Tooltip
           align="center"
           position="top"
-          content="Total Generation Latency — end-to-end wall-clock time from request start until the model finishes streaming the complete response."
+          content="Total Latency — full time from sending your query until the complete answer finishes streaming."
         >
           <span className="inline-flex cursor-help items-center gap-1 transition-colors hover:text-slate-200">
-            <Clock className="h-3 w-3 text-cyan-400" />
+            <Clock className="h-3.5 w-3.5 text-cyan-400" />
             {metrics.total_ms > 0 ? `${Math.round(metrics.total_ms)}ms` : "—"}
           </span>
         </Tooltip>
@@ -306,10 +306,10 @@ export function StreamColumn({
         <Tooltip
           align="center"
           position="top"
-          content="Prompt → Completion Tokens — input tokens sent to the model (system prompt + retrieved chunks + query) followed by output tokens generated."
+          content="Input → Output Tokens — tokens sent to the model (prompt + retrieved chunks) → tokens generated in the reply."
         >
           <span className="inline-flex cursor-help items-center gap-1 transition-colors hover:text-slate-200">
-            <Cpu className="h-3 w-3 text-indigo-400" />
+            <Cpu className="h-3.5 w-3.5 text-indigo-400" />
             {metrics.input_tokens + metrics.output_tokens > 0
               ? `${metrics.input_tokens}→${metrics.output_tokens} tok`
               : "—"}
@@ -319,10 +319,10 @@ export function StreamColumn({
         <Tooltip
           align="right"
           position="top"
-          content="Estimated Request Cost (USD) — calculated from prompt and completion token counts using the model's per-1M-token catalog pricing."
+          content="Estimated Cost (USD) — total API cost for this response based on input/output tokens and the model's token rates."
         >
           <span className="inline-flex cursor-help items-center gap-1 text-emerald-300 transition-colors hover:text-emerald-200">
-            <Coins className="h-3 w-3" />
+            <Coins className="h-3.5 w-3.5" />
             {formatCost(metrics.cost_usd)}
           </span>
         </Tooltip>

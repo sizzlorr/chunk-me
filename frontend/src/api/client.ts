@@ -165,9 +165,26 @@ export const apiClient = {
     return apiFetch<ModelCatalogItem[]>("/api/v1/models");
   },
 
-  async listArenaRuns(documentId: string, limit = 20): Promise<ArenaRunRead[]> {
-    return apiFetch<ArenaRunRead[]>(
-      `/api/v1/arena/runs?document_id=${encodeURIComponent(documentId)}&limit=${limit}`
-    );
+  async listArenaRuns(
+    documentId: string,
+    options: { limit?: number; beforeCreatedAt?: string; beforeId?: string } = {}
+  ): Promise<ArenaRunRead[]> {
+    const params = new URLSearchParams({
+      document_id: documentId,
+      limit: String(options.limit ?? 20),
+    });
+    if (options.beforeCreatedAt) {
+      params.set("before_created_at", options.beforeCreatedAt);
+    }
+    if (options.beforeId) {
+      params.set("before_id", options.beforeId);
+    }
+    return apiFetch<ArenaRunRead[]>(`/api/v1/arena/runs?${params.toString()}`);
+  },
+
+  async clearArenaRuns(documentId: string): Promise<void> {
+    await apiFetch<void>(`/api/v1/arena/runs?document_id=${encodeURIComponent(documentId)}`, {
+      method: "DELETE",
+    });
   },
 };

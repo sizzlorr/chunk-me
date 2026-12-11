@@ -680,3 +680,109 @@ async def test_arena_retry_side_service_and_http_endpoint(
         assert [name for name, _ in http_frames] == ["delta", "done"]
     finally:
         test_app.dependency_overrides.clear()
+
+
+async def test_clear_arena_runs_enforces_auth_and_session_scope(
+    test_app: FastAPI,
+    async_client: AsyncClient,
+    test_settings: Settings,
+) -> None:
+    """DELETE /api/v1/arena/runs deletes session runs for accessible docs and guards 401/404."""
+    doc_id = uuid4()
+    token, _ = create_access_token(test_settings, role="demo", session_id="sess-clear")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    unauth = await async_client.delete(f"/api/v1/arena/runs?document_id={doc_id}")
+    assert unauth.status_code == 401
+
+    class _ClearSession:
+        def __init__(self, *, accessible: bool) -> None:
+            self._accessible = accessible
+            self.executed: list[Any] = []
+            self.committed = False
+
+        async def scalar(self, _stmt: Any) -> UUID | None:
+            return doc_id if self._accessible else None
+
+        async def execute(self, stmt: Any) -> None:
+            self.executed.append(stmt)
+
+        async def commit(self) -> None:
+            self.committed = True
+
+    try:
+        inaccessible_db = _ClearSession(accessible=False)
+
+        async def _override_missing() -> AsyncIterator[AsyncSession]:
+            yield inaccessible_db  # type: ignore[misc]
+
+        test_app.dependency_overrides[get_db_session] = _override_missing
+        r404 = await async_client.delete(
+            f"/api/v1/arena/runs?document_id={doc_id}",
+            headers=headers,
+        )
+        assert r404.status_code == 404
+        assert inaccessible_db.executed == []
+
+        accessible_db = _ClearSession(accessible=True)
+
+        async def _override_ok() -> AsyncIterator[AsyncSession]:
+            yield accessible_db  # type: ignore[misc]
+
+        test_app.dependency_overrides[get_db_session] = _override_ok
+        r204 = await async_client.delete(
+            f"/api/v1/arena/runs?document_id={doc_id}",
+            headers=headers,
+        )
+        assert r204.status_code == 204
+        assert len(accessible_db.executed) == 1
+        assert accessible_db.committed is True
+    finally:
+        test_app.dependency_overrides.clear()
+
+
+async def test_list_arena_runs_supports_cursor_pagination(
+    test_app: FastAPI,
+    async_client: AsyncClient,
+    test_settings: Settings,
+) -> None:
+    """GET /api/v1/arena/runs supports before_created_at/before_id cursor pagination."""
+    doc_id = uuid4()
+    cursor_id = uuid4()
+    token, _ = create_access_token(test_settings, role="demo", session_id="sess-cursor")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    class _CursorSession:
+        def __init__(self) -> None:
+            self.statements: list[Any] = []
+
+        async def scalars(self, stmt: Any) -> list[ArenaRun]:
+            self.statements.append(stmt)
+            return []
+
+    cursor_db = _CursorSession()
+
+    async def _override_db() -> AsyncIterator[AsyncSession]:
+        yield cursor_db  # type: ignore[misc]
+
+    test_app.dependency_overrides[get_db_session] = _override_db
+    try:
+        r200 = await async_client.get(
+            f"/api/v1/arena/runs?document_id={doc_id}&limit=11"
+            f"&before_created_at=2026-12-10T20:00:00Z&before_id={cursor_id}",
+            headers=headers,
+        )
+        assert r200.status_code == 200
+        assert r200.json() == []
+        assert len(cursor_db.statements) == 1
+        sql_text = str(cursor_db.statements[0])
+        assert "arena_runs.created_at <" in sql_text
+        assert "arena_runs.id <" in sql_text
+
+        r422 = await async_client.get(
+            f"/api/v1/arena/runs?document_id={doc_id}&before_created_at=not-a-timestamp",
+            headers=headers,
+        )
+        assert r422.status_code == 422
+    finally:
+        test_app.dependency_overrides.clear()

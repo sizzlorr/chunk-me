@@ -30,7 +30,7 @@ MODEL_CATALOG: tuple[ModelSpec, ...] = (
     ),
     ModelSpec(
         id="anthropic/claude-3.5-haiku",
-        label="Claude 3.5 Haiku (OpenRouter)",
+        label="Claude 3.5 Haiku",
         provider="openrouter",
         input_cost_per_1m=0.80,
         output_cost_per_1m=4.00,
@@ -38,7 +38,7 @@ MODEL_CATALOG: tuple[ModelSpec, ...] = (
     ),
     ModelSpec(
         id="openai/gpt-4o-mini",
-        label="GPT-4o Mini (OpenRouter)",
+        label="GPT-4o Mini",
         provider="openrouter",
         input_cost_per_1m=0.15,
         output_cost_per_1m=0.60,
@@ -46,7 +46,7 @@ MODEL_CATALOG: tuple[ModelSpec, ...] = (
     ),
     ModelSpec(
         id="meta-llama/llama-3.3-70b-instruct",
-        label="Llama 3.3 70B Instruct (OpenRouter)",
+        label="Llama 3.3 70B Instruct",
         provider="openrouter",
         input_cost_per_1m=0.12,
         output_cost_per_1m=0.30,
@@ -54,7 +54,7 @@ MODEL_CATALOG: tuple[ModelSpec, ...] = (
     ),
     ModelSpec(
         id="deepseek/deepseek-chat-v3-0324",
-        label="DeepSeek V3 0324 (OpenRouter)",
+        label="DeepSeek V3 0324",
         provider="openrouter",
         input_cost_per_1m=0.28,
         output_cost_per_1m=0.88,

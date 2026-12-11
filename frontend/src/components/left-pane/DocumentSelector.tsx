@@ -32,11 +32,11 @@ export function DocumentSelector({
   function renderGroup(title: string, items: DocumentSummary[], emptyLabel: string) {
     return (
       <div className="space-y-1.5">
-        <h3 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+        <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
           {title}
         </h3>
         {items.length === 0 ? (
-          <p className="rounded-lg border border-dashed border-slate-800 px-3 py-2 text-xs text-slate-500">
+          <p className="rounded-lg border border-dashed border-slate-800 px-3 py-2 text-[13px] text-slate-500">
             {emptyLabel}
           </p>
         ) : (
@@ -65,22 +65,22 @@ export function DocumentSelector({
                       />
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5">
-                          <span className="truncate text-xs font-medium">{doc.filename}</span>
+                          <span className="truncate text-[13px] font-medium">{doc.filename}</span>
                           {doc.is_demo && (
-                            <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-medium text-slate-400">
+                            <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-slate-800 px-1.5 py-0.5 text-[11px] font-medium text-slate-400">
                               <Lock className="h-2.5 w-2.5" />
                               Demo
                             </span>
                           )}
                         </div>
-                        <div className="mt-0.5 flex items-center gap-2 text-[11px] text-slate-500">
+                        <div className="mt-0.5 flex items-center gap-2 text-xs text-slate-500">
                           <span>{formatBytes(doc.byte_size)}</span>
                           <span>·</span>
                           <span>
                             {readyCount}/{doc.indexes.length} ready
                           </span>
                           {doc.profiler_thread_id && (
-                            <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-300">
+                            <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-medium text-amber-300">
                               Awaiting approval
                             </span>
                           )}

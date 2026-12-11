@@ -84,7 +84,7 @@ export function IndexList({
   return (
     <div className="space-y-2.5">
       <div className="flex items-center justify-between">
-        <h3 className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+        <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-400">
           <Layers className="h-3.5 w-3.5 text-cyan-400" />
           <span>Indexed Strategies ({document.indexes.length})</span>
         </h3>
@@ -92,9 +92,9 @@ export function IndexList({
           <button
             type="button"
             onClick={() => setShowAddForm((prev) => !prev)}
-            className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-medium text-cyan-300 transition hover:border-cyan-500/50 hover:bg-slate-800"
+            className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs font-medium text-cyan-300 transition hover:border-cyan-500/50 hover:bg-slate-800"
           >
-            <Plus className="h-3 w-3" />
+            <Plus className="h-3.5 w-3.5" />
             <span>Add Strategy</span>
           </button>
         )}
@@ -102,7 +102,7 @@ export function IndexList({
 
       {showAddForm && (
         <div className="rounded-xl border border-cyan-500/30 bg-slate-900/90 p-3">
-          <div className="mb-2 text-xs font-semibold text-cyan-200">
+          <div className="mb-2 text-sm font-semibold text-cyan-200">
             Add Another Chunking Strategy
           </div>
           <StrategyForm
@@ -119,7 +119,7 @@ export function IndexList({
       )}
 
       {document.indexes.length === 0 ? (
-        <p className="rounded-lg border border-dashed border-slate-800 px-3 py-2 text-xs text-slate-500">
+        <p className="rounded-lg border border-dashed border-slate-800 px-3 py-2 text-[13px] text-slate-500">
           {document.profiler_thread_id
             ? "No indexes created yet. Approve the Profiler recommendation to start indexing."
             : "No indexes yet. Click Add Strategy above to index this document."}
@@ -135,27 +135,27 @@ export function IndexList({
             return (
               <li
                 key={idx.id}
-                className="rounded-xl border border-slate-800 bg-slate-900/60 p-2.5 text-xs"
+                className="rounded-xl border border-slate-800 bg-slate-900/60 p-3 text-[13px]"
               >
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <span className="font-semibold text-slate-100">
                       {idx.strategy.replace("_", "-")}
                     </span>
-                    <span className="font-mono text-[10px] text-slate-500">
+                    <span className="font-mono text-[11px] text-slate-500">
                       #{idx.config_hash.slice(0, 8)}
                     </span>
                   </div>
 
                   <div className="flex items-center gap-1.5">
                     {idx.status === "ready" && (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
+                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-300">
                         <CheckCircle2 className="h-3 w-3" />
                         Ready ({idx.total_chunks})
                       </span>
                     )}
                     {isActiveJob && (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-cyan-500/15 px-2 py-0.5 text-[10px] font-medium text-cyan-300">
+                      <span className="inline-flex items-center gap-1 rounded-full bg-cyan-500/15 px-2 py-0.5 text-[11px] font-medium text-cyan-300">
                         <Loader2 className="h-3 w-3 animate-spin" />
                         {idx.status === "pending"
                           ? "Queued"
@@ -163,7 +163,7 @@ export function IndexList({
                       </span>
                     )}
                     {idx.status === "failed" && (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 px-2 py-0.5 text-[10px] font-medium text-rose-300">
+                      <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 px-2 py-0.5 text-[11px] font-medium text-rose-300">
                         <AlertCircle className="h-3 w-3" />
                         Failed
                       </span>
@@ -188,7 +188,7 @@ export function IndexList({
                   </div>
                 </div>
 
-                <div className="mt-1 font-mono text-[11px] text-slate-400">
+                <div className="mt-1 font-mono text-xs text-slate-400">
                   {describeConfig(idx.config)}
                 </div>
 
@@ -202,7 +202,7 @@ export function IndexList({
                 )}
 
                 {idx.status === "failed" && idx.error_message && (
-                  <p className="mt-1.5 text-[11px] text-rose-300">{idx.error_message}</p>
+                  <p className="mt-1.5 text-xs text-rose-300">{idx.error_message}</p>
                 )}
               </li>
             );
