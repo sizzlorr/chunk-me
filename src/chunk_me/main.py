@@ -2,12 +2,15 @@
 
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from pathlib import Path
 from uuid import uuid4
 
 import structlog
 import uvicorn
-from fastapi import FastAPI, Request, Response
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from psycopg import AsyncConnection
 from psycopg.rows import DictRow, dict_row
@@ -15,12 +18,16 @@ from psycopg_pool import AsyncConnectionPool
 
 from chunk_me.agents.profiler import ProfilerAgent
 from chunk_me.api.v1.router import api_v1_router
+from chunk_me.core.budget import DailyBudgetTracker
+from chunk_me.core.cleanup import SessionCleanupWorker
 from chunk_me.core.config import Settings, get_settings
 from chunk_me.core.database import create_db_engine, create_session_factory
 from chunk_me.core.logging import configure_logging, get_logger
 from chunk_me.core.redis import create_redis_client
+from chunk_me.observability import ObservabilityClient
 from chunk_me.services.arena import ArenaService
 from chunk_me.services.embeddings import GeminiEmbeddingService
+from chunk_me.services.evaluator import ArenaEvaluator
 from chunk_me.services.indexing import IndexingService
 from chunk_me.services.llm.gemini import GeminiProvider
 from chunk_me.services.llm.openrouter import OpenRouterProvider
@@ -37,7 +44,15 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     db_engine = create_db_engine(settings)
     db_session_factory = create_session_factory(db_engine)
     redis_client = create_redis_client(settings)
-    embedding_provider = GeminiEmbeddingService(settings, redis_client=redis_client)
+    budget_tracker = DailyBudgetTracker(
+        redis_client,
+        daily_cap_usd=settings.daily_budget_usd_cap,
+    )
+    embedding_provider = GeminiEmbeddingService(
+        settings,
+        redis_client=redis_client,
+        budget_tracker=budget_tracker,
+    )
     reranker = FlashRankReranker(
         model_name=settings.flashrank_model_name,
         cache_dir=settings.flashrank_cache_dir,
@@ -45,6 +60,12 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     )
     llm_provider = GeminiProvider(settings)
     openrouter_provider = OpenRouterProvider(settings)
+    observability = ObservabilityClient.from_settings(settings)
+    evaluator = ArenaEvaluator(
+        llm_provider=llm_provider,
+        judge_model=settings.judge_model,
+        timeout_seconds=settings.eval_timeout_seconds,
+    )
     indexing_service = IndexingService(
         db_session_factory,
         embedding_provider,
@@ -60,6 +81,9 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         session_factory=db_session_factory,
         retrieval_service=retrieval_service,
         providers={"gemini": llm_provider, "openrouter": openrouter_provider},
+        evaluator=evaluator,
+        observability=observability,
+        budget_tracker=budget_tracker,
         llm_concurrency=settings.arena_llm_concurrency,
     )
 
@@ -84,15 +108,28 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         indexing_service=indexing_service,
         llm_provider=llm_provider,
         checkpointer=checkpointer,
+        observability=observability,
     )
+
+    cleanup_worker: SessionCleanupWorker | None = None
+    if settings.session_cleanup_enabled:
+        cleanup_worker = SessionCleanupWorker(
+            db_session_factory,
+            interval_seconds=settings.session_cleanup_interval_seconds,
+        )
+        cleanup_worker.start()
 
     app.state.db_engine = db_engine
     app.state.db_session_factory = db_session_factory
     app.state.redis_client = redis_client
+    app.state.budget_tracker = budget_tracker
+    app.state.cleanup_worker = cleanup_worker
     app.state.embedding_provider = embedding_provider
     app.state.reranker = reranker
     app.state.llm_provider = llm_provider
     app.state.openrouter_provider = openrouter_provider
+    app.state.observability = observability
+    app.state.evaluator = evaluator
     app.state.indexing_service = indexing_service
     app.state.retrieval_service = retrieval_service
     app.state.arena_service = arena_service
@@ -104,10 +141,15 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         "chunkme_startup",
         app_env=settings.app_env,
         allow_iframe_embedding=settings.allow_iframe_embedding,
+        serve_static=settings.serve_static,
+        langfuse_enabled=observability.enabled,
     )
     try:
         yield
     finally:
+        if cleanup_worker is not None:
+            await cleanup_worker.stop()
+        observability.shutdown()
         await openrouter_provider.aclose()
         await checkpoint_pool.close()
         await redis_client.aclose()
@@ -153,6 +195,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             response = await call_next(request)
             response.headers["X-Request-ID"] = request_id
             response.headers["X-Content-Type-Options"] = "nosniff"
+            response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
             if not resolved_settings.allow_iframe_embedding:
                 response.headers["X-Frame-Options"] = "DENY"
             rate_limit_headers = getattr(request.state, "rate_limit_headers", None)
@@ -164,7 +207,38 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             structlog.contextvars.clear_contextvars()
 
     application.include_router(api_v1_router)
+    _mount_static_spa(application, resolved_settings)
     return application
+
+
+def _mount_static_spa(application: FastAPI, settings: Settings) -> None:
+    """Serve the compiled Vite React SPA and static assets when ``SERVE_STATIC=true``."""
+    if not settings.serve_static:
+        return
+
+    logger = get_logger(__name__)
+    static_root = Path(settings.static_dir).resolve()
+    index_html = static_root / "index.html"
+    if not index_html.is_file():
+        logger.warning("static_spa_dir_missing", static_dir=str(static_root))
+        return
+
+    assets_dir = static_root / "assets"
+    if assets_dir.is_dir():
+        application.mount("/assets", StaticFiles(directory=str(assets_dir)), name="spa-assets")
+
+    @application.get("/{full_path:path}", include_in_schema=False)
+    async def serve_spa(full_path: str) -> FileResponse:
+        """Serve static files under ``static_dir`` or fall back to ``index.html``."""
+        if full_path == "api" or full_path.startswith("api/"):
+            raise HTTPException(status_code=404, detail="Not Found")
+
+        if full_path:
+            candidate = (static_root / full_path).resolve()
+            if candidate.is_relative_to(static_root) and candidate.is_file():
+                return FileResponse(candidate)
+
+        return FileResponse(index_html, headers={"Cache-Control": "no-cache"})
 
 
 app = create_app()

@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from chunk_me.agents.profiler import ProfilerAgent
+from chunk_me.core.budget import require_daily_budget
 from chunk_me.core.config import Settings
 from chunk_me.core.database import get_db_session
 from chunk_me.core.rate_limit import require_session_rate_limit
@@ -123,6 +124,7 @@ async def upload_document(
     file: UploadFile = File(...),
     session: SessionClaims = Depends(get_current_session),
     _rate_limit: None = Depends(require_session_rate_limit("upload")),
+    _budget: None = Depends(require_daily_budget),
     settings: Settings = Depends(get_app_settings),
     db: AsyncSession = Depends(get_db_session),
     profiler_agent: ProfilerAgent = Depends(get_profiler_agent),
@@ -191,6 +193,7 @@ async def approve_document_index(
     payload: ApproveIndexRequest,
     session: SessionClaims = Depends(get_current_session),
     _rate_limit: None = Depends(require_session_rate_limit("index")),
+    _budget: None = Depends(require_daily_budget),
     db: AsyncSession = Depends(get_db_session),
     profiler_agent: ProfilerAgent = Depends(get_profiler_agent),
 ) -> IndexJobStatus:
@@ -238,6 +241,7 @@ async def create_document_index(
     payload: CreateIndexRequest,
     session: SessionClaims = Depends(get_current_session),
     _rate_limit: None = Depends(require_session_rate_limit("index")),
+    _budget: None = Depends(require_daily_budget),
     db: AsyncSession = Depends(get_db_session),
     indexing_service: IndexingService = Depends(get_indexing_service),
 ) -> IndexJobStatus:

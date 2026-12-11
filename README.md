@@ -21,11 +21,16 @@ uv run pytest -v
 
 # Build frontend
 cd frontend && npm run build
+
+# Build & run single-container production image
+docker build -t chunk-me:prod .
+docker run --rm -p 7860:7860 --env-file .env.prod chunk-me:prod
 ```
 
 ## Documentation
 - [docs/SPEC.md](docs/SPEC.md) — System specification & locked-in contracts
 - [docs/PLAN.md](docs/PLAN.md) — Milestone implementation plan
+- [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) — Production $0/mo deployment guide (Neon, Upstash, HF Spaces, Render)
 - [docs/DEV_LOG.md](docs/DEV_LOG.md) — Milestone architecture log & reflections
 - [ENGINEERING_CHALLENGES.md](docs/ENGINEERING_CHALLENGES.md) — Real-world RAG failure modes & production post-mortems
 - [AGENTS.md](AGENTS.md) — Engineering standards & workflow rules

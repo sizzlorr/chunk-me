@@ -6,22 +6,28 @@ import json
 import time
 from collections.abc import AsyncIterator, Mapping, Sequence
 from datetime import UTC, datetime
+from typing import cast
 from uuid import UUID, uuid4
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from chunk_me.core.budget import DailyBudgetTracker
 from chunk_me.core.logging import get_logger
 from chunk_me.db.models import ArenaRun, Document
+from chunk_me.observability import ObservabilityClient, TraceHandle
 from chunk_me.schemas.arena import (
+    ArenaMode,
     ArenaRetrySideRequest,
     ArenaSide,
     ArenaStreamRequest,
     RetrievalSnapshot,
     SideMetrics,
 )
+from chunk_me.schemas.evals import ArenaEvalResult
 from chunk_me.schemas.retrieval import RetrievedChunk, RetrieveResponse
 from chunk_me.services.chunkers.base import count_tokens
+from chunk_me.services.evaluator import ArenaEvaluator
 from chunk_me.services.llm.base import StreamingLLMProvider
 from chunk_me.services.llm.catalog import calculate_cost_usd, get_model_spec
 from chunk_me.services.retrieval import HybridRetrievalService
@@ -83,11 +89,17 @@ class ArenaService:
         session_factory: async_sessionmaker[AsyncSession],
         retrieval_service: HybridRetrievalService,
         providers: Mapping[str, StreamingLLMProvider],
+        evaluator: ArenaEvaluator | None = None,
+        observability: ObservabilityClient | None = None,
+        budget_tracker: DailyBudgetTracker | None = None,
         llm_concurrency: int = 6,
     ) -> None:
         self._session_factory = session_factory
         self._retrieval_service = retrieval_service
         self._providers = providers
+        self._evaluator = evaluator
+        self._observability = observability or ObservabilityClient.noop()
+        self._budget_tracker = budget_tracker
         self._semaphore = asyncio.Semaphore(max(1, llm_concurrency))
         self._logger = get_logger(__name__)
 
@@ -164,6 +176,7 @@ class ArenaService:
         temperature: float,
         chunks: Sequence[RetrievedChunk],
         queue: asyncio.Queue[tuple[str, dict[str, object]] | None],
+        trace: TraceHandle | None = None,
     ) -> tuple[str, SideMetrics]:
         system_prompt, user_prompt = build_grounded_rag_prompt(query, chunks)
         started = time.perf_counter()
@@ -172,6 +185,16 @@ class ArenaService:
         input_tokens = 0
         output_tokens = 0
         error_message: str | None = None
+        gen_span = (
+            trace.start_generation(
+                f"generation_{side}",
+                model=model_id,
+                input_data={"query": query, "chunk_count": len(chunks)},
+                metadata={"side": side, "temperature": temperature},
+            )
+            if trace is not None
+            else None
+        )
 
         try:
             spec = get_model_spec(model_id)
@@ -219,6 +242,8 @@ class ArenaService:
             input_tokens=input_tokens,
             output_tokens=output_tokens,
         )
+        if self._budget_tracker is not None and cost_usd > 0.0:
+            await self._budget_tracker.record_spend(cost_usd)
         metrics = SideMetrics(
             side=side,
             model=model_id,
@@ -229,8 +254,69 @@ class ArenaService:
             cost_usd=cost_usd,
             error=error_message,
         )
+        if gen_span is not None:
+            gen_span.update(
+                output=full_text if error_message is None else None,
+                usage_details={"input": input_tokens, "output": output_tokens},
+                cost_details={"total": cost_usd},
+                metadata={"ttft_ms": ttft_ms, "total_ms": total_ms},
+                level="ERROR" if error_message is not None else "DEFAULT",
+                status_message=error_message,
+            )
+            gen_span.end()
         await queue.put(("metrics", metrics.model_dump(mode="json")))
         return full_text, metrics
+
+    async def _evaluate_and_score(
+        self,
+        *,
+        trace: TraceHandle,
+        query: str,
+        mode: ArenaMode,
+        chunks_a: Sequence[RetrievedChunk],
+        chunks_b: Sequence[RetrievedChunk],
+        response_a: str,
+        response_b: str,
+        error_a: str | None,
+        error_b: str | None,
+    ) -> ArenaEvalResult | None:
+        if self._evaluator is None:
+            return None
+
+        judge_span = trace.start_span(
+            "llm_judge",
+            input_data={"query": query, "mode": mode},
+            metadata={"judge_model": self._evaluator.judge_model},
+        )
+        eval_result = await self._evaluator.evaluate_run(
+            query=query,
+            mode=mode,
+            chunks_a=chunks_a,
+            chunks_b=chunks_b,
+            response_a=response_a,
+            response_b=response_b,
+            error_a=error_a,
+            error_b=error_b,
+        )
+        judge_span.update(
+            output=eval_result.model_dump(mode="json"),
+            metadata={"eval_ms": eval_result.eval_ms, "used_fallback": eval_result.used_fallback},
+        )
+        judge_span.end()
+
+        trace.score(name="faithfulness_a", value=eval_result.side_a.faithfulness)
+        trace.score(name="faithfulness_b", value=eval_result.side_b.faithfulness)
+        trace.score(name="relevancy_a", value=eval_result.side_a.answer_relevancy)
+        trace.score(name="relevancy_b", value=eval_result.side_b.answer_relevancy)
+        trace.score(name="citation_accuracy_a", value=eval_result.side_a.citation_accuracy)
+        trace.score(name="citation_accuracy_b", value=eval_result.side_b.citation_accuracy)
+        trace.score(
+            name="winner",
+            value=eval_result.winner,
+            data_type="CATEGORICAL",
+            comment=eval_result.reasoning,
+        )
+        return eval_result
 
     async def stream_run(
         self,
@@ -241,6 +327,21 @@ class ArenaService:
         """Execute retrieval + concurrent Side A/B streaming and persist the ``ArenaRun``."""
         run_id = uuid4()
         created_at = datetime.now(tz=UTC)
+        trace = self._observability.start_trace(
+            name="arena_run",
+            session_id=session_id,
+            tags=["arena", request.mode],
+            metadata={
+                "run_id": str(run_id),
+                "document_id": str(request.document_id),
+                "mode": request.mode,
+                "model_a": request.model_a,
+                "model_b": request.model_b or request.model_a,
+                "use_reranker": request.use_reranker,
+            },
+            input_data={"query": request.query, "mode": request.mode},
+        )
+
         yield format_sse_event(
             "run_started",
             {
@@ -252,12 +353,25 @@ class ArenaService:
 
         try:
             if request.mode == "model_comparison":
-                retrieval_a = await self._retrieve_for_index(
-                    document_id=request.document_id,
-                    index_id=request.index_a_id,
-                    request=request,
-                    session_id=session_id,
+                ret_span = trace.start_span(
+                    "retrieval_shared",
+                    input_data={"query": request.query, "top_k": request.top_k},
+                    metadata={"index_id": str(request.index_a_id)},
                 )
+                try:
+                    retrieval_a = await self._retrieve_for_index(
+                        document_id=request.document_id,
+                        index_id=request.index_a_id,
+                        request=request,
+                        session_id=session_id,
+                    )
+                    ret_span.update(
+                        output={"chunk_count": len(retrieval_a.chunks)},
+                        metadata=retrieval_a.telemetry.model_dump(mode="json"),
+                    )
+                finally:
+                    ret_span.end()
+
                 retrieval_b: RetrieveResponse | None = None
                 snapshot_a = _snapshot_payload(retrieval_a)
                 snapshot_b: dict[str, object] | None = None
@@ -266,25 +380,48 @@ class ArenaService:
                 chunks_b = retrieval_a.chunks
             else:
                 assert request.index_b_id is not None
-                async with asyncio.TaskGroup() as ret_tg:
-                    ret_task_a = ret_tg.create_task(
-                        self._retrieve_for_index(
-                            document_id=request.document_id,
-                            index_id=request.index_a_id,
-                            request=request,
-                            session_id=session_id,
+                ret_span_a = trace.start_span(
+                    "retrieval_a",
+                    input_data={"query": request.query, "top_k": request.top_k},
+                    metadata={"index_id": str(request.index_a_id)},
+                )
+                ret_span_b = trace.start_span(
+                    "retrieval_b",
+                    input_data={"query": request.query, "top_k": request.top_k},
+                    metadata={"index_id": str(request.index_b_id)},
+                )
+                try:
+                    async with asyncio.TaskGroup() as ret_tg:
+                        ret_task_a = ret_tg.create_task(
+                            self._retrieve_for_index(
+                                document_id=request.document_id,
+                                index_id=request.index_a_id,
+                                request=request,
+                                session_id=session_id,
+                            )
                         )
-                    )
-                    ret_task_b = ret_tg.create_task(
-                        self._retrieve_for_index(
-                            document_id=request.document_id,
-                            index_id=request.index_b_id,
-                            request=request,
-                            session_id=session_id,
+                        ret_task_b = ret_tg.create_task(
+                            self._retrieve_for_index(
+                                document_id=request.document_id,
+                                index_id=request.index_b_id,
+                                request=request,
+                                session_id=session_id,
+                            )
                         )
+                    retrieval_a = ret_task_a.result()
+                    retrieval_b = ret_task_b.result()
+                    ret_span_a.update(
+                        output={"chunk_count": len(retrieval_a.chunks)},
+                        metadata=retrieval_a.telemetry.model_dump(mode="json"),
                     )
-                retrieval_a = ret_task_a.result()
-                retrieval_b = ret_task_b.result()
+                    ret_span_b.update(
+                        output={"chunk_count": len(retrieval_b.chunks)},
+                        metadata=retrieval_b.telemetry.model_dump(mode="json"),
+                    )
+                finally:
+                    ret_span_a.end()
+                    ret_span_b.end()
+
                 snapshot_a = _snapshot_payload(retrieval_a)
                 snapshot_b = _snapshot_payload(retrieval_b)
                 yield format_sse_event("retrieval", {"side": "a", **snapshot_a})
@@ -292,6 +429,8 @@ class ArenaService:
                 chunks_a = retrieval_a.chunks
                 chunks_b = retrieval_b.chunks
         except Exception as exc:
+            trace.update(level="ERROR", status_message=str(exc))
+            trace.end()
             yield format_sse_event("error", {"side": "global", "message": str(exc)})
             yield format_sse_event("done", {"run_id": str(run_id)})
             return
@@ -311,6 +450,7 @@ class ArenaService:
                             temperature=request.temperature,
                             chunks=chunks_a,
                             queue=queue,
+                            trace=trace,
                         )
                     )
                     task_b = tg.create_task(
@@ -321,12 +461,27 @@ class ArenaService:
                             temperature=request.temperature,
                             chunks=chunks_b,
                             queue=queue,
+                            trace=trace,
                         )
                     )
 
                 response_a, metrics_a = task_a.result()
                 response_b, metrics_b = task_b.result()
                 await queue.put(("streams_done", {"run_id": str(run_id)}))
+
+                eval_result = await self._evaluate_and_score(
+                    trace=trace,
+                    query=request.query,
+                    mode=request.mode,
+                    chunks_a=chunks_a,
+                    chunks_b=chunks_b,
+                    response_a=response_a,
+                    response_b=response_b,
+                    error_a=metrics_a.error,
+                    error_b=metrics_b.error,
+                )
+                if eval_result is not None:
+                    await queue.put(("eval_result", eval_result.model_dump(mode="json")))
 
                 await self._persist_run(
                     run_id=run_id,
@@ -340,10 +495,20 @@ class ArenaService:
                     response_b=response_b,
                     metrics_a=metrics_a,
                     metrics_b=metrics_b,
+                    eval_result=eval_result,
+                    langfuse_trace_id=trace.trace_id,
                     created_at=created_at,
+                )
+                trace.update(
+                    output={
+                        "winner": eval_result.winner if eval_result is not None else None,
+                        "total_ms_a": metrics_a.total_ms,
+                        "total_ms_b": metrics_b.total_ms,
+                    }
                 )
                 await queue.put(("done", {"run_id": str(run_id)}))
             finally:
+                trace.end()
                 await queue.put(None)
 
         coordinator_task = asyncio.create_task(_coordinate())
@@ -375,16 +540,23 @@ class ArenaService:
                 session_id=session_id,
             )
             query = run.query
-            raw_snapshot = (
-                run.retrieval_b
-                if request.side == "b"
-                and run.mode == "strategy_comparison"
-                and run.retrieval_b is not None
-                else run.retrieval_a
+            mode = cast(ArenaMode, run.mode)
+            snapshot_a = RetrievalSnapshot.model_validate(run.retrieval_a)
+            snapshot_b = (
+                RetrievalSnapshot.model_validate(run.retrieval_b)
+                if run.mode == "strategy_comparison" and run.retrieval_b is not None
+                else snapshot_a
             )
-            snapshot = RetrievalSnapshot.model_validate(raw_snapshot)
+            snapshot = snapshot_b if request.side == "b" else snapshot_a
             model_id = request.model or (run.model_a if request.side == "a" else run.model_b)
 
+        trace = self._observability.start_trace(
+            name="arena_retry_side",
+            session_id=session_id,
+            tags=["arena", "retry", request.side],
+            metadata={"run_id": str(run_id), "side": request.side, "model": model_id},
+            input_data={"query": query, "side": request.side},
+        )
         queue: asyncio.Queue[tuple[str, dict[str, object]] | None] = asyncio.Queue(maxsize=128)
 
         async def _run_retry() -> None:
@@ -396,17 +568,52 @@ class ArenaService:
                     temperature=request.temperature,
                     chunks=snapshot.chunks,
                     queue=queue,
+                    trace=trace,
                 )
-                await self._update_run_side(
-                    run_id=run_id,
-                    session_id=session_id,
-                    side=request.side,
-                    model_id=model_id,
-                    response_text=full_text,
-                    metrics=metrics,
-                )
+                eval_result: ArenaEvalResult | None = None
+                if self._evaluator is not None:
+                    refreshed = await self._update_run_side(
+                        run_id=run_id,
+                        session_id=session_id,
+                        side=request.side,
+                        model_id=model_id,
+                        response_text=full_text,
+                        metrics=metrics,
+                        return_run=True,
+                    )
+                    if refreshed is not None:
+                        metrics_a_obj = SideMetrics.model_validate(refreshed.metrics_a)
+                        metrics_b_obj = SideMetrics.model_validate(refreshed.metrics_b)
+                        eval_result = await self._evaluate_and_score(
+                            trace=trace,
+                            query=query,
+                            mode=mode,
+                            chunks_a=snapshot_a.chunks,
+                            chunks_b=snapshot_b.chunks,
+                            response_a=refreshed.response_a,
+                            response_b=refreshed.response_b,
+                            error_a=metrics_a_obj.error,
+                            error_b=metrics_b_obj.error,
+                        )
+                        if eval_result is not None:
+                            await self._update_run_eval(
+                                run_id=run_id,
+                                session_id=session_id,
+                                eval_result=eval_result,
+                            )
+                            await queue.put(("eval_result", eval_result.model_dump(mode="json")))
+                else:
+                    await self._update_run_side(
+                        run_id=run_id,
+                        session_id=session_id,
+                        side=request.side,
+                        model_id=model_id,
+                        response_text=full_text,
+                        metrics=metrics,
+                    )
                 await queue.put(("done", {"run_id": str(run_id), "side": request.side}))
             finally:
+                trace.end()
                 await queue.put(None)
 
         task = asyncio.create_task(_run_retry())
@@ -432,7 +639,8 @@ class ArenaService:
         model_id: str,
         response_text: str,
         metrics: SideMetrics,
-    ) -> None:
+        return_run: bool = False,
+    ) -> ArenaRun | None:
         try:
             async with self._session_factory() as session:
                 run = await self.load_accessible_run(
@@ -449,11 +657,36 @@ class ArenaService:
                     run.response_b = response_text
                     run.metrics_b = metrics.model_dump(mode="json")
                 await session.commit()
+                return run if return_run else None
         except Exception as exc:
             self._logger.exception(
                 "arena_run_side_update_failed",
                 run_id=str(run_id),
                 side=side,
+                error=str(exc),
+            )
+            return None
+
+    async def _update_run_eval(
+        self,
+        *,
+        run_id: UUID,
+        session_id: str,
+        eval_result: ArenaEvalResult,
+    ) -> None:
+        try:
+            async with self._session_factory() as session:
+                run = await self.load_accessible_run(
+                    session,
+                    run_id=run_id,
+                    session_id=session_id,
+                )
+                run.eval_result = eval_result.model_dump(mode="json")
+                await session.commit()
+        except Exception as exc:
+            self._logger.exception(
+                "arena_run_eval_update_failed",
+                run_id=str(run_id),
                 error=str(exc),
             )
 
@@ -471,6 +704,8 @@ class ArenaService:
         response_b: str,
         metrics_a: SideMetrics,
         metrics_b: SideMetrics,
+        eval_result: ArenaEvalResult | None,
+        langfuse_trace_id: str | None,
         created_at: datetime,
     ) -> None:
         try:
@@ -492,7 +727,10 @@ class ArenaService:
                         response_b=response_b,
                         metrics_a=metrics_a.model_dump(mode="json"),
                         metrics_b=metrics_b.model_dump(mode="json"),
-                        eval_result=None,
+                        eval_result=(
+                            eval_result.model_dump(mode="json") if eval_result is not None else None
+                        ),
+                        langfuse_trace_id=langfuse_trace_id,
                         created_at=created_at,
                     )
                 )

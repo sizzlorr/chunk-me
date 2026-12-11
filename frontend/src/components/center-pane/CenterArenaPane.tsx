@@ -27,10 +27,23 @@ const ARENA_PAGE_SIZE = 10;
 
 interface CenterArenaPaneProps {
   selectedDocument: DocumentSummary | null;
+  selectedRunId?: string | null;
+  onSelectRun?: (runId: string | null) => void;
+  onRunsChange?: (
+    runs: ArenaRunRead[],
+    activeRun: ArenaRunRead | null,
+    evaluating: boolean
+  ) => void;
   onSelectCitation?: (preview: ActiveCitationPreview | null) => void;
 }
 
-export function CenterArenaPane({ selectedDocument, onSelectCitation }: CenterArenaPaneProps) {
+export function CenterArenaPane({
+  selectedDocument,
+  selectedRunId = null,
+  onSelectRun,
+  onRunsChange,
+  onSelectCitation,
+}: CenterArenaPaneProps) {
   const [models, setModels] = useState<ModelCatalogItem[]>([]);
   const [runs, setRuns] = useState<ArenaRunRead[]>([]);
   const [loadingRuns, setLoadingRuns] = useState(false);
@@ -61,6 +74,7 @@ export function CenterArenaPane({ selectedDocument, onSelectCitation }: CenterAr
   const requestSeqRef = useRef(0);
   const {
     streaming,
+    evaluating,
     retryingTarget,
     activeRun,
     streamError,
@@ -153,9 +167,11 @@ export function CenterArenaPane({ selectedDocument, onSelectCitation }: CenterAr
       if (reqSeq !== requestSeqRef.current) {
         return;
       }
+      const nextRuns = history.slice(0, ARENA_PAGE_SIZE).reverse();
       setHasMoreRuns(history.length > ARENA_PAGE_SIZE);
       // Display oldest -> newest so the latest trial sits at the bottom.
-      setRuns(history.slice(0, ARENA_PAGE_SIZE).reverse());
+      setRuns(nextRuns);
+      onSelectRun?.(nextRuns[nextRuns.length - 1]?.id ?? null);
     } catch (err) {
       if (reqSeq !== requestSeqRef.current) {
         return;
@@ -167,7 +183,7 @@ export function CenterArenaPane({ selectedDocument, onSelectCitation }: CenterAr
         setLoadingRuns(false);
       }
     }
-  }, []);
+  }, [onSelectRun]);
 
   const loadOlderRuns = useCallback(async () => {
     if (
@@ -232,10 +248,21 @@ export function CenterArenaPane({ selectedDocument, onSelectCitation }: CenterAr
       setRuns([]);
       setHasMoreRuns(false);
       setLoadingMoreRuns(false);
+      onSelectRun?.(null);
       return;
     }
     void loadHistory(selectedDocumentId);
-  }, [clearActiveRun, indexIdsKey, loadHistory, selectedDocumentId]);
+  }, [clearActiveRun, indexIdsKey, loadHistory, onSelectRun, selectedDocumentId]);
+
+  useEffect(() => {
+    onRunsChange?.(runs, activeRun, evaluating);
+  }, [activeRun, evaluating, onRunsChange, runs]);
+
+  useEffect(() => {
+    if (activeRun && !activeRun.id.startsWith("pending-")) {
+      onSelectRun?.(activeRun.id);
+    }
+  }, [activeRun, onSelectRun]);
 
   // Keep viewport anchored when prepending older runs, or snap to bottom on document switch.
   useLayoutEffect(() => {
@@ -333,6 +360,7 @@ export function CenterArenaPane({ selectedDocument, onSelectCitation }: CenterAr
       {
         onComplete: (completedRun) => {
           setRuns((prev) => [...prev, completedRun]);
+          onSelectRun?.(completedRun.id);
           clearActiveRun();
         },
       }
@@ -405,6 +433,11 @@ export function CenterArenaPane({ selectedDocument, onSelectCitation }: CenterAr
           })
         );
       },
+      onEvalResult: (evalResult) => {
+        setRuns((prev) =>
+          prev.map((run) => (run.id === runId ? { ...run, eval_result: evalResult } : run))
+        );
+      },
       onError: (message) => {
         setRuns((prev) =>
           prev.map((run) => {
@@ -437,6 +470,7 @@ export function CenterArenaPane({ selectedDocument, onSelectCitation }: CenterAr
       setHasMoreRuns(false);
       setLoadingMoreRuns(false);
       clearActiveRun();
+      onSelectRun?.(null);
       onSelectCitation?.(null);
     } catch (err) {
       setHistoryError(err instanceof ApiError ? err.detail : "Failed to clear Arena history.");
@@ -568,8 +602,11 @@ export function CenterArenaPane({ selectedDocument, onSelectCitation }: CenterAr
                 key={run.id}
                 run={run}
                 streaming={false}
+                evaluating={retryingTarget?.runId === run.id && evaluating}
+                selected={selectedRunId === run.id}
                 retryingSide={retryingTarget?.runId === run.id ? retryingTarget.side : null}
                 retryDisabled={streaming}
+                onSelectRun={() => onSelectRun?.(run.id)}
                 onRetrySide={handleRetrySide}
                 onSelectCitation={onSelectCitation}
               />
@@ -579,6 +616,9 @@ export function CenterArenaPane({ selectedDocument, onSelectCitation }: CenterAr
                 key={activeRun.id}
                 run={activeRun}
                 streaming={streaming}
+                evaluating={evaluating}
+                selected={selectedRunId === activeRun.id}
+                onSelectRun={() => onSelectRun?.(activeRun.id)}
                 onSelectCitation={onSelectCitation}
               />
             )}

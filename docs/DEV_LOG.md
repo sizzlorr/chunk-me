@@ -254,3 +254,113 @@ npm --prefix frontend run build
 - **Mid-Stream Partial Persistence on Disconnect:** Optionally persist partial `ArenaRun` outputs marked `cancelled` if a user stops a slow run mid-stream.
 - **Custom Model Parameters UI:** Expose temperature and max-tokens controls in `ArenaControls.tsx` for deeper model-behavior comparisons.
 - **Citation Verification Highlighting:** Color-code `[n]` pills green vs. red once Milestone 6's programmatic citation validator evaluates bounds and groundedness.
+
+
+---
+
+## Milestone 6: Observability (Langfuse), Live & Offline Evals & Telemetry UI (Part 3)
+
+### 1. Milestone Goal & Architecture Decisions
+- **Goal:** Instrument the full AI lifecycle with **Langfuse** tracing, add fast live **LLM-as-a-Judge** + programmatic `[n]` citation auditing streamed over SSE (`event: eval_result`), build an offline **`DeepEval`** golden-dataset `pytest` suite (`@pytest.mark.eval`), and implement the full **Right Telemetry Pane** with click-to-highlight citation sync.
+- **Typed No-Op Langfuse Adapter (`observability/langfuse_client.py`):** Wraps Langfuse v5 OpenTelemetry traces (`start_observation`, `propagate_attributes`, `create_score`, `flush`, `shutdown`) behind `ObservabilityClient`, `TraceHandle`, and `SpanHandle` so when `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` are unset (local offline tests), all calls become zero-overhead no-ops and network/exporter exceptions never affect user requests.
+- **Two-Layer Live Arena Evaluation (`services/evaluator.py`):** Runs deterministic regex citation auditing (`check_citations`) before calling `GeminiProvider.generate_structured(..., model=settings.judge_model)` inside a strict `eval_timeout_seconds` timeout. Programmatic bounds checking caps `citation_accuracy` when answers include hallucinated out-of-range indices (e.g., `[99]`) or omit `[n]` citations, and a deterministic fallback guarantees `eval_result` never blocks stream completion if the judge LLM fails or times out.
+- **Gated Offline `DeepEval` Suite (`--run-evals`):** Keeps `deepeval` strictly in `--dev` dependencies and gates `tests/evals/test_rag_golden.py` behind `@pytest.mark.eval` + `--run-evals` in `tests/conftest.py` so default `uv run pytest` stays fast and free of live LLM calls.
+
+### 2. Key Files & Code Walkthrough
+- `pyproject.toml` & `src/chunk_me/core/config.py`: Added `langfuse>=3.0` (runtime), `deepeval>=2.0` (`--dev`), pytest `eval` marker, and `judge_model` / `eval_timeout_seconds` settings.
+- `src/chunk_me/schemas/{evals.py,arena.py}`: Added `CitationCheckResult`, `SideEvalScore`, `ArenaEvalResult`, and typed `ArenaRunRead.eval_result` + `langfuse_trace_id`.
+- `src/chunk_me/observability/{__init__.py,langfuse_client.py}`: Implemented `ObservabilityClient`, `TraceHandle`, and `SpanHandle` for root traces, concurrent child spans/generations, and Langfuse score ingestion.
+- `src/chunk_me/services/evaluator.py`: Implemented `check_citations()` (code-fence-aware `[n]` & `[n, m]` extraction) and `ArenaEvaluator.evaluate_run()` (parallel-ready fast structured judge + failure/fallback rules).
+- `src/chunk_me/services/arena.py`, `src/chunk_me/agents/profiler.py`, `src/chunk_me/main.py`: Instrumented LangGraph Profiler nodes, Arena retrieval/generation/judge spans, Langfuse trace scores (`faithfulness_{a,b}`, `relevancy_{a,b}`, `citation_accuracy_{a,b}`, categorical `winner`), live `eval_result` SSE emission on both initial runs and single-side retries, and graceful `observability.shutdown()`.
+- `tests/`: Added `tests/unit/test_evaluator.py`, live SSE eval + trace score assertions in `tests/unit/test_arena.py`, `--run-evals` gating in `tests/conftest.py`, and the 9-case `tests/evals/golden_dataset.json` + DeepEval test in `tests/evals/test_rag_golden.py` using a custom `_GeminiDeepEvalJudge(DeepEvalBaseLLM)`.
+- `frontend/src/`: Updated `types.ts`, `useArenaStream.ts`, `ArenaRunCard.tsx`, `CenterArenaPane.tsx`, and `App.tsx`, and added [RightTelemetryPane.tsx](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/components/right-pane/RightTelemetryPane.tsx), [EvalVerdictCard.tsx](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/components/right-pane/EvalVerdictCard.tsx), [LatencyBreakdown.tsx](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/components/right-pane/LatencyBreakdown.tsx), [ChunksInspector.tsx](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/components/right-pane/ChunksInspector.tsx), and [SessionBenchmarks.tsx](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/components/right-pane/SessionBenchmarks.tsx) with citation click-to-highlight scroll sync.
+
+### 3. Python / AI Engineering Concepts Applied
+- **OpenTelemetry Context Propagation for Concurrent Spans:** Attaches root trace session/tag attributes via `propagate_attributes(...)` and spawns explicit child `LangfuseObservationWrapper` spans across `asyncio.TaskGroup` workers so Side A/B generations and parallel strategy retrievals never interleave across contexts.
+- **Hybrid Programmatic + LLM-as-a-Judge Verification:** Combines deterministic syntax/bounds checks with structured LLM evaluation so out-of-range citations cannot be masked by lenient judge scores.
+- **DeepEval `DeepEvalBaseLLM` Adapter:** Bridges DeepEval `FaithfulnessMetric`, `AnswerRelevancyMetric`, and `ContextualPrecisionMetric` directly onto `GeminiProvider.generate_structured()`.
+
+### 4. Verification Steps
+```bash
+# Backend lint, format, strict type checking, and offline test suite (eval tests skipped by default)
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy .
+uv run pytest -v
+
+# Optional live DeepEval golden-dataset suite (requires GEMINI_API_KEY + seeded Postgres)
+# Free-tier RPM-safe 3-case smoke run (1 per demo doc)
+uv run pytest --run-evals --eval-limit=3 -m eval -v
+# Full 9-case suite (auto-paced at --eval-rpm=14.0 with 429 retry-delay backoff)
+uv run pytest --run-evals -m eval -v
+
+# Frontend TypeScript check + Vite production build
+npm --prefix frontend run build
+```
+
+### 5. Agent's Critical Reflection & Trade-offs
+- **Post-Stream Synchronous Judge Before `done`:** Running `ArenaEvaluator.evaluate_run()` sequentially after `streams_done` keeps the multiplexed SSE connection simple and guarantees `ArenaRun.eval_result` is persisted before `done` fires, at the cost of holding the SSE connection open an extra ~1–2s while Gemini Flash grades both answers.
+- **Session Benchmarks Scoped to Loaded History:** `SessionBenchmarks.tsx` aggregates across the runs currently loaded in `CenterArenaPane` rather than adding a separate SQL aggregation endpoint; if a session has 50+ historical runs across older pages, only loaded pages are reflected until scrolled.
+- **Synchronous `langfuse` OTel SDK:** `ObservabilityClient` calls the standard Langfuse OTel wrapper methods directly in-process; OTel batches spans in a background thread so request latency stays near zero, with `observability.shutdown()` flushing remaining events on app exit.
+
+### 6. Future Improvements
+- **Server-Side Session Benchmark Endpoint:** Add `GET /api/v1/arena/benchmarks` executing SQL aggregations over `arena_runs` for full cross-session analytics regardless of pagination window.
+- **Color-Coded Citation Pills in `StreamColumn.tsx`:** Style `[n]` badges green vs. rose directly inside streamed Markdown using `eval_result.side_{a,b}.citation_check.invalid_indices`.
+- **Langfuse Trace Deep-Link:** Render a direct clickable Langfuse trace URL icon in `RightTelemetryPane.tsx` using `langfuse_trace_id` when Langfuse Cloud tracing is enabled.
+
+
+---
+
+## Milestone 7: Production Hardening & $0/mo Single-Container Deployment
+
+### 1. Milestone Goal & Architecture Decisions
+Package **ChunkMe** into a hardened, single-container **$0/mo** production build targeting **Hugging Face Spaces (16GB RAM Docker Space)** and **Render free tier**, backed by **Neon Postgres (`pgvector`)** and **Upstash Redis (`rediss://`)**:
+- **Three-Stage Multi-Stage `Dockerfile`:** Compiles the React 19 + Vite frontend in `node:22-alpine`, installs production-only Python dependencies in `python:3.12-slim` via `uv sync --frozen --no-dev --no-editable` (excluding `deepeval`, `pytest`, `ruff`, `mypy`), pre-bakes both **FlashRank ONNX** (`ms-marco-MiniLM-L-12-v2`) and `tiktoken` (`cl100k_base`) caches during image build so runtime boots cold with zero model downloads, and runs strictly as non-root `UID 1000` (`appuser`) on `${PORT:-7860}`.
+- **Redis Daily Global Budget Circuit-Breaker (`DailyBudgetTracker`):** Protects free-tier API quotas against runaway usage by accumulating Arena generation USD spend and estimated cache-miss embedding spend into `budget:daily:{YYYY-MM-DD}` with a 48h TTL, rejecting new uploads/indexing/Arena calls with `HTTP 503` + `Retry-After` once `DAILY_BUDGET_USD_CAP` is reached, while failing open on transient Redis blips.
+- **Session Upload TTL Cleanup (`SessionCleanupWorker`):** Periodically executes `DELETE FROM documents WHERE is_demo IS FALSE AND expires_at IS NOT NULL AND expires_at < NOW()` every `SESSION_CLEANUP_INTERVAL_SECONDS` (default `900s`), leveraging `ON DELETE CASCADE` to clean up expired `document_indexes`, `chunks`, and `arena_runs`.
+- **Single-Origin Static SPA Serving (`SERVE_STATIC=true`):** Serves `/assets/*` and client-side SPA fallback to `index.html` directly from FastAPI while keeping `/api/v1/*` priority strict (never serving HTML for missing `/api/*` routes), blocking path traversal outside `static_dir`, setting `Referrer-Policy: strict-origin-when-cross-origin`, and omitting `X-Frame-Options: DENY` when `ALLOW_IFRAME_EMBEDDING=true`.
+
+### 2. Key Files & Code Walkthrough
+- **Runtime Hardening (`src/chunk_me/core/`):**
+  - [config.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/core/config.py): Added `serve_static`, `static_dir`, `daily_budget_usd_cap`, `session_cleanup_interval_seconds`, `session_cleanup_enabled`, and `auto_seed_demo`; tightened `validate_production_secrets()` to require explicit `database_url`, `redis_url`, `demo_passcode` (>= 8 chars), `jwt_secret_key` (>= 32 chars), and `gemini_api_key` in `production`.
+  - [budget.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/core/budget.py): `DailyBudgetTracker` + `require_daily_budget` FastAPI dependency enforcing `DAILY_BUDGET_USD_CAP` across Arena and Document endpoints, wired into [arena.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/services/arena.py) and [embeddings.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/services/embeddings.py).
+  - [cleanup.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/core/cleanup.py): `purge_expired_session_documents` + resilient `SessionCleanupWorker` managed by FastAPI `_lifespan` in [main.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/main.py).
+- **Container & Deployment Configs:**
+  - [Dockerfile](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/Dockerfile), [.dockerignore](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/.dockerignore), and [scripts/entrypoint.sh](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/scripts/entrypoint.sh) running optional Alembic migrations + idempotent demo seeding before `exec uvicorn`.
+  - [render.yaml](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/render.yaml), [DEPLOYMENT.md](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/docs/DEPLOYMENT.md), [.env.example](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/.env.example), and [README.md](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/README.md).
+- **Unit Tests (`tests/`):**
+  - Updated [conftest.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/tests/conftest.py) (`FakeRedis` `get`/`incrbyfloat`/`expire`) and [test_config.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/tests/unit/test_config.py).
+  - Added [test_budget.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/tests/unit/test_budget.py), [test_cleanup.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/tests/unit/test_cleanup.py), and [test_static_serving.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/tests/unit/test_static_serving.py).
+
+### 3. Python / AI Engineering Concepts Applied
+- **Fail-Open Circuit-Breaker vs. Fail-Closed Auth:** While production credential validation (`validate_production_secrets`) and auth fail closed, `DailyBudgetTracker` deliberately fails open on transient Redis outages so a brief cache blip does not take down the workbench while normal traffic continues respecting the daily USD ceiling.
+- **Deterministic Non-Root Multi-Stage Builds:** Using `uv sync --frozen --no-dev --no-editable` + pre-baked ONNX/tiktoken caches isolates build tooling (`node`, `uv`, dev dependencies) from the runtime image (`1.08GB` total, zero `torch`/`deepeval`, `uid=1000(appuser)`).
+- **Path-Traversal-Safe Static Fallback:** `_mount_static_spa` resolves candidate file paths with `Path.resolve()` and guards with `candidate.is_relative_to(static_root)` while preserving strict `/api/*` 404 boundaries.
+
+### 4. Verification Steps
+```bash
+# Lint, format, strict type check, and test suite (88 passed, 1 eval skipped)
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy .
+uv run pytest -v
+
+# Frontend build
+npm --prefix frontend run build
+
+# Multi-stage Docker build & container verification (1.08GB, UID 1000, pre-baked caches, SPA HTTP 200)
+docker build -t chunk-me:prod .
+docker images chunk-me:prod --format '{{.Repository}}:{{.Tag}} {{.Size}}'
+docker run --rm --entrypoint id chunk-me:prod
+docker run --rm --entrypoint python chunk-me:prod -c "import importlib.util, os; assert importlib.util.find_spec('torch') is None; assert importlib.util.find_spec('deepeval') is None; assert os.listdir('/app/.cache/flashrank'); assert os.listdir('/app/.cache/tiktoken'); print('container_checks_ok')"
+```
+
+### 5. Agent's Critical Reflection & Trade-offs
+- **Image Size (`1.08GB`) vs. Original `~750MB` Target:** Even with zero PyTorch and `deepeval` excluded via `--no-dev`, `pymupdf` (~150MB unpacked), `onnxruntime`, `numpy`, `psycopg[binary]`, and the pre-baked FlashRank ONNX weights push `chunk-me:prod` to `1.08GB` virtual size—well within Hugging Face Spaces' 16GB RAM / 50GB disk budget and free-tier Docker registries.
+- **Redis Spend Accounting Granularity:** `DailyBudgetTracker` records Arena spend once a stream settles (`_stream_side`) and embedding spend on cache misses; this keeps hot paths free of distributed locks, meaning concurrent in-flight requests right near `DAILY_BUDGET_USD_CAP` could slightly overshoot by one request batch before the `503` gate trips.
+- **Standalone Background Loop:** `SessionCleanupWorker` runs per-container via `asyncio.create_task`. Since `DELETE ... WHERE expires_at < cutoff` is idempotent, running multiple replicas is safe, though multi-replica deployments could eventually move cleanup to an external cron/scheduled job.
+
+### 6. Future Improvements
+- **Redis Advisory Pre-Reservation (`INCRBYFLOAT` Pre-Hold + Reconcile):** Reserve a conservative per-request estimate before launching `TaskGroup` streams and settle the delta afterward so high concurrency cannot overshoot the daily USD cap.
+- **Multi-Architecture / Alpine Slimming & Distroless Runtime:** Evaluate multi-arch `linux/amd64` + `linux/arm64` GitHub Actions CI builds pushing directly to GHCR / Hugging Face Spaces.
+- **Admin Telemetry Usage Endpoint:** Expose `/api/v1/admin/usage` (gated by `role == "admin"`) returning today's `DailyBudgetTracker` spend and active session document count in the UI header.

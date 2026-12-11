@@ -1,0 +1,65 @@
+[
+  {
+    "id": "rfc_rrf_formula",
+    "filename": "rfc-hybrid-rag-architecture.md",
+    "query": "What formula and default k parameter are used for Reciprocal Rank Fusion in ChunkMe?",
+    "expected_output": "Reciprocal Rank Fusion merges dense and sparse candidates using rrf_score = 1 / (k + dense_rank) + 1 / (k + sparse_rank) with k = 60.",
+    "expected_facts": ["1 / (k + dense_rank) + 1 / (k + sparse_rank)", "k = 60"]
+  },
+  {
+    "id": "rfc_dense_sparse_indexes",
+    "filename": "rfc-hybrid-rag-architecture.md",
+    "query": "What embedding model, vector dimensions, and PostgreSQL index types power hybrid retrieval?",
+    "expected_output": "Dense search uses gemini-embedding-001 at 768 dimensions with a pgvector HNSW index, while sparse search uses a tsvector GIN index with websearch_to_tsquery.",
+    "expected_facts": ["gemini-embedding-001", "768", "HNSW", "tsvector GIN"]
+  },
+  {
+    "id": "rfc_flashrank_guardrail",
+    "filename": "rfc-hybrid-rag-architecture.md",
+    "query": "Which reranker model is used and how does ChunkMe avoid blocking the FastAPI event loop during inference?",
+    "expected_output": "ChunkMe uses the local ONNX ms-marco-MiniLM-L-12-v2 FlashRank cross-encoder and offloads CPU-bound inference via asyncio.to_thread.",
+    "expected_facts": ["ms-marco-MiniLM-L-12-v2", "asyncio.to_thread"]
+  },
+  {
+    "id": "api_auth_iframe",
+    "filename": "chunkme-api-reference.md",
+    "query": "Why does ChunkMe authenticate using Bearer JWT headers instead of cookies?",
+    "expected_output": "ChunkMe uses signed HS256 Bearer JWTs in the Authorization header rather than third-party cookies so it works inside Hugging Face Spaces iframes.",
+    "expected_facts": ["Bearer JWT", "Hugging Face Spaces iframes"]
+  },
+  {
+    "id": "api_hitl_flow",
+    "filename": "chunkme-api-reference.md",
+    "query": "How does the Profiler Agent pause for human approval and resume indexing upon confirmation?",
+    "expected_output": "After extracting structural features and recommending a ChunkingConfig, the LangGraph ProfilerAgent pauses at interrupt(), and POST /api/v1/documents/{id}/approve resumes it via Command(resume=approved_config).",
+    "expected_facts": ["interrupt()", "/api/v1/documents/{id}/approve", "Command(resume=approved_config)"]
+  },
+  {
+    "id": "api_demo_immutability",
+    "filename": "chunkme-api-reference.md",
+    "query": "How are pre-seeded demo documents protected from modification or deletion?",
+    "expected_output": "Documents marked is_demo=True are globally visible read-only assets protected against deletion or mutation with HTTP 403 Forbidden.",
+    "expected_facts": ["is_demo=True", "HTTP 403 Forbidden"]
+  },
+  {
+    "id": "handbook_faithfulness_vs_relevancy",
+    "filename": "rag-evaluation-handbook.md",
+    "query": "What is the difference between faithfulness and answer relevancy in RAG evaluation?",
+    "expected_output": "Faithfulness measures whether every factual claim is directly entailed by the retrieved context chunks, while answer relevancy evaluates how directly and completely the response answers the user's question.",
+    "expected_facts": ["entailed by the retrieved context chunks", "directly and completely"]
+  },
+  {
+    "id": "handbook_parent_child",
+    "filename": "rag-evaluation-handbook.md",
+    "query": "How does parent-child hydration resolve the trade-off between sharp embeddings and complete LLM context?",
+    "expected_output": "Parent-child hydration embeds and searches smaller focused child chunks (150-256 tokens) while hydrating the larger parent chunk (800-1200 tokens) into the reranker and LLM prompt.",
+    "expected_facts": ["child chunks", "parent chunk", "800-1200 tokens"]
+  },
+  {
+    "id": "handbook_citation_accuracy",
+    "filename": "rag-evaluation-handbook.md",
+    "query": "What two conditions must inline [n] citations satisfy for high citation accuracy?",
+    "expected_output": "Every [n] marker must reference a valid retrieved chunk index (1 <= n <= len(chunks)) and the cited chunk must actually support the adjacent factual statement.",
+    "expected_facts": ["1 <= n <= len(chunks)", "support the adjacent statement"]
+  }
+]

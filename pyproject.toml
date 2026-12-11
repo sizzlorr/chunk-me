@@ -11,6 +11,7 @@ dependencies = [
     "flashrank>=0.2.10",
     "google-genai>=1.0",
     "httpx>=0.29.0",
+    "langfuse>=3.0",
     "langgraph>=0.2.60",
     "langgraph-checkpoint-postgres>=2.0",
     "numpy>=2.1",
@@ -40,6 +41,7 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
+    "deepeval>=2.0",
     "mypy>=2.4.1",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
@@ -70,3 +72,6 @@ ignore_missing_imports = true
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
+markers = [
+    "eval: offline DeepEval golden-dataset tests (skipped unless --run-evals is passed)",
+]

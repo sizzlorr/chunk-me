@@ -104,14 +104,20 @@ def test_ephemeral_dev_jwt_secret_is_random_per_instance(
 def test_production_requires_explicit_credentials_and_strong_jwt_secret(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    for env_key in ("DATABASE_URL", "REDIS_URL", "DEMO_PASSCODE", "JWT_SECRET_KEY"):
+    for env_key in (
+        "DATABASE_URL",
+        "REDIS_URL",
+        "DEMO_PASSCODE",
+        "JWT_SECRET_KEY",
+        "GEMINI_API_KEY",
+    ):
         monkeypatch.delenv(env_key, raising=False)
 
-    # Missing explicit database_url / redis_url / demo_passcode / jwt_secret_key
+    # Missing explicit database_url / redis_url / demo_passcode / jwt_secret_key / gemini_api_key
     with pytest.raises(ValidationError):
         Settings(app_env="production")
 
-    # Missing jwt_secret_key even when DB, Redis, and passcode are provided
+    # Missing jwt_secret_key and gemini_api_key
     with pytest.raises(ValidationError):
         Settings(
             app_env="production",
@@ -120,6 +126,19 @@ def test_production_requires_explicit_credentials_and_strong_jwt_secret(
             ),
             redis_url=SecretStr("rediss://default:pass@example.upstash.io:6379"),
             demo_passcode=SecretStr("strong-passcode"),
+        )
+
+    # Short demo_passcode (< 8 chars)
+    with pytest.raises(ValidationError):
+        Settings(
+            app_env="production",
+            database_url=SecretStr(
+                "postgresql+asyncpg://user:pass@db.neon.tech:5432/neondb?sslmode=require"
+            ),
+            redis_url=SecretStr("rediss://default:pass@example.upstash.io:6379"),
+            demo_passcode=SecretStr("short"),
+            jwt_secret_key=SecretStr("a-very-strong-production-secret-key-32+"),
+            gemini_api_key=SecretStr("AIza-test-prod-key"),
         )
 
     # Short jwt_secret_key
@@ -132,6 +151,20 @@ def test_production_requires_explicit_credentials_and_strong_jwt_secret(
             redis_url=SecretStr("rediss://default:pass@example.upstash.io:6379"),
             demo_passcode=SecretStr("strong-passcode"),
             jwt_secret_key=SecretStr("too-short"),
+            gemini_api_key=SecretStr("AIza-test-prod-key"),
+        )
+
+    # Missing / blank gemini_api_key
+    with pytest.raises(ValidationError):
+        Settings(
+            app_env="production",
+            database_url=SecretStr(
+                "postgresql+asyncpg://user:pass@db.neon.tech:5432/neondb?sslmode=require"
+            ),
+            redis_url=SecretStr("rediss://default:pass@example.upstash.io:6379"),
+            demo_passcode=SecretStr("strong-passcode"),
+            jwt_secret_key=SecretStr("a-very-strong-production-secret-key-32+"),
+            gemini_api_key=SecretStr("   "),
         )
 
     monkeypatch.setenv("JWT_SECRET_KEY", "a-very-strong-production-secret-key-32+")
@@ -142,5 +175,6 @@ def test_production_requires_explicit_credentials_and_strong_jwt_secret(
         ),
         redis_url=SecretStr("rediss://default:pass@example.upstash.io:6379"),
         demo_passcode=SecretStr("strong-passcode"),
+        gemini_api_key=SecretStr("AIza-test-prod-key"),
     )
     assert prod_settings.app_env == "production"

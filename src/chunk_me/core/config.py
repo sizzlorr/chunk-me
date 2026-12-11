@@ -82,6 +82,18 @@ class Settings(BaseSettings):
     arena_llm_concurrency: int = Field(default=6, ge=1, le=32)
     arena_stream_timeout_seconds: float = Field(default=90.0, gt=0.0)
 
+    # Observability & Live Arena Evaluation (Milestone 6)
+    judge_model: str = "gemini-3.5-flash-lite"
+    eval_timeout_seconds: float = Field(default=12.0, gt=0.0)
+
+    # Production Hardening & Single-Container Deployment (Milestone 7)
+    serve_static: bool = False
+    static_dir: str = "frontend/dist"
+    daily_budget_usd_cap: float = Field(default=5.0, ge=0.0)
+    session_cleanup_interval_seconds: int = Field(default=900, ge=10)
+    session_cleanup_enabled: bool = True
+    auto_seed_demo: bool = False
+
     # CORS & Iframe compatibility
     cors_origins: list[str] = Field(
         default_factory=lambda: ["http://localhost:5173", "http://localhost:8000"]
@@ -108,12 +120,20 @@ class Settings(BaseSettings):
     def validate_production_secrets(self) -> "Settings":
         """Require explicit, strong credentials when running in production."""
         if self.app_env == "production":
-            required_fields = ("database_url", "redis_url", "demo_passcode", "jwt_secret_key")
+            required_fields = (
+                "database_url",
+                "redis_url",
+                "demo_passcode",
+                "jwt_secret_key",
+                "gemini_api_key",
+            )
             missing = [name for name in required_fields if name not in self.model_fields_set]
             if missing:
                 raise ValueError(f"Missing explicit production settings: {', '.join(missing)}")
-            if self.demo_passcode is None or not self.demo_passcode.get_secret_value().strip():
-                raise ValueError("demo_passcode must not be empty in production")
+            if self.demo_passcode is None or len(self.demo_passcode.get_secret_value().strip()) < 8:
+                raise ValueError("demo_passcode must be at least 8 characters in production")
+            if self.gemini_api_key is None or not self.gemini_api_key.get_secret_value().strip():
+                raise ValueError("gemini_api_key must not be empty in production")
             jwt_secret = self.jwt_secret_key.get_secret_value()
             if len(jwt_secret) < 32:
                 raise ValueError("jwt_secret_key must be at least 32 characters in production")

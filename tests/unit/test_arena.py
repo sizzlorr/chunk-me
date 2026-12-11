@@ -786,3 +786,159 @@ async def test_list_arena_runs_supports_cursor_pagination(
         assert r422.status_code == 422
     finally:
         test_app.dependency_overrides.clear()
+
+
+async def test_arena_service_streams_live_eval_result_and_persists_trace_scores() -> None:
+    """ArenaService emits streams_done -> eval_result -> done and logs trace scores."""
+    from pydantic import BaseModel
+
+    from chunk_me.observability import ObservabilityClient, SpanHandle, TraceHandle
+    from chunk_me.services.evaluator import ArenaEvaluator
+    from chunk_me.services.llm.base import LLMResult
+
+    doc_id = uuid4()
+    idx_a = uuid4()
+    saved_runs: list[ArenaRun] = []
+
+    class _FakeRetrieval:
+        async def retrieve(self, *_args: Any, **_kwargs: Any) -> RetrieveResponse:
+            return _sample_retrieval_response(doc_id, idx_a, "semantic")
+
+    class _FastProvider:
+        async def stream(
+            self,
+            *,
+            prompt: str,
+            system_prompt: str,
+            model: str,
+            temperature: float = 0.2,
+            max_tokens: int = 1024,
+        ) -> AsyncIterator[LLMStreamEvent]:
+            _ = (prompt, system_prompt, model, temperature, max_tokens)
+            yield LLMStreamEvent(delta="Grounded answer [1].")
+            yield LLMStreamEvent(is_final=True, input_tokens=50, output_tokens=10)
+
+    class _FakeJudge:
+        async def generate_structured[T: BaseModel](
+            self,
+            *,
+            prompt: str,
+            system_prompt: str,
+            response_model: type[T],
+            model: str | None = None,
+            temperature: float = 0.0,
+        ) -> LLMResult[T]:
+            _ = (prompt, system_prompt, temperature)
+            parsed = response_model.model_validate(
+                {
+                    "faithfulness_a": 0.95,
+                    "answer_relevancy_a": 0.90,
+                    "citation_accuracy_a": 1.0,
+                    "notes_a": "Accurate.",
+                    "faithfulness_b": 0.85,
+                    "answer_relevancy_b": 0.88,
+                    "citation_accuracy_b": 1.0,
+                    "notes_b": "Accurate.",
+                    "winner": "a",
+                    "reasoning": "Side A was slightly more faithful.",
+                }
+            )
+            return LLMResult(
+                parsed=parsed,
+                raw_text=parsed.model_dump_json(),
+                model=model or "gemini-3.5-flash-lite",
+                input_tokens=100,
+                output_tokens=40,
+            )
+
+    class _RecordingTrace(TraceHandle):
+        def __init__(self) -> None:
+            super().__init__(None, None, trace_id="trace-test-123")
+            self.scores: list[tuple[str, float | str]] = []
+            self.spans: list[str] = []
+
+        def start_span(
+            self,
+            name: str,
+            *,
+            input_data: Any = None,
+            metadata: dict[str, Any] | None = None,
+        ) -> SpanHandle:
+            _ = (input_data, metadata)
+            self.spans.append(name)
+            return SpanHandle(None)
+
+        def start_generation(
+            self,
+            name: str,
+            *,
+            model: str,
+            input_data: Any = None,
+            metadata: dict[str, Any] | None = None,
+        ) -> SpanHandle:
+            _ = (model, input_data, metadata)
+            self.spans.append(name)
+            return SpanHandle(None)
+
+        def score(
+            self,
+            *,
+            name: str,
+            value: float | str,
+            data_type: Any = "NUMERIC",
+            comment: str | None = None,
+        ) -> None:
+            _ = (data_type, comment)
+            self.scores.append((name, value))
+
+    recording_trace = _RecordingTrace()
+
+    class _RecordingObservability(ObservabilityClient):
+        def __init__(self) -> None:
+            super().__init__(None)
+
+        def start_trace(self, **_kwargs: Any) -> TraceHandle:
+            return recording_trace
+
+    service = ArenaService(
+        session_factory=_make_recording_session_factory(saved_runs),
+        retrieval_service=_FakeRetrieval(),  # type: ignore[arg-type]
+        providers={"gemini": _FastProvider(), "openrouter": _FastProvider()},
+        evaluator=ArenaEvaluator(llm_provider=_FakeJudge()),
+        observability=_RecordingObservability(),
+    )
+    req = ArenaStreamRequest(
+        document_id=doc_id,
+        mode="model_comparison",
+        query="Explain RRF",
+        index_a_id=idx_a,
+        model_a="gemini-3.5-flash-lite",
+        model_b="openai/gpt-4o-mini",
+    )
+
+    raw_frames = [frame async for frame in service.stream_run(req, session_id="sess-eval")]
+    parsed = _parse_sse_frames("".join(raw_frames))
+    event_names = [name for name, _ in parsed]
+
+    assert "streams_done" in event_names
+    assert "eval_result" in event_names
+    assert "done" in event_names
+    assert (
+        event_names.index("streams_done")
+        < event_names.index("eval_result")
+        < event_names.index("done")
+    )
+
+    eval_payload = next(payload for name, payload in parsed if name == "eval_result")
+    assert eval_payload["winner"] == "a"
+    assert len(saved_runs) == 1
+    assert saved_runs[0].eval_result is not None
+    assert saved_runs[0].eval_result["winner"] == "a"
+    assert saved_runs[0].langfuse_trace_id == "trace-test-123"
+    assert set(recording_trace.spans) == {
+        "retrieval_shared",
+        "generation_a",
+        "generation_b",
+        "llm_judge",
+    }
+    assert ("winner", "a") in recording_trace.scores

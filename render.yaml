@@ -1,0 +1,36 @@
+services:
+  - type: web
+    name: chunk-me
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: SERVE_STATIC
+        value: "true"
+      - key: ALLOW_IFRAME_EMBEDDING
+        value: "true"
+      - key: AUTO_SEED_DEMO
+        value: "true"
+      - key: DAILY_BUDGET_USD_CAP
+        value: "5.0"
+      - key: DATABASE_URL
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: DEMO_PASSCODE
+        sync: false
+      - key: JWT_SECRET_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: LANGFUSE_PUBLIC_KEY
+        sync: false
+      - key: LANGFUSE_SECRET_KEY
+        sync: false
+      - key: LANGFUSE_HOST
+        value: https://cloud.langfuse.com

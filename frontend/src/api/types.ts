@@ -182,6 +182,33 @@ export interface SideMetrics {
   error: string | null;
 }
 
+export interface CitationCheckResult {
+  cited_indices: number[];
+  valid_indices: number[];
+  invalid_indices: number[];
+  total_citations: number;
+  has_citations: boolean;
+  syntax_accuracy: number;
+}
+
+export interface SideEvalScore {
+  faithfulness: number;
+  answer_relevancy: number;
+  citation_accuracy: number;
+  notes: string;
+  citation_check: CitationCheckResult;
+}
+
+export interface ArenaEvalResult {
+  side_a: SideEvalScore;
+  side_b: SideEvalScore;
+  winner: ArenaSide | "tie";
+  reasoning: string;
+  judge_model: string;
+  eval_ms: number;
+  used_fallback: boolean;
+}
+
 export interface ArenaRunRead {
   id: string;
   document_id: string;
@@ -197,7 +224,8 @@ export interface ArenaRunRead {
   response_b: string;
   metrics_a: SideMetrics;
   metrics_b: SideMetrics;
-  eval_result: Record<string, unknown> | null;
+  eval_result: ArenaEvalResult | null;
+  langfuse_trace_id?: string | null;
   created_at: string;
 }
 

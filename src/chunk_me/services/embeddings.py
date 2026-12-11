@@ -13,6 +13,7 @@ from google.genai import types as genai_types
 from redis.asyncio import Redis
 from tenacity import AsyncRetrying, retry_if_exception, stop_after_attempt, wait_exponential_jitter
 
+from chunk_me.core.budget import EMBEDDING_COST_PER_1M_TOKENS_USD, DailyBudgetTracker
 from chunk_me.core.config import Settings
 from chunk_me.core.logging import get_logger
 
@@ -88,6 +89,7 @@ class GeminiEmbeddingService:
         redis_client: Redis | None = None,
         genai_client: genai.Client | None = None,
         batch_embed_fn: BatchEmbedFn | None = None,
+        budget_tracker: DailyBudgetTracker | None = None,
         max_retries: int = 3,
     ) -> None:
         self._model = settings.embedding_model
@@ -100,6 +102,7 @@ class GeminiEmbeddingService:
         self._redis = redis_client
         self._genai_client = genai_client
         self._batch_embed_fn = batch_embed_fn
+        self._budget_tracker = budget_tracker
         self._api_key = (
             settings.gemini_api_key.get_secret_value()
             if settings.gemini_api_key is not None
@@ -266,6 +269,13 @@ class GeminiEmbeddingService:
                     newly_computed[key] = vector
 
             await self._write_cache(newly_computed)
+            if self._budget_tracker is not None:
+                est_tokens = max(
+                    1,
+                    sum(len(unique_text_by_key[key]) for key in missing_keys) // 4,
+                )
+                est_cost = (est_tokens / 1_000_000.0) * EMBEDDING_COST_PER_1M_TOKENS_USD
+                await self._budget_tracker.record_spend(est_cost)
 
         return [cached_vectors[key] for key in input_keys]
 

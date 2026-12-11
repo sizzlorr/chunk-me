@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from "react";
 import { loadStoredAuth, triggerUnauthorized } from "../../api/client";
 import type {
+  ArenaEvalResult,
   ArenaRunRead,
   ArenaSide,
   ArenaStreamRequest,
@@ -36,6 +37,7 @@ export interface RetryTarget {
 export interface RetryCallbacks {
   onDelta: (text: string) => void;
   onMetrics: (metrics: SideMetrics) => void;
+  onEvalResult?: (evalResult: ArenaEvalResult) => void;
   onError: (message: string) => void;
   onDone?: () => void;
 }
@@ -159,6 +161,7 @@ async function consumeSsePost(
 
 export function useArenaStream() {
   const [streaming, setStreaming] = useState(false);
+  const [evaluating, setEvaluating] = useState(false);
   const [retryingTarget, setRetryingTarget] = useState<RetryTarget | null>(null);
   const [activeRun, setActiveRun] = useState<ArenaRunRead | null>(null);
   const [streamError, setStreamError] = useState<string | null>(null);
@@ -168,6 +171,7 @@ export function useArenaStream() {
     abortControllerRef.current?.abort();
     abortControllerRef.current = null;
     setStreaming(false);
+    setEvaluating(false);
     setRetryingTarget(null);
   }, []);
 
@@ -187,6 +191,7 @@ export function useArenaStream() {
       }
 
       setStreaming(true);
+      setEvaluating(false);
       setRetryingTarget(null);
       setStreamError(null);
 
@@ -280,7 +285,21 @@ export function useArenaStream() {
                 }
                 break;
               }
+              case "streams_done": {
+                setEvaluating(true);
+                break;
+              }
+              case "eval_result": {
+                setEvaluating(false);
+                workingRun = {
+                  ...workingRun,
+                  eval_result: parsed as ArenaEvalResult,
+                };
+                setActiveRun(workingRun);
+                break;
+              }
               case "done": {
+                setEvaluating(false);
                 options?.onComplete?.(workingRun);
                 break;
               }
@@ -299,6 +318,7 @@ export function useArenaStream() {
         if (abortControllerRef.current === controller) {
           abortControllerRef.current = null;
           setStreaming(false);
+          setEvaluating(false);
         }
       }
     },
@@ -337,6 +357,12 @@ export function useArenaStream() {
               }
               case "metrics": {
                 callbacks.onMetrics(parsed as SideMetrics);
+                setEvaluating(true);
+                break;
+              }
+              case "eval_result": {
+                setEvaluating(false);
+                callbacks.onEvalResult?.(parsed as ArenaEvalResult);
                 break;
               }
               case "error": {
@@ -345,6 +371,7 @@ export function useArenaStream() {
                 break;
               }
               case "done": {
+                setEvaluating(false);
                 callbacks.onDone?.();
                 break;
               }
@@ -363,6 +390,7 @@ export function useArenaStream() {
         if (abortControllerRef.current === controller) {
           abortControllerRef.current = null;
           setStreaming(false);
+          setEvaluating(false);
           setRetryingTarget(null);
         }
       }
@@ -372,10 +400,12 @@ export function useArenaStream() {
 
   const clearActiveRun = useCallback(() => {
     setActiveRun(null);
+    setEvaluating(false);
   }, []);
 
   return {
     streaming,
+    evaluating,
     retryingTarget,
     activeRun,
     streamError,

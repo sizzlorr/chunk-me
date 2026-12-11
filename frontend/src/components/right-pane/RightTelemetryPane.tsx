@@ -1,0 +1,112 @@
+import { Activity, BarChart3, Layers } from "lucide-react";
+import { useEffect, useState } from "react";
+import type { ActiveCitationPreview, ArenaRunRead } from "../../api/types";
+import { ChunksInspector } from "./ChunksInspector";
+import { EvalVerdictCard } from "./EvalVerdictCard";
+import { LatencyBreakdown } from "./LatencyBreakdown";
+import { SessionBenchmarks } from "./SessionBenchmarks";
+
+interface RightTelemetryPaneProps {
+  selectedRun: ArenaRunRead | null;
+  runs: ArenaRunRead[];
+  evaluating: boolean;
+  highlightedCitation: ActiveCitationPreview | null;
+}
+
+type TelemetryTab = "inspector" | "benchmarks";
+
+export function RightTelemetryPane({
+  selectedRun,
+  runs,
+  evaluating,
+  highlightedCitation,
+}: RightTelemetryPaneProps) {
+  const [tab, setTab] = useState<TelemetryTab>("inspector");
+
+  useEffect(() => {
+    if (highlightedCitation) {
+      setTab("inspector");
+    }
+  }, [highlightedCitation]);
+
+  const labelA =
+    selectedRun?.mode === "strategy_comparison"
+      ? selectedRun.retrieval_a.telemetry.strategy || "Strategy A"
+      : selectedRun?.model_a || "Side A";
+  const labelB =
+    selectedRun?.mode === "strategy_comparison"
+      ? selectedRun.retrieval_b?.telemetry.strategy || "Strategy B"
+      : selectedRun?.model_b || "Side B";
+
+  return (
+    <aside className="flex h-full min-h-0 flex-col bg-slate-950/70">
+      <div className="flex items-center justify-between gap-2 border-b border-slate-800/80 px-4 py-3">
+        <div className="flex items-center gap-2">
+          <Activity className="h-4 w-4 text-indigo-400" />
+          <div>
+            <h2 className="text-[13px] font-semibold uppercase tracking-wider text-slate-200">
+              Telemetry &amp; Evals
+            </h2>
+            <p className="text-xs text-slate-500">
+              {selectedRun ? "Live trace & judge inspector" : "Select an Arena run"}
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-1 border-b border-slate-800/80 bg-slate-950/80 px-4 py-2 text-xs">
+        <button
+          type="button"
+          onClick={() => setTab("inspector")}
+          className={`inline-flex items-center justify-center gap-1.5 rounded-lg py-1.5 font-medium transition ${
+            tab === "inspector"
+              ? "bg-indigo-500/20 text-indigo-200"
+              : "text-slate-400 hover:text-slate-200"
+          }`}
+        >
+          <Layers className="h-3.5 w-3.5" />
+          <span>Run Inspector</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab("benchmarks")}
+          className={`inline-flex items-center justify-center gap-1.5 rounded-lg py-1.5 font-medium transition ${
+            tab === "benchmarks"
+              ? "bg-cyan-500/20 text-cyan-200"
+              : "text-slate-400 hover:text-slate-200"
+          }`}
+        >
+          <BarChart3 className="h-3.5 w-3.5" />
+          <span>Benchmarks</span>
+        </button>
+      </div>
+
+      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
+        {tab === "benchmarks" ? (
+          <SessionBenchmarks runs={runs} />
+        ) : !selectedRun ? (
+          <div className="flex h-full items-center justify-center p-2 text-center">
+            <div className="space-y-2 rounded-2xl border border-dashed border-slate-800 bg-slate-900/30 p-5">
+              <Activity className="mx-auto h-6 w-6 text-indigo-400/80" />
+              <p className="text-sm leading-relaxed text-slate-400">
+                Submit a query or click any Arena trial card to inspect retrieval latency
+                waterfalls, retrieved chunk scores, and LLM-as-a-Judge verdicts.
+              </p>
+            </div>
+          </div>
+        ) : (
+          <>
+            <EvalVerdictCard
+              evalResult={selectedRun.eval_result}
+              evaluating={evaluating}
+              labelA={labelA}
+              labelB={labelB}
+            />
+            <LatencyBreakdown run={selectedRun} />
+            <ChunksInspector run={selectedRun} highlightedCitation={highlightedCitation} />
+          </>
+        )}
+      </div>
+    </aside>
+  );
+}

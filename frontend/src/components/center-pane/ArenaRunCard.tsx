@@ -1,4 +1,4 @@
-import { BookOpen, X } from "lucide-react";
+import { Award, BookOpen, Loader2, X } from "lucide-react";
 import { useState } from "react";
 import type {
   ActiveCitationPreview,
@@ -21,8 +21,11 @@ function formatRetrievalTooltip(snapshot: RetrievalSnapshot): string {
 interface ArenaRunCardProps {
   run: ArenaRunRead;
   streaming: boolean;
+  evaluating?: boolean;
+  selected?: boolean;
   retryingSide?: ArenaSide | null;
   retryDisabled?: boolean;
+  onSelectRun?: () => void;
   onRetrySide?: (runId: string, side: ArenaSide) => void;
   onSelectCitation?: (preview: ActiveCitationPreview) => void;
 }
@@ -30,8 +33,11 @@ interface ArenaRunCardProps {
 export function ArenaRunCard({
   run,
   streaming,
+  evaluating = false,
+  selected = false,
   retryingSide = null,
   retryDisabled = false,
+  onSelectRun,
   onRetrySide,
   onSelectCitation,
 }: ArenaRunCardProps) {
@@ -48,6 +54,7 @@ export function ArenaRunCard({
         : run.retrieval_a;
     const chunk = snapshot.chunks[citationNumber - 1] ?? null;
     setSelectedCite({ side, num: citationNumber, chunk });
+    onSelectRun?.();
     onSelectCitation?.({
       runId: run.id,
       side,
@@ -65,10 +72,49 @@ export function ArenaRunCard({
       : strategyA;
 
   return (
-    <article className="space-y-3 rounded-2xl border border-slate-800/90 bg-slate-900/35 p-4">
+    <article
+      onClick={() => onSelectRun?.()}
+      className={`space-y-3 rounded-2xl border p-4 transition ${
+        selected
+          ? "border-cyan-500/45 bg-slate-900/55 ring-1 ring-cyan-500/20"
+          : "border-slate-800/90 bg-slate-900/35 hover:border-slate-700/80"
+      }`}
+    >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <p className="text-[15px] font-semibold text-slate-100">{run.query}</p>
-        <div className="flex items-center gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          {evaluating && !run.eval_result ? (
+            <span className="inline-flex items-center gap-1 rounded-full border border-indigo-500/40 bg-indigo-500/15 px-2 py-0.5 font-medium text-indigo-200">
+              <Loader2 className="h-3 w-3 animate-spin" />
+              <span>Judging...</span>
+            </span>
+          ) : run.eval_result ? (
+            <Tooltip
+              align="right"
+              position="bottom"
+              content={run.eval_result.reasoning}
+            >
+              <span
+                className={`inline-flex cursor-help items-center gap-1 rounded-full border px-2 py-0.5 font-medium ${
+                  run.eval_result.winner === "a"
+                    ? "border-cyan-500/40 bg-cyan-500/15 text-cyan-200"
+                    : run.eval_result.winner === "b"
+                      ? "border-indigo-500/40 bg-indigo-500/15 text-indigo-200"
+                      : "border-slate-700 bg-slate-800/80 text-slate-200"
+                }`}
+              >
+                <Award className="h-3 w-3" />
+                <span>
+                  {run.eval_result.winner === "a"
+                    ? "Side A wins"
+                    : run.eval_result.winner === "b"
+                      ? "Side B wins"
+                      : "Tie"}
+                </span>
+              </span>
+            </Tooltip>
+          ) : null}
+
           <Tooltip
             align="right"
             position="bottom"

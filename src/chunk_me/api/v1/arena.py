@@ -9,6 +9,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from chunk_me.core.budget import require_daily_budget
 from chunk_me.core.config import Settings
 from chunk_me.core.database import get_db_session
 from chunk_me.core.rate_limit import require_session_rate_limit
@@ -119,6 +120,7 @@ async def stream_arena_comparison(
     payload: ArenaStreamRequest,
     session: SessionClaims = Depends(get_current_session),
     _rate_limit: None = Depends(require_session_rate_limit("arena")),
+    _budget: None = Depends(require_daily_budget),
     db: AsyncSession = Depends(get_db_session),
     arena_service: ArenaService = Depends(get_arena_service),
 ) -> StreamingResponse:
@@ -157,6 +159,7 @@ async def retry_arena_run_side(
     payload: ArenaRetrySideRequest,
     session: SessionClaims = Depends(get_current_session),
     _rate_limit: None = Depends(require_session_rate_limit("arena")),
+    _budget: None = Depends(require_daily_budget),
     db: AsyncSession = Depends(get_db_session),
     arena_service: ArenaService = Depends(get_arena_service),
 ) -> StreamingResponse:

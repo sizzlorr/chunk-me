@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from chunk_me.core.logging import get_logger
+from chunk_me.observability import ObservabilityClient
 from chunk_me.schemas.chunking import (
     ChunkingConfig,
     ChunkingConfigAdapter,
@@ -134,11 +135,13 @@ class ProfilerAgent:
         llm_provider: LLMProvider | None,
         checkpointer: BaseCheckpointSaver[Any],
         analyzer: DocumentStructureAnalyzer | None = None,
+        observability: ObservabilityClient | None = None,
     ) -> None:
         self._session_factory = session_factory
         self._indexing_service = indexing_service
         self._llm_provider = llm_provider
         self._analyzer = analyzer or DocumentStructureAnalyzer()
+        self._observability = observability or ObservabilityClient.noop()
         self._logger = get_logger(__name__)
         self._graph = self._build_graph(checkpointer)
 
@@ -162,42 +165,80 @@ class ProfilerAgent:
         return builder.compile(checkpointer=checkpointer)
 
     async def _node_extract_features(self, state: ProfilerState) -> dict[str, Any]:
-        features = self._analyzer.analyze(
-            raw_text=state["raw_text"],
-            filename=state["filename"],
-            content_type=state["content_type"],
-            page_count=state["page_count"],
+        trace = self._observability.start_trace(
+            name="profiler_extract_features",
+            tags=["profiler"],
+            metadata={"document_id": state["document_id"], "filename": state["filename"]},
         )
-        return {"features": features.model_dump(mode="json")}
+        try:
+            features = self._analyzer.analyze(
+                raw_text=state["raw_text"],
+                filename=state["filename"],
+                content_type=state["content_type"],
+                page_count=state["page_count"],
+            )
+            payload = features.model_dump(mode="json")
+            trace.update(output=payload)
+            return {"features": payload}
+        finally:
+            trace.end()
 
     async def _node_recommend_config(self, state: ProfilerState) -> dict[str, Any]:
         features = DocumentFeatures.model_validate(state["features"])
         recommendation: ProfilerRecommendation | None = None
+        trace = self._observability.start_trace(
+            name="profiler_recommend_config",
+            tags=["profiler"],
+            metadata={
+                "document_id": state["document_id"],
+                "detected_format": features.detected_format,
+            },
+            input_data=state["features"],
+        )
 
-        if self._llm_provider is not None:
-            prompt = (
-                "Recommend the best chunking strategy and parameters for this document profile:\n"
-                f"{json.dumps(features.model_dump(mode='json'), indent=2)}"
-            )
-            try:
-                result = await self._llm_provider.generate_structured(
-                    prompt=prompt,
-                    system_prompt=_PROFILER_SYSTEM_PROMPT,
-                    response_model=_ProfilerLLMOutput,
-                    temperature=0.0,
+        try:
+            if self._llm_provider is not None:
+                prompt = (
+                    "Recommend the best chunking strategy and parameters for this document "
+                    f"profile:\n{json.dumps(features.model_dump(mode='json'), indent=2)}"
                 )
-                recommendation = _llm_output_to_recommendation(result.parsed)
-            except (LLMProviderError, MissingLLMApiKeyError, ValueError) as exc:
-                self._logger.warning(
-                    "profiler_llm_fallback",
-                    document_id=state["document_id"],
-                    error=str(exc),
+                gen_span = trace.start_generation(
+                    "profiler_llm",
+                    model="gemini-profiler",
+                    input_data={"filename": state["filename"]},
                 )
+                try:
+                    result = await self._llm_provider.generate_structured(
+                        prompt=prompt,
+                        system_prompt=_PROFILER_SYSTEM_PROMPT,
+                        response_model=_ProfilerLLMOutput,
+                        temperature=0.0,
+                    )
+                    recommendation = _llm_output_to_recommendation(result.parsed)
+                    gen_span.update(
+                        output=recommendation.model_dump(mode="json"),
+                        usage_details={
+                            "input": result.input_tokens,
+                            "output": result.output_tokens,
+                        },
+                    )
+                except (LLMProviderError, MissingLLMApiKeyError, ValueError) as exc:
+                    gen_span.update(level="WARNING", status_message=str(exc))
+                    self._logger.warning(
+                        "profiler_llm_fallback",
+                        document_id=state["document_id"],
+                        error=str(exc),
+                    )
+                finally:
+                    gen_span.end()
 
-        if recommendation is None:
-            recommendation = self._analyzer.recommend_heuristic(features)
+            if recommendation is None:
+                recommendation = self._analyzer.recommend_heuristic(features)
 
-        return {"recommendation": recommendation.model_dump(mode="json")}
+            trace.update(output=recommendation.model_dump(mode="json"))
+            return {"recommendation": recommendation.model_dump(mode="json")}
+        finally:
+            trace.end()
 
     async def _node_human_approval(self, state: ProfilerState) -> dict[str, Any]:
         recommendation = state["recommendation"]
@@ -215,21 +256,32 @@ class ProfilerAgent:
     async def _node_enqueue_indexing_job(self, state: ProfilerState) -> dict[str, Any]:
         document_id = UUID(state["document_id"])
         approved = ChunkingConfigAdapter.validate_python(state["approved_config"])
+        trace = self._observability.start_trace(
+            name="profiler_enqueue_indexing",
+            tags=["profiler", approved.strategy],
+            metadata={"document_id": state["document_id"], "strategy": approved.strategy},
+            input_data=state["approved_config"],
+        )
 
-        async with self._session_factory() as session:
-            index_row, should_process = await self._indexing_service.get_or_create_index(
-                session,
-                document_id=document_id,
-                config=approved,
-            )
-            await session.commit()
-            index_id = index_row.id
-            index_status = index_row.status
+        try:
+            async with self._session_factory() as session:
+                index_row, should_process = await self._indexing_service.get_or_create_index(
+                    session,
+                    document_id=document_id,
+                    config=approved,
+                )
+                await session.commit()
+                index_id = index_row.id
+                index_status = index_row.status
 
-        if should_process:
-            self._indexing_service.start_background_indexing_for_index(index_id=index_id)
+            if should_process:
+                self._indexing_service.start_background_indexing_for_index(index_id=index_id)
 
-        return {"index_id": str(index_id), "index_status": index_status}
+            result_payload = {"index_id": str(index_id), "index_status": index_status}
+            trace.update(output=result_payload)
+            return result_payload
+        finally:
+            trace.end()
 
     async def start_profile(
         self,

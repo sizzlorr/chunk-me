@@ -16,6 +16,40 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from chunk_me.core.config import Settings, get_settings
 
 
+def pytest_addoption(parser: pytest.Parser) -> None:
+    """Register ``--run-evals`` and pacing options for live DeepEval golden tests."""
+    parser.addoption(
+        "--run-evals",
+        action="store_true",
+        default=False,
+        help="Run @pytest.mark.eval DeepEval tests against live Postgres and Gemini.",
+    )
+    parser.addoption(
+        "--eval-limit",
+        action="store",
+        type=int,
+        default=0,
+        help="Maximum golden cases to run with --run-evals (0 = all cases).",
+    )
+    parser.addoption(
+        "--eval-rpm",
+        action="store",
+        type=float,
+        default=14.0,
+        help="Maximum requests per minute for Gemini calls during --run-evals.",
+    )
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """Skip ``@pytest.mark.eval`` tests unless ``--run-evals`` is explicitly provided."""
+    if config.getoption("--run-evals"):
+        return
+    skip_eval = pytest.mark.skip(reason="Pass --run-evals to execute live DeepEval suite.")
+    for item in items:
+        if "eval" in item.keywords:
+            item.add_marker(skip_eval)
+
+
 class _FakeRedisPipeline:
     """Minimal async Redis pipeline fake recording SET commands."""
 
@@ -54,6 +88,27 @@ class FakeRedis:
     async def ping(self) -> bool:
         if not self.healthy:
             raise ConnectionError("Redis unavailable")
+        return True
+
+    async def get(self, key: str) -> str | None:
+        if not self.healthy:
+            raise ConnectionError("Redis unavailable")
+        return self.kv.get(key)
+
+    async def incrbyfloat(self, key: str, amount: float = 1.0) -> float:
+        if not self.healthy:
+            raise ConnectionError("Redis unavailable")
+        current = float(self.kv.get(key, "0"))
+        updated = current + float(amount)
+        self.kv[key] = repr(updated)
+        return updated
+
+    async def expire(self, key: str, seconds: int) -> bool:
+        if not self.healthy:
+            raise ConnectionError("Redis unavailable")
+        if key not in self.kv:
+            return False
+        self.kv_ttls[key] = seconds
         return True
 
     async def mget(self, keys: list[str]) -> list[str | None]:
@@ -137,6 +192,10 @@ def test_settings() -> Settings:
         jwt_ttl_hours=1,
         rate_limit_requests_per_minute=30,
         rate_limit_window_seconds=60,
+        gemini_api_key=None,
+        openrouter_api_key=None,
+        langfuse_public_key=None,
+        langfuse_secret_key=None,
         allow_iframe_embedding=True,
     )
 

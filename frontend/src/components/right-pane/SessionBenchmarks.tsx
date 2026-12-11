@@ -1,0 +1,158 @@
+import { BarChart3 } from "lucide-react";
+import type { ArenaRunRead } from "../../api/types";
+
+interface SessionBenchmarksProps {
+  runs: ArenaRunRead[];
+}
+
+interface BucketStats {
+  label: string;
+  trials: number;
+  wins: number;
+  ties: number;
+  totalTtftMs: number;
+  ttftCount: number;
+  totalLatencyMs: number;
+  totalCostUsd: number;
+  faithfulnessSum: number;
+  relevancySum: number;
+  evalCount: number;
+}
+
+function getOrCreateBucket(map: Map<string, BucketStats>, label: string): BucketStats {
+  const existing = map.get(label);
+  if (existing) {
+    return existing;
+  }
+  const created: BucketStats = {
+    label,
+    trials: 0,
+    wins: 0,
+    ties: 0,
+    totalTtftMs: 0,
+    ttftCount: 0,
+    totalLatencyMs: 0,
+    totalCostUsd: 0,
+    faithfulnessSum: 0,
+    relevancySum: 0,
+    evalCount: 0,
+  };
+  map.set(label, created);
+  return created;
+}
+
+export function SessionBenchmarks({ runs }: SessionBenchmarksProps) {
+  if (runs.length === 0) {
+    return (
+      <div className="rounded-xl border border-dashed border-slate-800 bg-slate-900/30 p-4 text-center text-sm text-slate-500">
+        Run at least one Arena comparison to populate session benchmarks.
+      </div>
+    );
+  }
+
+  const modelStats = new Map<string, BucketStats>();
+  let judgedCount = 0;
+
+  for (const run of runs) {
+    const bucketA = getOrCreateBucket(modelStats, run.model_a);
+    const bucketB = getOrCreateBucket(modelStats, run.model_b);
+
+    bucketA.trials += 1;
+    bucketA.totalLatencyMs += run.metrics_a.total_ms;
+    bucketA.totalCostUsd += run.metrics_a.cost_usd;
+    if (run.metrics_a.ttft_ms !== null) {
+      bucketA.totalTtftMs += run.metrics_a.ttft_ms;
+      bucketA.ttftCount += 1;
+    }
+
+    bucketB.trials += 1;
+    bucketB.totalLatencyMs += run.metrics_b.total_ms;
+    bucketB.totalCostUsd += run.metrics_b.cost_usd;
+    if (run.metrics_b.ttft_ms !== null) {
+      bucketB.totalTtftMs += run.metrics_b.ttft_ms;
+      bucketB.ttftCount += 1;
+    }
+
+    if (run.eval_result) {
+      judgedCount += 1;
+      bucketA.faithfulnessSum += run.eval_result.side_a.faithfulness;
+      bucketA.relevancySum += run.eval_result.side_a.answer_relevancy;
+      bucketA.evalCount += 1;
+
+      bucketB.faithfulnessSum += run.eval_result.side_b.faithfulness;
+      bucketB.relevancySum += run.eval_result.side_b.answer_relevancy;
+      bucketB.evalCount += 1;
+
+      if (run.eval_result.winner === "a") {
+        bucketA.wins += 1;
+      } else if (run.eval_result.winner === "b") {
+        bucketB.wins += 1;
+      } else {
+        bucketA.ties += 1;
+        bucketB.ties += 1;
+      }
+    }
+  }
+
+  const rows = Array.from(modelStats.values()).sort((a, b) => b.wins - a.wins || b.trials - a.trials);
+
+  return (
+    <div className="space-y-3">
+      <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-3.5">
+        <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-300">
+          <BarChart3 className="h-3.5 w-3.5 text-indigo-400" />
+          <span>Session Overview</span>
+        </div>
+        <div className="grid grid-cols-2 gap-2 text-xs">
+          <div className="rounded-lg border border-slate-800/80 bg-slate-950/60 p-2.5">
+            <div className="text-slate-500">Loaded Runs</div>
+            <div className="mt-0.5 font-mono text-sm font-semibold text-slate-100">
+              {runs.length}
+            </div>
+          </div>
+          <div className="rounded-lg border border-slate-800/80 bg-slate-950/60 p-2.5">
+            <div className="text-slate-500">Judged Runs</div>
+            <div className="mt-0.5 font-mono text-sm font-semibold text-indigo-200">
+              {judgedCount}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <ul className="space-y-2.5">
+        {rows.map((row) => {
+          const avgTtft = row.ttftCount > 0 ? Math.round(row.totalTtftMs / row.ttftCount) : null;
+          const avgTotal = row.trials > 0 ? Math.round(row.totalLatencyMs / row.trials) : 0;
+          const avgFaith =
+            row.evalCount > 0 ? Math.round((row.faithfulnessSum / row.evalCount) * 100) : null;
+          const avgRel =
+            row.evalCount > 0 ? Math.round((row.relevancySum / row.evalCount) * 100) : null;
+
+          return (
+            <li
+              key={row.label}
+              className="space-y-2 rounded-xl border border-slate-800 bg-slate-900/50 p-3 text-xs"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="truncate font-semibold text-slate-100">{row.label}</span>
+                <span className="shrink-0 rounded-full border border-slate-700 bg-slate-950 px-2 py-0.5 font-mono text-[11px] text-cyan-300">
+                  {row.wins}W · {row.ties}T ({row.trials})
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-1.5 font-mono text-[11px] text-slate-400">
+                <div>Avg TTFT: {avgTtft !== null ? `${avgTtft}ms` : "—"}</div>
+                <div>Avg Total: {avgTotal}ms</div>
+                <div>Faithfulness: {avgFaith !== null ? `${avgFaith}%` : "—"}</div>
+                <div>Relevancy: {avgRel !== null ? `${avgRel}%` : "—"}</div>
+              </div>
+              <div className="font-mono text-[11px] text-emerald-300">
+                Total Spend: ${row.totalCostUsd.toFixed(4)}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}

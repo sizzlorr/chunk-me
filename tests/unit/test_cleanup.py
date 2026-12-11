@@ -1,0 +1,106 @@
+"""Unit tests for periodic expired session document TTL cleanup."""
+
+import asyncio
+from datetime import UTC, datetime
+from types import TracebackType
+from typing import Any, cast
+from uuid import uuid4
+
+import pytest
+from sqlalchemy.dialects import postgresql
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+import chunk_me.core.cleanup as cleanup_module
+from chunk_me.core.cleanup import SessionCleanupWorker, purge_expired_session_documents
+
+
+class _FakeScalarResult:
+    def __init__(self, rows: list[Any]) -> None:
+        self._rows = rows
+
+    def all(self) -> list[Any]:
+        return list(self._rows)
+
+
+class _StubCleanupSession:
+    def __init__(self, deleted_ids: list[Any]) -> None:
+        self._deleted_ids = deleted_ids
+        self.statements: list[Any] = []
+        self.committed = False
+
+    async def __aenter__(self) -> "_StubCleanupSession":
+        return self
+
+    async def __aexit__(
+        self,
+        _exc_type: type[BaseException] | None,
+        _exc: BaseException | None,
+        _tb: TracebackType | None,
+    ) -> None:
+        return None
+
+    async def scalars(self, stmt: Any) -> _FakeScalarResult:
+        self.statements.append(stmt)
+        return _FakeScalarResult(self._deleted_ids)
+
+    async def commit(self) -> None:
+        self.committed = True
+
+
+async def test_purge_expired_session_documents_filters_non_demo_and_commits() -> None:
+    deleted_ids = [uuid4(), uuid4()]
+    stub_session = _StubCleanupSession(deleted_ids)
+    session_factory = cast(async_sessionmaker[AsyncSession], lambda: stub_session)
+    cutoff = datetime(2026, 12, 11, 12, 0, tzinfo=UTC)
+
+    deleted_count = await purge_expired_session_documents(session_factory, now=cutoff)
+
+    assert deleted_count == 2
+    assert stub_session.committed is True
+    assert len(stub_session.statements) == 1
+
+    compiled_sql = str(
+        stub_session.statements[0].compile(dialect=cast(Any, postgresql.dialect)()),
+    )
+    assert "DELETE FROM documents" in compiled_sql
+    assert "documents.is_demo IS false" in compiled_sql
+    assert "documents.expires_at IS NOT NULL" in compiled_sql
+    assert "documents.expires_at <" in compiled_sql
+
+
+async def test_session_cleanup_worker_survives_errors_and_stops_cleanly(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = 0
+
+    async def _fake_purge(
+        _session_factory: async_sessionmaker[AsyncSession],
+        *,
+        now: datetime | None = None,
+    ) -> int:
+        nonlocal calls
+        _ = now
+        calls += 1
+        if calls == 1:
+            raise RuntimeError("transient DB error")
+        return 1
+
+    orig_sleep = asyncio.sleep
+
+    async def _fast_sleep(_seconds: float) -> None:
+        await orig_sleep(0.001)
+
+    monkeypatch.setattr(cleanup_module, "purge_expired_session_documents", _fake_purge)
+    monkeypatch.setattr(asyncio, "sleep", _fast_sleep)
+
+    dummy_factory = cast(async_sessionmaker[AsyncSession], lambda: None)
+    worker = SessionCleanupWorker(dummy_factory, interval_seconds=1)
+    worker.start()
+
+    for _ in range(50):
+        if calls >= 3:
+            break
+        await orig_sleep(0.005)
+
+    await worker.stop()
+    assert calls >= 3
