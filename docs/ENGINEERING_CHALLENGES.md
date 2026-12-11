@@ -45,3 +45,31 @@ Inspection of the parser, chunker, and profiler revealed three compounding failu
 - Added targeted regression tests in [tests/unit/test_chunkers.py](../tests/unit/test_chunkers.py) (`test_markdown_chunker_eliminates_orphan_headers_and_preserves_hierarchy`, `test_markdown_chunker_oversized_section_adds_overlap_and_breadcrumbs`) and [tests/unit/test_analyzer.py](../tests/unit/test_analyzer.py) (`test_analyzer_detects_pdf_bold_subheadings_and_recommends_semantic`).
 - Verified full backend/frontend suite (`ruff check`, `ruff format --check`, `mypy --strict`, `pytest`, `npm run build`).
 - **Operational Note:** Existing PDF documents already stored in PostgreSQL should be re-indexed to regenerate chunks without orphan headers and evaluate the updated Profiler recommendation.
+
+
+---
+
+## Case #2: Neon Scale-to-Zero Idle SSL Disconnect in LangGraph `AsyncPostgresSaver` Pool
+
+### Context
+ChunkMe uses two PostgreSQL connection pools against serverless Neon Postgres:
+- SQLAlchemy's `AsyncEngine` (`asyncpg`) with `pool_pre_ping=True` and `pool_recycle=300` for application ORM and hybrid RRF queries.
+- `psycopg_pool.AsyncConnectionPool` for LangGraph's `AsyncPostgresSaver` HITL checkpointer (`POST /api/v1/documents/upload`, `POST /api/v1/documents/{id}/approve`, and `GET /api/v1/documents/{id}/profiler`).
+
+### Symptom
+After leaving the backend idle beyond Neon's ~5-minute compute suspend timeout, uploading a document via `POST /api/v1/documents/upload` failed with HTTP `500` inside `ProfilerAgent.start_profile()`:
+- `[warning] discarding closed connection: <psycopg.AsyncConnection [BAD]> [psycopg.pool]`
+- `psycopg.OperationalError: consuming input failed: SSL connection has been closed unexpectedly` at `AsyncPostgresSaver.aget_tuple()`.
+
+### Root Cause
+Unlike SQLAlchemy's engine (`pool_pre_ping=True`, `pool_recycle=300`), the inline `AsyncConnectionPool` in [src/chunk_me/main.py](../src/chunk_me/main.py) used `min_size=1` and default `psycopg_pool` settings (`check=None`, `max_idle=600.0`, `max_lifetime=3600.0`, no TCP keepalives). When Neon suspended idle compute and terminated the underlying TLS socket, `AsyncConnectionPool` handed that dead cached connection to `AsyncPostgresSaver.aget_tuple()` without pre-checking it, crashing the request on the first query (`[BAD]` was only detected on return/rollback).
+
+### Solution
+1. Extracted `create_checkpoint_pool(settings)` in [src/chunk_me/core/database.py](../src/chunk_me/core/database.py) and wired it into [src/chunk_me/main.py](../src/chunk_me/main.py):
+   - Enabled `check=AsyncConnectionPool.check_connection` so `psycopg_pool` executes a lightweight pre-ping before lending any pooled connection and transparently replaces dead SSL connections.
+   - Set `min_size=0`, `max_lifetime=float(settings.db_pool_recycle_seconds)` (`300s`), and `max_idle=min(180.0, max_lifetime)` (`180s`) so idle connections close cleanly before Neon's suspend window.
+   - Enabled PostgreSQL libpq TCP keepalives (`keepalives=1`, `keepalives_idle=30`, `keepalives_interval=10`, `keepalives_count=3`) in `kwargs`.
+
+### Verification / Impact
+- Added unit regression test `test_create_checkpoint_pool_enables_neon_pre_ping_and_idle_recycling` in [tests/unit/test_config.py](../tests/unit/test_config.py).
+- Verified `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy .`, and `uv run pytest -v` (including live Neon integration tests in [tests/integration/test_profiler_postgres.py](../tests/integration/test_profiler_postgres.py)).

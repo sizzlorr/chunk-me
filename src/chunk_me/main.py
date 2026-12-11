@@ -12,16 +12,17 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
-from psycopg import AsyncConnection
-from psycopg.rows import DictRow, dict_row
-from psycopg_pool import AsyncConnectionPool
 
 from chunk_me.agents.profiler import ProfilerAgent
 from chunk_me.api.v1.router import api_v1_router
 from chunk_me.core.budget import DailyBudgetTracker
 from chunk_me.core.cleanup import SessionCleanupWorker, recover_stale_indexes
 from chunk_me.core.config import Settings, get_settings
-from chunk_me.core.database import create_db_engine, create_session_factory
+from chunk_me.core.database import (
+    create_checkpoint_pool,
+    create_db_engine,
+    create_session_factory,
+)
 from chunk_me.core.logging import configure_logging, get_logger
 from chunk_me.core.redis import create_redis_client
 from chunk_me.observability import ObservabilityClient
@@ -88,18 +89,7 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         llm_concurrency=settings.arena_llm_concurrency,
     )
 
-    checkpoint_pool: AsyncConnectionPool[AsyncConnection[DictRow]] = AsyncConnectionPool(
-        conninfo=settings.checkpoint_database_url,
-        connection_class=AsyncConnection[DictRow],
-        min_size=1,
-        max_size=5,
-        open=False,
-        kwargs={
-            "autocommit": True,
-            "prepare_threshold": 0,
-            "row_factory": dict_row,
-        },
-    )
+    checkpoint_pool = create_checkpoint_pool(settings)
     await checkpoint_pool.open()
     checkpointer = AsyncPostgresSaver(checkpoint_pool)
     await checkpointer.setup()

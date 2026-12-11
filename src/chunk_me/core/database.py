@@ -6,6 +6,9 @@ from collections.abc import AsyncIterator
 from typing import cast
 
 from fastapi import Request
+from psycopg import AsyncConnection
+from psycopg.rows import DictRow, dict_row
+from psycopg_pool import AsyncConnectionPool
 from sqlalchemy import text
 from sqlalchemy.engine.url import make_url
 from sqlalchemy.ext.asyncio import (
@@ -62,6 +65,38 @@ def create_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSessi
         bind=engine,
         class_=AsyncSession,
         expire_on_commit=False,
+    )
+
+
+def create_checkpoint_pool(
+    settings: Settings,
+) -> AsyncConnectionPool[AsyncConnection[DictRow]]:
+    """Create a Neon-resilient psycopg connection pool for LangGraph ``AsyncPostgresSaver``.
+
+    Enables ``AsyncConnectionPool.check_connection`` pre-ping, TCP keepalives,
+    ``min_size=0``, and bounded ``max_idle`` / ``max_lifetime`` so connections closed
+    by Neon's ~5-minute scale-to-zero suspend are evicted before lending.
+    """
+    max_lifetime = float(settings.db_pool_recycle_seconds)
+    max_idle = min(180.0, max_lifetime)
+    return AsyncConnectionPool(
+        conninfo=settings.checkpoint_database_url,
+        connection_class=AsyncConnection[DictRow],
+        min_size=0,
+        max_size=5,
+        open=False,
+        check=AsyncConnectionPool.check_connection,
+        max_lifetime=max_lifetime,
+        max_idle=max_idle,
+        kwargs={
+            "autocommit": True,
+            "prepare_threshold": 0,
+            "row_factory": dict_row,
+            "keepalives": 1,
+            "keepalives_idle": 30,
+            "keepalives_interval": 10,
+            "keepalives_count": 3,
+        },
     )
 
 

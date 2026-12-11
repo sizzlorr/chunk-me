@@ -1,10 +1,11 @@
 """Unit tests for configuration, URL derivation, and Neon/Upstash readiness."""
 
 import pytest
+from psycopg_pool import AsyncConnectionPool
 from pydantic import SecretStr, ValidationError
 
 from chunk_me.core.config import Settings
-from chunk_me.core.database import prepare_asyncpg_engine_args
+from chunk_me.core.database import create_checkpoint_pool, prepare_asyncpg_engine_args
 from chunk_me.core.security import verify_passcode
 
 
@@ -178,3 +179,24 @@ def test_production_requires_explicit_credentials_and_strong_jwt_secret(
         gemini_api_key=SecretStr("AIza-test-prod-key"),
     )
     assert prod_settings.app_env == "production"
+
+
+def test_create_checkpoint_pool_enables_neon_pre_ping_and_idle_recycling() -> None:
+    settings = Settings(
+        database_url=SecretStr(
+            "postgresql+asyncpg://user:pass@ep-cool-123.neon.tech:5432/neondb?sslmode=require"
+        ),
+        db_pool_recycle_seconds=300,
+    )
+    pool = create_checkpoint_pool(settings)
+
+    assert pool.min_size == 0
+    assert pool.max_size == 5
+    assert pool.max_lifetime == 300.0
+    assert pool.max_idle == 180.0
+    assert pool._check is AsyncConnectionPool.check_connection
+    assert isinstance(pool.kwargs, dict)
+    assert pool.kwargs["autocommit"] is True
+    assert pool.kwargs["prepare_threshold"] == 0
+    assert pool.kwargs["keepalives"] == 1
+    assert pool.kwargs["keepalives_idle"] == 30
