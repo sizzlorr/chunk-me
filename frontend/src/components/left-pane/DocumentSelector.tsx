@@ -1,9 +1,22 @@
-import { FileText, Lock, Trash2 } from "lucide-react";
+import { ChevronDown, FileText, Lock, Trash2 } from "lucide-react";
+import { useState } from "react";
 import type { DocumentSummary } from "../../api/types";
+
+const DEMO_COLLAPSED_STORAGE_KEY = "chunkme_demo_docs_collapsed_v2";
+
+function loadDemoCollapsed(): boolean {
+  try {
+    return window.localStorage.getItem(DEMO_COLLAPSED_STORAGE_KEY) !== "false";
+  } catch {
+    return false;
+  }
+}
 
 interface DocumentSelectorProps {
   documents: DocumentSummary[];
   selectedDocumentId: string | null;
+  uploading?: boolean;
+  onTriggerUpload?: () => void;
   onSelect: (documentId: string) => void;
   onDelete: (documentId: string) => void;
   deletingId: string | null;
@@ -22,23 +35,92 @@ function formatBytes(bytes: number): string {
 export function DocumentSelector({
   documents,
   selectedDocumentId,
+  uploading = false,
+  onTriggerUpload,
   onSelect,
   onDelete,
   deletingId,
 }: DocumentSelectorProps) {
+  const [demoCollapsed, setDemoCollapsed] = useState<boolean>(() => loadDemoCollapsed());
   const demoDocs = documents.filter((doc) => doc.is_demo);
   const sessionDocs = documents.filter((doc) => !doc.is_demo);
+  const hasSelectedDemo = demoDocs.some((doc) => doc.id === selectedDocumentId);
 
-  function renderGroup(title: string, items: DocumentSummary[], emptyLabel: string) {
+  function handleToggleDemo() {
+    setDemoCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(DEMO_COLLAPSED_STORAGE_KEY, String(next));
+      } catch {
+        // Ignore storage write failures.
+      }
+      return next;
+    });
+  }
+
+  function renderGroup(
+    title: string,
+    items: DocumentSummary[],
+    emptyLabel: string,
+    options?: {
+      collapsible?: { collapsed: boolean; hasActiveItem?: boolean; onToggle: () => void };
+      onActionClick?: () => void;
+      actionDisabled?: boolean;
+    }
+  ) {
+    const collapsible = options?.collapsible;
     return (
       <div className="space-y-1.5">
-        <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-          {title}
-        </h3>
-        {items.length === 0 ? (
-          <p className="rounded-lg border border-dashed border-slate-800 px-3 py-2 text-[13px] text-slate-500">
-            {emptyLabel}
-          </p>
+        {collapsible ? (
+          <button
+            type="button"
+            aria-expanded={!collapsible.collapsed}
+            onClick={collapsible.onToggle}
+            className="flex w-full items-center justify-between gap-2 text-left text-xs font-semibold uppercase tracking-wider text-slate-400 transition hover:text-slate-200"
+          >
+            <span className="flex items-center gap-1.5">
+              <span>{title}</span>
+              <span className="rounded bg-slate-800/90 px-1.5 py-0.5 font-mono text-[11px] font-medium text-slate-400">
+                {items.length}
+              </span>
+              {collapsible.collapsed && collapsible.hasActiveItem && (
+                <span
+                  className="h-1.5 w-1.5 rounded-full bg-cyan-400"
+                  title="Your selected document is inside this collapsed section"
+                />
+              )}
+            </span>
+            <ChevronDown
+              className={`h-3.5 w-3.5 shrink-0 transition-transform duration-200 ${
+                collapsible.collapsed ? "-rotate-90" : ""
+              }`}
+            />
+          </button>
+        ) : (
+          <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-400">
+            <span>
+              {title}
+            </span>
+            <span className="rounded bg-slate-800/90 px-1.5 py-0.5 font-mono text-[11px] font-medium text-slate-400">
+              {items.length}
+            </span>
+          </div>
+        )}
+        {collapsible?.collapsed ? null : items.length === 0 ? (
+          options?.onActionClick ? (
+            <button
+              type="button"
+              onClick={options.onActionClick}
+              disabled={options.actionDisabled}
+              className="w-full rounded-lg border border-dashed border-slate-800 px-3 py-2 text-left text-sm text-slate-400 transition hover:border-cyan-500/50 hover:bg-slate-900/50 hover:text-slate-200 disabled:cursor-wait disabled:opacity-50"
+            >
+              {emptyLabel}
+            </button>
+          ) : (
+            <p className="rounded-lg border border-dashed border-slate-800 px-3 py-2 text-sm text-slate-400">
+              {emptyLabel}
+            </p>
+          )
         ) : (
           <ul className="space-y-1.5">
             {items.map((doc) => {
@@ -65,7 +147,7 @@ export function DocumentSelector({
                       />
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5">
-                          <span className="truncate text-[13px] font-medium">{doc.filename}</span>
+                          <span className="truncate text-sm font-medium">{doc.filename}</span>
                           {doc.is_demo && (
                             <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-slate-800 px-1.5 py-0.5 text-[11px] font-medium text-slate-400">
                               <Lock className="h-2.5 w-2.5" />
@@ -73,7 +155,7 @@ export function DocumentSelector({
                             </span>
                           )}
                         </div>
-                        <div className="mt-0.5 flex items-center gap-2 text-xs text-slate-500">
+                        <div className="mt-0.5 flex items-center gap-2 text-xs text-slate-400">
                           <span>{formatBytes(doc.byte_size)}</span>
                           <span>·</span>
                           <span>
@@ -111,8 +193,25 @@ export function DocumentSelector({
 
   return (
     <div className="space-y-4">
-      {renderGroup("Demo Workspace (Read-Only)", demoDocs, "No demo documents seeded yet.")}
-      {renderGroup("Session Uploads", sessionDocs, "Upload a .pdf, .md, or .txt file below.")}
+      {renderGroup(
+          "Demo Workspace (Read-Only)",
+          demoDocs,
+          "No demo documents seeded yet.", {
+        collapsible: {
+          collapsed: demoCollapsed,
+          hasActiveItem: hasSelectedDemo,
+          onToggle: handleToggleDemo,
+        },
+      })}
+      {renderGroup(
+        "Session Uploads",
+        sessionDocs,
+        "Click + above or drop a .pdf, .md, or .txt file here.",
+        {
+          onActionClick: onTriggerUpload,
+          actionDisabled: uploading,
+        }
+      )}
     </div>
   );
 }

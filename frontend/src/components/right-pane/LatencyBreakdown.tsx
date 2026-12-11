@@ -1,109 +1,185 @@
-import { Gauge } from "lucide-react";
+import { ChevronDown, Gauge } from "lucide-react";
+import { useState } from "react";
 import type { ArenaRunRead, RetrievalTelemetry } from "../../api/types";
+import { formatDurationMs } from "../../utils/format";
 import { Tooltip } from "../ui/Tooltip";
 
 interface LatencyBreakdownProps {
   run: ArenaRunRead;
 }
 
-function StageRow({
-  label,
-  valueMs,
-  totalMs,
-  colorClass,
-  tooltip,
-  tooltipAlign = "left",
-  tooltipPosition = "top",
-}: {
-  label: string;
-  valueMs: number;
-  totalMs: number;
-  colorClass: string;
-  tooltip?: string;
-  tooltipAlign?: "left" | "center" | "right";
-  tooltipPosition?: "top" | "bottom";
-}) {
-  const safeTotal = Math.max(1, totalMs);
-  const widthPct = Math.min(100, Math.max(4, Math.round((valueMs / safeTotal) * 100)));
-  return (
-    <div className="space-y-1">
-      <div className="flex items-center justify-between gap-2 text-xs">
-        {tooltip ? (
-          <Tooltip align={tooltipAlign} position={tooltipPosition} content={tooltip}>
-            <span className="cursor-help text-slate-400 transition-colors hover:text-slate-200">
-              {label}
-            </span>
-          </Tooltip>
-        ) : (
-          <span className="text-slate-400">{label}</span>
-        )}
-        <span className="shrink-0 font-mono text-slate-200">{Math.round(valueMs)}ms</span>
-      </div>
-      <div className="h-1.5 overflow-hidden rounded-full bg-slate-800">
-        <div className={`h-full ${colorClass}`} style={{ width: `${widthPct}%` }} />
-      </div>
-    </div>
-  );
+interface SpeedBadge {
+  text: string;
+  classes: string;
+  fasterSide: "a" | "b" | null;
 }
 
-function RetrievalStageCard({
+function formatSpeedBadge(
+  valA: number | null,
+  valB: number | null,
+  failedA = false,
+  failedB = false
+): SpeedBadge {
+  if (failedA && failedB) {
+    return {
+      text: "Both failed",
+      classes: "border-rose-500/35 bg-rose-500/10 text-rose-300",
+      fasterSide: null,
+    };
+  }
+  if (failedA) {
+    return {
+      text: "A failed",
+      classes: "border-rose-500/35 bg-rose-500/10 text-rose-300",
+      fasterSide: "b",
+    };
+  }
+  if (failedB) {
+    return {
+      text: "B failed",
+      classes: "border-rose-500/35 bg-rose-500/10 text-rose-300",
+      fasterSide: "a",
+    };
+  }
+  if (valA === null || valB === null || valA <= 0 || valB <= 0) {
+    return {
+      text: "—",
+      classes: "border-slate-700/80 bg-slate-800/60 text-slate-400",
+      fasterSide: null,
+    };
+  }
+
+  const diff = Math.abs(valA - valB);
+  const slower = Math.max(valA, valB);
+  const faster = Math.min(valA, valB);
+  if (diff < 20 || diff / slower < 0.05) {
+    return {
+      text: "Tie",
+      classes: "border-slate-700/80 bg-slate-800/60 text-slate-400",
+      fasterSide: null,
+    };
+  }
+
+  const fasterSide: "a" | "b" = valA < valB ? "a" : "b";
+  const sideLabel = fasterSide === "a" ? "A" : "B";
+  const ratio = slower / faster;
+  const label =
+    ratio >= 1.5
+      ? `${sideLabel} ${ratio.toFixed(1)}× faster`
+      : `${sideLabel} ${Math.round(((slower - faster) / slower) * 100)}% faster`;
+
+  return {
+    text: label,
+    classes:
+      fasterSide === "a"
+        ? "border-cyan-500/30 bg-cyan-500/10 text-cyan-300"
+        : "border-indigo-500/30 bg-indigo-500/10 text-indigo-300",
+    fasterSide,
+  };
+}
+
+function RetrievalWaterfallRow({
   heading,
+  headingAccent = "text-slate-300",
   telemetry,
+  maxTotalMs,
 }: {
   heading: string;
+  headingAccent?: string;
   telemetry: RetrievalTelemetry;
+  maxTotalMs: number;
 }) {
+  const safeMax = Math.max(1, maxTotalMs);
+  const barScalePct = Math.min(100, Math.max(8, (telemetry.total_ms / safeMax) * 100));
+  const stageSum = Math.max(
+    1,
+    telemetry.embed_ms +
+      telemetry.db_search_ms +
+      (telemetry.reranker_enabled ? telemetry.rerank_ms : 0)
+  );
+  const embedPct = (telemetry.embed_ms / stageSum) * 100;
+  const rrfPct = (telemetry.db_search_ms / stageSum) * 100;
+  const rerankPct = telemetry.reranker_enabled ? (telemetry.rerank_ms / stageSum) * 100 : 0;
+
   return (
-    <div className="space-y-2 rounded-lg border border-slate-800/80 bg-slate-950/60 p-2.5">
-      <div className="flex items-center justify-between text-xs">
-        <span className="font-medium text-slate-300">{heading}</span>
+    <div className="space-y-1.5">
+      <div className="flex items-center justify-between gap-2 text-xs">
+        <span className={`truncate font-medium ${headingAccent}`}>{heading}</span>
         <Tooltip
           align="right"
           position="bottom"
-          content="Total end-to-end retrieval latency across query embedding, PostgreSQL hybrid search, and optional reranking."
+          content="Total time spent finding and ranking the most relevant passages from your document."
         >
-          <span className="cursor-help font-mono text-cyan-300 transition-colors hover:text-cyan-200">
-            {Math.round(telemetry.total_ms)}ms
+          <span className="shrink-0 cursor-help font-mono tabular-nums text-cyan-300 transition-colors hover:text-cyan-200">
+            {formatDurationMs(telemetry.total_ms)}
           </span>
         </Tooltip>
       </div>
 
-      <StageRow
-        label="Query Embed (768d)"
-        valueMs={telemetry.embed_ms}
-        totalMs={telemetry.total_ms}
-        colorClass="bg-cyan-400"
-        tooltip="Time spent generating (or loading from Redis cache) the 768-dimensional Gemini embedding vector for your query."
-        tooltipAlign="left"
-        tooltipPosition="top"
-      />
-      <StageRow
-        label="Postgres Hybrid RRF"
-        valueMs={telemetry.db_search_ms}
-        totalMs={telemetry.total_ms}
-        colorClass="bg-indigo-400"
-        tooltip="Time spent running PostgreSQL pgvector dense cosine search + GIN full-text sparse search fused via Reciprocal Rank Fusion."
-        tooltipAlign="left"
-        tooltipPosition="top"
-      />
-      {telemetry.reranker_enabled && (
-        <StageRow
-          label="FlashRank Cross-Encoder"
-          valueMs={telemetry.rerank_ms}
-          totalMs={telemetry.total_ms}
-          colorClass="bg-amber-400"
-          tooltip="Time spent rescoring fused candidates with the local ONNX ms-marco-MiniLM-L-12-v2 cross-encoder reranker."
-          tooltipAlign="left"
-          tooltipPosition="top"
-        />
-      )}
+      <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800/90">
+        <div className="flex h-full overflow-hidden rounded-full" style={{ width: `${barScalePct}%` }}>
+          {telemetry.embed_ms > 0 && (
+            <div
+              className="h-full bg-cyan-400"
+              style={{ width: `${embedPct}%`, minWidth: "3px" }}
+            />
+          )}
+          {telemetry.db_search_ms > 0 && (
+            <div
+              className="h-full border-l border-slate-950/60 bg-indigo-400"
+              style={{ width: `${rrfPct}%`, minWidth: "3px" }}
+            />
+          )}
+          {telemetry.reranker_enabled && telemetry.rerank_ms > 0 && (
+            <div
+              className="h-full border-l border-slate-950/60 bg-amber-400"
+              style={{ width: `${rerankPct}%`, minWidth: "3px" }}
+            />
+          )}
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 font-mono text-xs text-slate-400">
+        <Tooltip
+          align="left"
+          position="top"
+          content="Time spent turning your question into a searchable format (faster when cached)."
+        >
+          <span className="inline-flex cursor-help items-center gap-1 hover:text-slate-200">
+            <span className="h-1.5 w-1.5 rounded-full bg-cyan-400" />
+            Embed {formatDurationMs(telemetry.embed_ms)}
+          </span>
+        </Tooltip>
+        <Tooltip
+          align="center"
+          position="top"
+          content="Time spent searching your document by both meaning and exact keywords, then combining the results."
+        >
+          <span className="inline-flex cursor-help items-center gap-1 hover:text-slate-200">
+            <span className="h-1.5 w-1.5 rounded-full bg-indigo-400" />
+            RRF {formatDurationMs(telemetry.db_search_ms)}
+          </span>
+        </Tooltip>
+        {telemetry.reranker_enabled && (
+          <Tooltip
+            align="right"
+            position="top"
+            content="Time spent double-checking the top search matches to put the best passages first."
+          >
+            <span className="inline-flex cursor-help items-center gap-1 hover:text-slate-200">
+              <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
+              Rerank {formatDurationMs(telemetry.rerank_ms)}
+            </span>
+          </Tooltip>
+        )}
+      </div>
 
       <Tooltip
         align="left"
         position="top"
-        content="Candidate counts through each funnel stage: Dense vector top-k, Sparse FTS top-k, RRF fused unique rows, and final hydrated chunks."
+        content="How matches were narrowed down: meaning matches + keyword matches → unique combined results → final passages sent to the AI."
       >
-        <div className="cursor-help pt-1 font-mono text-[11px] text-slate-500">
+        <div className="cursor-help font-mono text-xs text-slate-400">
           Dense {telemetry.dense_candidates} · Sparse {telemetry.sparse_candidates} → Fused{" "}
           {telemetry.fused_candidates} → Hydrated {telemetry.hydrated_candidates}
         </div>
@@ -112,72 +188,209 @@ function RetrievalStageCard({
   );
 }
 
-export function LatencyBreakdown({ run }: LatencyBreakdownProps) {
-  const isStrategyMode = run.mode === "strategy_comparison" && run.retrieval_b !== null;
-  const maxGenMs = Math.max(1, run.metrics_a.total_ms, run.metrics_b.total_ms);
+function HeadToHeadLatencyRow({
+  label,
+  tooltip,
+  valA,
+  valB,
+  failedA = false,
+  failedB = false,
+}: {
+  label: string;
+  tooltip: string;
+  valA: number | null;
+  valB: number | null;
+  failedA?: boolean;
+  failedB?: boolean;
+}) {
+  const badge = formatSpeedBadge(valA, valB, failedA, failedB);
+  const safeA = valA !== null && valA > 0 ? valA : 0;
+  const safeB = valB !== null && valB > 0 ? valB : 0;
+  const total = safeA + safeB;
+  const shareA = total > 0 ? (safeA / total) * 100 : 0;
+  const shareB = total > 0 ? (safeB / total) * 100 : 0;
+
+  const displayA = failedA && safeA === 0 ? "Failed" : valA !== null && valA > 0 ? formatDurationMs(valA) : "—";
+  const displayB = failedB && safeB === 0 ? "Failed" : valB !== null && valB > 0 ? formatDurationMs(valB) : "—";
 
   return (
-    <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/50 p-3.5">
-      <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-300">
-        <Gauge className="h-3.5 w-3.5 text-cyan-400" />
+    <div className="space-y-1.5 rounded-lg border border-slate-800/70 bg-slate-950/40 px-2.5 py-2">
+      <div className="flex items-center justify-between gap-2 text-xs">
+        <Tooltip align="left" position="top" content={tooltip}>
+          <span className="cursor-help font-medium text-slate-200 transition-colors hover:text-white">
+            {label}
+          </span>
+        </Tooltip>
+        <Tooltip
+          align="right"
+          position="top"
+          content="Shorter time is faster. The bar compares how long each side took, with the faster side highlighted."
+        >
+          <span
+            className={`cursor-help rounded border px-1.5 py-0.5 font-mono text-[11px] font-semibold ${badge.classes}`}
+          >
+            {badge.text}
+          </span>
+        </Tooltip>
+      </div>
+
+      <div className="flex items-center justify-between font-mono text-xs tabular-nums">
+        <span
+          className={
+            failedA && safeA === 0
+              ? "text-rose-300"
+              : badge.fasterSide === "a"
+                ? "font-semibold text-cyan-200"
+                : "text-cyan-300/75"
+          }
+        >
+          A {displayA}
+        </span>
+        <span
+          className={
+            failedB && safeB === 0
+              ? "text-rose-300"
+              : badge.fasterSide === "b"
+                ? "font-semibold text-indigo-200"
+                : "text-indigo-300/75"
+          }
+        >
+          B {displayB}
+        </span>
+      </div>
+
+      <div className="flex h-2 w-full overflow-hidden rounded-full bg-slate-800/90">
+        {total > 0 && (
+          <>
+            <div
+              className={`h-full transition-all duration-300 ${
+                badge.fasterSide === "a" || badge.fasterSide === null
+                  ? "bg-cyan-400"
+                  : "bg-cyan-400/35"
+              }`}
+              style={{ width: `${shareA}%` }}
+            />
+            {safeA > 0 && safeB > 0 && <div className="h-full w-px shrink-0 bg-slate-950" />}
+            <div
+              className={`h-full transition-all duration-300 ${
+                badge.fasterSide === "b" || badge.fasterSide === null
+                  ? "bg-indigo-400"
+                  : "bg-indigo-400/35"
+              }`}
+              style={{ width: `${shareB}%` }}
+            />
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function LatencyBreakdown({ run }: LatencyBreakdownProps) {
+  const [expanded, setExpanded] = useState(true);
+  const isStrategyMode = run.mode === "strategy_comparison" && run.retrieval_b !== null;
+  const retA = run.retrieval_a.telemetry;
+  const retB = run.retrieval_b?.telemetry ?? null;
+  const maxRetrievalMs = retB ? Math.max(1, retA.total_ms, retB.total_ms) : Math.max(1, retA.total_ms);
+  const retrievalSpeedBadge = retB ? formatSpeedBadge(retA.total_ms, retB.total_ms) : null;
+
+  return (
+    <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-3.5">
+      <button
+        type="button"
+        aria-expanded={expanded}
+        onClick={() => setExpanded((prev) => !prev)}
+        className="flex w-full items-center gap-1.5 text-left text-xs font-semibold uppercase tracking-wider text-slate-300 transition hover:text-white"
+      >
+        <Gauge className="h-3.5 w-3.5 shrink-0 text-cyan-400" />
         <Tooltip
           align="left"
           position="bottom"
-          content="Wall-clock timing breakdown of each retrieval stage and parallel LLM generation side for the selected Arena run."
+          focusable={false}
+          content="Visual breakdown of how long it took to search your document and generate each answer."
         >
           <span className="cursor-help transition-colors hover:text-white">
             Latency Waterfall
           </span>
         </Tooltip>
-      </div>
+        <ChevronDown
+          className={`ml-auto h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform duration-200 ${
+            expanded ? "rotate-180" : ""
+          }`}
+        />
+      </button>
 
-      {isStrategyMode && run.retrieval_b ? (
-        <div className="space-y-2">
-          <RetrievalStageCard
-            heading={`Retrieval A · ${run.retrieval_a.telemetry.strategy}`}
-            telemetry={run.retrieval_a.telemetry}
+      {expanded && (
+        <div className="mt-3 space-y-3">
+
+      {isStrategyMode && retB ? (
+        <div className="space-y-3 rounded-lg border border-slate-800/80 bg-slate-950/60 p-2.5">
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className="font-medium text-slate-300">Retrieval Waterfall (A vs B)</span>
+            {retrievalSpeedBadge && (
+              <span
+                className={`rounded border px-1.5 py-0.5 font-mono text-[11px] font-semibold ${retrievalSpeedBadge.classes}`}
+              >
+                {retrievalSpeedBadge.text}
+              </span>
+            )}
+          </div>
+          <RetrievalWaterfallRow
+            heading={`A · ${retA.strategy}`}
+            headingAccent="text-cyan-200"
+            telemetry={retA}
+            maxTotalMs={maxRetrievalMs}
           />
-          <RetrievalStageCard
-            heading={`Retrieval B · ${run.retrieval_b.telemetry.strategy}`}
-            telemetry={run.retrieval_b.telemetry}
-          />
+          <div className="border-t border-slate-800/70 pt-2.5">
+            <RetrievalWaterfallRow
+              heading={`B · ${retB.strategy}`}
+              headingAccent="text-indigo-200"
+              telemetry={retB}
+              maxTotalMs={maxRetrievalMs}
+            />
+          </div>
         </div>
       ) : (
-        <RetrievalStageCard
-          heading={`Shared Retrieval · ${run.retrieval_a.telemetry.strategy || "index"}`}
-          telemetry={run.retrieval_a.telemetry}
-        />
+        <div className="rounded-lg border border-slate-800/80 bg-slate-950/60 p-2.5">
+          <RetrievalWaterfallRow
+            heading={`Shared Retrieval · ${retA.strategy || "index"}`}
+            telemetry={retA}
+            maxTotalMs={maxRetrievalMs}
+          />
+        </div>
       )}
 
-      <div className="space-y-2 rounded-lg border border-slate-800/80 bg-slate-950/60 p-2.5">
+      <div className="space-y-2.5 rounded-lg border border-slate-800/80 bg-slate-950/60 p-2.5">
         <Tooltip
           align="left"
           position="top"
-          content="Parallel streaming generation latency for Side A and Side B. Bars are scaled relative to the slower side."
+          content="Side-by-side speed comparison of how quickly each AI wrote its answer."
         >
           <div className="cursor-help text-xs font-medium text-slate-300 transition-colors hover:text-white">
             Generation Timing
           </div>
         </Tooltip>
-        <StageRow
-          label={`Side A (${run.model_a}) · TTFT ${run.metrics_a.ttft_ms !== null ? `${Math.round(run.metrics_a.ttft_ms)}ms` : "—"}`}
-          valueMs={run.metrics_a.total_ms}
-          totalMs={maxGenMs}
-          colorClass="bg-cyan-400"
-          tooltip="TTFT is Time to First Token (stream responsiveness); the right-hand value is total streaming time until completion."
-          tooltipAlign="left"
-          tooltipPosition="top"
+
+        <HeadToHeadLatencyRow
+          label="TTFT"
+          tooltip="Time to first word — how long until the answer starts appearing on screen."
+          valA={run.metrics_a.ttft_ms}
+          valB={run.metrics_b.ttft_ms}
+          failedA={Boolean(run.metrics_a.error)}
+          failedB={Boolean(run.metrics_b.error)}
         />
-        <StageRow
-          label={`Side B (${run.model_b}) · TTFT ${run.metrics_b.ttft_ms !== null ? `${Math.round(run.metrics_b.ttft_ms)}ms` : "—"}`}
-          valueMs={run.metrics_b.total_ms}
-          totalMs={maxGenMs}
-          colorClass="bg-indigo-400"
-          tooltip="TTFT is Time to First Token (stream responsiveness); the right-hand value is total streaming time until completion."
-          tooltipAlign="left"
-          tooltipPosition="top"
+
+        <HeadToHeadLatencyRow
+          label="Total Generation"
+          tooltip="Total time from starting the answer until the last word finishes (or it fails)."
+          valA={run.metrics_a.total_ms}
+          valB={run.metrics_b.total_ms}
+          failedA={Boolean(run.metrics_a.error) && !run.response_a.trim()}
+          failedB={Boolean(run.metrics_b.error) && !run.response_b.trim()}
         />
       </div>
+        </div>
+      )}
     </div>
   );
 }

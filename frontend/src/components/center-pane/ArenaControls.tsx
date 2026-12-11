@@ -66,20 +66,21 @@ export function ArenaControls({
   const canCompareStrategies = readyIndexes.length >= 2;
 
   return (
-    <div className="shrink-0 space-y-2.5 border-b border-slate-800/80 bg-slate-950/90 px-4 py-3">
+    <div className="shrink-0 border-b border-slate-800/80 bg-slate-950/90 px-8 py-3">
+      <div className="mx-auto w-full max-w-7xl space-y-2.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="inline-flex rounded-xl border border-slate-800 bg-slate-900/90 p-0.5">
           <Tooltip
             align="left"
             position="bottom"
             focusable={false}
-            content="Compare two LLMs side-by-side using the exact same retrieved context chunks from a single strategy index."
+            content="Compare two AI models side-by-side using the exact same passages from your document."
           >
             <button
               type="button"
               disabled={disabled}
               onClick={() => onModeChange("model_comparison")}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[13px] font-medium transition ${
+              className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-sm font-medium transition ${
                 mode === "model_comparison"
                   ? "bg-cyan-500/20 text-cyan-200"
                   : "text-slate-400 hover:text-slate-200"
@@ -95,15 +96,15 @@ export function ArenaControls({
             focusable={false}
             content={
               canCompareStrategies
-                ? "Compare two different chunking strategies side-by-side using the same LLM."
-                : "Requires at least 2 ready chunking strategy indexes on this document."
+                ? "Compare two different ways of splitting your document using the same AI model."
+                : "Add and finish indexing at least 2 strategies on this document to unlock this mode."
             }
           >
             <button
               type="button"
               disabled={disabled || !canCompareStrategies}
               onClick={() => onModeChange("strategy_comparison")}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[13px] font-medium transition disabled:cursor-not-allowed disabled:opacity-45 ${
+              className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-45 ${
                 mode === "strategy_comparison"
                   ? "bg-indigo-500/20 text-indigo-200"
                   : "text-slate-400 hover:text-slate-200"
@@ -115,12 +116,12 @@ export function ArenaControls({
           </Tooltip>
         </div>
 
-        <div className="flex items-center gap-3 text-[13px]">
+        <div className="flex items-center gap-3 text-sm">
           <Tooltip
             align="right"
             position="bottom"
             focusable={false}
-            content="Top-K Chunks — number of highest-ranked retrieved chunks passed into each model's prompt context."
+            content="Number of top-matching passages sent to each AI model to answer your question."
           >
             <label className="inline-flex items-center gap-1.5 text-slate-400">
               <SlidersHorizontal className="h-3.5 w-3.5 text-slate-500" />
@@ -130,7 +131,7 @@ export function ArenaControls({
                   value={topK}
                   disabled={disabled}
                   onChange={(event) => onTopKChange(Number(event.target.value))}
-                  className="appearance-none rounded-lg border border-slate-800 bg-slate-900 py-1.5 pl-2.5 pr-7 text-[13px] text-slate-200 focus:border-cyan-500 focus:outline-none"
+                  className="appearance-none rounded-lg border border-slate-800 bg-slate-900 py-1.5 pl-2.5 pr-7 text-sm text-slate-200 focus:border-cyan-500 focus:outline-none"
                 >
                   {[3, 5, 8, 10].map((k) => (
                     <option key={k} value={k}>
@@ -173,7 +174,7 @@ export function ArenaControls({
                 disabled={disabled || clearingHistory}
                 onClick={onClearHistory}
                 aria-label="Clear Arena history"
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900/70 px-2.5 py-1 text-[13px] text-slate-300 transition hover:border-rose-500/40 hover:bg-rose-950/50 hover:text-rose-200 disabled:cursor-not-allowed disabled:opacity-45"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900/70 px-2.5 py-1 text-sm text-slate-300 transition hover:border-rose-500/40 hover:bg-rose-950/50 hover:text-rose-200 disabled:cursor-not-allowed disabled:opacity-45"
               >
                 <Trash2 className="h-3.5 w-3.5" />
                 <span>{clearingHistory ? "Clearing..." : "Clear History"}</span>
@@ -190,7 +191,7 @@ export function ArenaControls({
               align="left"
               position="bottom"
               focusable={false}
-              content="Chunking strategy index used to retrieve context passages shared equally by both Model A and Model B."
+              content="The document setup used to find passages shared by both Model A and Model B."
             >
               <span className="cursor-help transition-colors hover:text-slate-200">
                 Shared Strategy Index
@@ -201,7 +202,7 @@ export function ArenaControls({
                 value={indexAId}
                 disabled={disabled || readyIndexes.length === 0}
                 onChange={(event) => onIndexAChange(event.target.value)}
-                className="w-full appearance-none rounded-lg border border-slate-800 bg-slate-900 py-2 pl-2.5 pr-8 text-[13px] text-slate-100 focus:border-cyan-500 focus:outline-none"
+                className="w-full appearance-none rounded-lg border border-slate-800 bg-slate-900 py-2 pl-2.5 pr-8 text-sm text-slate-100 focus:border-cyan-500 focus:outline-none"
               >
                 {readyIndexes.map((idx) => (
                   <option key={idx.id} value={idx.id}>
@@ -214,7 +215,9 @@ export function ArenaControls({
           </label>
 
           <div className="space-y-1 text-xs text-cyan-300">
-            <span>Model A</span>
+            <div>
+              <span>Model A</span>
+            </div>
             <ModelSelect
               models={models}
               value={modelA}
@@ -226,7 +229,9 @@ export function ArenaControls({
           </div>
 
           <div className="space-y-1 text-xs text-indigo-300">
-            <span>Model B</span>
+            <div>
+              <span>Model B</span>
+            </div>
             <ModelSelect
               models={models}
               value={modelB}
@@ -242,7 +247,7 @@ export function ArenaControls({
               align="right"
               position="bottom"
               focusable={false}
-              content="LLM-as-a-Judge model — independently grades Side A and Side B on faithfulness, relevancy, and citation accuracy."
+              content="The AI judge that grades both answers on accuracy, relevance, and how well they cite the document."
             >
               <span className="inline-flex cursor-help items-center gap-1 text-slate-400 hover:text-slate-200">
                 <Scale className="h-3 w-3 text-indigo-400" />
@@ -266,7 +271,7 @@ export function ArenaControls({
               align="left"
               position="bottom"
               focusable={false}
-              content="First chunking strategy index evaluated on Side A using the shared LLM."
+              content="First document-splitting setup tested on Side A."
             >
               <span className="cursor-help transition-colors hover:text-cyan-200">Strategy A</span>
             </Tooltip>
@@ -275,7 +280,7 @@ export function ArenaControls({
                 value={indexAId}
                 disabled={disabled}
                 onChange={(event) => onIndexAChange(event.target.value)}
-                className="w-full appearance-none rounded-lg border border-cyan-500/30 bg-slate-900 py-2 pl-2.5 pr-8 text-[13px] text-slate-100 focus:border-cyan-400 focus:outline-none"
+                className="w-full appearance-none rounded-lg border border-cyan-500/30 bg-slate-900 py-2 pl-2.5 pr-8 text-sm text-slate-100 focus:border-cyan-400 focus:outline-none"
               >
                 {readyIndexes.map((idx) => (
                   <option key={idx.id} value={idx.id}>
@@ -292,7 +297,7 @@ export function ArenaControls({
               align="left"
               position="bottom"
               focusable={false}
-              content="Second chunking strategy index evaluated on Side B using the same shared LLM."
+              content="Second document-splitting setup tested on Side B."
             >
               <span className="cursor-help transition-colors hover:text-indigo-200">Strategy B</span>
             </Tooltip>
@@ -301,7 +306,7 @@ export function ArenaControls({
                 value={indexBId}
                 disabled={disabled}
                 onChange={(event) => onIndexBChange(event.target.value)}
-                className="w-full appearance-none rounded-lg border border-indigo-500/30 bg-slate-900 py-2 pl-2.5 pr-8 text-[13px] text-slate-100 focus:border-indigo-400 focus:outline-none"
+                className="w-full appearance-none rounded-lg border border-indigo-500/30 bg-slate-900 py-2 pl-2.5 pr-8 text-sm text-slate-100 focus:border-indigo-400 focus:outline-none"
               >
                 {readyIndexes.map((idx) => (
                   <option key={idx.id} value={idx.id}>
@@ -314,7 +319,9 @@ export function ArenaControls({
           </label>
 
           <div className="space-y-1 text-xs text-slate-400">
-            <span>Shared Model</span>
+            <div>
+              <span>Shared Model</span>
+            </div>
             <ModelSelect
               models={models}
               value={modelA}
@@ -330,7 +337,7 @@ export function ArenaControls({
               align="right"
               position="bottom"
               focusable={false}
-              content="LLM-as-a-Judge model — independently grades Side A and Side B on faithfulness, relevancy, and citation accuracy."
+              content="The AI judge that grades both answers on accuracy, relevance, and how well they cite the document."
             >
               <span className="inline-flex cursor-help items-center gap-1 text-slate-400 hover:text-slate-200">
                 <Scale className="h-3 w-3 text-indigo-400" />
@@ -348,6 +355,7 @@ export function ArenaControls({
           </div>
         </div>
       )}
+      </div>
     </div>
   );
 }

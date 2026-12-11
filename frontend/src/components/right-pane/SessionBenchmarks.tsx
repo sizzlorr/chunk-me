@@ -1,5 +1,6 @@
 import { BarChart3 } from "lucide-react";
 import type { ArenaRunRead } from "../../api/types";
+import { formatDurationMs } from "../../utils/format";
 import { Tooltip } from "../ui/Tooltip";
 
 interface SessionBenchmarksProps {
@@ -109,10 +110,10 @@ export function SessionBenchmarks({ runs }: SessionBenchmarksProps) {
             align="left"
             position="bottom"
             className="w-full"
-            content="Total Arena comparison runs currently loaded for this document in your session."
+            content="Number of comparisons loaded for this document in this session."
           >
             <div className="w-full cursor-help rounded-lg border border-slate-800/80 bg-slate-950/60 p-2.5 transition-colors hover:border-slate-700">
-              <div className="text-slate-500">Loaded Runs</div>
+              <div className="text-slate-400">Loaded Runs</div>
               <div className="mt-0.5 font-mono text-sm font-semibold text-slate-100">
                 {runs.length}
               </div>
@@ -122,10 +123,10 @@ export function SessionBenchmarks({ runs }: SessionBenchmarksProps) {
             align="right"
             position="bottom"
             className="w-full"
-            content="Loaded runs that have completed automated LLM-as-a-Judge evaluation."
+            content="Comparisons that have already been graded by the AI judge."
           >
             <div className="w-full cursor-help rounded-lg border border-slate-800/80 bg-slate-950/60 p-2.5 transition-colors hover:border-slate-700">
-              <div className="text-slate-500">Judged Runs</div>
+              <div className="text-slate-400">Judged Runs</div>
               <div className="mt-0.5 font-mono text-sm font-semibold text-indigo-200">
                 {judgedCount}
               </div>
@@ -149,11 +150,11 @@ export function SessionBenchmarks({ runs }: SessionBenchmarksProps) {
               className="space-y-2 rounded-xl border border-slate-800 bg-slate-900/50 p-3 text-xs"
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="truncate font-semibold text-slate-100">{row.label}</span>
+                <span className="truncate text-sm font-semibold text-slate-100">{row.label}</span>
                 <Tooltip
                   align="right"
                   position="top"
-                  content="Judge wins (W), ties (T), and total Arena trials for this model across loaded runs."
+                  content="Wins (W), ties (T), and total comparisons this model has run in this session."
                 >
                   <span className="shrink-0 cursor-help rounded-full border border-slate-700 bg-slate-950 px-2 py-0.5 font-mono text-[11px] text-cyan-300 transition-colors hover:border-slate-600">
                     {row.wins}W · {row.ties}T ({row.trials})
@@ -161,29 +162,29 @@ export function SessionBenchmarks({ runs }: SessionBenchmarksProps) {
                 </Tooltip>
               </div>
 
-              <div className="grid grid-cols-2 gap-1.5 font-mono text-[11px] text-slate-400">
+              <div className="grid grid-cols-2 gap-1.5 font-mono text-xs text-slate-400">
                 <Tooltip
                   align="left"
                   position="top"
-                  content="Average Time to First Token across trials — lower means faster stream start."
+                  content="Average time until the answer starts appearing. Lower feels more responsive."
                 >
                   <span className="cursor-help hover:text-slate-200">
-                    Avg TTFT: {avgTtft !== null ? `${avgTtft}ms` : "—"}
+                    Avg TTFT: {avgTtft !== null ? formatDurationMs(avgTtft) : "—"}
                   </span>
                 </Tooltip>
                 <Tooltip
                   align="right"
                   position="top"
-                  content="Average full end-to-end streaming duration per response."
+                  content="Average time to finish writing a complete answer."
                 >
                   <span className="cursor-help hover:text-slate-200">
-                    Avg Total: {avgTotal}ms
+                    Avg Total: {formatDurationMs(avgTotal)}
                   </span>
                 </Tooltip>
                 <Tooltip
                   align="left"
                   position="top"
-                  content="Mean LLM-as-a-Judge faithfulness score — share of factual claims grounded in retrieved chunks."
+                  content="Average accuracy score — how consistently this model sticks to facts from your document."
                 >
                   <span className="cursor-help hover:text-slate-200">
                     Faithfulness: {avgFaith !== null ? `${avgFaith}%` : "—"}
@@ -192,7 +193,7 @@ export function SessionBenchmarks({ runs }: SessionBenchmarksProps) {
                 <Tooltip
                   align="right"
                   position="top"
-                  content="Mean LLM-as-a-Judge answer relevancy score — how directly answers address the question."
+                  content="Average relevance score — how directly and completely this model answers your questions."
                 >
                   <span className="cursor-help hover:text-slate-200">
                     Relevancy: {avgRel !== null ? `${avgRel}%` : "—"}
@@ -202,9 +203,9 @@ export function SessionBenchmarks({ runs }: SessionBenchmarksProps) {
               <Tooltip
                 align="left"
                 position="top"
-                content="Cumulative estimated USD API cost for this model across loaded runs based on token counts and catalog pricing."
+                content="Estimated total cost (USD) for this model across your loaded comparisons."
               >
-                <span className="cursor-help font-mono text-[11px] text-emerald-300 hover:text-emerald-200">
+                <span className="cursor-help font-mono text-xs text-emerald-300 hover:text-emerald-200">
                   Total Spend: ${row.totalCostUsd.toFixed(4)}
                 </span>
               </Tooltip>

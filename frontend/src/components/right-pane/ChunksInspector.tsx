@@ -132,7 +132,7 @@ export function ChunksInspector({ run, highlightedCitation }: ChunksInspectorPro
                           <Tooltip
                             align="left"
                             position="top"
-                            content="Parent-Child Hydration — retrieved via a smaller child chunk for precise matching, then expanded to its full parent passage for richer LLM context."
+                            content="Matched on a short snippet for accuracy, then expanded to the full surrounding passage so the AI has more context."
                           >
                             <span className="cursor-help rounded bg-indigo-500/15 px-1.5 py-0.5 text-[11px] font-medium text-indigo-300 transition-colors hover:bg-indigo-500/25">
                               Parent hydrated
@@ -151,7 +151,7 @@ export function ChunksInspector({ run, highlightedCitation }: ChunksInspectorPro
                           <Tooltip
                             align="right"
                             position="bottom"
-                            content="Rank shift from raw Hybrid RRF order to final FlashRank Cross-Encoder order."
+                            content="How this passage moved up or down after smart reranking (initial rank → final rank)."
                           >
                             <span
                               className={`inline-flex cursor-help items-center gap-0.5 rounded px-1.5 py-0.5 font-mono text-[11px] ${
@@ -172,16 +172,16 @@ export function ChunksInspector({ run, highlightedCitation }: ChunksInspectorPro
                     </div>
 
                     {chunk.section_path && (
-                      <div className="truncate font-mono text-[11px] text-slate-400">
+                      <div className="truncate font-mono text-xs text-slate-400">
                         {chunk.section_path}
                       </div>
                     )}
 
-                    <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-slate-400">
+                    <div className="flex flex-wrap items-center gap-2 font-mono text-xs text-slate-400">
                       <Tooltip
                         align="left"
                         position="top"
-                        content="Reciprocal Rank Fusion score combining dense vector similarity and sparse BM25 full-text search."
+                        content="Combined search score blending meaning and keyword matching. Higher is a stronger match."
                       >
                         <span className="cursor-help hover:text-slate-200">
                           RRF {chunk.rrf_score.toFixed(4)}
@@ -191,7 +191,7 @@ export function ChunksInspector({ run, highlightedCitation }: ChunksInspectorPro
                         <Tooltip
                           align="center"
                           position="top"
-                          content="FlashRank MiniLM cross-encoder relevance score."
+                          content="Relevance score from smart reranking — estimates how well this passage answers your question."
                         >
                           <span className="cursor-help text-amber-300 hover:text-amber-200">
                             · Rerank {chunk.rerank_score.toFixed(3)}
@@ -202,7 +202,7 @@ export function ChunksInspector({ run, highlightedCitation }: ChunksInspectorPro
                         <Tooltip
                           align="right"
                           position="top"
-                          content="Dense Cosine Similarity (0–1) — semantic closeness between the query embedding and this chunk's 768-dim pgvector embedding."
+                          content="Meaning similarity (0–1) — how closely this passage's topic matches your question, even with different wording."
                         >
                           <span className="cursor-help hover:text-slate-200">
                             · Dense {chunk.dense_score.toFixed(3)}
@@ -216,7 +216,7 @@ export function ChunksInspector({ run, highlightedCitation }: ChunksInspectorPro
                         <Tooltip
                           align="left"
                           position="top"
-                          content="The specific smaller child chunk snippet that matched your query before its parent passage was hydrated."
+                          content="The exact smaller snippet that triggered this match before expanding to the full passage below."
                         >
                           <span className="cursor-help font-semibold text-indigo-300 hover:text-indigo-200">
                             Matched child:

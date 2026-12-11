@@ -40,6 +40,19 @@
   transform: translate(4px, -2px) rotate(1.5deg);
 }
 
+@keyframes chunkme-tooltip-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.chunkme-tooltip {
+  animation: chunkme-tooltip-in 120ms ease-out forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .chunkme-logo .chunk-piece {
     transition: none;
@@ -48,5 +61,8 @@
   .chunkme-logo:hover .chunk-piece-b,
   .chunkme-logo:hover .chunk-piece-c {
     transform: none;
+  }
+  .chunkme-tooltip {
+    animation: none;
   }
 }

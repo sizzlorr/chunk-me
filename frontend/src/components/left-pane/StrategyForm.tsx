@@ -125,7 +125,7 @@ export function StrategyForm({
             align="left"
             position="top"
             focusable={false}
-            content="Algorithm used to split document text into searchable passages before embedding into PostgreSQL pgvector."
+            content="How your document is broken into smaller passages so the AI can search and reference it."
           >
             <span className="cursor-help transition-colors hover:text-slate-200">
               Chunking Strategy
@@ -137,7 +137,7 @@ export function StrategyForm({
             id="strategy-select"
             value={config.strategy}
             onChange={(event) => handleStrategyChange(event.target.value as ChunkingStrategy)}
-            className="w-full appearance-none rounded-lg border border-slate-700 bg-slate-950 py-2 pl-2.5 pr-8 text-[13px] text-slate-100 focus:border-cyan-500 focus:outline-none"
+            className="w-full appearance-none rounded-lg border border-slate-700 bg-slate-950 py-2 pl-2.5 pr-8 text-sm text-slate-100 focus:border-cyan-500 focus:outline-none"
           >
             <option value="recursive">Recursive (Token-Bounded)</option>
             <option value="parent_child">Parent-Child Hydration</option>
@@ -155,7 +155,7 @@ export function StrategyForm({
               align="left"
               position="top"
               focusable={false}
-              content="Maximum token length per chunk. Larger chunks preserve more context; smaller chunks give tighter retrieval precision."
+              content="Max size of each passage. Larger passages keep more context; smaller ones zero in on specific details."
             >
               <span className="cursor-help transition-colors hover:text-slate-200">
                 Chunk Size (tokens)
@@ -169,7 +169,7 @@ export function StrategyForm({
               onChange={(event) =>
                 setConfig({ ...config, chunk_size: Number(event.target.value) || 0 })
               }
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-[13px] text-slate-100"
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm text-slate-100"
             />
           </label>
           <label className="space-y-1 text-xs text-slate-400">
@@ -177,7 +177,7 @@ export function StrategyForm({
               align="right"
               position="top"
               focusable={false}
-              content="Tokens repeated between adjacent chunks so facts spanning a split boundary are not lost."
+              content="Text repeated between neighboring passages so ideas aren't cut in half at a split."
             >
               <span className="cursor-help transition-colors hover:text-slate-200">
                 Overlap (tokens)
@@ -191,7 +191,7 @@ export function StrategyForm({
               onChange={(event) =>
                 setConfig({ ...config, chunk_overlap: Number(event.target.value) || 0 })
               }
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-[13px] text-slate-100"
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm text-slate-100"
             />
           </label>
         </div>
@@ -204,7 +204,7 @@ export function StrategyForm({
               align="left"
               position="top"
               focusable={false}
-              content="Larger context window (tokens) hydrated and sent to the LLM once one of its child chunks matches."
+              content="The larger surrounding passage sent to the AI once a smaller snippet inside it matches."
             >
               <span className="cursor-help transition-colors hover:text-slate-200">
                 Parent Size
@@ -218,7 +218,7 @@ export function StrategyForm({
               onChange={(event) =>
                 setConfig({ ...config, parent_chunk_size: Number(event.target.value) || 0 })
               }
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-[13px] text-slate-100"
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-sm text-slate-100"
             />
           </label>
           <label className="space-y-1 text-xs text-slate-400">
@@ -226,7 +226,7 @@ export function StrategyForm({
               align="center"
               position="top"
               focusable={false}
-              content="Smaller chunk size (tokens) embedded and searched for high-precision dense + sparse matching."
+              content="The smaller snippet size searched to pinpoint exact matches in your document."
             >
               <span className="cursor-help transition-colors hover:text-slate-200">
                 Child Size
@@ -240,7 +240,7 @@ export function StrategyForm({
               onChange={(event) =>
                 setConfig({ ...config, child_chunk_size: Number(event.target.value) || 0 })
               }
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-[13px] text-slate-100"
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-sm text-slate-100"
             />
           </label>
           <label className="space-y-1 text-xs text-slate-400">
@@ -248,7 +248,7 @@ export function StrategyForm({
               align="right"
               position="top"
               focusable={false}
-              content="Token overlap between consecutive child chunks inside the same parent passage."
+              content="Text shared between neighboring search snippets inside the same larger passage."
             >
               <span className="cursor-help transition-colors hover:text-slate-200">Overlap</span>
             </Tooltip>
@@ -260,7 +260,7 @@ export function StrategyForm({
               onChange={(event) =>
                 setConfig({ ...config, child_overlap: Number(event.target.value) || 0 })
               }
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-[13px] text-slate-100"
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-sm text-slate-100"
             />
           </label>
         </div>
@@ -273,7 +273,7 @@ export function StrategyForm({
               align="left"
               position="top"
               focusable={false}
-              content="Cosine-distance quantile (0.10–0.99) where topic shifts create a new chunk. Higher values produce fewer, larger chunks."
+              content="How big a topic shift is needed to start a new passage (0.10–0.99). Higher values create fewer, larger passages."
             >
               <span className="cursor-help transition-colors hover:text-slate-200">
                 Breakpoint Quantile
@@ -288,7 +288,7 @@ export function StrategyForm({
               onChange={(event) =>
                 setConfig({ ...config, breakpoint_threshold: Number(event.target.value) || 0 })
               }
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-[13px] text-slate-100"
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm text-slate-100"
             />
           </label>
           <label className="space-y-1 text-xs text-slate-400">
@@ -296,7 +296,7 @@ export function StrategyForm({
               align="right"
               position="top"
               focusable={false}
-              content="Minimum tokens per semantic chunk — smaller adjacent segments are merged to avoid noisy fragments."
+              content="Smallest allowed passage size. Shorter pieces are automatically merged with a neighbor."
             >
               <span className="cursor-help transition-colors hover:text-slate-200">
                 Min Chunk Size
@@ -310,7 +310,7 @@ export function StrategyForm({
               onChange={(event) =>
                 setConfig({ ...config, min_chunk_size: Number(event.target.value) || 0 })
               }
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-[13px] text-slate-100"
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm text-slate-100"
             />
           </label>
         </div>
@@ -324,7 +324,7 @@ export function StrategyForm({
               position="top"
               focusable={false}
               className="mb-1"
-              content="ATX Markdown heading levels (# to ####) that start new logical sections while preserving section breadcrumbs."
+              content="Heading levels (# to ####) that start a new passage while keeping track of its section path."
             >
               <span className="cursor-help text-xs text-slate-400 transition-colors hover:text-slate-200">
                 Split on Headers
@@ -362,7 +362,7 @@ export function StrategyForm({
                 align="left"
                 position="top"
                 focusable={false}
-                content="Upper token cap per section — oversized sections are recursively subdivided with overlap and header breadcrumbs."
+                content="Maximum size for a section. Longer sections are automatically split into smaller overlapping parts."
               >
                 <span className="cursor-help transition-colors hover:text-slate-200">
                   Max Chunk Size
@@ -376,10 +376,10 @@ export function StrategyForm({
                 onChange={(event) =>
                   setConfig({ ...config, max_chunk_size: Number(event.target.value) || 0 })
                 }
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-[13px] text-slate-100"
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm text-slate-100"
               />
             </label>
-            <label className="flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-[13px] text-slate-300">
+            <label className="flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-sm text-slate-300">
               <input
                 type="checkbox"
                 checked={config.strip_headers}
@@ -390,7 +390,7 @@ export function StrategyForm({
                 align="right"
                 position="top"
                 focusable={false}
-                content="Remove heading lines from chunk body text while keeping the full heading path in chunk metadata."
+                content="Hide heading lines from the passage text itself, while still showing which section it came from."
               >
                 <span className="cursor-help transition-colors hover:text-white">
                   Strip headers
@@ -404,7 +404,7 @@ export function StrategyForm({
       {error && (
         <div
           role="alert"
-          className="rounded-lg border border-rose-500/40 bg-rose-950/40 px-2.5 py-1.5 text-[13px] text-rose-200"
+          className="rounded-lg border border-rose-500/40 bg-rose-950/40 px-2.5 py-1.5 text-sm text-rose-200"
         >
           {error}
         </div>
@@ -414,7 +414,7 @@ export function StrategyForm({
         <button
           type="submit"
           disabled={submitting}
-          className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-cyan-500 px-3 py-2 text-[13px] font-semibold text-slate-950 transition hover:bg-cyan-400 disabled:opacity-60"
+          className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-cyan-500 px-3 py-2 text-sm font-semibold text-slate-950 transition hover:bg-cyan-400 disabled:opacity-60"
         >
           {submitting ? (
             <>
@@ -432,7 +432,7 @@ export function StrategyForm({
           <button
             type="button"
             onClick={onCancel}
-            className="rounded-lg border border-slate-700 px-3 py-2 text-[13px] text-slate-300 hover:bg-slate-800"
+            className="rounded-lg border border-slate-700 px-3 py-2 text-sm text-slate-300 hover:bg-slate-800"
           >
             Cancel
           </button>

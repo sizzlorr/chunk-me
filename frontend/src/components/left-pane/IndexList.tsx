@@ -145,17 +145,32 @@ export function IndexList({
       <div className="flex items-center justify-between">
         <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-400">
           <Layers className="h-3.5 w-3.5 text-cyan-400" />
-          <span>Indexed Strategies ({document.indexes.length})</span>
+          <span>Indexed Strategies</span>
+          <span className="rounded bg-slate-800/90 px-1.5 py-0.5 font-mono text-[11px] font-medium text-slate-400">
+            {document.indexes.length}
+          </span>
         </h3>
         {!document.is_demo && !document.profiler_thread_id && (
-          <button
-            type="button"
-            onClick={() => setShowAddForm((prev) => !prev)}
-            className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs font-medium text-cyan-300 transition hover:border-cyan-500/50 hover:bg-slate-800"
+          <Tooltip
+            align="right"
+            position="bottom"
+            focusable={false}
+            content={showAddForm ? "Close add strategy form" : "Add chunking strategy"}
           >
-            <Plus className="h-3.5 w-3.5" />
-            <span>Add Strategy</span>
-          </button>
+            <button
+              type="button"
+              onClick={() => setShowAddForm((prev) => !prev)}
+              aria-label={showAddForm ? "Close add strategy form" : "Add chunking strategy"}
+              aria-expanded={showAddForm}
+              className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-cyan-500/35 bg-cyan-500/10 text-cyan-300 transition hover:border-cyan-400/60 hover:bg-cyan-500/20"
+            >
+              <Plus
+                className={`h-3.5 w-3.5 transition-transform duration-200 ${
+                  showAddForm ? "rotate-45" : ""
+                }`}
+              />
+            </button>
+          </Tooltip>
         )}
       </div>
 
@@ -178,10 +193,10 @@ export function IndexList({
       )}
 
       {document.indexes.length === 0 ? (
-        <p className="rounded-lg border border-dashed border-slate-800 px-3 py-2 text-[13px] text-slate-500">
+        <p className="rounded-lg border border-dashed border-slate-800 px-3 py-2 text-sm text-slate-400">
           {document.profiler_thread_id
             ? "No indexes created yet. Approve the Profiler recommendation to start indexing."
-            : "No indexes yet. Click Add Strategy above to index this document."}
+            : "No indexes yet. Click + above to index this document."}
         </p>
       ) : (
         <ul className="space-y-2">
@@ -194,7 +209,7 @@ export function IndexList({
             return (
               <li
                 key={idx.id}
-                className="rounded-xl border border-slate-800 bg-slate-900/60 p-3 text-[13px]"
+                className="rounded-xl border border-slate-800 bg-slate-900/60 p-3 text-sm"
               >
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
@@ -204,7 +219,7 @@ export function IndexList({
                     <Tooltip
                       align="left"
                       position="top"
-                      content="Deterministic SHA-256 hash of this chunking configuration — ensures idempotent indexing and distinguishes parameter variants."
+                      content="Unique ID for these settings — helps tell setups apart and avoids indexing the same setup twice."
                     >
                       <span className="cursor-help font-mono text-[11px] text-slate-500 transition-colors hover:text-slate-300">
                         #{idx.config_hash.slice(0, 8)}
@@ -277,7 +292,7 @@ export function IndexList({
                   <Tooltip
                     align="left"
                     position="top"
-                    content="Stored chunking parameters for this index (chunk sizes, overlap, semantic breakpoint threshold, or Markdown split headers)."
+                    content="The settings used to split this document into searchable passages."
                   >
                     <span className="cursor-help transition-colors hover:text-slate-200">
                       {describeConfig(idx.config)}
@@ -299,14 +314,14 @@ export function IndexList({
                   return (
                     <div className="mt-2 overflow-hidden rounded-lg border border-rose-500/30 bg-rose-950/30 p-2.5 text-xs text-rose-200">
                       <p className="font-medium break-words">{formatted.summary}</p>
-                      <p className="mt-0.5 text-[11px] leading-relaxed text-rose-200/80 break-words">
+                      <p className="mt-0.5 text-xs leading-relaxed text-rose-200/80 break-words">
                         {formatted.hint}
                       </p>
                       <details className="mt-1.5">
-                        <summary className="cursor-pointer text-[11px] text-rose-300/70 hover:text-rose-200">
+                        <summary className="cursor-pointer text-xs text-rose-300/75 hover:text-rose-200">
                           Technical details
                         </summary>
-                        <pre className="mt-1 max-h-28 overflow-auto whitespace-pre-wrap break-all rounded bg-slate-950/70 p-2 font-mono text-[10px] text-rose-200/85">
+                        <pre className="mt-1 max-h-28 overflow-auto whitespace-pre-wrap break-all rounded bg-slate-950/70 p-2 font-mono text-xs text-rose-200/85">
                           {formatted.raw}
                         </pre>
                       </details>

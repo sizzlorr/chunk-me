@@ -1,5 +1,7 @@
-import { AlertTriangle, Award, Loader2, Scale } from "lucide-react";
+import { AlertTriangle, Award, ChevronDown, Loader2, Scale } from "lucide-react";
+import { useState } from "react";
 import type { ArenaEvalResult, SideEvalScore } from "../../api/types";
+import { formatDurationMs } from "../../utils/format";
 import { Tooltip } from "../ui/Tooltip";
 
 interface EvalVerdictCardProps {
@@ -7,6 +9,31 @@ interface EvalVerdictCardProps {
   evaluating: boolean;
   labelA: string;
   labelB: string;
+  sideAFailed?: boolean;
+  sideBFailed?: boolean;
+}
+
+function formatJudgeNote(note: string, failed: boolean): string {
+  if (!failed) {
+    return note;
+  }
+  const lower = note.toLowerCase();
+  if (lower.includes("404") || lower.includes("no longer available")) {
+    return "Model unavailable or deprecated (HTTP 404).";
+  }
+  if (lower.includes("429") || lower.includes("quota") || lower.includes("rate limit")) {
+    return "Provider rate limit or quota exceeded (HTTP 429).";
+  }
+  if (lower.includes("503") || lower.includes("overloaded") || lower.includes("unavailable")) {
+    return "Provider temporarily overloaded (HTTP 503).";
+  }
+  if (lower.includes("timeout") || lower.includes("timed out")) {
+    return "Request timed out before completing a response.";
+  }
+  if (lower.includes("401") || lower.includes("403")) {
+    return "Provider rejected the request (HTTP 401/403).";
+  }
+  return "Generation failed before producing a response.";
 }
 
 function ScoreMetricRow({
@@ -54,10 +81,10 @@ function ScoreMetricRow({
         <Tooltip
           align="right"
           position="top"
-          content="Percentage-point lead between Side A and Side B on this metric. The unified bar below shows their relative score share."
+          content="How far ahead the leading side is. The bar below compares both scores side-by-side."
         >
           <span
-            className={`cursor-help rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${deltaBadge.classes}`}
+            className={`cursor-help rounded border px-1.5 py-0.5 font-mono text-[11px] font-semibold ${deltaBadge.classes}`}
           >
             {deltaBadge.text}
           </span>
@@ -98,7 +125,18 @@ function ScoreMetricRow({
   );
 }
 
-function CitationWarnings({ sideLabel, score }: { sideLabel: string; score: SideEvalScore }) {
+function CitationWarnings({
+  sideLabel,
+  score,
+  failed = false,
+}: {
+  sideLabel: string;
+  score: SideEvalScore;
+  failed?: boolean;
+}) {
+  if (failed) {
+    return null;
+  }
   const { citation_check } = score;
   if (citation_check.invalid_indices.length > 0) {
     return (
@@ -127,7 +165,11 @@ export function EvalVerdictCard({
   evaluating,
   labelA,
   labelB,
+  sideAFailed = false,
+  sideBFailed = false,
 }: EvalVerdictCardProps) {
+  const [expanded, setExpanded] = useState(true);
+
   if (evaluating && !evalResult) {
     return (
       <div className="rounded-xl border border-indigo-500/30 bg-indigo-950/20 p-3.5">
@@ -150,6 +192,11 @@ export function EvalVerdictCard({
     );
   }
 
+  const aFailed = sideAFailed || evalResult.side_a.notes.toLowerCase().startsWith("side failed");
+  const bFailed = sideBFailed || evalResult.side_b.notes.toLowerCase().startsWith("side failed");
+  const noteA = formatJudgeNote(evalResult.side_a.notes, aFailed);
+  const noteB = formatJudgeNote(evalResult.side_b.notes, bFailed);
+
   const winnerBadge =
     evalResult.winner === "a"
       ? {
@@ -167,22 +214,36 @@ export function EvalVerdictCard({
           };
 
   return (
-    <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/50 p-3.5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-3.5">
+      <button
+        type="button"
+        aria-expanded={expanded}
+        onClick={() => setExpanded((prev) => !prev)}
+        className="flex w-full items-center justify-between gap-2 text-left transition hover:text-white"
+      >
         <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-300">
-          <Scale className="h-3.5 w-3.5 text-indigo-400" />
+          <Scale className="h-3.5 w-3.5 shrink-0 text-indigo-400" />
           <span>Judge Verdict</span>
         </div>
 
-        <span
-          className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-semibold ${winnerBadge.classes}`}
-        >
-          <Award className="h-3.5 w-3.5 shrink-0" />
-          <span>{winnerBadge.text}</span>
-        </span>
-      </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <span
+            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-semibold ${winnerBadge.classes}`}
+          >
+            <Award className="h-3.5 w-3.5 shrink-0" />
+            <span>{winnerBadge.text}</span>
+          </span>
+          <ChevronDown
+            className={`h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform duration-200 ${
+              expanded ? "rotate-180" : ""
+            }`}
+          />
+        </div>
+      </button>
 
-      <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+      {expanded && (
+        <div className="mt-3 space-y-3">
+      <div className="grid grid-cols-2 gap-1.5 text-xs">
         <div
           className="flex min-w-0 items-center gap-1.5 rounded-md border border-cyan-500/20 bg-cyan-950/20 px-2 py-1"
           title={`Side A: ${labelA}`}
@@ -202,19 +263,19 @@ export function EvalVerdictCard({
       <div className="space-y-2.5">
         <ScoreMetricRow
           label="Faithfulness"
-          tooltip="Share of factual claims directly supported by retrieved context chunks."
+          tooltip="How well the answer sticks to facts actually found in your document (less guessing or making things up)."
           scoreA={evalResult.side_a.faithfulness}
           scoreB={evalResult.side_b.faithfulness}
         />
         <ScoreMetricRow
           label="Answer Relevancy"
-          tooltip="How directly and completely the response answers the user's question."
+          tooltip="How directly and completely the reply answers your question."
           scoreA={evalResult.side_a.answer_relevancy}
           scoreB={evalResult.side_b.answer_relevancy}
         />
         <ScoreMetricRow
           label="Citation Accuracy"
-          tooltip="Combines programmatic [n] range checks with judge verification of citation grounding."
+          tooltip="Checks whether every [1] citation points to a real passage that actually supports the claim."
           scoreA={evalResult.side_a.citation_accuracy}
           scoreB={evalResult.side_b.citation_accuracy}
         />
@@ -222,29 +283,28 @@ export function EvalVerdictCard({
 
       <div className="space-y-1.5 rounded-lg border border-slate-800/80 bg-slate-950/60 p-2.5 text-xs leading-relaxed text-slate-300">
         <p className="text-slate-200">{evalResult.reasoning}</p>
-        {evalResult.side_a.notes && (
+        {noteA && (
           <p className="text-slate-400">
-            <span className="font-semibold text-cyan-300">Side A:</span> {evalResult.side_a.notes}
+            <span className="font-semibold text-cyan-300">Side A:</span> {noteA}
           </p>
         )}
-        {evalResult.side_b.notes && (
+        {noteB && (
           <p className="text-slate-400">
-            <span className="font-semibold text-indigo-300">Side B:</span>{" "}
-            {evalResult.side_b.notes}
+            <span className="font-semibold text-indigo-300">Side B:</span> {noteB}
           </p>
         )}
-        <CitationWarnings sideLabel="Side A" score={evalResult.side_a} />
-        <CitationWarnings sideLabel="Side B" score={evalResult.side_b} />
+        <CitationWarnings sideLabel="Side A" score={evalResult.side_a} failed={aFailed} />
+        <CitationWarnings sideLabel="Side B" score={evalResult.side_b} failed={bFailed} />
       </div>
 
-      <div className="flex items-center justify-between font-mono text-[11px] text-slate-500">
+      <div className="flex items-center justify-between font-mono text-xs text-slate-400">
         <Tooltip
           align="left"
           position="top"
           content={
             evalResult.used_fallback
-              ? "The configured LLM judge failed or timed out, so scores were computed from deterministic citation checks as a fallback."
-              : "Model used for decoupled LLM-as-a-Judge grading — each side is scored independently on full context to avoid position bias."
+              ? "The AI judge wasn't available, so scores were estimated automatically from citation checks."
+              : "The AI model that graded this run. Each answer is scored separately so order doesn't bias the verdict."
           }
         >
           <span className="cursor-help transition-colors hover:text-slate-300">
@@ -255,13 +315,15 @@ export function EvalVerdictCard({
         <Tooltip
           align="right"
           position="top"
-          content="Total wall-clock time for parallel LLM-as-a-Judge grading of both sides."
+          content="Total time the AI judge took to grade both answers."
         >
           <span className="cursor-help transition-colors hover:text-slate-300">
-            {Math.round(evalResult.eval_ms)}ms
+            {formatDurationMs(evalResult.eval_ms)}
           </span>
         </Tooltip>
       </div>
+        </div>
+      )}
     </div>
   );
 }

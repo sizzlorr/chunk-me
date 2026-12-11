@@ -19,52 +19,53 @@ export function ProfilerCard({ features, recommendation }: ProfilerCardProps) {
       value: features.detected_format.toUpperCase(),
       align: "left",
       tooltip:
-        "Detected document format used to choose the extraction parser (PyMuPDF for PDF, direct text parser for MD/TXT).",
+        "File type detected automatically so the app can read your document accurately.",
     },
     {
       label: "Tokens",
       value: features.token_count.toLocaleString(),
       align: "center",
       tooltip:
-        "Estimated total token count (tiktoken cl100k_base) used to size chunks and avoid context or quota limits.",
+        "Approximate length in tokens (roughly 3–4 characters each). Helps pick the right passage size.",
     },
     {
       label: "Pages",
       value: String(features.page_count),
       align: "right",
       tooltip:
-        "Total page count extracted from PDF page boundaries (1 for Markdown and plain text files).",
+        "Number of pages in the file (Markdown and text files count as 1 page).",
     },
     {
       label: "Headers",
-      value: `${features.header_count} (${features.header_density_per_1k_tokens}/1k)`,
+      value: String(features.header_count),
       align: "left",
-      tooltip:
-        "Detected ATX Markdown headings (#, ##, ###) and heading density per 1,000 tokens — indicates whether Markdown Header chunking fits.",
+      tooltip: `${features.header_count} section headings found. Lots of headings usually mean splitting by heading works well.`,
     },
     {
       label: "Code",
       value: `${Math.round(features.code_ratio * 100)}%`,
       align: "center",
       tooltip:
-        "Percentage of document text inside fenced code blocks — high code ratios benefit from larger or structure-aware chunks.",
+        "Share of the document that is code. Code-heavy files usually work better with larger passages so snippets stay intact.",
     },
     {
       label: "Tables",
       value: `${features.table_line_count} lines`,
       align: "right",
       tooltip:
-        "Number of Markdown or PDF table lines detected — helps the Profiler avoid splitting tabular rows mid-record.",
+        "Table lines found in the file. Helps avoid cutting a table in half when splitting the document.",
     },
   ];
+
+  const heading = recommendation ? "Document Structure & Profiler" : "Document Structure";
 
   return (
     <div className="space-y-3 rounded-xl border border-indigo-500/30 bg-indigo-950/20 p-3">
       <div className="flex items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-1.5 text-[13px] font-semibold text-indigo-200">
+        <div className="flex min-w-0 items-center gap-1.5 text-sm font-semibold text-indigo-200">
           <Bot className="h-4 w-4 shrink-0 text-indigo-400" />
-          <span className="truncate" title="Document Structure & Profiler">
-            Document Structure &amp; Profiler
+          <span className="truncate" title={heading}>
+            {heading}
           </span>
         </div>
         {recommendation && (
@@ -74,8 +75,8 @@ export function ProfilerCard({ features, recommendation }: ProfilerCardProps) {
             className="shrink-0"
             content={
               recommendation.used_fallback
-                ? `Recommended by deterministic structural heuristics (AI fallback) with ${Math.round(recommendation.confidence * 100)}% confidence based on format, tokens, headers, tables, and code ratio.`
-                : `Recommended by the LangGraph Profiler Agent (Gemini structured output) with ${Math.round(recommendation.confidence * 100)}% confidence based on extracted document structure (format, tokens, headers, tables, and code ratio).`
+                ? `Suggested using built-in rules (${Math.round(recommendation.confidence * 100)}% confidence) based on your file's length, headings, tables, and code.`
+                : `Suggested by AI (${Math.round(recommendation.confidence * 100)}% confidence) based on your file's length, headings, tables, and code.`
             }
           >
             <span className="inline-flex shrink-0 cursor-help items-center gap-1 whitespace-nowrap rounded-full border border-indigo-400/30 bg-indigo-500/15 px-2 py-0.5 text-[11px] font-medium text-indigo-200 transition hover:border-indigo-400/60">
@@ -97,7 +98,7 @@ export function ProfilerCard({ features, recommendation }: ProfilerCardProps) {
             content={stat.tooltip}
           >
             <div className="w-full min-w-0 cursor-help rounded-lg border border-slate-800/80 bg-slate-950/60 px-2.5 py-1.5 transition-colors hover:border-slate-700">
-              <div className="text-[11px] text-slate-500">{stat.label}</div>
+              <div className="text-xs text-slate-400">{stat.label}</div>
               <div className="truncate font-mono text-xs font-medium text-slate-200">
                 {stat.value}
               </div>
@@ -107,8 +108,8 @@ export function ProfilerCard({ features, recommendation }: ProfilerCardProps) {
       </div>
 
       {recommendation && (
-        <div className="rounded-lg border border-indigo-500/20 bg-slate-950/60 p-3 text-[13px] leading-relaxed text-slate-300">
-          <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-indigo-300">
+        <div className="rounded-lg border border-indigo-500/20 bg-slate-950/60 p-3 text-sm leading-relaxed text-slate-300">
+          <div className="mb-1 text-xs font-semibold uppercase tracking-wider text-indigo-300">
             Recommended: {recommendation.recommended_config.strategy.replace("_", "-")}
           </div>
           <p>{recommendation.reasoning}</p>

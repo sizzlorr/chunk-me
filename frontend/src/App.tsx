@@ -1,3 +1,4 @@
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import {
   clearStoredAuth,
@@ -11,9 +12,19 @@ import { LoginGate } from "./components/LoginGate";
 import { CenterArenaPane } from "./components/center-pane/CenterArenaPane";
 import { LeftPane } from "./components/left-pane/LeftPane";
 import { RightTelemetryPane } from "./components/right-pane/RightTelemetryPane";
+import { Tooltip } from "./components/ui/Tooltip";
 
 const LEFT_PANEL_STORAGE_KEY = "chunkme_left_panel_open";
 const RIGHT_PANEL_STORAGE_KEY = "chunkme_right_panel_open";
+const SELECTED_DOC_STORAGE_KEY = "chunkme_selected_document_id";
+
+function loadSelectedDocumentId(): string | null {
+  try {
+    return window.localStorage.getItem(SELECTED_DOC_STORAGE_KEY) || null;
+  } catch {
+    return null;
+  }
+}
 
 function loadPanelOpen(key: string): boolean {
   try {
@@ -34,7 +45,9 @@ export default function App() {
   const [auth, setAuth] = useState<StoredAuth | null>(() => loadStoredAuth());
   const [leftOpen, setLeftOpen] = useState<boolean>(() => loadPanelOpen(LEFT_PANEL_STORAGE_KEY));
   const [rightOpen, setRightOpen] = useState<boolean>(() => loadPanelOpen(RIGHT_PANEL_STORAGE_KEY));
-  const [selectedDocumentId, setSelectedDocumentId] = useState<string | null>(null);
+  const [selectedDocumentId, setSelectedDocumentId] = useState<string | null>(() =>
+    loadSelectedDocumentId()
+  );
   const [selectedDocument, setSelectedDocument] = useState<DocumentSummary | null>(null);
   const [arenaRuns, setArenaRuns] = useState<ArenaRunRead[]>([]);
   const [activeRun, setActiveRun] = useState<ArenaRunRead | null>(null);
@@ -58,6 +71,18 @@ export default function App() {
     }
   }, [rightOpen]);
 
+  useEffect(() => {
+    try {
+      if (selectedDocumentId) {
+        window.localStorage.setItem(SELECTED_DOC_STORAGE_KEY, selectedDocumentId);
+      } else {
+        window.localStorage.removeItem(SELECTED_DOC_STORAGE_KEY);
+      }
+    } catch {
+      // Ignore storage write failures.
+    }
+  }, [selectedDocumentId]);
+
   const handleSelectCitation = useCallback((preview: ActiveCitationPreview | null) => {
     setCitationPreview(preview);
     if (preview) {
@@ -67,6 +92,11 @@ export default function App() {
 
   const handleLogout = useCallback(() => {
     clearStoredAuth();
+    try {
+      window.localStorage.removeItem(SELECTED_DOC_STORAGE_KEY);
+    } catch {
+      // Ignore storage write failures.
+    }
     setSelectedDocumentId(null);
     setSelectedDocument(null);
     setArenaRuns([]);
@@ -108,15 +138,7 @@ export default function App() {
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-slate-950 text-slate-100">
-      <Header
-        role={auth.role}
-        sessionId={auth.sessionId}
-        leftOpen={leftOpen}
-        rightOpen={rightOpen}
-        onToggleLeft={() => setLeftOpen((prev) => !prev)}
-        onToggleRight={() => setRightOpen((prev) => !prev)}
-        onLogout={handleLogout}
-      />
+      <Header role={auth.role} sessionId={auth.sessionId} onLogout={handleLogout} />
 
       <main className="relative flex min-h-0 flex-1 overflow-hidden">
         {(leftOpen || rightOpen) && (
@@ -152,14 +174,71 @@ export default function App() {
           </div>
         </div>
 
-        <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
+        <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
+          <div
+            className={`absolute left-0 top-1/2 z-30 -translate-y-1/2 ${
+              leftOpen ? "hidden lg:block" : "block"
+            }`}
+          >
+            <Tooltip
+              align="left"
+              position="top"
+              focusable={false}
+              content={leftOpen ? "Hide Documents panel" : "Show Documents panel"}
+            >
+              <button
+                type="button"
+                onClick={() => setLeftOpen((prev) => !prev)}
+                aria-label={leftOpen ? "Hide Documents panel" : "Show Documents panel"}
+                aria-expanded={leftOpen}
+                className="flex items-center justify-center rounded-r-lg border border-l-0 border-slate-700/75 bg-slate-900/90 px-0.5 py-4 text-slate-400 shadow-md backdrop-blur-sm transition-all duration-200 hover:border-cyan-500/60 hover:bg-slate-800 hover:px-1 hover:text-cyan-200"
+              >
+                {leftOpen ? (
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                ) : (
+                  <ChevronRight className="h-3.5 w-3.5" />
+                )}
+              </button>
+            </Tooltip>
+          </div>
+
           <CenterArenaPane
             selectedDocument={selectedDocument}
             selectedRunId={selectedRunId}
             onSelectRun={setSelectedRunId}
+            onOpenTelemetry={() => setRightOpen(true)}
             onRunsChange={handleRunsChange}
             onSelectCitation={handleSelectCitation}
           />
+
+          <div
+            className={`absolute right-0 top-1/2 z-30 -translate-y-1/2 ${
+              rightOpen ? "hidden lg:block" : "block"
+            }`}
+          >
+            <Tooltip
+              align="right"
+              position="top"
+              focusable={false}
+              content={rightOpen ? "Hide Telemetry & Evals panel" : "Show Telemetry & Evals panel"}
+            >
+              <button
+                type="button"
+                onClick={() => setRightOpen((prev) => !prev)}
+                aria-label={
+                  rightOpen ? "Hide Telemetry & Evals panel" : "Show Telemetry & Evals panel"
+                }
+                aria-expanded={rightOpen}
+                className="flex items-center justify-center rounded-l-lg border border-r-0 border-slate-700/75 bg-slate-900/90 px-0.5 py-4 text-slate-400 shadow-md backdrop-blur-sm transition-all duration-200 hover:border-indigo-500/60 hover:bg-slate-800 hover:px-1 hover:text-indigo-200"
+              >
+                {rightOpen ? (
+                  <ChevronRight className="h-3.5 w-3.5" />
+                ) : (
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                )}
+              </button>
+            </Tooltip>
+          </div>
         </div>
 
         <div

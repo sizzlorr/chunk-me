@@ -38,8 +38,25 @@ export function ProviderIcon({ provider }: ProviderIconProps) {
   );
 }
 
-function cleanModelLabel(label: string): string {
+export function cleanModelLabel(label: string): string {
   return label.replace(/\s*\(OpenRouter\)\s*$/i, "");
+}
+
+export function resolveModelDisplay(
+  modelId: string,
+  models: ModelCatalogItem[]
+): { label: string; provider: "gemini" | "openrouter" } {
+  const match = models.find((m) => m.id === modelId);
+  if (match) {
+    return {
+      label: cleanModelLabel(match.label),
+      provider: match.provider,
+    };
+  }
+  return {
+    label: modelId,
+    provider: modelId.includes("/") ? "openrouter" : "gemini",
+  };
 }
 
 interface ModelSelectProps {
@@ -105,7 +122,7 @@ export function ModelSelect({
         aria-haspopup="listbox"
         aria-expanded={open}
         onClick={() => setOpen((prev) => !prev)}
-        className={`flex w-full items-center justify-between gap-2 rounded-lg border bg-slate-900 px-2.5 py-2 text-left text-[13px] text-slate-100 transition focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 ${borderClasses}`}
+        className={`flex w-full items-center justify-between gap-2 rounded-lg border bg-slate-900 px-2.5 py-2 text-left text-sm text-slate-100 transition focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 ${borderClasses}`}
       >
         <span className="flex min-w-0 items-center gap-2">
           {selectedModel && <ProviderIcon provider={selectedModel.provider} />}
@@ -137,7 +154,7 @@ export function ModelSelect({
                     onChange(model.id);
                     setOpen(false);
                   }}
-                  className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px] transition ${
+                  className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm transition ${
                     isSelected
                       ? "bg-cyan-500/15 text-cyan-100"
                       : model.available

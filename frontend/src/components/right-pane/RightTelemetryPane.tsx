@@ -44,34 +44,33 @@ export function RightTelemetryPane({
   return (
     <aside className="flex h-full min-h-0 flex-col border-l border-slate-800/90 bg-slate-950">
       <div className="flex items-center justify-between gap-2 border-b border-slate-800/80 px-4 py-3">
+        {onCollapse && (
+          <div className="lg:hidden">
+            <Tooltip
+              align="right"
+              position="bottom"
+              focusable={false}
+              content="Hide Telemetry & Evals panel"
+            >
+              <button
+                type="button"
+                onClick={onCollapse}
+                aria-label="Hide Telemetry & Evals panel"
+                className="rounded-lg border border-slate-800 p-1.5 text-slate-400 transition hover:bg-slate-900 hover:text-slate-200"
+              >
+                <PanelRightClose className="h-3.5 w-3.5" />
+              </button>
+            </Tooltip>
+          </div>
+        )}
         <div className="flex items-center gap-2">
           <Activity className="h-4 w-4 text-indigo-400" />
           <div>
-            <h2 className="text-[13px] font-semibold uppercase tracking-wider text-slate-200">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-200">
               Telemetry &amp; Evals
             </h2>
-            <p className="text-xs text-slate-500">
-              {selectedRun ? "Live trace & judge inspector" : "Select an Arena run"}
-            </p>
           </div>
         </div>
-        {onCollapse && (
-          <Tooltip
-            align="right"
-            position="bottom"
-            focusable={false}
-            content="Hide Telemetry & Evals panel"
-          >
-            <button
-              type="button"
-              onClick={onCollapse}
-              aria-label="Hide Telemetry & Evals panel"
-              className="rounded-lg border border-slate-800 p-1.5 text-slate-400 transition hover:bg-slate-900 hover:text-slate-200"
-            >
-              <PanelRightClose className="h-3.5 w-3.5" />
-            </button>
-          </Tooltip>
-        )}
       </div>
 
       <div className="grid grid-cols-2 gap-1 border-b border-slate-800/80 bg-slate-950/80 px-4 py-2 text-xs">
@@ -121,6 +120,8 @@ export function RightTelemetryPane({
               evaluating={evaluating}
               labelA={labelA}
               labelB={labelB}
+              sideAFailed={Boolean(selectedRun.metrics_a.error)}
+              sideBFailed={Boolean(selectedRun.metrics_b.error)}
             />
             <LatencyBreakdown run={selectedRun} />
             <ChunksInspector run={selectedRun} highlightedCitation={highlightedCitation} />

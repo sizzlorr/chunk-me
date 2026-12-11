@@ -20,15 +20,28 @@ import type {
   ModelCatalogItem,
 } from "../../api/types";
 import { ArenaControls } from "./ArenaControls";
-import { ArenaRunCard } from "./ArenaRunCard";
+import { ArenaRunCard, type RetryModelOverride } from "./ArenaRunCard";
 import { useArenaStream } from "./useArenaStream";
 
 const ARENA_PAGE_SIZE = 10;
+
+function isUnavailableModelError(errorMessage: string | null): boolean {
+  if (!errorMessage) {
+    return false;
+  }
+  const lower = errorMessage.toLowerCase();
+  return (
+    lower.includes("404") ||
+    lower.includes("not_found") ||
+    lower.includes("no longer available")
+  );
+}
 
 interface CenterArenaPaneProps {
   selectedDocument: DocumentSummary | null;
   selectedRunId?: string | null;
   onSelectRun?: (runId: string | null) => void;
+  onOpenTelemetry?: () => void;
   onRunsChange?: (
     runs: ArenaRunRead[],
     activeRun: ArenaRunRead | null,
@@ -41,6 +54,7 @@ export function CenterArenaPane({
   selectedDocument,
   selectedRunId = null,
   onSelectRun,
+  onOpenTelemetry,
   onRunsChange,
   onSelectCitation,
 }: CenterArenaPaneProps) {
@@ -376,7 +390,29 @@ export function CenterArenaPane({
     );
   }
 
-  function handleRetrySide(runId: string, side: ArenaSide) {
+  function getFallbackRetryModel(
+    runModel: string,
+    errorMessage: string | null,
+    selectedModelId: string
+  ): RetryModelOverride | null {
+    if (!selectedModelId || selectedModelId === runModel) {
+      return null;
+    }
+    const stillInCatalog = models.some((m) => m.id === runModel && m.available);
+    if (stillInCatalog && !isUnavailableModelError(errorMessage)) {
+      return null;
+    }
+    const replacement = models.find((m) => m.id === selectedModelId && m.available);
+    if (!replacement) {
+      return null;
+    }
+    return {
+      id: replacement.id,
+      label: replacement.label.replace(/\s*\(OpenRouter\)\s*$/i, ""),
+    };
+  }
+
+  function handleRetrySide(runId: string, side: ArenaSide, overrideModel?: string) {
     if (streaming) {
       return;
     }
@@ -387,11 +423,14 @@ export function CenterArenaPane({
           return run;
         }
         if (side === "a") {
+          const nextModel = overrideModel ?? run.model_a;
           return {
             ...run,
+            model_a: nextModel,
             response_a: "",
             metrics_a: {
               ...run.metrics_a,
+              model: nextModel,
               ttft_ms: null,
               total_ms: 0,
               input_tokens: 0,
@@ -401,11 +440,14 @@ export function CenterArenaPane({
             },
           };
         }
+        const nextModel = overrideModel ?? run.model_b;
         return {
           ...run,
+          model_b: nextModel,
           response_b: "",
           metrics_b: {
             ...run.metrics_b,
+            model: nextModel,
             ttft_ms: null,
             total_ms: 0,
             input_tokens: 0,
@@ -417,50 +459,54 @@ export function CenterArenaPane({
       })
     );
 
-    void retrySide(runId, side, {
-      onDelta: (text) => {
-        setRuns((prev) =>
-          prev.map((run) => {
-            if (run.id !== runId) {
-              return run;
-            }
-            return side === "a"
-              ? { ...run, response_a: run.response_a + text }
-              : { ...run, response_b: run.response_b + text };
-          })
-        );
+    void retrySide(
+      runId,
+      side,
+      {
+        onDelta: (text) => {
+          setRuns((prev) =>
+            prev.map((run) => {
+              if (run.id !== runId) {
+                return run;
+              }
+              return side === "a"
+                ? { ...run, response_a: run.response_a + text }
+                : { ...run, response_b: run.response_b + text };
+            })
+          );
+        },
+        onMetrics: (metrics) => {
+          setRuns((prev) =>
+            prev.map((run) => {
+              if (run.id !== runId) {
+                return run;
+              }
+              return side === "a"
+                ? { ...run, metrics_a: metrics }
+                : { ...run, metrics_b: metrics };
+            })
+          );
+        },
+        onEvalResult: (evalResult) => {
+          setRuns((prev) =>
+            prev.map((run) => (run.id === runId ? { ...run, eval_result: evalResult } : run))
+          );
+        },
+        onError: (message) => {
+          setRuns((prev) =>
+            prev.map((run) => {
+              if (run.id !== runId) {
+                return run;
+              }
+              return side === "a"
+                ? { ...run, metrics_a: { ...run.metrics_a, error: message } }
+                : { ...run, metrics_b: { ...run.metrics_b, error: message } };
+            })
+          );
+        },
       },
-      onMetrics: (metrics) => {
-        setRuns((prev) =>
-          prev.map((run) => {
-            if (run.id !== runId) {
-              return run;
-            }
-            return side === "a"
-              ? { ...run, metrics_a: metrics }
-              : { ...run, metrics_b: metrics };
-          })
-        );
-      },
-      onEvalResult: (evalResult) => {
-        setRuns((prev) =>
-          prev.map((run) => (run.id === runId ? { ...run, eval_result: evalResult } : run))
-        );
-      },
-      onError: (message) => {
-        setRuns((prev) =>
-          prev.map((run) => {
-            if (run.id !== runId) {
-              return run;
-            }
-            return side === "a"
-              ? { ...run, metrics_a: { ...run.metrics_a, error: message } }
-              : { ...run, metrics_b: { ...run.metrics_b, error: message } };
-          })
-        );
-      },
-    },
-    judgeModel || null
+      judgeModel || null,
+      overrideModel ?? null
     );
   }
 
@@ -507,7 +553,7 @@ export function CenterArenaPane({
 
   if (!selectedDocument) {
     return (
-      <section className="flex h-full flex-col items-center justify-center border-b border-slate-800/80 bg-slate-950 p-6 text-center lg:border-b-0">
+      <section className="flex h-full flex-col items-center justify-center border-b border-slate-800/80 bg-slate-950 px-8 py-6 text-center lg:border-b-0">
         <div className="max-w-md space-y-2 rounded-2xl border border-dashed border-slate-800 bg-slate-900/30 p-6">
           <Columns2 className="mx-auto h-7 w-7 text-cyan-400/80" />
           <h2 className="text-base font-semibold text-slate-200">Select or Upload a Document</h2>
@@ -550,8 +596,9 @@ export function CenterArenaPane({
       <div
         ref={feedContainerRef}
         onScroll={handleFeedScroll}
-        className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4"
+        className="min-h-0 flex-1 overflow-y-auto px-8 py-4"
       >
+        <div className="mx-auto flex min-h-full w-full max-w-7xl flex-col space-y-4">
         {readyIndexes.length === 0 && (
           <div className="rounded-xl border border-amber-500/30 bg-amber-950/20 px-4 py-3 text-sm text-amber-200">
             This document has no <span className="font-semibold">ready</span> index yet. Approve the
@@ -577,7 +624,7 @@ export function CenterArenaPane({
             <span>Loading Arena run history...</span>
           </div>
         ) : runs.length === 0 && !activeRun ? (
-          <div className="flex h-full min-h-[220px] flex-col items-center justify-center text-center">
+          <div className="flex min-h-[220px] flex-1 flex-col items-center justify-center text-center">
             <div className="max-w-md space-y-2 rounded-2xl border border-dashed border-slate-800/90 bg-slate-900/25 p-6">
               <Columns2 className="mx-auto h-6 w-6 text-cyan-400/80" />
               <h3 className="text-sm font-semibold uppercase tracking-wider text-slate-200">
@@ -614,12 +661,20 @@ export function CenterArenaPane({
               <ArenaRunCard
                 key={run.id}
                 run={run}
+                models={models}
                 streaming={false}
                 evaluating={retryingTarget?.runId === run.id && evaluating}
                 selected={selectedRunId === run.id}
                 retryingSide={retryingTarget?.runId === run.id ? retryingTarget.side : null}
                 retryDisabled={streaming}
+                fallbackModelA={getFallbackRetryModel(run.model_a, run.metrics_a.error, modelA)}
+                fallbackModelB={getFallbackRetryModel(
+                  run.model_b,
+                  run.metrics_b.error,
+                  run.mode === "strategy_comparison" ? modelA : modelB
+                )}
                 onSelectRun={() => onSelectRun?.(run.id)}
+                onOpenTelemetry={onOpenTelemetry}
                 onRetrySide={handleRetrySide}
                 onSelectCitation={onSelectCitation}
               />
@@ -628,23 +683,26 @@ export function CenterArenaPane({
               <ArenaRunCard
                 key={activeRun.id}
                 run={activeRun}
+                models={models}
                 streaming={streaming}
                 evaluating={evaluating}
                 selected={selectedRunId === activeRun.id}
                 onSelectRun={() => onSelectRun?.(activeRun.id)}
+                onOpenTelemetry={onOpenTelemetry}
                 onSelectCitation={onSelectCitation}
               />
             )}
           </>
         )}
         <div ref={feedBottomRef} />
+        </div>
       </div>
 
       <form
         onSubmit={handleSubmit}
-        className="shrink-0 border-t border-slate-800/90 bg-slate-950/95 p-3"
+        className="shrink-0 border-t border-slate-800/90 bg-slate-950/95 px-8 py-3"
       >
-        <div className="flex items-stretch gap-2">
+        <div className="mx-auto flex w-full max-w-7xl items-stretch gap-2">
           <textarea
             rows={2}
             value={query}
@@ -672,7 +730,7 @@ export function CenterArenaPane({
             <button
               type="submit"
               disabled={!canSend}
-              className="inline-flex shrink-0 self-stretch items-center gap-1.5 rounded-xl bg-cyan-500 px-4 text-sm font-semibold text-slate-950 transition hover:bg-cyan-400 disabled:cursor-not-allowed disabled:opacity-45"
+              className="inline-flex shrink-0 self-stretch items-center gap-1.5 rounded-xl border border-transparent bg-cyan-500 px-4 text-sm font-semibold text-slate-950 transition hover:bg-cyan-400 disabled:cursor-not-allowed disabled:border-slate-800 disabled:bg-slate-800/90 disabled:text-slate-500 disabled:hover:bg-slate-800/90"
             >
               <Send className="h-3.5 w-3.5" />
               <span>Compare</span>

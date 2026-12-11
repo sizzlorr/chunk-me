@@ -1,44 +1,60 @@
-import { Award, BookOpen, Loader2, X } from "lucide-react";
+import { Activity, Award, BookOpen, Loader2, X } from "lucide-react";
 import { useState } from "react";
 import type {
   ActiveCitationPreview,
   ArenaRunRead,
   ArenaSide,
+  ModelCatalogItem,
   RetrievalSnapshot,
   RetrievedChunk,
 } from "../../api/types";
+import { formatDurationMs } from "../../utils/format";
 import { CopyButton } from "../ui/CopyButton";
 import { Tooltip } from "../ui/Tooltip";
+import { resolveModelDisplay } from "./ModelSelect";
 import { StreamColumn } from "./StreamColumn";
 
 function formatRetrievalTooltip(snapshot: RetrievalSnapshot): string {
   const { telemetry } = snapshot;
   const rerankPart = telemetry.reranker_enabled
-    ? ` + ${Math.round(telemetry.rerank_ms)}ms FlashRank rerank`
-    : " (reranker off)";
-  return `Hybrid retrieval took ${Math.round(telemetry.total_ms)}ms (${Math.round(telemetry.embed_ms)}ms embed + ${Math.round(telemetry.db_search_ms)}ms RRF search${rerankPart}).`;
+    ? ` + ${formatDurationMs(telemetry.rerank_ms)} reranking`
+    : " · reranking off";
+  return `Found passages in ${formatDurationMs(telemetry.total_ms)} (${formatDurationMs(telemetry.embed_ms)} reading question + ${formatDurationMs(telemetry.db_search_ms)} searching${rerankPart}).`;
+}
+
+export interface RetryModelOverride {
+  id: string;
+  label: string;
 }
 
 interface ArenaRunCardProps {
   run: ArenaRunRead;
+  models?: ModelCatalogItem[];
   streaming: boolean;
   evaluating?: boolean;
   selected?: boolean;
   retryingSide?: ArenaSide | null;
   retryDisabled?: boolean;
+  fallbackModelA?: RetryModelOverride | null;
+  fallbackModelB?: RetryModelOverride | null;
   onSelectRun?: () => void;
-  onRetrySide?: (runId: string, side: ArenaSide) => void;
+  onOpenTelemetry?: () => void;
+  onRetrySide?: (runId: string, side: ArenaSide, overrideModel?: string) => void;
   onSelectCitation?: (preview: ActiveCitationPreview) => void;
 }
 
 export function ArenaRunCard({
   run,
+  models = [],
   streaming,
   evaluating = false,
   selected = false,
   retryingSide = null,
   retryDisabled = false,
+  fallbackModelA = null,
+  fallbackModelB = null,
   onSelectRun,
+  onOpenTelemetry,
   onRetrySide,
   onSelectCitation,
 }: ArenaRunCardProps) {
@@ -71,19 +87,41 @@ export function ArenaRunCard({
     run.mode === "strategy_comparison"
       ? run.retrieval_b?.telemetry.strategy || "index-b"
       : strategyA;
+  const displayA = resolveModelDisplay(run.model_a, models);
+  const displayB = resolveModelDisplay(run.model_b, models);
 
   return (
     <article
       onClick={() => onSelectRun?.()}
       className={`space-y-3 rounded-2xl border p-4 transition ${
         selected
-          ? "border-cyan-500/45 bg-slate-900/55 ring-1 ring-cyan-500/20"
+          ? "border-cyan-500/45 border-l-2 border-l-cyan-400 bg-slate-900/60 ring-1 ring-cyan-500/20"
           : "border-slate-800/90 bg-slate-900/35 hover:border-slate-700/80"
       }`}
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <p className="text-[15px] font-semibold text-slate-100">{run.query}</p>
+        <p className="text-base font-semibold text-slate-100">{run.query}</p>
         <div className="flex flex-wrap items-center gap-2 text-xs">
+          {selected && (
+            <Tooltip
+              align="right"
+              position="bottom"
+              focusable={false}
+              content="View scores, speed, and source passages for this run."
+            >
+              <button
+                type="button"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onOpenTelemetry?.();
+                }}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-cyan-500/40 bg-cyan-500/15 px-2 py-0.5 font-medium text-cyan-200 transition hover:border-cyan-400/70 hover:bg-cyan-500/25"
+              >
+                <Activity className="h-3 w-3" />
+                <span>Inspecting</span>
+              </button>
+            </Tooltip>
+          )}
           {evaluating && !run.eval_result ? (
             <span className="inline-flex items-center gap-1 rounded-full border border-indigo-500/40 bg-indigo-500/15 px-2 py-0.5 font-medium text-indigo-200">
               <Loader2 className="h-3 w-3 animate-spin" />
@@ -121,8 +159,8 @@ export function ArenaRunCard({
             position="bottom"
             content={
               run.mode === "model_comparison"
-                ? "Model A vs B — both models answered using the exact same retrieved document chunks."
-                : "Strategy A vs B — the same model answered using chunks retrieved from two different indexing strategies."
+                ? "Model A vs B — both AI models answered using the exact same passages."
+                : "Strategy A vs B — the same AI model answered using passages from two different splitting setups."
             }
           >
             <span className="cursor-help rounded-full border border-slate-700 bg-slate-900 px-2 py-0.5 font-medium text-slate-300">
@@ -141,7 +179,9 @@ export function ArenaRunCard({
       <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
         <StreamColumn
           side="a"
-          title={run.model_a}
+          title={displayA.label}
+          modelId={run.model_a}
+          provider={displayA.provider}
           subtitle={`Strategy: ${strategyA} · ${run.retrieval_a.chunks.length} chunks`}
           retrievalTooltip={formatRetrievalTooltip(run.retrieval_a)}
           content={run.response_a}
@@ -151,12 +191,15 @@ export function ArenaRunCard({
           streaming={streaming}
           retrying={retryingSide === "a"}
           retryDisabled={retryDisabled}
-          onRetry={onRetrySide ? () => onRetrySide(run.id, "a") : undefined}
+          retryModelLabel={fallbackModelA?.label ?? null}
+          onRetry={onRetrySide ? () => onRetrySide(run.id, "a", fallbackModelA?.id) : undefined}
           onCitationClick={(num) => handleCitationClick("a", num)}
         />
         <StreamColumn
           side="b"
-          title={run.model_b}
+          title={displayB.label}
+          modelId={run.model_b}
+          provider={displayB.provider}
           subtitle={`Strategy: ${strategyB} · ${snapshotB.chunks.length} chunks`}
           retrievalTooltip={formatRetrievalTooltip(snapshotB)}
           content={run.response_b}
@@ -166,7 +209,8 @@ export function ArenaRunCard({
           streaming={streaming}
           retrying={retryingSide === "b"}
           retryDisabled={retryDisabled}
-          onRetry={onRetrySide ? () => onRetrySide(run.id, "b") : undefined}
+          retryModelLabel={fallbackModelB?.label ?? null}
+          onRetry={onRetrySide ? () => onRetrySide(run.id, "b", fallbackModelB?.id) : undefined}
           onCitationClick={(num) => handleCitationClick("b", num)}
         />
       </div>

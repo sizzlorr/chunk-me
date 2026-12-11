@@ -3,11 +3,16 @@ import type { ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { ArenaSide, CitationCheckResult, SideMetrics } from "../../api/types";
+import { formatDurationMs } from "../../utils/format";
+import { CopyButton } from "../ui/CopyButton";
 import { Tooltip } from "../ui/Tooltip";
+import { ProviderIcon } from "./ModelSelect";
 
 interface StreamColumnProps {
   side: ArenaSide;
   title: string;
+  modelId?: string;
+  provider?: "gemini" | "openrouter";
   subtitle: string;
   retrievalTooltip?: string;
   content: string;
@@ -17,6 +22,7 @@ interface StreamColumnProps {
   streaming: boolean;
   retrying?: boolean;
   retryDisabled?: boolean;
+  retryModelLabel?: string | null;
   onRetry?: () => void;
   onCitationClick: (citationNumber: number) => void;
 }
@@ -33,7 +39,8 @@ function formatCost(cost: number): string {
 
 function formatProviderError(
   rawError: string,
-  modelName: string
+  modelName: string,
+  retryModelLabel?: string | null
 ): { summary: string; hint: string; raw: string } {
   const lower = rawError.toLowerCase();
 
@@ -70,7 +77,9 @@ function formatProviderError(
   ) {
     return {
       summary: `${modelName} is unavailable or deprecated by the provider (HTTP 404).`,
-      hint: "Select another model from the dropdown.",
+      hint: retryModelLabel
+        ? `Click Switch & Retry to relaunch with ${retryModelLabel}, or select another model above.`
+        : "Select another model from the dropdown.",
       raw: rawError,
     };
   }
@@ -132,14 +141,16 @@ function linkifyCitations(markdown: string): string {
       if (index % 2 === 1) {
         return segment;
       }
-      return segment.replace(
-        /(?<!!)\[(\d{1,2}(?:\s*[,;]\s*\d{1,2})*)\](?!\(|:)/g,
-        (_match, group: string) =>
-          group
-            .split(/\s*[,;]\s*/)
-            .map((num) => `[[${num.trim()}]](#cite-${num.trim()})`)
-            .join(" ")
-      );
+      return segment
+        .replace(
+          /(?<!!)\[(\d{1,2}(?:\s*[,;]\s*\d{1,2})*)\](?!\(|:)/g,
+          (_match, group: string) =>
+            group
+              .split(/\s*[,;]\s*/)
+              .map((num) => `[[${num.trim()}]](#cite-${num.trim()})`)
+              .join(" ")
+        )
+        .replace(/(\(#cite-\d{1,2}\))[ \t]+([.,;:!?])/g, "$1$2");
     })
     .join("");
 }
@@ -147,6 +158,8 @@ function linkifyCitations(markdown: string): string {
 export function StreamColumn({
   side,
   title,
+  modelId,
+  provider,
   subtitle,
   retrievalTooltip,
   content,
@@ -156,6 +169,7 @@ export function StreamColumn({
   streaming,
   retrying = false,
   retryDisabled = false,
+  retryModelLabel = null,
   onRetry,
   onCitationClick,
 }: StreamColumnProps) {
@@ -168,7 +182,11 @@ export function StreamColumn({
 
   const preparedMarkdown = linkifyCitations(content);
   const canRetry = Boolean(metrics.error && onRetry);
-  const formattedError = metrics.error ? formatProviderError(metrics.error, title) : null;
+  const formattedError = metrics.error
+    ? formatProviderError(metrics.error, title, retryModelLabel)
+    : null;
+  const hasEmptyFailure = Boolean(metrics.error && !content.trim());
+  const canCopyAnswer = Boolean(content.trim() && !streaming && !retrying);
 
   return (
     <div className={`flex min-w-0 flex-col rounded-xl border ${accentBorder}`}>
@@ -180,7 +198,17 @@ export function StreamColumn({
             >
               Side {side.toUpperCase()}
             </span>
-            <span className="truncate text-sm font-semibold text-slate-100">{title}</span>
+            <Tooltip
+              align="left"
+              position="bottom"
+              className="min-w-0"
+              content={modelId ? `Model ID: ${modelId}` : title}
+            >
+              <span className="inline-flex min-w-0 max-w-full cursor-help items-center gap-1.5">
+                {provider && <ProviderIcon provider={provider} />}
+                <span className="truncate text-sm font-semibold text-slate-100">{title}</span>
+              </span>
+            </Tooltip>
           </div>
           <Tooltip
             align="left"
@@ -188,7 +216,7 @@ export function StreamColumn({
             className="mt-0.5 max-w-full"
             content={
               retrievalTooltip ??
-              "Chunking strategy and number of retrieved document chunks injected into this model's context."
+              "The setup used and how many document passages were shared with this model."
             }
           >
             <span className="cursor-help truncate font-mono text-xs text-slate-400 transition-colors hover:text-slate-200">
@@ -197,7 +225,7 @@ export function StreamColumn({
           </Tooltip>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5">
           {(streaming || retrying) && !metrics.error && metrics.total_ms === 0 && (
             <span className="inline-flex items-center gap-1 text-xs font-medium text-cyan-300">
               <span className="h-1.5 w-1.5 animate-ping rounded-full bg-cyan-400" />
@@ -205,18 +233,41 @@ export function StreamColumn({
             </span>
           )}
 
+          {canCopyAnswer && (
+            <CopyButton
+              text={content}
+              label={`Copy Side ${side.toUpperCase()} answer`}
+              tooltipPosition="bottom"
+            />
+          )}
+
           {canRetry && (
-            <button
-              type="button"
-              onClick={onRetry}
-              disabled={retryDisabled || retrying}
-              title="Retry this side"
-              aria-label={`Retry Side ${side.toUpperCase()}`}
-              className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-950/50 px-2.5 py-1 text-xs font-medium text-rose-200 transition hover:border-rose-400 hover:bg-rose-900/60 disabled:cursor-not-allowed disabled:opacity-50"
+            <Tooltip
+              align="right"
+              position="bottom"
+              focusable={false}
+              content={
+                retryModelLabel
+                  ? `Relaunch this side using ${retryModelLabel}`
+                  : "Retry this side"
+              }
             >
-              <RefreshCw className={`h-3.5 w-3.5 ${retrying ? "animate-spin" : ""}`} />
-              <span>{retrying ? "Retrying" : "Retry"}</span>
-            </button>
+              <button
+                type="button"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onRetry?.();
+                }}
+                disabled={retryDisabled || retrying}
+                aria-label={`Retry Side ${side.toUpperCase()}`}
+                className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-950/50 px-2.5 py-1 text-xs font-medium text-rose-200 transition hover:border-rose-400 hover:bg-rose-900/60 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${retrying ? "animate-spin" : ""}`} />
+                <span>
+                  {retrying ? "Retrying" : retryModelLabel ? "Switch & Retry" : "Retry"}
+                </span>
+              </button>
+            </Tooltip>
           )}
         </div>
       </div>
@@ -244,16 +295,16 @@ export function StreamColumn({
                         ? "border-emerald-500/45 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25"
                         : "border-cyan-500/40 bg-cyan-500/15 text-cyan-200 hover:bg-cyan-400/25";
                     const pillTitle = isInvalid
-                      ? `Out-of-range citation [${num}] — no matching retrieved chunk`
+                      ? `Citation [${num}] doesn't match any source passage`
                       : isVerified
-                        ? `Verified citation [${num}] — click to inspect chunk`
-                        : `Inspect retrieved chunk [${num}]`;
+                        ? `Verified source [${num}] — click to read passage`
+                        : `Click to read source passage [${num}]`;
 
                     return (
                       <button
                         type="button"
                         onClick={() => onCitationClick(num)}
-                        className={`mx-0.5 inline-flex items-center rounded border px-1.5 py-0.5 font-mono text-xs font-semibold transition ${pillStyle}`}
+                        className={`ml-0.5 inline-flex items-center rounded border px-1.5 py-0.5 font-mono text-xs font-semibold transition ${pillStyle}`}
                         title={pillTitle}
                       >
                         {children}
@@ -290,10 +341,10 @@ export function StreamColumn({
                 <p className="text-sm font-medium text-rose-100">{formattedError.summary}</p>
                 <p className="text-xs leading-snug text-rose-200/80">{formattedError.hint}</p>
                 <details className="pt-1">
-                  <summary className="cursor-pointer select-none text-[11px] font-medium text-rose-300/75 hover:text-rose-200">
+                  <summary className="cursor-pointer select-none text-xs font-medium text-rose-300/75 hover:text-rose-200">
                     Technical details
                   </summary>
-                  <pre className="mt-1.5 overflow-x-auto whitespace-pre-wrap break-words rounded border border-rose-500/20 bg-slate-950/70 p-2 font-mono text-[11px] text-rose-200/85">
+                  <pre className="mt-1.5 overflow-x-auto whitespace-pre-wrap break-words rounded border border-rose-500/20 bg-slate-950/70 p-2 font-mono text-xs text-rose-200/85">
                     {formattedError.raw}
                   </pre>
                 </details>
@@ -304,51 +355,73 @@ export function StreamColumn({
       </div>
 
       <div className="flex flex-wrap items-center gap-3.5 border-t border-slate-800/80 px-3.5 py-2 font-mono text-xs text-slate-400">
-        <Tooltip
-          align="left"
-          position="top"
-          content="Time to First Token — how long before the model starts streaming its answer. Lower = faster perceived response."
-        >
-          <span className="inline-flex cursor-help items-center gap-1 transition-colors hover:text-slate-200">
-            <Zap className="h-3.5 w-3.5 text-amber-400" />
-            TTFT {metrics.ttft_ms !== null ? `${Math.round(metrics.ttft_ms)}ms` : "—"}
-          </span>
-        </Tooltip>
+        {hasEmptyFailure ? (
+          <>
+            <span className="inline-flex items-center gap-1 rounded border border-rose-500/35 bg-rose-500/10 px-1.5 py-0.5 text-[11px] font-medium text-rose-300">
+              Failed
+            </span>
+            {metrics.total_ms > 0 && (
+              <Tooltip
+                align="left"
+                position="top"
+                content="How long it waited before the request failed."
+              >
+                <span className="inline-flex cursor-help items-center gap-1 text-slate-400 transition-colors hover:text-slate-200">
+                  <Clock className="h-3.5 w-3.5 text-rose-400/80" />
+                  {formatDurationMs(metrics.total_ms)}
+                </span>
+              </Tooltip>
+            )}
+          </>
+        ) : (
+          <>
+            <Tooltip
+              align="left"
+              position="top"
+              content="Time to first word — how quickly the answer starts appearing. Lower feels faster."
+            >
+              <span className="inline-flex cursor-help items-center gap-1 transition-colors hover:text-slate-200">
+                <Zap className="h-3.5 w-3.5 text-amber-400" />
+                TTFT {metrics.ttft_ms !== null ? formatDurationMs(metrics.ttft_ms) : "—"}
+              </span>
+            </Tooltip>
 
-        <Tooltip
-          align="center"
-          position="top"
-          content="Total Latency — full time from sending your query until the complete answer finishes streaming."
-        >
-          <span className="inline-flex cursor-help items-center gap-1 transition-colors hover:text-slate-200">
-            <Clock className="h-3.5 w-3.5 text-cyan-400" />
-            {metrics.total_ms > 0 ? `${Math.round(metrics.total_ms)}ms` : "—"}
-          </span>
-        </Tooltip>
+            <Tooltip
+              align="center"
+              position="top"
+              content="Total time from asking your question until the full answer finishes."
+            >
+              <span className="inline-flex cursor-help items-center gap-1 transition-colors hover:text-slate-200">
+                <Clock className="h-3.5 w-3.5 text-cyan-400" />
+                {metrics.total_ms > 0 ? formatDurationMs(metrics.total_ms) : "—"}
+              </span>
+            </Tooltip>
 
-        <Tooltip
-          align="center"
-          position="top"
-          content="Input → Output Tokens — tokens sent to the model (prompt + retrieved chunks) → tokens generated in the reply."
-        >
-          <span className="inline-flex cursor-help items-center gap-1 transition-colors hover:text-slate-200">
-            <Cpu className="h-3.5 w-3.5 text-indigo-400" />
-            {metrics.input_tokens + metrics.output_tokens > 0
-              ? `${metrics.input_tokens}→${metrics.output_tokens} tok`
-              : "—"}
-          </span>
-        </Tooltip>
+            <Tooltip
+              align="center"
+              position="top"
+              content="Text sent to the AI (your question + passages) → text written in the reply, measured in tokens."
+            >
+              <span className="inline-flex cursor-help items-center gap-1 transition-colors hover:text-slate-200">
+                <Cpu className="h-3.5 w-3.5 text-indigo-400" />
+                {metrics.input_tokens + metrics.output_tokens > 0
+                  ? `${metrics.input_tokens}→${metrics.output_tokens} tok`
+                  : "—"}
+              </span>
+            </Tooltip>
 
-        <Tooltip
-          align="right"
-          position="top"
-          content="Estimated Cost (USD) — total API cost for this response based on input/output tokens and the model's token rates."
-        >
-          <span className="inline-flex cursor-help items-center gap-1 text-emerald-300 transition-colors hover:text-emerald-200">
-            <Coins className="h-3.5 w-3.5" />
-            {formatCost(metrics.cost_usd)}
-          </span>
-        </Tooltip>
+            <Tooltip
+              align="right"
+              position="top"
+              content="Estimated cost in USD for this answer, based on how much text was read and written."
+            >
+              <span className="inline-flex cursor-help items-center gap-1 text-emerald-300 transition-colors hover:text-emerald-200">
+                <Coins className="h-3.5 w-3.5" />
+                {formatCost(metrics.cost_usd)}
+              </span>
+            </Tooltip>
+          </>
+        )}
       </div>
     </div>
   );
