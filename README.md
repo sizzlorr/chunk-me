@@ -21,7 +21,7 @@ ChunkMe is an end-to-end Adaptive RAG & Model Arena Workbench built to inspect, 
 ## Local Development
 ```bash
 # Run backend + served frontend locally
-uv run uvicorn chunk_me.main:app --reload --port 8000
+uv run uvicorn chunk_me.main:create_app --factory --reload --port 8000
 
 # Run static checks & test suite
 uv run ruff check .

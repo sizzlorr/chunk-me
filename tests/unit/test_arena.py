@@ -21,8 +21,11 @@ from chunk_me.core.database import get_db_session
 from chunk_me.core.security import create_access_token
 from chunk_me.db.models import ArenaRun
 from chunk_me.schemas.arena import (
+    ArenaBenchmarksResponse,
+    ArenaModeCounts,
     ArenaRetrySideRequest,
     ArenaStreamRequest,
+    BenchmarkBucket,
     SidePipelineConfig,
 )
 from chunk_me.schemas.retrieval import RetrievalTelemetry, RetrievedChunk, RetrieveResponse
@@ -547,6 +550,7 @@ async def test_arena_http_endpoints_auth_validation_and_sse(
                         "cost_usd": 0.0001,
                     },
                     eval_result=None,
+                    langfuse_trace_id="trace-http-123",
                     created_at=datetime.now(tz=UTC),
                 )
             ]
@@ -586,7 +590,12 @@ async def test_arena_http_endpoints_auth_validation_and_sse(
             headers=headers,
         )
         assert runs_resp.status_code == 200
-        assert len(runs_resp.json()) == 1
+        runs_body = runs_resp.json()
+        assert len(runs_body) == 1
+        assert runs_body[0]["langfuse_trace_id"] == "trace-http-123"
+        assert (
+            runs_body[0]["langfuse_trace_url"] == "https://cloud.langfuse.com/trace/trace-http-123"
+        )
 
         req_payload = {
             "document_id": str(doc_id),
@@ -1191,3 +1200,86 @@ async def test_models_endpoint_exposes_supports_temperature(
     by_id = {item["id"]: item for item in resp.json()}
     assert by_id["anthropic/claude-haiku-5.5"]["supports_temperature"] is False
     assert by_id["gemini-3.5-flash-lite"]["supports_temperature"] is True
+
+
+async def test_arena_benchmarks_endpoint_auth_and_response(
+    test_app: FastAPI,
+    async_client: AsyncClient,
+    test_settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """GET /api/v1/arena/benchmarks enforces auth and returns aggregated response."""
+    doc_id = uuid4()
+    unauth = await async_client.get(f"/api/v1/arena/benchmarks?document_id={doc_id}")
+    assert unauth.status_code == 401
+
+    stub_response = ArenaBenchmarksResponse(
+        document_id=doc_id,
+        total_runs=3,
+        judged_runs=2,
+        total_cost_usd=0.0012,
+        mode_counts=ArenaModeCounts(
+            model_comparison=2,
+            strategy_comparison=1,
+            ablation=0,
+        ),
+        models=[
+            BenchmarkBucket(
+                label="gemini-3.5-flash-lite",
+                trials=2,
+                wins=1,
+                ties=1,
+                losses=0,
+                avg_ttft_ms=110.5,
+                avg_total_ms=340.0,
+                avg_faithfulness=0.95,
+                avg_relevancy=0.9,
+                total_cost_usd=0.0004,
+            )
+        ],
+        strategies=[
+            BenchmarkBucket(
+                label="parent_child",
+                trials=1,
+                wins=1,
+                ties=0,
+                losses=0,
+                avg_ttft_ms=120.0,
+                avg_total_ms=360.0,
+                avg_faithfulness=0.92,
+                avg_relevancy=0.88,
+                total_cost_usd=0.0002,
+            )
+        ],
+    )
+
+    async def _fake_query(
+        _db: AsyncSession,
+        *,
+        document_id: UUID,
+        session_id: str,
+    ) -> ArenaBenchmarksResponse:
+        assert document_id == doc_id
+        assert session_id == "sess-bench"
+        return stub_response
+
+    async def _override_db() -> AsyncIterator[AsyncSession]:
+        yield object()  # type: ignore[misc]
+
+    monkeypatch.setattr("chunk_me.api.v1.arena._query_arena_benchmarks", _fake_query)
+    test_app.dependency_overrides[get_db_session] = _override_db
+    try:
+        token, _ = create_access_token(test_settings, role="demo", session_id="sess-bench")
+        resp = await async_client.get(
+            f"/api/v1/arena/benchmarks?document_id={doc_id}",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["total_runs"] == 3
+        assert body["judged_runs"] == 2
+        assert body["mode_counts"]["model_comparison"] == 2
+        assert body["models"][0]["label"] == "gemini-3.5-flash-lite"
+        assert body["strategies"][0]["label"] == "parent_child"
+    finally:
+        test_app.dependency_overrides.clear()

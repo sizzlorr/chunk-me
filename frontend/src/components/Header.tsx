@@ -1,5 +1,7 @@
-import { LogOut, ShieldCheck } from "lucide-react";
-import type { SessionRole } from "../api/types";
+import { Activity, LogOut, ShieldCheck } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { apiClient } from "../api/client";
+import type { AdminUsageResponse, SessionRole } from "../api/types";
 import { Tooltip } from "./ui/Tooltip";
 
 interface HeaderProps {
@@ -9,6 +11,47 @@ interface HeaderProps {
 }
 
 export function Header({ role, sessionId, onLogout }: HeaderProps) {
+  const [adminUsage, setAdminUsage] = useState<AdminUsageResponse | null>(null);
+  const [refreshingUsage, setRefreshingUsage] = useState(false);
+
+  const loadAdminUsage = useCallback(async (signal?: { cancelled: boolean }) => {
+    setRefreshingUsage(true);
+    try {
+      const res = await apiClient.getAdminUsage();
+      if (!signal?.cancelled) {
+        setAdminUsage(res);
+      }
+    } catch {
+      // Non-fatal; admin pill remains hidden or shows last snapshot.
+    } finally {
+      if (!signal?.cancelled) {
+        setRefreshingUsage(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (role !== "admin") {
+      setAdminUsage(null);
+      return;
+    }
+    const signal = { cancelled: false };
+    void loadAdminUsage(signal);
+    return () => {
+      signal.cancelled = true;
+    };
+  }, [loadAdminUsage, role]);
+
+  const budget = adminUsage?.budget;
+  const spendRatio =
+    budget && budget.cap_usd > 0 ? budget.spent_usd / budget.cap_usd : 0;
+  const badgeToneCls = !budget
+    ? "border-slate-800 bg-slate-900/80 text-slate-300"
+    : !budget.allowed
+      ? "border-rose-500/40 bg-rose-950/50 text-rose-200 hover:border-rose-400/60"
+      : spendRatio >= 0.8
+        ? "border-amber-500/40 bg-amber-950/40 text-amber-200 hover:border-amber-400/60"
+        : "border-emerald-500/35 bg-emerald-950/30 text-emerald-200 hover:border-emerald-400/55";
   return (
     <header className="relative z-40 flex h-14 shrink-0 items-center justify-between border-b border-slate-800/90 bg-slate-950/90 px-4 backdrop-blur">
       <div className="flex items-center gap-4">
@@ -53,6 +96,33 @@ export function Header({ role, sessionId, onLogout }: HeaderProps) {
       </div>
 
       <div className="flex items-center gap-3">
+        {role === "admin" && adminUsage && budget && (
+          <Tooltip
+            align="right"
+            position="bottom"
+            focusable={false}
+            content={`UTC ${budget.date_utc}: $${budget.spent_usd.toFixed(4)} / $${budget.cap_usd.toFixed(2)} ($${budget.remaining_usd.toFixed(4)} left) · ${adminUsage.active_sessions} active sessions · ${adminUsage.active_session_documents} session docs · ${adminUsage.demo_documents} demo docs · ${adminUsage.total_arena_runs} Arena runs. Click to refresh.`}
+          >
+            <button
+              type="button"
+              disabled={refreshingUsage}
+              onClick={() => void loadAdminUsage()}
+              aria-label="Refresh admin usage telemetry"
+              className={`hidden cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-xs transition disabled:opacity-60 md:inline-flex ${badgeToneCls}`}
+            >
+              <Activity className={`h-3.5 w-3.5 ${refreshingUsage ? "animate-pulse" : ""}`} />
+              <span>
+                ${budget.spent_usd.toFixed(2)} / ${budget.cap_usd.toFixed(2)}
+              </span>
+              <span className="text-slate-400">·</span>
+              <span>
+                {adminUsage.active_session_documents}{" "}
+                {adminUsage.active_session_documents === 1 ? "doc" : "docs"}
+              </span>
+            </button>
+          </Tooltip>
+        )}
+
         <Tooltip
           align="right"
           position="bottom"

@@ -1,6 +1,7 @@
 """Gemini embedding service with Redis caching, batching, concurrency limits, and retries."""
 
 import asyncio
+import contextlib
 import hashlib
 import inspect
 import json
@@ -15,7 +16,11 @@ from google.genai import errors as genai_errors
 from google.genai import types as genai_types
 from redis.asyncio import Redis
 
-from chunk_me.core.budget import EMBEDDING_COST_PER_1M_TOKENS_USD, DailyBudgetTracker
+from chunk_me.core.budget import (
+    EMBEDDING_COST_PER_1M_TOKENS_USD,
+    BudgetReservation,
+    DailyBudgetTracker,
+)
 from chunk_me.core.config import Settings
 from chunk_me.core.logging import get_logger
 
@@ -311,14 +316,32 @@ class GeminiEmbeddingService:
 
             async def _run_and_cache_batch(batch_keys: list[str]) -> None:
                 batch_texts = [unique_text_by_key[key] for key in batch_keys]
-                vectors = await self._embed_batch_with_retry(batch_texts, task_type)
-                newly_computed = dict(zip(batch_keys, vectors, strict=True))
-                cached_vectors.update(newly_computed)
-                await self._write_cache(newly_computed)
+                est_tokens = max(1, sum(len(text) for text in batch_texts) // 4)
+                est_cost = (est_tokens / 1_000_000.0) * EMBEDDING_COST_PER_1M_TOKENS_USD
+                reservation: BudgetReservation | None = None
                 if self._budget_tracker is not None:
-                    est_tokens = max(1, sum(len(text) for text in batch_texts) // 4)
-                    est_cost = (est_tokens / 1_000_000.0) * EMBEDDING_COST_PER_1M_TOKENS_USD
-                    await self._budget_tracker.record_spend(est_cost)
+                    reservation = await self._budget_tracker.reserve(est_cost)
+                    if not reservation.allowed:
+                        raise EmbeddingServiceError("Daily global AI budget cap reached.")
+
+                succeeded = False
+                try:
+                    vectors = await self._embed_batch_with_retry(batch_texts, task_type)
+                    newly_computed = dict(zip(batch_keys, vectors, strict=True))
+                    cached_vectors.update(newly_computed)
+                    await self._write_cache(newly_computed)
+                    succeeded = True
+                finally:
+                    if (
+                        self._budget_tracker is not None
+                        and reservation is not None
+                        and reservation.allowed
+                    ):
+                        with contextlib.suppress(Exception):
+                            await self._budget_tracker.reconcile(
+                                reservation,
+                                actual_usd=est_cost if succeeded else 0.0,
+                            )
 
             await asyncio.gather(*[_run_and_cache_batch(batch_keys) for batch_keys in batches])
 

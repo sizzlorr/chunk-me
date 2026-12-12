@@ -250,4 +250,46 @@ class ArenaRunRead(BaseModel):
     config_a: SidePipelineConfig | None = None
     config_b: SidePipelineConfig | None = None
     langfuse_trace_id: str | None = None
+    langfuse_trace_url: str | None = None
     created_at: datetime
+
+
+class BenchmarkBucket(BaseModel):
+    """Aggregated leaderboard metrics for one model or chunking strategy."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    label: str
+    trials: int
+    wins: int
+    ties: int
+    losses: int
+    avg_ttft_ms: float | None = None
+    avg_total_ms: float = 0.0
+    avg_faithfulness: float | None = None
+    avg_relevancy: float | None = None
+    total_cost_usd: float = 0.0
+
+
+class ArenaModeCounts(BaseModel):
+    """Total persisted Arena runs broken down by experiment mode."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    model_comparison: int = 0
+    strategy_comparison: int = 0
+    ablation: int = 0
+
+
+class ArenaBenchmarksResponse(BaseModel):
+    """Server-side SQL aggregation payload returned by ``GET /api/v1/arena/benchmarks``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    document_id: UUID
+    total_runs: int
+    judged_runs: int
+    total_cost_usd: float
+    mode_counts: ArenaModeCounts
+    models: list[BenchmarkBucket]
+    strategies: list[BenchmarkBucket]

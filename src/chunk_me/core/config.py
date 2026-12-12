@@ -1,11 +1,13 @@
 """Application configuration loaded via pydantic-settings."""
 
+import ipaddress
+import json
 import secrets
 from functools import lru_cache
-from typing import Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import Field, SecretStr, field_validator, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 from sqlalchemy.engine.url import make_url
 
 
@@ -51,6 +53,7 @@ class Settings(BaseSettings):
     langfuse_public_key: str | None = None
     langfuse_secret_key: SecretStr | None = None
     langfuse_host: str = "https://cloud.langfuse.com"
+    langfuse_project_id: str | None = None
 
     # Ingestion & Embeddings (Milestone 2)
     max_upload_bytes: int = Field(default=10 * 1024 * 1024, ge=1024)
@@ -101,6 +104,44 @@ class Settings(BaseSettings):
         default_factory=lambda: ["http://localhost:5173", "http://localhost:8000"]
     )
     allow_iframe_embedding: bool = True
+    trusted_proxy_cidrs: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: [
+            "127.0.0.1/32",
+            "::1/128",
+            "10.0.0.0/8",
+            "172.16.0.0/12",
+            "192.168.0.0/16",
+        ]
+    )
+
+    @field_validator("trusted_proxy_cidrs", mode="before")
+    @classmethod
+    def parse_and_validate_trusted_proxy_cidrs(cls, value: Any) -> list[str]:
+        """Parse JSON/CSV proxy CIDR lists and validate each IP network or '*' entry."""
+        if isinstance(value, str):
+            stripped = value.strip()
+            if not stripped:
+                return []
+            if stripped.startswith("["):
+                loaded = json.loads(stripped)
+                if not isinstance(loaded, list):
+                    raise ValueError("trusted_proxy_cidrs JSON value must be a list")
+                items = [str(part).strip() for part in loaded if str(part).strip()]
+            else:
+                items = [part.strip() for part in stripped.split(",") if part.strip()]
+        elif isinstance(value, list | tuple | set):
+            items = [str(part).strip() for part in value if str(part).strip()]
+        else:
+            raise ValueError("trusted_proxy_cidrs must be a list or comma-separated CIDR string")
+
+        for entry in items:
+            if entry == "*":
+                continue
+            try:
+                ipaddress.ip_network(entry, strict=False)
+            except ValueError as exc:
+                raise ValueError(f"Invalid trusted proxy CIDR '{entry}'") from exc
+        return items
 
     @field_validator("database_url")
     @classmethod

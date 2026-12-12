@@ -255,6 +255,7 @@ export default function App() {
             }`}
           >
             <RightTelemetryPane
+              documentId={selectedDocumentId}
               selectedRun={selectedRun}
               runs={arenaRuns}
               evaluating={evaluating}

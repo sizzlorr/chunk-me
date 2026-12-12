@@ -192,11 +192,36 @@ class TraceHandle:
             _logger.debug("langfuse_trace_end_failed", error=str(exc))
 
 
+def build_langfuse_trace_url(
+    trace_id: str | None,
+    *,
+    host: str,
+    project_id: str | None = None,
+) -> str | None:
+    """Build a Langfuse UI trace deep-link URL when ``trace_id`` and ``host`` are non-empty."""
+    clean_trace = (trace_id or "").strip()
+    clean_host = host.strip().rstrip("/")
+    if not clean_trace or not clean_host:
+        return None
+    clean_project = (project_id or "").strip()
+    if clean_project:
+        return f"{clean_host}/project/{clean_project}/traces/{clean_trace}"
+    return f"{clean_host}/trace/{clean_trace}"
+
+
 class ObservabilityClient:
     """Langfuse client facade providing graceful no-op tracing when keys are unset."""
 
-    def __init__(self, client: Langfuse | None = None) -> None:
+    def __init__(
+        self,
+        client: Langfuse | None = None,
+        *,
+        host: str = "",
+        project_id: str | None = None,
+    ) -> None:
         self._client = client
+        self._host = host
+        self._project_id = project_id
 
     @classmethod
     def noop(cls) -> "ObservabilityClient":
@@ -225,7 +250,11 @@ class ObservabilityClient:
                 release=settings.app_version,
             )
             _logger.info("langfuse_enabled", host=settings.langfuse_host)
-            return cls(client=client)
+            return cls(
+                client=client,
+                host=settings.langfuse_host,
+                project_id=settings.langfuse_project_id,
+            )
         except Exception as exc:
             _logger.warning("langfuse_init_failed_falling_back_to_noop", error=str(exc))
             return cls.noop()
@@ -234,6 +263,16 @@ class ObservabilityClient:
     def enabled(self) -> bool:
         """Return whether an active Langfuse client is configured."""
         return self._client is not None
+
+    def get_trace_url(self, trace_id: str | None) -> str | None:
+        """Return the Langfuse UI trace deep-link URL when tracing is active."""
+        if self._client is None:
+            return None
+        return build_langfuse_trace_url(
+            trace_id,
+            host=self._host,
+            project_id=self._project_id,
+        )
 
     def start_trace(
         self,

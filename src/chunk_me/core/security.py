@@ -92,3 +92,15 @@ async def get_current_session(
             headers={"WWW-Authenticate": "Bearer"},
         )
     return decode_access_token(credentials.credentials, settings)
+
+
+async def require_admin_session(
+    session: SessionClaims = Depends(get_current_session),
+) -> SessionClaims:
+    """FastAPI dependency restricting access to ``admin`` role sessions."""
+    if session.role != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin privileges are required.",
+        )
+    return session

@@ -8,7 +8,12 @@ import openai
 from pydantic import BaseModel, SecretStr
 
 from chunk_me.core.config import Settings
-from chunk_me.observability import ObservabilityClient, SpanHandle, TraceHandle
+from chunk_me.observability import (
+    ObservabilityClient,
+    SpanHandle,
+    TraceHandle,
+    build_langfuse_trace_url,
+)
 from chunk_me.schemas.retrieval import RetrievedChunk
 from chunk_me.services.evaluator import ArenaEvaluator, check_citations
 from chunk_me.services.llm.base import LLMProviderError, LLMResult
@@ -642,6 +647,35 @@ def test_observability_client_degrades_safely_without_langfuse_keys() -> None:
     trace.end()
     client.flush()
     client.shutdown()
+    assert client.get_trace_url("trace-123") is None
+
+
+def test_build_langfuse_trace_url_and_active_client_url() -> None:
+    """build_langfuse_trace_url handles project_id, trailing slashes, and blank trace IDs."""
+    assert (
+        build_langfuse_trace_url(
+            "abc-123",
+            host="https://cloud.langfuse.com/",
+            project_id="proj-9",
+        )
+        == "https://cloud.langfuse.com/project/proj-9/traces/abc-123"
+    )
+    assert (
+        build_langfuse_trace_url("abc-123", host="https://langfuse.internal")
+        == "https://langfuse.internal/trace/abc-123"
+    )
+    assert build_langfuse_trace_url(None, host="https://cloud.langfuse.com") is None
+    assert build_langfuse_trace_url("   ", host="https://cloud.langfuse.com") is None
+
+    active = ObservabilityClient(
+        client=SimpleNamespace(),  # type: ignore[arg-type]
+        host="https://cloud.langfuse.com/",
+        project_id="proj-42",
+    )
+    assert (
+        active.get_trace_url("tr-77") == "https://cloud.langfuse.com/project/proj-42/traces/tr-77"
+    )
+    assert active.get_trace_url(None) is None
 
 
 async def test_openrouter_omits_temperature_when_model_does_not_support_it() -> None:

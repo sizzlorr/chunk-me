@@ -180,7 +180,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_credentials=False,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
-        expose_headers=["X-Request-ID", "X-RateLimit-Limit", "X-RateLimit-Remaining"],
+        expose_headers=[
+            "X-Request-ID",
+            "X-RateLimit-Limit",
+            "X-RateLimit-Remaining",
+            "X-RateLimit-Degraded",
+        ],
     )
 
     @application.middleware("http")
@@ -245,15 +250,13 @@ def _mount_static_spa(application: FastAPI, settings: Settings) -> None:
         return FileResponse(index_html, headers={"Cache-Control": "no-cache"})
 
 
-app = create_app()
-
-
 def run() -> None:
     """Launch the Uvicorn server using configured host and port settings."""
     settings = get_settings()
     uvicorn.run(
-        "chunk_me.main:app",
+        "chunk_me.main:create_app",
         host=settings.host,
         port=settings.port,
         reload=settings.app_env == "development",
+        factory=True,
     )

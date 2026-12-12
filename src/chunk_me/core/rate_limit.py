@@ -1,20 +1,26 @@
 """Redis sliding-window rate limiter using an atomic Lua script."""
 
 import inspect
+import ipaddress
 import math
 import time
-from collections.abc import Callable, Coroutine
+from collections import deque
+from collections.abc import Callable, Coroutine, Sequence
 from dataclasses import dataclass
 from typing import Any
 from uuid import uuid4
 
 from fastapi import Depends, HTTPException, Request, status
 from redis.asyncio import Redis
+from redis.exceptions import RedisError
 
 from chunk_me.core.config import Settings
+from chunk_me.core.logging import get_logger
 from chunk_me.core.redis import get_redis
 from chunk_me.core.security import get_app_settings, get_current_session
 from chunk_me.schemas.auth import SessionClaims
+
+_logger = get_logger(__name__)
 
 # Atomic ZSET sliding window: removes expired entries, checks count, inserts current
 # timestamp member when allowed, or computes exact retry-after ms from oldest entry.
@@ -100,16 +106,96 @@ class SlidingWindowRateLimiter:
         )
 
 
-def _client_ip_from_request(request: Request) -> str:
-    """Extract client IP respecting X-Forwarded-For behind reverse proxies."""
-    forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
-        first_hop = forwarded.split(",")[0].strip()
-        if first_hop:
-            return first_hop
-    if request.client is not None and request.client.host:
-        return request.client.host
-    return "unknown"
+class InMemorySlidingWindowRateLimiter:
+    """Bounded in-memory sliding-window fallback used when Redis is unavailable."""
+
+    def __init__(self, *, max_keys: int = 4096) -> None:
+        self._max_keys = max(1, max_keys)
+        self._windows: dict[str, deque[int]] = {}
+
+    def check(
+        self,
+        key: str,
+        *,
+        limit: int,
+        window_seconds: int,
+    ) -> RateLimitResult:
+        """Record an attempt in process memory when Redis degrades on non-LLM routes."""
+        now_ms = int(time.time() * 1000)
+        window_ms = window_seconds * 1000
+        cutoff = now_ms - window_ms
+
+        bucket = self._windows.get(key)
+        if bucket is None:
+            if len(self._windows) >= self._max_keys:
+                self._windows.pop(next(iter(self._windows)))
+            bucket = deque()
+            self._windows[key] = bucket
+
+        while bucket and bucket[0] <= cutoff:
+            bucket.popleft()
+
+        if len(bucket) >= limit:
+            retry_ms = max(1, math.ceil(bucket[0] + window_ms - now_ms)) if bucket else window_ms
+            return RateLimitResult(
+                allowed=False,
+                limit=limit,
+                remaining=0,
+                retry_after_seconds=math.ceil(retry_ms / 1000),
+            )
+
+        bucket.append(now_ms)
+        return RateLimitResult(
+            allowed=True,
+            limit=limit,
+            remaining=max(0, limit - len(bucket)),
+            retry_after_seconds=0,
+        )
+
+
+def _is_trusted_proxy(host: str, trusted_cidrs: Sequence[str]) -> bool:
+    """Return True if ``host`` matches any configured trusted proxy CIDR or ``*``."""
+    if not host or not trusted_cidrs:
+        return False
+    if "*" in trusted_cidrs:
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    for cidr in trusted_cidrs:
+        try:
+            if ip in ipaddress.ip_network(cidr, strict=False):
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def _client_ip_from_request(
+    request: Request,
+    trusted_proxy_cidrs: Sequence[str] = (),
+) -> str:
+    """Extract client IP, trusting ``X-Forwarded-For`` only from configured proxy CIDRs."""
+    peer_host = request.client.host if (request.client is not None and request.client.host) else ""
+    if _is_trusted_proxy(peer_host, trusted_proxy_cidrs):
+        forwarded = request.headers.get("x-forwarded-for")
+        if forwarded:
+            hops = [hop.strip() for hop in forwarded.split(",") if hop.strip()]
+            for hop in reversed(hops):
+                if not _is_trusted_proxy(hop, trusted_proxy_cidrs):
+                    return hop
+            if hops:
+                return hops[0]
+    return peer_host or "unknown"
+
+
+def _get_fallback_limiter(request: Request) -> InMemorySlidingWindowRateLimiter:
+    limiter = getattr(request.app.state, "fallback_rate_limiter", None)
+    if not isinstance(limiter, InMemorySlidingWindowRateLimiter):
+        limiter = InMemorySlidingWindowRateLimiter()
+        request.app.state.fallback_rate_limiter = limiter
+    return limiter
 
 
 async def _enforce_rate_limit(
@@ -119,24 +205,51 @@ async def _enforce_rate_limit(
     key: str,
     limit: int,
     window_seconds: int,
+    fail_closed: bool = False,
 ) -> None:
-    """Execute rate-limit check, record response headers on request.state, or raise HTTP 429."""
+    """Execute rate-limit check, degrading to memory or failing closed on Redis outages."""
     limiter = SlidingWindowRateLimiter(redis_client)
-    result = await limiter.check(key, limit=limit, window_seconds=window_seconds)
-    request.state.rate_limit_headers = {
+    degraded = False
+    try:
+        result = await limiter.check(key, limit=limit, window_seconds=window_seconds)
+    except (RedisError, ConnectionError, TimeoutError, OSError) as exc:
+        _logger.warning(
+            "rate_limit_redis_unavailable",
+            key=key,
+            fail_closed=fail_closed,
+            error=str(exc),
+        )
+        if fail_closed:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Rate-limiting service temporarily unavailable. Please retry shortly.",
+                headers={"Retry-After": "5"},
+            ) from exc
+        degraded = True
+        result = _get_fallback_limiter(request).check(
+            key,
+            limit=limit,
+            window_seconds=window_seconds,
+        )
+
+    rate_headers = {
         "X-RateLimit-Limit": str(result.limit),
         "X-RateLimit-Remaining": str(result.remaining),
     }
+    if degraded:
+        rate_headers["X-RateLimit-Degraded"] = "memory"
+    request.state.rate_limit_headers = rate_headers
 
     if not result.allowed:
+        error_headers = {
+            "Retry-After": str(result.retry_after_seconds),
+            **rate_headers,
+            "X-RateLimit-Remaining": "0",
+        }
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="Rate limit exceeded. Please retry later.",
-            headers={
-                "Retry-After": str(result.retry_after_seconds),
-                "X-RateLimit-Limit": str(result.limit),
-                "X-RateLimit-Remaining": "0",
-            },
+            headers=error_headers,
         )
 
 
@@ -145,6 +258,7 @@ def require_session_rate_limit(
     *,
     limit: int | None = None,
     window_seconds: int | None = None,
+    fail_closed: bool = False,
 ) -> Callable[..., Coroutine[Any, Any, None]]:
     """Return a FastAPI dependency enforcing per-session sliding-window rate limits."""
 
@@ -165,6 +279,7 @@ def require_session_rate_limit(
             key=key,
             limit=effective_limit,
             window_seconds=effective_window,
+            fail_closed=fail_closed,
         )
 
     return dependency
@@ -175,6 +290,7 @@ def require_ip_rate_limit(
     *,
     limit: int | None = None,
     window_seconds: int | None = None,
+    fail_closed: bool = False,
 ) -> Callable[..., Coroutine[Any, Any, None]]:
     """Return a FastAPI dependency enforcing per-IP rate limits (e.g., /auth/login)."""
 
@@ -187,7 +303,10 @@ def require_ip_rate_limit(
         effective_window = (
             window_seconds if window_seconds is not None else settings.rate_limit_window_seconds
         )
-        client_ip = _client_ip_from_request(request)
+        client_ip = _client_ip_from_request(
+            request,
+            trusted_proxy_cidrs=settings.trusted_proxy_cidrs,
+        )
         key = f"rl:{bucket}:ip:{client_ip}"
         await _enforce_rate_limit(
             redis_client=redis_client,
@@ -195,6 +314,7 @@ def require_ip_rate_limit(
             key=key,
             limit=effective_limit,
             window_seconds=effective_window,
+            fail_closed=fail_closed,
         )
 
     return dependency

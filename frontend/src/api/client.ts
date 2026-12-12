@@ -1,4 +1,6 @@
 import type {
+  AdminUsageResponse,
+  ArenaBenchmarksResponse,
   ArenaRunRead,
   ChunkingConfig,
   DocumentSummary,
@@ -197,5 +199,15 @@ export const apiClient = {
     await apiFetch<void>(`/api/v1/arena/runs?document_id=${encodeURIComponent(documentId)}`, {
       method: "DELETE",
     });
+  },
+
+  async getArenaBenchmarks(documentId: string): Promise<ArenaBenchmarksResponse> {
+    return apiFetch<ArenaBenchmarksResponse>(
+      `/api/v1/arena/benchmarks?document_id=${encodeURIComponent(documentId)}`
+    );
+  },
+
+  async getAdminUsage(): Promise<AdminUsageResponse> {
+    return apiFetch<AdminUsageResponse>("/api/v1/admin/usage");
   },
 };

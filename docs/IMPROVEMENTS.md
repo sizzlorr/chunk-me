@@ -17,8 +17,8 @@ Synthesized from the **Agent's Critical Reflection & Trade-offs** and **Future I
 
 | | **Low Risk** | **Medium Risk** | **High Risk** |
 | :--- | :--- | :--- | :--- |
-| **High Impact** | **Quick Wins — Do First** (`IMP-01` – `IMP-05` **Resolved**) | **Strategic Hardening — Plan Next** (`IMP-06` – `IMP-10`) | **V2 Scale-Out** (`IMP-17`) |
-| **Medium Impact** | **Polish & DX** (`IMP-11` – `IMP-14`; `IMP-15` **Resolved**) | **Analytics Upgrade** (`IMP-16`) | **Complex Lifecycle Changes** (`IMP-18`, `IMP-19`) |
+| **High Impact** | **Quick Wins — Do First** (`IMP-01` – `IMP-05` **Resolved**) | **Strategic Hardening** (`IMP-09` open; `IMP-06` – `IMP-08`, `IMP-10` **Resolved**) | **V2 Scale-Out** (`IMP-17`) |
+| **Medium Impact** | **Polish & DX** (`IMP-11` – `IMP-15` **Resolved**) | **Analytics Upgrade** (`IMP-16` **Resolved**) | **Complex Lifecycle Changes** (`IMP-18`, `IMP-19`) |
 | **Low Impact** | — | — | **Defer Until >10 MB Scale** (`IMP-20`) |
 
 ---
@@ -29,30 +29,19 @@ Synthesized from the **Agent's Critical Reflection & Trade-offs** and **Future I
 
 *All 5 Phase 1 Quick Wins (`IMP-01`–`IMP-05`) have been implemented and moved to Section 4 below.*
 
-### High Impact · Medium Risk (Strategic Hardening — Plan Next)
+### High Impact · Medium Risk (Strategic Hardening — Remaining)
 
 | ID | Milestone(s) | Improvement | Problem / Trade-off (from `DEV_LOG.md`) | Impact | Risk | Target Area |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `IMP-06` | M1 | **Trusted proxy CIDR validation** (`TRUSTED_PROXY_CIDRS`) for `X-Forwarded-For` + scoped Uvicorn `--forwarded-allow-ips` | `_client_ip_from_request` currently trusts the first `X-Forwarded-For` hop unconditionally, allowing IP rate-limit spoofing outside trusted proxies. | High | Medium | [rate_limit.py](../src/chunk_me/core/rate_limit.py), [entrypoint.sh](../scripts/entrypoint.sh) |
-| `IMP-07` | M1 | **Degraded-mode in-memory token bucket** for non-LLM routes on Redis blip | Redis outages fail closed with `500` on all rate-limited endpoints; keeping strict Redis limits on Arena/Indexing while degrading gracefully on lightweight routes improves availability. | High | Medium | [rate_limit.py](../src/chunk_me/core/rate_limit.py) |
-| `IMP-08` | M7 | **Redis advisory pre-reservation (`INCRBYFLOAT` pre-hold + delta reconcile)** | Spend is currently recorded after stream/batch completion, so concurrent requests near `DAILY_BUDGET_USD_CAP` can slightly overshoot before the `503` gate trips. | High | Medium | [budget.py](../src/chunk_me/core/budget.py), [arena.py](../src/chunk_me/services/arena.py) |
-| `IMP-09` | M4 | **Automated frontend test suite** (Vitest for `StrategyForm`/SSE parser + Playwright E2E smoke tests) | Backend has 88+ automated tests while frontend regressions are caught only by `tsc -b && vite build` and manual testing. | High | Medium | [frontend/](../frontend/) |
-| `IMP-10` | M1 | **Live Redis integration tests** for `_SLIDING_WINDOW_LUA` and `DailyBudgetTracker` | Unit tests exercise `FakeRedis` rather than real Redis Lua/ZSET/INCRBYFLOAT semantics, leaving subtle Redis script differences unverified offline. | High | Medium | [conftest.py](../tests/conftest.py), `tests/integration/` |
+| `IMP-09` | M4 | **Automated frontend test suite** (Vitest for `StrategyForm`/SSE parser + Playwright E2E smoke tests) | Backend has 120+ automated tests while frontend regressions are caught only by `tsc -b && vite build` and manual testing. | High | Medium | [frontend/](../frontend/) |
 
-### Medium Impact · Low Risk (Polish & Developer Experience)
+### Medium Impact · Low Risk (Polish & Developer Experience — Resolved)
 
-| ID | Milestone(s) | Improvement | Problem / Trade-off (from `DEV_LOG.md`) | Impact | Risk | Target Area |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `IMP-11` | M6 | **Clickable Langfuse trace deep-link** in Right Telemetry Pane | `langfuse_trace_id` is persisted on `ArenaRun`, but users must manually search traces in Langfuse Cloud rather than clicking through from the UI. | Medium | Low | [RightTelemetryPane.tsx](../frontend/src/components/right-pane/RightTelemetryPane.tsx) |
-| `IMP-12` | M2 | **Lazy ASGI `--factory` (`chunk_me.main:create_app`)** | Module-level `app = create_app()` eagerly loads `Settings()`/`.env` on import instead of deferring to Uvicorn server startup. | Medium | Low | [main.py](../src/chunk_me/main.py), [entrypoint.sh](../scripts/entrypoint.sh) |
-| `IMP-13` | M5 | **Custom generation parameters (`temperature`, `max_tokens`)** in Arena UI | Backend schemas support custom `temperature`, while `ArenaControls.tsx` fixes generation defaults. | Medium | Low | [ArenaControls.tsx](../frontend/src/components/center-pane/ArenaControls.tsx) |
-| `IMP-14` | M7 | **Admin spend & session telemetry endpoint** (`GET /api/v1/admin/usage`) | No API/UI visibility into current `budget:daily:{date}` spend or active non-demo session uploads for `admin` sessions. | Medium | Low | [router.py](../src/chunk_me/api/v1/router.py), [budget.py](../src/chunk_me/core/budget.py) |
+*All Polish & DX items (`IMP-11`–`IMP-15`) have been implemented and moved to Section 4 below.*
 
-### Medium Impact · Medium Risk (Data & Analytics Upgrade)
+### Medium Impact · Medium Risk (Data & Analytics Upgrade — Resolved)
 
-| ID | Milestone(s) | Improvement | Problem / Trade-off (from `DEV_LOG.md`) | Impact | Risk | Target Area |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `IMP-16` | M6 | **Server-side SQL aggregation endpoint** (`GET /api/v1/arena/benchmarks`) | `SessionBenchmarks.tsx` aggregates only currently loaded paginated runs in memory; sessions with 50+ historical runs miss older pages until scrolled. | Medium | Medium | [arena.py](../src/chunk_me/api/v1/arena.py), [SessionBenchmarks.tsx](../frontend/src/components/right-pane/SessionBenchmarks.tsx) |
+*`IMP-16` (Server-side mode-aware SQL benchmarks) has been implemented and moved to Section 4 below.*
 
 ### High / Medium / Low Impact · High Risk (V2 / High-Scale Architecture — Defer Until Scaling)
 
@@ -79,11 +68,20 @@ Synthesized from the **Agent's Critical Reflection & Trade-offs** and **Future I
 | **`IMP-04` (M3):** FlashRank rerank timeout guard & startup pre-warm | Post-M7 | Added `FLASHRANK_TIMEOUT_SECONDS` (`asyncio.timeout` -> RRF fallback) in [retrieval.py](../src/chunk_me/services/retrieval.py) and `FlashRankReranker.warmup()` in [main.py](../src/chunk_me/main.py). |
 | **`IMP-05` (M5/M6):** Color-coded `[n]` citation pills in Arena responses | Post-M7 | Styled verified citations emerald and out-of-range/invalid citations rose in [StreamColumn.tsx](../frontend/src/components/center-pane/StreamColumn.tsx) & [ArenaRunCard.tsx](../frontend/src/components/center-pane/ArenaRunCard.tsx). |
 | **`IMP-15` (M7):** GitHub Actions CI + `linux/amd64` Docker Buildx verification | Post-M7 | Added [.github/workflows/ci.yml](../.github/workflows/ci.yml) running `ruff`, `mypy --strict`, Alembic + `pytest` (`pgvector`), Vite build, and `linux/amd64` container smoke verification. |
+| **`IMP-13` (M5):** Custom `temperature` & `max_tokens` in Arena UI | M8A/M8B | Added `temperature` and `max_tokens` controls in [SidePipelineConfig](../src/chunk_me/schemas/arena.py) and [PipelineConfigDrawer.tsx](../frontend/src/components/center-pane/PipelineConfigDrawer.tsx) with per-model `supports_temperature` guards. |
+| **`IMP-06` (M1):** Trusted proxy CIDR validation (`TRUSTED_PROXY_CIDRS`) | Post-M8 Batch 1 | Added `TRUSTED_PROXY_CIDRS` validation in [config.py](../src/chunk_me/core/config.py), right-to-left `X-Forwarded-For` extraction in [rate_limit.py](../src/chunk_me/core/rate_limit.py), and scoped `--forwarded-allow-ips` in [entrypoint.sh](../scripts/entrypoint.sh). |
+| **`IMP-07` (M1):** Degraded-mode in-memory sliding-window fallback | Post-M8 Batch 1 | Added bounded `InMemorySlidingWindowRateLimiter` for non-LLM routes (`X-RateLimit-Degraded: memory`) while keeping `fail_closed=True` (`503`) on AI/embedding routes. |
+| **`IMP-08` (M7):** Redis advisory pre-reservation (`INCRBYFLOAT` hold + reconcile) | Post-M8 Batch 1 | Added `_RESERVE_BUDGET_LUA` and `_RECONCILE_BUDGET_LUA` in [budget.py](../src/chunk_me/core/budget.py) and wired `try/finally` settlement in [arena.py](../src/chunk_me/services/arena.py) and [embeddings.py](../src/chunk_me/services/embeddings.py). |
+| **`IMP-10` (M1):** Live Redis integration tests + CI service | Post-M8 Batch 1 | Added [test_redis_rate_limit_budget.py](../tests/integration/test_redis_rate_limit_budget.py) and a `redis:7-alpine` service in [.github/workflows/ci.yml](../.github/workflows/ci.yml). |
+| **`IMP-11` (M6):** Clickable Langfuse trace deep-link in Right Telemetry Pane | Post-M8 Batch 2 | Added `langfuse_project_id` + `build_langfuse_trace_url()`, emitted `langfuse_trace_url` on `ArenaRunRead` & `done` SSE events, and rendered Copy + `Open in Langfuse` controls in [RightTelemetryPane.tsx](../frontend/src/components/right-pane/RightTelemetryPane.tsx). |
+| **`IMP-16` (M6):** Server-side mode-aware SQL benchmarks endpoint | Post-M8 Batch 2 | Added `GET /api/v1/arena/benchmarks` in [arena.py](../src/chunk_me/api/v1/arena.py) separating `model_comparison` and `strategy_comparison` leaderboards across all persisted session runs, wired into [SessionBenchmarks.tsx](../frontend/src/components/right-pane/SessionBenchmarks.tsx). |
+| **`IMP-12` (M2):** Lazy ASGI `--factory` (`chunk_me.main:create_app`) | Post-M8 Batch 3 | Removed eager module-level `app = create_app()` in [main.py](../src/chunk_me/main.py) and switched `run()`, [entrypoint.sh](../scripts/entrypoint.sh), and [README.md](../README.md) to `--factory chunk_me.main:create_app`. |
+| **`IMP-14` (M7):** Admin spend & session telemetry endpoint | Post-M8 Batch 3 | Added `require_admin_session`, `GET /api/v1/admin/usage` ([admin.py](../src/chunk_me/api/v1/admin.py)), and a click-to-refresh admin spend/docs pill in [Header.tsx](../frontend/src/components/Header.tsx). |
 
 ---
 
 ## 5. Recommended Execution Order
 
 1. ~~**Phase 1 — Pre-Launch Quick Wins:** Implement `IMP-01`–`IMP-05`.~~ *(Completed)*
-2. **Phase 2 — Production Reliability & Automated Quality:** Add `IMP-06` (trusted proxy CIDRs), `IMP-08` (pre-reserved budget accounting), `IMP-09` (Vitest/Playwright), and `IMP-10` (live Redis Lua tests). *(Completed: `IMP-15`)*
-3. **Phase 3 — V2 Scale-Out (Only When Traffic Requires Replicas):** Introduce `IMP-17` (ARQ workers), `IMP-16` (SQL benchmarks endpoint), `IMP-18` (partial cancel + async eval), and `IMP-19` (JWT revocation).
+2. **Phase 2 — Production Reliability & Automated Quality:** ~~`IMP-06`, `IMP-07`, `IMP-08`, `IMP-10`, `IMP-11`, `IMP-12`, `IMP-14`, `IMP-15`, `IMP-16`~~ *(Completed)*; remaining: `IMP-09` (Vitest/Playwright frontend test suite).
+3. **Phase 3 — V2 Scale-Out (Only When Traffic Requires Replicas):** Introduce `IMP-17` (ARQ workers), `IMP-18` (partial cancel + async eval), and `IMP-19` (JWT revocation).

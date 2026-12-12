@@ -12,8 +12,9 @@ if [ "${AUTO_SEED_DEMO:-false}" = "true" ]; then
 fi
 
 echo "[entrypoint] Starting ChunkMe on ${HOST:-0.0.0.0}:${PORT:-7860}..."
-exec uvicorn chunk_me.main:app \
+exec uvicorn chunk_me.main:create_app \
+    --factory \
     --host "${HOST:-0.0.0.0}" \
     --port "${PORT:-7860}" \
     --proxy-headers \
-    --forwarded-allow-ips="*"
+    --forwarded-allow-ips="${FORWARDED_ALLOW_IPS:-127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}"

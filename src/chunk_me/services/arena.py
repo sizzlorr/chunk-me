@@ -12,7 +12,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from chunk_me.core.budget import DailyBudgetTracker
+from chunk_me.core.budget import BudgetReservation, DailyBudgetTracker
 from chunk_me.core.logging import get_logger
 from chunk_me.db.models import ArenaRun, Document
 from chunk_me.observability import ObservabilityClient, TraceHandle
@@ -255,6 +255,8 @@ class ArenaService:
             else None
         )
 
+        reservation: BudgetReservation | None = None
+        cost_usd = 0.0
         try:
             spec = get_model_spec(model_id)
             if spec is None:
@@ -262,6 +264,49 @@ class ArenaService:
             provider = self._providers.get(spec.provider)
             if provider is None:
                 raise RuntimeError(f"Provider '{spec.provider}' is not configured.")
+
+            if self._budget_tracker is not None:
+                est_input = count_tokens(system_prompt) + count_tokens(user_prompt)
+                est_output = min(side_config.max_tokens, 1024)
+                est_cost = calculate_cost_usd(
+                    model_id,
+                    input_tokens=est_input,
+                    output_tokens=est_output,
+                )
+                reservation = await self._budget_tracker.reserve(est_cost)
+                if not reservation.allowed:
+                    error_message = (
+                        "Daily global AI budget cap reached. Budget resets at 00:00 UTC."
+                    )
+                    await queue.put(("error", {"side": side, "message": error_message}))
+                    total_ms = round((time.perf_counter() - started) * 1000.0, 2)
+                    metrics = SideMetrics(
+                        side=side,
+                        model=model_id,
+                        ttft_ms=None,
+                        total_ms=total_ms,
+                        input_tokens=0,
+                        output_tokens=0,
+                        cost_usd=0.0,
+                        error=error_message,
+                        finish_reason=None,
+                    )
+                    if gen_span is not None:
+                        gen_span.update(
+                            output=None,
+                            usage_details={"input": 0, "output": 0},
+                            cost_details={"total": 0.0},
+                            metadata={
+                                "ttft_ms": None,
+                                "total_ms": total_ms,
+                                "finish_reason": None,
+                            },
+                            level="ERROR",
+                            status_message=error_message,
+                        )
+                        gen_span.end()
+                    await queue.put(("metrics", metrics.model_dump(mode="json")))
+                    return "", metrics
 
             async with self._semaphore:
                 async for event in provider.stream(
@@ -287,25 +332,27 @@ class ArenaService:
             # Isolate failures to the failing side so TaskGroup lets the sibling side complete.
             error_message = str(exc)
             await queue.put(("error", {"side": side, "message": error_message}))
+        finally:
+            full_text = "".join(parts)
+            if error_message is not None and not full_text:
+                input_tokens = 0
+                output_tokens = 0
+            else:
+                if input_tokens == 0:
+                    input_tokens = count_tokens(system_prompt) + count_tokens(user_prompt)
+                if output_tokens == 0 and full_text:
+                    output_tokens = count_tokens(full_text)
 
-        full_text = "".join(parts)
+            cost_usd = calculate_cost_usd(
+                model_id,
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+            )
+            if self._budget_tracker is not None and reservation is not None and reservation.allowed:
+                with contextlib.suppress(Exception):
+                    await self._budget_tracker.reconcile(reservation, actual_usd=cost_usd)
+
         total_ms = round((time.perf_counter() - started) * 1000.0, 2)
-        if error_message is not None and not full_text:
-            input_tokens = 0
-            output_tokens = 0
-        else:
-            if input_tokens == 0:
-                input_tokens = count_tokens(system_prompt) + count_tokens(user_prompt)
-            if output_tokens == 0 and full_text:
-                output_tokens = count_tokens(full_text)
-
-        cost_usd = calculate_cost_usd(
-            model_id,
-            input_tokens=input_tokens,
-            output_tokens=output_tokens,
-        )
-        if self._budget_tracker is not None and cost_usd > 0.0:
-            await self._budget_tracker.record_spend(cost_usd)
         metrics = SideMetrics(
             side=side,
             model=model_id,
@@ -604,7 +651,13 @@ class ArenaService:
                         "total_ms_b": metrics_b.total_ms,
                     }
                 )
-                await queue.put(("done", {"run_id": str(run_id)}))
+                done_payload: dict[str, object] = {"run_id": str(run_id)}
+                if trace.trace_id is not None:
+                    done_payload["langfuse_trace_id"] = trace.trace_id
+                    done_payload["langfuse_trace_url"] = self._observability.get_trace_url(
+                        trace.trace_id
+                    )
+                await queue.put(("done", done_payload))
             finally:
                 trace.end()
                 await queue.put(None)

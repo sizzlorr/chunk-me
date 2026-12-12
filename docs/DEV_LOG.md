@@ -455,3 +455,106 @@ uv run pytest -v
 ### 6. Future Improvements
 - **Load Config from History Card ("Re-run with these settings"):** One click on any past `ArenaRunCard` to populate `ArenaControls` with that run's `index_{a,b}_id`, `model_{a,b}`, and `config_{a,b}`.
 - **Playwright E2E Suite:** Automate end-to-end browser verification of preset switching, drawer edits, and dual-waterfall telemetry rendering.
+
+
+---
+
+## Post-Milestone Hardening Batch 1 (`IMP-06`, `IMP-07`, `IMP-08`, `IMP-10`)
+
+### 1. Architectural Decisions & Trade-offs
+- **`IMP-06` Trusted Proxy CIDR Validation:** Added `TRUSTED_PROXY_CIDRS` (`NoDecode` JSON/CSV list defaulting to loopback + RFC1918 CIDRs) in `Settings`, scoped `entrypoint.sh` `--forwarded-allow-ips` via `FORWARDED_ALLOW_IPS`, and updated `_client_ip_from_request` to trust `X-Forwarded-For` only from matching proxy peers while walking right-to-left to reject client-prepended spoofed IPs.
+- **`IMP-07` Degraded-Mode Rate Limiting:** Added a bounded (`max_keys=4096`) process-local `InMemorySlidingWindowRateLimiter` fallback for non-LLM routes (`auth_login`, `sse_demo`, `retrieve`) emitting `X-RateLimit-Degraded: memory` during Redis blips, while keeping expensive LLM/embedding routes (`arena`, `upload`, `index`) fail-closed (`503`) to prevent unthrottled AI spend.
+- **`IMP-08` Atomic Budget Pre-Hold & Reconciliation:** Implemented `_RESERVE_BUDGET_LUA` and `_RECONCILE_BUDGET_LUA` on `DailyBudgetTracker` so `ArenaService._stream_side` and `GeminiEmbeddingService.embed_texts` pre-reserve conservative USD holds before calling providers and reconcile `(actual - reserved)` in `finally` (releasing holds on failure or cancellation and clamping at `0.0`).
+- **`IMP-10` Live Redis Integration Coverage:** Extended `FakeRedis.eval` for offline unit tests, added [test_redis_rate_limit_budget.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/tests/integration/test_redis_rate_limit_budget.py) to test real Redis Lua scripts, and added a `redis:7-alpine` service to [.github/workflows/ci.yml](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/.github/workflows/ci.yml).
+
+### 2. File Structure & Data Flow Walkthrough
+- **Rate Limiting & Proxy Extraction:** [config.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/core/config.py), [rate_limit.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/core/rate_limit.py), [arena.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/api/v1/arena.py), [documents.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/api/v1/documents.py), [indexes.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/api/v1/indexes.py), [main.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/main.py), and [entrypoint.sh](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/scripts/entrypoint.sh).
+- **Budget Pre-Reservation & Settlement:** [budget.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/core/budget.py), [services/arena.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/services/arena.py), and [embeddings.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/services/embeddings.py).
+- **Tests & CI:** [conftest.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/tests/conftest.py), [test_config.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/tests/unit/test_config.py), [test_rate_limit.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/tests/unit/test_rate_limit.py), [test_budget.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/tests/unit/test_budget.py), [test_redis_rate_limit_budget.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/tests/integration/test_redis_rate_limit_budget.py), and [.github/workflows/ci.yml](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/.github/workflows/ci.yml).
+
+### 3. Applied Python & Backend Patterns
+- **Atomic Redis Lua Scripts:** Both sliding-window rate checks and budget check-hold-reconcile run atomically server-side in Redis (`EVAL`), eliminating check-then-act race conditions across concurrent async tasks.
+- **Exception-Safe Resource Settlement:** Pre-holds are paired with `try/finally` reconciliation on the exact reserved UTC date key (`reservation.key`), preventing midnight rollover leaks or orphaned holds on stream failure.
+
+### 4. Verification Steps
+```bash
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy .
+uv run pytest -v
+cd frontend && npm run build
+```
+
+### 5. Agent's Critical Reflection & Trade-offs
+- **In-Memory Fallback Scope:** `InMemorySlidingWindowRateLimiter` is intentionally per-process (`app.state`) and bounded (`max_keys=4096`), which suits single-container `$0/mo` deployments; multi-replica deployments will still treat Redis as the single authoritative limiter.
+- **Judge Cost Exclusion:** `ArenaEvaluator` judge calls remain outside `DailyBudgetTracker` pre-holds (consistent with prior `record_spend` coverage of generation and embeddings).
+
+### 6. Future Improvements
+- **Batch 2 & Batch 3 Improvements:** Implement `IMP-11` (Langfuse trace link), `IMP-16` (server-side SQL benchmarks), `IMP-12` (`--factory`), `IMP-14` (`/api/v1/admin/usage`), and `IMP-09` (Vitest/Playwright frontend tests).
+
+
+---
+
+## Post-Milestone Observability & Analytics Batch 2 (`IMP-11`, `IMP-16`)
+
+### 1. Architectural Decisions & Trade-offs
+- **`IMP-11` Langfuse Trace Deep-Link:** Added optional `langfuse_project_id` in `Settings` and `build_langfuse_trace_url()` in `observability/langfuse_client.py` (using `/project/{project_id}/traces/{trace_id}` when `project_id` is configured and `/trace/{trace_id}` otherwise). Emitted `langfuse_trace_url` both on persisted `GET /api/v1/arena/runs` payloads and on live `done` SSE events, and rendered a compact Copy + `Open in Langfuse` bar in `RightTelemetryPane.tsx`.
+- **`IMP-16` Mode-Aware Server-Side SQL Benchmarks:** Added `GET /api/v1/arena/benchmarks` (`_query_arena_benchmarks`) aggregating all persisted session runs directly in PostgreSQL (`arena_runs` joined with `documents` for session/demo isolation). Separated **Model Leaderboard** (`mode = 'model_comparison'`) and **Strategy Leaderboard** (`mode = 'strategy_comparison'`) so shared models in `strategy_comparison` or `ablation` runs are never double-counted, while **Session Overview** counts all runs and total USD spend across all three modes.
+
+### 2. File Structure & Data Flow Walkthrough
+- **Langfuse URL Hydration:** [config.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/core/config.py), [langfuse_client.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/observability/langfuse_client.py), [observability/__init__.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/observability/__init__.py), [services/arena.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/services/arena.py), [useArenaStream.ts](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/components/center-pane/useArenaStream.ts), and [RightTelemetryPane.tsx](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/components/right-pane/RightTelemetryPane.tsx).
+- **SQL Benchmarks API & UI:** [schemas/arena.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/schemas/arena.py), [api/v1/arena.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/api/v1/arena.py), [types.ts](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/api/types.ts), [client.ts](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/api/client.ts), [App.tsx](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/App.tsx), and [SessionBenchmarks.tsx](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/components/right-pane/SessionBenchmarks.tsx).
+- **Tests & Roadmap:** [test_evaluator.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/tests/unit/test_evaluator.py), [test_arena.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/tests/unit/test_arena.py), [test_arena_benchmarks_db.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/tests/integration/test_arena_benchmarks_db.py), and [IMPROVEMENTS.md](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/docs/IMPROVEMENTS.md).
+
+### 3. Applied Python & Frontend Patterns
+- **Single Parameterized SQL Leaderboard Builder:** `_build_leaderboard_sql()` shares one `UNION ALL` CTE query structure across both `model_comparison` and `strategy_comparison` leaderboards with explicit Python numeric casting for `mypy --strict`.
+- **Stale-Free Benchmarks Refresh Key:** `RightTelemetryPane` passes a deterministic `refreshKey` derived from run count, latest run ID, eval timing, and `evaluating` state so `SessionBenchmarks` automatically refreshes after live runs or history clears without redundant polling.
+
+### 4. Verification Steps
+```bash
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy .
+uv run pytest -v
+cd frontend && npm run build
+```
+
+### 5. Agent's Critical Reflection & Trade-offs
+- **Per-Document Session Scope:** `GET /api/v1/arena/benchmarks` scopes aggregates to `(document_id, session_id)`, matching the document-centric Arena history feed rather than cross-document global leaderboards.
+- **`LANGFUSE_PROJECT_ID` Optionality:** Without `LANGFUSE_PROJECT_ID` set, `/trace/{id}` relies on Langfuse's legacy redirect; setting `LANGFUSE_PROJECT_ID` produces direct `/project/{id}/traces/{id}` URLs.
+
+### 6. Future Improvements
+- **Batch 3 Ops Polish & Tests:** Implement `IMP-12` (lazy ASGI `--factory`), `IMP-14` (`GET /api/v1/admin/usage`), and `IMP-09` (Vitest + Playwright E2E suite).
+
+
+---
+
+## Post-Milestone Ops Polish Batch 3 (`IMP-12`, `IMP-14`)
+
+### 1. Architectural Decisions & Trade-offs
+- **`IMP-12` Lazy ASGI Factory:** Removed module-level `app = create_app()` in `chunk_me.main` and switched `run()`, `scripts/entrypoint.sh`, and `README.md` to Uvicorn's `--factory` (`chunk_me.main:create_app`) so importing `chunk_me.main` in tooling or tests never triggers eager `Settings()` loading or logger initialization.
+- **`IMP-14` Admin Usage Telemetry (`GET /api/v1/admin/usage`):** Added `require_admin_session` (strict `403` for `demo` role) and `GET /api/v1/admin/usage` returning live Redis `DailyBudgetTracker` status alongside PostgreSQL active non-demo session document, distinct active session, demo document, and total Arena run counts. Surfaced a compact click-to-refresh spend/docs pill in `Header.tsx` strictly for `admin` sessions.
+
+### 2. File Structure & Data Flow Walkthrough
+- **Lazy Factory:** [main.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/main.py), [entrypoint.sh](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/scripts/entrypoint.sh), and [README.md](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/README.md).
+- **Admin Usage API & UI:** [security.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/core/security.py), [schemas/admin.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/schemas/admin.py), [api/v1/admin.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/api/v1/admin.py), [router.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/api/v1/router.py), [types.ts](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/api/types.ts), [client.ts](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/api/client.ts), and [Header.tsx](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/components/Header.tsx).
+- **Tests & Roadmap:** [test_admin.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/tests/unit/test_admin.py) and [IMPROVEMENTS.md](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/docs/IMPROVEMENTS.md).
+
+### 3. Applied Python & Frontend Patterns
+- **Role-Gated Dependency Composition:** `require_admin_session` composes `get_current_session` via FastAPI `Depends` and enforces `role == "admin"` before touching Redis or PostgreSQL.
+- **Zero Extra Traffic for Demo Users:** `Header.tsx` skips fetching `/api/v1/admin/usage` entirely when `role !== "admin"`, avoiding unnecessary `403` network requests on demo logins.
+
+### 4. Verification Steps
+```bash
+cd frontend && npm run build
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy .
+uv run pytest -v
+```
+
+### 5. Agent's Critical Reflection & Trade-offs
+- **Manual Refresh in Header Pill:** The admin pill loads on login/page mount and refreshes on click rather than polling on a background interval, keeping idle background requests at zero while remaining one click away.
+
+### 6. Future Improvements
+- **Frontend Test Harness (`IMP-09`):** Add Vitest unit specs for `pipelineConfig.ts`, `useArenaStream.ts` SSE parsing, and `StrategyForm`, plus Playwright E2E smoke tests.

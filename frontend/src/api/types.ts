@@ -276,7 +276,37 @@ export interface ArenaRunRead {
   config_a?: SidePipelineConfig | null;
   config_b?: SidePipelineConfig | null;
   langfuse_trace_id?: string | null;
+  langfuse_trace_url?: string | null;
   created_at: string;
+}
+
+export interface BenchmarkBucket {
+  label: string;
+  trials: number;
+  wins: number;
+  ties: number;
+  losses: number;
+  avg_ttft_ms: number | null;
+  avg_total_ms: number;
+  avg_faithfulness: number | null;
+  avg_relevancy: number | null;
+  total_cost_usd: number;
+}
+
+export interface ArenaModeCounts {
+  model_comparison: number;
+  strategy_comparison: number;
+  ablation: number;
+}
+
+export interface ArenaBenchmarksResponse {
+  document_id: string;
+  total_runs: number;
+  judged_runs: number;
+  total_cost_usd: number;
+  mode_counts: ArenaModeCounts;
+  models: BenchmarkBucket[];
+  strategies: BenchmarkBucket[];
 }
 
 export interface ActiveCitationPreview {
@@ -284,4 +314,21 @@ export interface ActiveCitationPreview {
   side: ArenaSide;
   citationIndex: number;
   chunk: RetrievedChunk | null;
+}
+
+export interface AdminBudgetSummary {
+  allowed: boolean;
+  spent_usd: number;
+  cap_usd: number;
+  remaining_usd: number;
+  date_utc: string;
+}
+
+export interface AdminUsageResponse {
+  budget: AdminBudgetSummary;
+  active_session_documents: number;
+  active_sessions: number;
+  demo_documents: number;
+  total_arena_runs: number;
+  generated_at: string;
 }

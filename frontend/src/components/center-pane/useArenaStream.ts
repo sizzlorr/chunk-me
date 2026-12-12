@@ -29,6 +29,12 @@ interface ErrorEventPayload {
   message: string;
 }
 
+interface DoneEventPayload {
+  run_id: string;
+  langfuse_trace_id?: string | null;
+  langfuse_trace_url?: string | null;
+}
+
 export interface RetryTarget {
   runId: string;
   side: ArenaSide;
@@ -301,6 +307,15 @@ export function useArenaStream() {
                 break;
               }
               case "done": {
+                const p = parsed as DoneEventPayload;
+                if (p.langfuse_trace_id) {
+                  workingRun = {
+                    ...workingRun,
+                    langfuse_trace_id: p.langfuse_trace_id,
+                    langfuse_trace_url: p.langfuse_trace_url ?? null,
+                  };
+                  setActiveRun(workingRun);
+                }
                 setEvaluating(false);
                 options?.onComplete?.(workingRun);
                 break;

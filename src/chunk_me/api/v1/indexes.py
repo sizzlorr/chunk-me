@@ -90,7 +90,7 @@ async def delete_index(
 async def retry_failed_index(
     index_id: UUID,
     session: SessionClaims = Depends(get_current_session),
-    _rate_limit: None = Depends(require_session_rate_limit("index")),
+    _rate_limit: None = Depends(require_session_rate_limit("index", fail_closed=True)),
     _budget: None = Depends(require_daily_budget),
     db: AsyncSession = Depends(get_db_session),
     indexing_service: IndexingService = Depends(get_indexing_service),

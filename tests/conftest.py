@@ -4,7 +4,7 @@ import math
 from collections import defaultdict
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import cast
+from typing import Any, cast
 
 import pytest
 from fastapi import FastAPI
@@ -122,29 +122,54 @@ class FakeRedis:
 
     async def eval(
         self,
-        _script: str,
+        script: str,
         _numkeys: int,
         key: str,
-        now_ms_raw: str,
-        window_ms_raw: str,
-        limit_raw: str,
-        member: str,
-    ) -> list[int]:
-        now_ms = int(now_ms_raw)
-        window_ms = int(window_ms_raw)
-        limit = int(limit_raw)
-        cutoff = now_ms - window_ms
+        *args: str,
+    ) -> Any:
+        if not self.healthy:
+            raise ConnectionError("Redis unavailable")
 
-        entries = [(m, ts) for m, ts in self._windows[key] if ts > cutoff]
-        self._windows[key] = entries
+        if "ZREMRANGEBYSCORE" in script:
+            now_ms = int(args[0])
+            window_ms = int(args[1])
+            limit = int(args[2])
+            member = args[3]
+            cutoff = now_ms - window_ms
 
-        if len(entries) >= limit:
-            oldest_ts = min(ts for _, ts in entries)
-            retry_ms = max(1, math.ceil(oldest_ts + window_ms - now_ms))
-            return [0, len(entries), retry_ms]
+            entries = [(m, ts) for m, ts in self._windows[key] if ts > cutoff]
+            self._windows[key] = entries
 
-        entries.append((member, now_ms))
-        return [1, len(entries), 0]
+            if len(entries) >= limit:
+                oldest_ts = min(ts for _, ts in entries)
+                retry_ms = max(1, math.ceil(oldest_ts + window_ms - now_ms))
+                return [0, len(entries), retry_ms]
+
+            entries.append((member, now_ms))
+            return [1, len(entries), 0]
+
+        if "INCRBYFLOAT" in script:
+            estimate = float(args[0])
+            cap = float(args[1])
+            ttl = int(args[2])
+            current = float(self.kv.get(key, "0"))
+            if current >= cap:
+                return [0, str(current)]
+            updated = round(current + estimate, 8)
+            self.kv[key] = f"{updated:.8f}"
+            self.kv_ttls[key] = ttl
+            return [1, f"{updated:.8f}"]
+
+        if "SET" in script:
+            delta = float(args[0])
+            ttl = int(args[1])
+            current = float(self.kv.get(key, "0"))
+            updated = max(0.0, round(current + delta, 8))
+            self.kv[key] = f"{updated:.8f}"
+            self.kv_ttls[key] = ttl
+            return f"{updated:.8f}"
+
+        raise NotImplementedError("Unsupported Lua script in FakeRedis")
 
     async def aclose(self) -> None:
         return None

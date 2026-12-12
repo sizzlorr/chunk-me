@@ -200,3 +200,22 @@ def test_create_checkpoint_pool_enables_neon_pre_ping_and_idle_recycling() -> No
     assert pool.kwargs["prepare_threshold"] == 0
     assert pool.kwargs["keepalives"] == 1
     assert pool.kwargs["keepalives_idle"] == 30
+
+
+def test_trusted_proxy_cidrs_parsing_and_validation(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("TRUSTED_PROXY_CIDRS", raising=False)
+    default_settings = Settings()
+    assert "127.0.0.1/32" in default_settings.trusted_proxy_cidrs
+    assert "10.0.0.0/8" in default_settings.trusted_proxy_cidrs
+
+    monkeypatch.setenv("TRUSTED_PROXY_CIDRS", "127.0.0.1/32, 10.20.0.0/16")
+    csv_settings = Settings()
+    assert csv_settings.trusted_proxy_cidrs == ["127.0.0.1/32", "10.20.0.0/16"]
+
+    monkeypatch.setenv("TRUSTED_PROXY_CIDRS", "*")
+    wildcard_settings = Settings()
+    assert wildcard_settings.trusted_proxy_cidrs == ["*"]
+
+    monkeypatch.setenv("TRUSTED_PROXY_CIDRS", "127.0.0.1/32,not-a-cidr")
+    with pytest.raises(ValidationError):
+        Settings()
