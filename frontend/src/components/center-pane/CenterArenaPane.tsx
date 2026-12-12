@@ -871,6 +871,7 @@ export function CenterArenaPane({
               <ArenaRunCard
                 key={run.id}
                 run={run}
+                documentFilename={selectedDocument.filename}
                 models={models}
                 streaming={false}
                 evaluating={retryingTarget?.runId === run.id && evaluating}
@@ -891,6 +892,7 @@ export function CenterArenaPane({
               <ArenaRunCard
                 key={activeRun.id}
                 run={activeRun}
+                documentFilename={selectedDocument.filename}
                 models={models}
                 streaming={streaming}
                 evaluating={evaluating}

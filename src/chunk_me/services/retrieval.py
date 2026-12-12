@@ -434,6 +434,7 @@ class HybridRetrievalService:
         candidate_multiplier: int | None = None,
         min_candidates: int | None = None,
         max_context_tokens: int | None = None,
+        near_miss_k: int = 3,
         session_id: str | None = None,
     ) -> RetrieveResponse:
         """Execute hybrid/dense/sparse retrieval, parent hydration, and optional reranking."""
@@ -455,6 +456,8 @@ class HybridRetrievalService:
             embed_ms = (time.perf_counter() - embed_started) * 1000.0
 
         db_started = time.perf_counter()
+        eff_near_miss_k = max(0, near_miss_k)
+        fetch_k = top_k + eff_near_miss_k
         eff_mult = (
             max(1, candidate_multiplier)
             if candidate_multiplier is not None
@@ -487,29 +490,40 @@ class HybridRetrievalService:
         reranker_active = bool(use_reranker and self._reranker is not None)
         rerank_started = time.perf_counter()
         if reranker_active and hydrate_parents and parents_by_id and rerank_target == "child":
-            final_chunks, reranker_applied = await self._apply_child_rerank_then_hydrate(
+            ranked_chunks, reranker_applied = await self._apply_child_rerank_then_hydrate(
                 query=query,
                 fused_candidates=fused_candidates,
                 parents_by_id=parents_by_id,
                 pre_rerank_hydrated=hydrated,
                 top_k=top_k,
+                return_k=fetch_k,
             )
         else:
-            final_chunks, reranker_applied = await self._apply_reranking(
+            ranked_chunks, reranker_applied = await self._apply_reranking(
                 query=query,
                 hydrated=hydrated,
                 top_k=top_k,
+                return_k=fetch_k,
                 use_reranker=reranker_active,
             )
         rerank_ms = (
             (time.perf_counter() - rerank_started) * 1000.0 if reranker_active and hydrated else 0.0
         )
 
+        final_chunks = ranked_chunks[:top_k]
+        near_miss_chunks = (
+            ranked_chunks[top_k : top_k + eff_near_miss_k] if eff_near_miss_k > 0 else []
+        )
+
         if max_context_tokens is not None and final_chunks:
-            final_chunks = self._apply_context_token_budget(
+            budgeted = self._apply_context_token_budget(
                 final_chunks,
                 max_context_tokens=max_context_tokens,
             )
+            if eff_near_miss_k > 0 and len(budgeted) < len(final_chunks):
+                budget_overflow = final_chunks[len(budgeted) :]
+                near_miss_chunks = [*budget_overflow, *near_miss_chunks][:eff_near_miss_k]
+            final_chunks = budgeted
 
         total_ms = (time.perf_counter() - total_started) * 1000.0
         dense_count = sum(1 for item in fused_candidates if item.dense_score is not None)
@@ -536,6 +550,7 @@ class HybridRetrievalService:
             index_id=index_id,
             query=query,
             chunks=final_chunks,
+            near_miss_chunks=near_miss_chunks,
             telemetry=telemetry,
         )
 
@@ -739,9 +754,11 @@ class HybridRetrievalService:
         parents_by_id: Mapping[UUID, ParentChunkData],
         pre_rerank_hydrated: Sequence[HydratedCandidate],
         top_k: int,
+        return_k: int | None = None,
     ) -> tuple[list[RetrievedChunk], bool]:
+        limit = return_k if return_k is not None else top_k
         if not fused_candidates or self._reranker is None:
-            return self._rrf_fallback(pre_rerank_hydrated, top_k), False
+            return self._rrf_fallback(pre_rerank_hydrated, limit), False
 
         pool_size = max(top_k * self._rerank_pool_multiplier, self._min_rerank_pool)
         child_pool = list(fused_candidates[:pool_size])
@@ -761,7 +778,7 @@ class HybridRetrievalService:
                 timeout_seconds=self._rerank_timeout_seconds,
                 pool_size=len(child_pool),
             )
-            return self._rrf_fallback(pre_rerank_hydrated, top_k), False
+            return self._rrf_fallback(pre_rerank_hydrated, limit), False
 
         raw_rank_by_chunk_id = {item.chunk_id: item.raw_rank for item in pre_rerank_hydrated}
         by_child_id = {str(item.chunk_id): item for item in child_pool}
@@ -833,7 +850,7 @@ class HybridRetrievalService:
                     )
                 )
 
-            if len(results) >= top_k:
+            if len(results) >= limit:
                 break
 
         return results, True
@@ -845,12 +862,14 @@ class HybridRetrievalService:
         hydrated: list[HydratedCandidate],
         top_k: int,
         use_reranker: bool,
+        return_k: int | None = None,
     ) -> tuple[list[RetrievedChunk], bool]:
+        limit = return_k if return_k is not None else top_k
         if not hydrated:
             return [], False
 
         if not use_reranker or self._reranker is None:
-            return self._rrf_fallback(hydrated, top_k), False
+            return self._rrf_fallback(hydrated, limit), False
 
         pool_size = max(top_k * self._rerank_pool_multiplier, self._min_rerank_pool)
         pool = hydrated[:pool_size]
@@ -859,7 +878,7 @@ class HybridRetrievalService:
                 reranked = await self._reranker.rerank(
                     query,
                     [RerankCandidate(id=str(item.chunk_id), text=item.content) for item in pool],
-                    top_k=top_k,
+                    top_k=min(limit, len(pool)),
                 )
         except TimeoutError:
             self._logger.warning(
@@ -867,7 +886,7 @@ class HybridRetrievalService:
                 timeout_seconds=self._rerank_timeout_seconds,
                 pool_size=len(pool),
             )
-            return self._rrf_fallback(hydrated, top_k), False
+            return self._rrf_fallback(hydrated, limit), False
 
         by_id = {str(item.chunk_id): item for item in pool}
         results: list[RetrievedChunk] = []

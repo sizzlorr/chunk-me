@@ -67,7 +67,8 @@ ENV PATH="/app/.venv/bin:$PATH" \
     STATIC_DIR=/app/frontend/dist \
     ALLOW_IFRAME_EMBEDDING=true \
     FLASHRANK_CACHE_DIR=/app/.cache/flashrank \
-    TIKTOKEN_CACHE_DIR=/app/.cache/tiktoken
+    TIKTOKEN_CACHE_DIR=/app/.cache/tiktoken \
+    OTEL_SERVICE_NAME=chunk-me-api
 
 USER 1000
 EXPOSE 7860

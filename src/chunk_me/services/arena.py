@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from chunk_me.core.budget import BudgetReservation, DailyBudgetTracker
 from chunk_me.core.logging import get_logger
 from chunk_me.db.models import ArenaRun, Document
-from chunk_me.observability import ObservabilityClient, TraceHandle
+from chunk_me.observability import ObservabilityClient, SpanHandle, TraceHandle
 from chunk_me.schemas.arena import (
     ArenaMode,
     ArenaRetrySideRequest,
@@ -106,8 +106,19 @@ def build_grounded_rag_prompt(
 def _snapshot_payload(result: RetrieveResponse) -> dict[str, object]:
     return RetrievalSnapshot(
         chunks=result.chunks,
+        near_miss_chunks=result.near_miss_chunks,
         telemetry=result.telemetry,
     ).model_dump(mode="json")
+
+
+def _retrieval_trace_output(result: RetrieveResponse) -> dict[str, object]:
+    return {
+        "chunk_count": len(result.chunks),
+        "near_miss_count": len(result.near_miss_chunks),
+        "telemetry": result.telemetry.model_dump(mode="json"),
+        "chunks": [c.model_dump(mode="json") for c in result.chunks],
+        "near_miss_chunks": [c.model_dump(mode="json") for c in result.near_miss_chunks],
+    }
 
 
 class ArenaRunNotFoundError(LookupError):
@@ -235,6 +246,7 @@ class ArenaService:
         )
         started = time.perf_counter()
         ttft_ms: float | None = None
+        completion_start_time: datetime | None = None
         parts: list[str] = []
         input_tokens = 0
         output_tokens = 0
@@ -244,7 +256,14 @@ class ArenaService:
             trace.start_generation(
                 f"generation_{side}",
                 model=model_id,
-                input_data={"query": query, "chunk_count": len(chunks)},
+                input_data={
+                    "query": query,
+                    "chunk_count": len(chunks),
+                    "chunk_ids": [str(c.chunk_id) for c in chunks],
+                    "strict_citations": side_config.strict_citations,
+                    "context_order": side_config.context_order,
+                    "include_metadata_headers": side_config.include_metadata_headers,
+                },
                 metadata={
                     "side": side,
                     "temperature": side_config.temperature,
@@ -294,7 +313,7 @@ class ArenaService:
                     if gen_span is not None:
                         gen_span.update(
                             output=None,
-                            usage_details={"input": 0, "output": 0},
+                            usage_details={"input": 0, "output": 0, "total": 0},
                             cost_details={"total": 0.0},
                             metadata={
                                 "ttft_ms": None,
@@ -319,6 +338,7 @@ class ArenaService:
                     if event.delta:
                         if ttft_ms is None:
                             ttft_ms = round((time.perf_counter() - started) * 1000.0, 2)
+                            completion_start_time = datetime.now(tz=UTC)
                         parts.append(event.delta)
                         await queue.put(("delta", {"side": side, "text": event.delta}))
                     if event.is_final:
@@ -367,7 +387,12 @@ class ArenaService:
         if gen_span is not None:
             gen_span.update(
                 output=full_text if error_message is None else None,
-                usage_details={"input": input_tokens, "output": output_tokens},
+                completion_start_time=completion_start_time,
+                usage_details={
+                    "input": input_tokens,
+                    "output": output_tokens,
+                    "total": input_tokens + output_tokens,
+                },
                 cost_details={"total": cost_usd},
                 metadata={
                     "ttft_ms": ttft_ms,
@@ -403,12 +428,24 @@ class ArenaService:
             return None
 
         active_judge = judge_model or self._evaluator.judge_model
-        judge_span = trace.start_span(
+        include_citations = strict_citations_a and strict_citations_b
+        rubric = "standard" if include_citations else "no_citations"
+        judge_span = trace.start_generation(
             "llm_judge",
-            input_data={"query": query, "mode": mode},
+            model=active_judge,
+            input_data={
+                "query": query,
+                "mode": mode,
+                "chunk_ids_a": [str(c.chunk_id) for c in chunks_a],
+                "chunk_ids_b": [str(c.chunk_id) for c in chunks_b],
+                "strict_citations": include_citations,
+                "strict_citations_a": strict_citations_a,
+                "strict_citations_b": strict_citations_b,
+                "rubric": rubric,
+            },
             metadata={"judge_model": active_judge},
         )
-        eval_result = await self._evaluator.evaluate_run(
+        eval_result, judge_usage = await self._evaluator.evaluate_run_with_usage(
             query=query,
             mode=mode,
             chunks_a=chunks_a,
@@ -424,8 +461,20 @@ class ArenaService:
             judge_model=active_judge,
         )
         judge_span.update(
+            model=eval_result.judge_model,
             output=eval_result.model_dump(mode="json"),
-            metadata={"eval_ms": eval_result.eval_ms, "used_fallback": eval_result.used_fallback},
+            usage_details={
+                "input": judge_usage.input_tokens,
+                "output": judge_usage.output_tokens,
+                "total": judge_usage.total_tokens,
+            },
+            cost_details={"total": judge_usage.cost_usd},
+            metadata={
+                "eval_ms": eval_result.eval_ms,
+                "used_fallback": eval_result.used_fallback,
+                "rubric": eval_result.rubric,
+                "judge_calls": judge_usage.llm_calls,
+            },
         )
         judge_span.end()
 
@@ -475,7 +524,17 @@ class ArenaService:
                 "use_reranker_a": cfg_a.use_reranker,
                 "use_reranker_b": cfg_b.use_reranker,
             },
-            input_data={"query": request.query, "mode": request.mode},
+            input_data={
+                "query": request.query,
+                "document_id": str(request.document_id),
+                "mode": request.mode,
+                "index_a_id": str(request.index_a_id),
+                "index_b_id": str(index_b_id) if request.mode != "model_comparison" else None,
+                "model_a": request.model_a,
+                "model_b": request.model_b or request.model_a,
+                "config_a": cfg_a.model_dump(mode="json"),
+                "config_b": cfg_b.model_dump(mode="json"),
+            },
         )
 
         yield format_sse_event(
@@ -491,7 +550,12 @@ class ArenaService:
             if shared_retrieval:
                 ret_span = trace.start_span(
                     "retrieval_shared",
-                    input_data={"query": request.query, "top_k": cfg_a.top_k},
+                    input_data={
+                        "query": request.query,
+                        "top_k": cfg_a.top_k,
+                        "retrieval_mode": cfg_a.retrieval_mode,
+                        "use_reranker": cfg_a.use_reranker,
+                    },
                     metadata={"index_id": str(request.index_a_id)},
                 )
                 try:
@@ -503,7 +567,7 @@ class ArenaService:
                         session_id=session_id,
                     )
                     ret_span.update(
-                        output={"chunk_count": len(retrieval_a.chunks)},
+                        output=_retrieval_trace_output(retrieval_a),
                         metadata=retrieval_a.telemetry.model_dump(mode="json"),
                     )
                 finally:
@@ -516,49 +580,56 @@ class ArenaService:
                 chunks_a = retrieval_a.chunks
                 chunks_b = retrieval_a.chunks
             else:
-                ret_span_a = trace.start_span(
-                    "retrieval_a",
-                    input_data={"query": request.query, "top_k": cfg_a.top_k},
-                    metadata={"index_id": str(request.index_a_id)},
-                )
-                ret_span_b = trace.start_span(
-                    "retrieval_b",
-                    input_data={"query": request.query, "top_k": cfg_b.top_k},
-                    metadata={"index_id": str(index_b_id)},
-                )
-                try:
-                    async with asyncio.TaskGroup() as ret_tg:
-                        ret_task_a = ret_tg.create_task(
-                            self._retrieve_for_index(
-                                document_id=request.document_id,
-                                index_id=request.index_a_id,
-                                query=request.query,
-                                side_config=cfg_a,
-                                session_id=session_id,
-                            )
-                        )
-                        ret_task_b = ret_tg.create_task(
-                            self._retrieve_for_index(
-                                document_id=request.document_id,
-                                index_id=index_b_id,
-                                query=request.query,
-                                side_config=cfg_b,
-                                session_id=session_id,
-                            )
-                        )
-                    retrieval_a = ret_task_a.result()
-                    retrieval_b = ret_task_b.result()
-                    ret_span_a.update(
-                        output={"chunk_count": len(retrieval_a.chunks)},
-                        metadata=retrieval_a.telemetry.model_dump(mode="json"),
+
+                async def _run_retrieval_span(
+                    span_name: str,
+                    *,
+                    index_id: UUID,
+                    side_cfg: SidePipelineConfig,
+                ) -> RetrieveResponse:
+                    span: SpanHandle = trace.start_span(
+                        span_name,
+                        input_data={
+                            "query": request.query,
+                            "top_k": side_cfg.top_k,
+                            "retrieval_mode": side_cfg.retrieval_mode,
+                            "use_reranker": side_cfg.use_reranker,
+                        },
+                        metadata={"index_id": str(index_id)},
                     )
-                    ret_span_b.update(
-                        output={"chunk_count": len(retrieval_b.chunks)},
-                        metadata=retrieval_b.telemetry.model_dump(mode="json"),
+                    try:
+                        res = await self._retrieve_for_index(
+                            document_id=request.document_id,
+                            index_id=index_id,
+                            query=request.query,
+                            side_config=side_cfg,
+                            session_id=session_id,
+                        )
+                        span.update(
+                            output=_retrieval_trace_output(res),
+                            metadata=res.telemetry.model_dump(mode="json"),
+                        )
+                        return res
+                    finally:
+                        span.end()
+
+                async with asyncio.TaskGroup() as ret_tg:
+                    ret_task_a = ret_tg.create_task(
+                        _run_retrieval_span(
+                            "retrieval_a",
+                            index_id=request.index_a_id,
+                            side_cfg=cfg_a,
+                        )
                     )
-                finally:
-                    ret_span_a.end()
-                    ret_span_b.end()
+                    ret_task_b = ret_tg.create_task(
+                        _run_retrieval_span(
+                            "retrieval_b",
+                            index_id=index_b_id,
+                            side_cfg=cfg_b,
+                        )
+                    )
+                retrieval_a = ret_task_a.result()
+                retrieval_b = ret_task_b.result()
 
                 snapshot_a = _snapshot_payload(retrieval_a)
                 snapshot_b = _snapshot_payload(retrieval_b)
@@ -649,6 +720,13 @@ class ArenaService:
                         "winner": eval_result.winner if eval_result is not None else None,
                         "total_ms_a": metrics_a.total_ms,
                         "total_ms_b": metrics_b.total_ms,
+                        "response_a": response_a,
+                        "response_b": response_b,
+                        "metrics_a": metrics_a.model_dump(mode="json"),
+                        "metrics_b": metrics_b.model_dump(mode="json"),
+                        "eval_result": (
+                            eval_result.model_dump(mode="json") if eval_result is not None else None
+                        ),
                     }
                 )
                 done_payload: dict[str, object] = {"run_id": str(run_id)}

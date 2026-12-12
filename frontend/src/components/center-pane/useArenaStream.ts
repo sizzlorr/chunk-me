@@ -210,7 +210,7 @@ export function useArenaStream() {
         index_b_id: request.mode === "model_comparison" ? null : (request.index_b_id ?? null),
         model_a: request.model_a,
         model_b: request.model_b ?? request.model_a,
-        retrieval_a: { chunks: [], telemetry: emptyTelemetry() },
+        retrieval_a: { chunks: [], near_miss_chunks: [], telemetry: emptyTelemetry() },
         retrieval_b: null,
         response_a: "",
         response_b: "",
@@ -247,6 +247,7 @@ export function useArenaStream() {
                 const p = parsed as RetrievalEventPayload;
                 const snapshot: RetrievalSnapshot = {
                   chunks: p.chunks,
+                  near_miss_chunks: p.near_miss_chunks ?? [],
                   telemetry: p.telemetry,
                 };
                 workingRun =

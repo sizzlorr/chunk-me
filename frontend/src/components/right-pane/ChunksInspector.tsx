@@ -50,6 +50,7 @@ export function ChunksInspector({ run, highlightedCitation }: ChunksInspectorPro
   const activeSnapshot =
     isStrategyMode && activeTab === "b" && run.retrieval_b ? run.retrieval_b : run.retrieval_a;
   const chunks: RetrievedChunk[] = activeSnapshot.chunks;
+  const nearMissChunks: RetrievedChunk[] = activeSnapshot.near_miss_chunks ?? [];
 
   const activeHighlightIndex =
     highlightedCitation &&
@@ -233,6 +234,97 @@ export function ChunksInspector({ run, highlightedCitation }: ChunksInspectorPro
                 );
               })}
             </ul>
+          )}
+
+          {nearMissChunks.length > 0 && (
+            <div className="mt-4 space-y-2.5">
+              <div className="flex items-center gap-2 text-[11px] font-medium uppercase tracking-wider text-slate-500">
+                <div className="h-px flex-1 border-t border-dashed border-slate-700/80" />
+                <Tooltip
+                  align="center"
+                  position="top"
+                  content="Runner-up passages ranked right below the Top-K cutoff. These were excluded from the LLM prompt and citation audit."
+                >
+                  <span className="cursor-help whitespace-nowrap hover:text-slate-300">
+                    Top-K Cutoff (excluded from LLM prompt)
+                  </span>
+                </Tooltip>
+                <div className="h-px flex-1 border-t border-dashed border-slate-700/80" />
+              </div>
+
+              <ul className="space-y-2">
+                {nearMissChunks.map((chunk, idx) => {
+                  const missRank = chunks.length + idx + 1;
+                  const rankDelta = chunk.raw_rank - chunk.final_rank;
+
+                  return (
+                    <li
+                      key={`near-miss-${chunk.chunk_id}-${missRank}`}
+                      className="space-y-2 rounded-lg border border-dashed border-slate-800 bg-slate-950/40 p-2.5 opacity-75 transition-opacity hover:opacity-100"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-1.5">
+                        <div className="flex items-center gap-1.5">
+                          <span className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-xs font-semibold text-slate-400">
+                            #{missRank}
+                          </span>
+                          {chunk.chunk_level === "parent" && (
+                            <span className="rounded bg-indigo-500/10 px-1.5 py-0.5 text-[11px] font-medium text-indigo-300/80">
+                              Parent hydrated
+                            </span>
+                          )}
+                          {chunk.page_number !== null && (
+                            <span className="font-mono text-xs text-slate-500">
+                              Page {chunk.page_number}
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-1.5">
+                          {rankDelta !== 0 && (
+                            <span className="inline-flex items-center gap-0.5 rounded bg-slate-900 px-1.5 py-0.5 font-mono text-[11px] text-slate-400">
+                              <ArrowUpRight className="h-3 w-3" />#{chunk.raw_rank}→#{chunk.final_rank}
+                            </span>
+                          )}
+                          <CopyButton
+                            text={chunk.content}
+                            label={`Copy near-miss chunk #${missRank} text`}
+                          />
+                        </div>
+                      </div>
+
+                      {chunk.section_path && (
+                        <div className="truncate font-mono text-xs text-slate-500">
+                          {chunk.section_path}
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center gap-2 font-mono text-xs text-slate-500">
+                        <span>RRF {chunk.rrf_score.toFixed(4)}</span>
+                        {chunk.rerank_score !== null && (
+                          <span className="text-amber-300/80">
+                            · Rerank {chunk.rerank_score.toFixed(3)}
+                          </span>
+                        )}
+                        {chunk.dense_score !== null && (
+                          <span>· Dense {chunk.dense_score.toFixed(3)}</span>
+                        )}
+                      </div>
+
+                      {chunk.matched_excerpt && (
+                        <div className="rounded border border-indigo-500/15 bg-indigo-950/15 px-2 py-1.5 text-xs text-indigo-200/75">
+                          <span className="font-semibold text-indigo-300/80">Matched child:</span>{" "}
+                          {chunk.matched_excerpt}
+                        </div>
+                      )}
+
+                      <p className="max-h-32 overflow-y-auto whitespace-pre-wrap text-xs leading-relaxed text-slate-400">
+                        {chunk.content}
+                      </p>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
           )}
         </div>
       )}

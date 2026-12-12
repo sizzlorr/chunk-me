@@ -558,3 +558,38 @@ uv run pytest -v
 
 ### 6. Future Improvements
 - **Frontend Test Harness (`IMP-09`):** Add Vitest unit specs for `pipelineConfig.ts`, `useArenaStream.ts` SSE parsing, and `StrategyForm`, plus Playwright E2E smoke tests.
+
+
+---
+
+## Milestone 8: Retrieval Near-Miss Inspector ("Cutoff Line"), Golden Eval Export & Langfuse Trace Enrichment
+
+### 1. Architectural Decisions & Trade-offs
+- **Zero-Cost Near-Miss Slicing:** `HybridRetrievalService.retrieve` keeps `candidate_k` and FlashRank `pool_size` bounded strictly by `top_k`, while slicing up to `top_k + near_miss_k` (`near_miss_k = 3`) from the already-scored FlashRank/RRF candidate pool (`chunks = ranked[:top_k]` and `near_miss_chunks = ranked[top_k : top_k + near_miss_k]`, with `max_context_tokens` overflow prepended to `near_miss_chunks`). Zero extra DB queries, embeddings, or FlashRank passes.
+- **Backward-Compatible JSONB Schema:** Added `near_miss_chunks: list[RetrievedChunk] = Field(default_factory=list)` on both `RetrieveResponse` and `RetrievalSnapshot`, so legacy `ArenaRun` rows deserialize seamlessly without a DB migration.
+- **Client-Side Golden Eval Exporter:** Built `ExportEvalModal.tsx` 100% client-side with zero extra LLM calls, outputting exact `tests/evals/golden_dataset.json` items (`{ id, filename, query, expected_output, expected_facts }`) with citation stripping, winner pre-selection, chunk-derived fact chips, and iframe-safe copy/download.
+- **Langfuse Full-Run Trace Enrichment (Without Chunk Duplication):** Enriched `arena_run` root `input` (`query`, `mode`, `model_{a,b}`, `index_{a,b}_id`, `config_{a,b}`), `retrieval_*` span `output` (`telemetry`, `chunks`, `near_miss_chunks`) with independent per-side span lifetimes in dual-retrieval runs, and root `output` (`response_{a,b}`, `metrics_{a,b}`, `eval_result`), keeping `generation_*` `input_data` compact (`chunk_ids` only) and never logging `Document.raw_text` or embeddings. Added native UTC `completion_start_time` + `total` token usage on `generation_{a,b}`, upgraded `llm_judge` to a `GENERATION` observation with `judge_model`, `usage_details`, `cost_details`, and grounding references (`chunk_ids_{a,b}`, `rubric`), and configured OpenTelemetry `service.name` (`OTEL_SERVICE_NAME="chunk-me-api"`) on the Langfuse `TracerProvider`.
+
+### 2. File Structure & Data Flow Walkthrough
+- **Backend Retrieval, Observability & Arena:** [core/config.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/core/config.py), [observability/langfuse_client.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/observability/langfuse_client.py), [schemas/retrieval.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/schemas/retrieval.py), [schemas/arena.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/schemas/arena.py), [services/retrieval.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/services/retrieval.py), [services/evaluator.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/services/evaluator.py), and [services/arena.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/services/arena.py).
+- **Frontend Near-Miss & Eval Export:** [types.ts](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/api/types.ts), [useArenaStream.ts](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/components/center-pane/useArenaStream.ts), [ChunksInspector.tsx](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/components/right-pane/ChunksInspector.tsx), [CopyButton.tsx](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/components/ui/CopyButton.tsx), [ExportEvalModal.tsx](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/components/center-pane/ExportEvalModal.tsx), [ArenaRunCard.tsx](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/components/center-pane/ArenaRunCard.tsx), and [CenterArenaPane.tsx](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/components/center-pane/CenterArenaPane.tsx).
+- **Tests & Docs:** [test_reranker.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/tests/unit/test_reranker.py), [test_arena.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/tests/unit/test_arena.py), and [PLAN.md](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/docs/PLAN.md).
+
+### 3. Applied Python & Frontend Patterns
+- **Context-Budget Spillover Into Near-Misses:** When `max_context_tokens` truncates `final_chunks`, dropped passages are preserved at the front of `near_miss_chunks` so users see *why* a candidate was excluded from the prompt.
+- **Shared Iframe-Safe Clipboard Helper:** Reused `copyText()` from `CopyButton.tsx` inside `ExportEvalModal.tsx` (`navigator.clipboard.writeText` with hidden `<textarea>` + `execCommand("copy")` fallback).
+
+### 4. Verification Steps
+```bash
+cd frontend && npm run build
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy .
+uv run pytest -v
+```
+
+### 5. Agent's Critical Reflection & Trade-offs
+- **Client-Side Heuristic Fact Suggestions:** `ExportEvalModal.tsx` derives `expected_facts` suggestion chips from section headers and first sentences of cited chunks rather than calling an LLM, keeping exports instantaneous and `$0` at the cost of occasional manual fact refinement.
+
+### 6. Future Improvements
+- **Milestone 12 (Chunk Highlighting in `ChunksInspector`):** Add inline matched-child spans, citation-grounding sentence highlights, and query keyword highlights across both `top_k` and `near_miss_chunks`.

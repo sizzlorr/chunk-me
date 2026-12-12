@@ -1,4 +1,4 @@
-import { Activity, Award, BookOpen, Loader2, RotateCw, X } from "lucide-react";
+import { Activity, Award, BookOpen, FileJson2, Loader2, RotateCw, X } from "lucide-react";
 import { useState } from "react";
 import type {
   ActiveCitationPreview,
@@ -12,6 +12,7 @@ import { formatDurationMs } from "../../utils/format";
 import { describeActiveCustomizations, formatRetrievalModeShort } from "../../utils/pipelineConfig";
 import { CopyButton } from "../ui/CopyButton";
 import { Tooltip } from "../ui/Tooltip";
+import { ExportEvalModal } from "./ExportEvalModal";
 import { resolveModelDisplay } from "./ModelSelect";
 import { StreamColumn } from "./StreamColumn";
 
@@ -35,6 +36,7 @@ export interface RetryModelOverride {
 
 interface ArenaRunCardProps {
   run: ArenaRunRead;
+  documentFilename?: string;
   models?: ModelCatalogItem[];
   streaming: boolean;
   evaluating?: boolean;
@@ -53,6 +55,7 @@ interface ArenaRunCardProps {
 
 export function ArenaRunCard({
   run,
+  documentFilename = "document.md",
   models = [],
   streaming,
   evaluating = false,
@@ -68,6 +71,7 @@ export function ArenaRunCard({
   onRetrySide,
   onSelectCitation,
 }: ArenaRunCardProps) {
+  const [exportOpen, setExportOpen] = useState(false);
   const [selectedCite, setSelectedCite] = useState<{
     side: ArenaSide;
     num: number;
@@ -183,6 +187,27 @@ export function ArenaRunCard({
               minute: "2-digit",
             })}
           </span>
+          {!streaming && (
+            <Tooltip
+              align="right"
+              position="bottom"
+              focusable={false}
+              content="Export this trial into tests/evals/golden_dataset.json format."
+            >
+              <button
+                type="button"
+                aria-label="Export Golden Eval Case"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  setExportOpen(true);
+                }}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-slate-700 bg-slate-900 px-2 py-0.5 font-medium text-slate-300 transition hover:border-indigo-500/45 hover:bg-indigo-500/10 hover:text-indigo-200"
+              >
+                <FileJson2 className="h-3 w-3" />
+                <span>Export Eval</span>
+              </button>
+            </Tooltip>
+          )}
           {onRerun && !streaming && (
             <Tooltip
               align="right"
@@ -309,6 +334,14 @@ export function ArenaRunCard({
             </p>
           )}
         </div>
+      )}
+
+      {exportOpen && (
+        <ExportEvalModal
+          run={run}
+          documentFilename={documentFilename}
+          onClose={() => setExportOpen(false)}
+        />
       )}
     </article>
   );

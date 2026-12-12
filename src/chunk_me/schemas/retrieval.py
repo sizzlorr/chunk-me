@@ -93,4 +93,5 @@ class RetrieveResponse(BaseModel):
     index_id: UUID
     query: str
     chunks: list[RetrievedChunk]
+    near_miss_chunks: list[RetrievedChunk] = Field(default_factory=list)
     telemetry: RetrievalTelemetry

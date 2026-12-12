@@ -3,10 +3,13 @@
 import asyncio
 import re
 from contextlib import nullcontext
+from datetime import datetime
 from typing import Any, Literal
 
 from langfuse import Langfuse, propagate_attributes
 from langfuse._client.span import LangfuseObservationWrapper
+from opentelemetry.sdk.resources import Resource
+from opentelemetry.sdk.trace import TracerProvider
 
 from chunk_me.core.config import Settings
 from chunk_me.core.logging import get_logger
@@ -37,6 +40,8 @@ class SpanHandle:
         *,
         output: Any = None,
         metadata: dict[str, Any] | None = None,
+        model: str | None = None,
+        completion_start_time: datetime | None = None,
         usage_details: dict[str, int] | None = None,
         cost_details: dict[str, float] | None = None,
         level: Literal["DEBUG", "DEFAULT", "WARNING", "ERROR"] | None = None,
@@ -49,6 +54,8 @@ class SpanHandle:
             self._observation.update(
                 output=output,
                 metadata=metadata,
+                model=model,
+                completion_start_time=completion_start_time,
                 usage_details=usage_details,
                 cost_details=cost_details,
                 level=level,
@@ -258,14 +265,28 @@ class ObservabilityClient:
             return cls.noop()
 
         try:
+            service_name = settings.otel_service_name.strip() or "chunk-me-api"
+            resource = Resource.create(
+                {
+                    "service.name": service_name,
+                    "langfuse.environment": settings.app_env,
+                    "langfuse.release": settings.app_version,
+                }
+            )
+            tracer_provider = TracerProvider(resource=resource)
             client = Langfuse(
                 public_key=public_key,
                 secret_key=secret_key,
                 host=settings.langfuse_host,
                 environment=settings.app_env,
                 release=settings.app_version,
+                tracer_provider=tracer_provider,
             )
-            _logger.info("langfuse_enabled", host=settings.langfuse_host)
+            _logger.info(
+                "langfuse_enabled",
+                host=settings.langfuse_host,
+                service_name=service_name,
+            )
             return cls(
                 client=client,
                 host=settings.langfuse_host,

@@ -1,12 +1,15 @@
 """Unit tests for programmatic citation auditing, ArenaEvaluator, and Langfuse adapter."""
 
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
 import openai
+import pytest
 from pydantic import BaseModel, SecretStr
 
+import chunk_me.observability.langfuse_client as langfuse_client_mod
 from chunk_me.core.config import Settings
 from chunk_me.observability import (
     ObservabilityClient,
@@ -773,3 +776,118 @@ async def test_openrouter_omits_temperature_when_model_does_not_support_it() -> 
     assert captured_kwargs[1]["temperature"] is openai.omit
     assert captured_kwargs[2]["temperature"] == 0.0
     assert events[-1].is_final is True
+
+
+async def test_evaluator_reports_aggregated_judge_usage_and_cost() -> None:
+    """evaluate_run_with_usage sums Side A/B tokens, LLM call count, and USD cost."""
+    provider = _StubJudgeProvider(
+        payload={
+            "abstention": "none",
+            "unsupported_claims": [],
+            "notes": "Grounded.",
+            "faithfulness": 0.95,
+            "answer_relevancy": 0.95,
+            "citation_accuracy": 1.0,
+        }
+    )
+    evaluator = ArenaEvaluator(llm_provider=provider, judge_model="gemini-3.5-flash-lite")
+    chunks = [_chunk("Evidence passage.")]
+
+    eval_result, usage = await evaluator.evaluate_run_with_usage(
+        query="Q?",
+        mode="ablation",
+        chunks_a=chunks,
+        chunks_b=chunks,
+        response_a="Answer A [1].",
+        response_b="Answer B [1].",
+    )
+    assert eval_result.used_fallback is False
+    # _StubJudgeProvider returns input_tokens=150, output_tokens=60 per side
+    assert usage.llm_calls == 2
+    assert usage.input_tokens == 300
+    assert usage.output_tokens == 120
+    assert usage.total_tokens == 420
+    assert usage.cost_usd > 0.0
+
+    # Both sides failed short-circuits with zero usage
+    _, zero_usage = await evaluator.evaluate_run_with_usage(
+        query="Q?",
+        mode="ablation",
+        chunks_a=chunks,
+        chunks_b=chunks,
+        response_a="",
+        response_b="",
+        error_a="err",
+        error_b="err",
+    )
+    assert zero_usage.llm_calls == 0
+    assert zero_usage.total_tokens == 0
+    assert zero_usage.cost_usd == 0.0
+
+
+def test_span_handle_forwards_completion_start_time_and_otel_service_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """SpanHandle forwards completion_start_time/model and from_settings sets service.name."""
+    update_calls: list[dict[str, Any]] = []
+
+    class _FakeObservation:
+        id = "obs-1"
+
+        def update(self, **kwargs: Any) -> None:
+            update_calls.append(kwargs)
+
+        def end(self) -> None:
+            return None
+
+    handle = SpanHandle(_FakeObservation())  # type: ignore[arg-type]
+    ts = datetime(2026, 12, 12, 10, 0, 0, tzinfo=UTC)
+    handle.update(
+        output="hi",
+        model="gemini-3.5-flash-lite",
+        completion_start_time=ts,
+        usage_details={"input": 10, "output": 2, "total": 12},
+        cost_details={"total": 0.0001},
+    )
+    assert len(update_calls) == 1
+    assert update_calls[0]["completion_start_time"] == ts
+    assert update_calls[0]["model"] == "gemini-3.5-flash-lite"
+
+    captured_langfuse_kwargs: list[dict[str, Any]] = []
+
+    class _FakeLangfuse:
+        def __init__(self, **kwargs: Any) -> None:
+            captured_langfuse_kwargs.append(kwargs)
+
+    monkeypatch.setattr(langfuse_client_mod, "Langfuse", _FakeLangfuse)
+
+    default_settings = Settings(
+        app_env="test",
+        app_version="0.1.0",
+        langfuse_public_key="pk-test",
+        langfuse_secret_key=SecretStr("sk-test"),
+        jwt_secret_key=SecretStr("test-jwt-secret-key-at-least-32-bytes-long"),
+    )
+    client = ObservabilityClient.from_settings(default_settings)
+    assert client.enabled is True
+    assert len(captured_langfuse_kwargs) == 1
+    tp = captured_langfuse_kwargs[0]["tracer_provider"]
+    assert tp.resource.attributes["service.name"] == "chunk-me-api"
+    assert tp.resource.attributes["langfuse.environment"] == "test"
+    assert tp.resource.attributes["langfuse.release"] == "0.1.0"
+
+    custom_settings = Settings(
+        app_env="production",
+        app_version="0.2.0",
+        langfuse_public_key="pk-test",
+        langfuse_secret_key=SecretStr("sk-test"),
+        otel_service_name="custom-chunkme-svc",
+        gemini_api_key=SecretStr("gem-key"),
+        demo_passcode=SecretStr("demo-passcode-long"),
+        jwt_secret_key=SecretStr("test-jwt-secret-key-at-least-32-bytes-long"),
+    )
+    ObservabilityClient.from_settings(custom_settings)
+    assert (
+        captured_langfuse_kwargs[1]["tracer_provider"].resource.attributes["service.name"]
+        == "custom-chunkme-svc"
+    )

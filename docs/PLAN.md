@@ -97,7 +97,7 @@ Introduced cleanly via Alembic in Milestone 2 (extended with `arena_runs` in Mil
 | **Milestone 5** | Done | Dual-Mode Parallel Arena, Multiplexed SSE & Chat UI | [milestone-05-dual-mode-arena.md](plan/milestone-05-dual-mode-arena.md) |
 | **Milestone 6** | Done | Observability (Langfuse), Live & Offline Evals & Telemetry UI | [milestone-06-observability-evals.md](plan/milestone-06-observability-evals.md) |
 | **Milestone 7** | Done | Production Hardening & $0/mo Single-Container Deployment | [milestone-07-production-deployment.md](plan/milestone-07-production-deployment.md) |
-| **Milestone 8** | Planned | Retrieval Near-Miss Inspector ("Cutoff Line") & Golden Eval Export | [milestone-08-near-miss-eval-export.md](plan/milestone-08-near-miss-eval-export.md) |
+| **Milestone 8** | Done | Retrieval Near-Miss Inspector ("Cutoff Line"), Golden Eval Export & Langfuse Trace Enrichment | [milestone-08-near-miss-eval-export.md](plan/milestone-08-near-miss-eval-export.md) |
 | **Milestone 9** | Planned | Document-Level Custom Instructions (General Prompt) | [milestone-09-document-instructions.md](plan/milestone-09-document-instructions.md) |
 | **Milestone 10** | Planned | 2D Embedding Space Visualization (Chunk & Query Vector Map) | [milestone-10-vector-map.md](plan/milestone-10-vector-map.md) |
 | **Milestone 11** | Planned | Synthetic Test Query Generator & Batch Evaluation Suite Runner | [milestone-11-query-gen-batch-runner.md](plan/milestone-11-query-gen-batch-runner.md) |

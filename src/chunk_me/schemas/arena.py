@@ -203,6 +203,7 @@ class RetrievalSnapshot(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     chunks: list[RetrievedChunk]
+    near_miss_chunks: list[RetrievedChunk] = Field(default_factory=list)
     telemetry: RetrievalTelemetry
 
 

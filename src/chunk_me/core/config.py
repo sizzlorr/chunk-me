@@ -54,6 +54,7 @@ class Settings(BaseSettings):
     langfuse_secret_key: SecretStr | None = None
     langfuse_host: str = "https://cloud.langfuse.com"
     langfuse_project_id: str | None = None
+    otel_service_name: str = "chunk-me-api"
 
     # Ingestion & Embeddings (Milestone 2)
     max_upload_bytes: int = Field(default=10 * 1024 * 1024, ge=1024)

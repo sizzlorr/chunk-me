@@ -214,6 +214,7 @@ export interface RetrievalTelemetry {
 
 export interface RetrievalSnapshot {
   chunks: RetrievedChunk[];
+  near_miss_chunks?: RetrievedChunk[];
   telemetry: RetrievalTelemetry;
 }
 

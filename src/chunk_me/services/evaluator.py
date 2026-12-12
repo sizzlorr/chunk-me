@@ -4,6 +4,7 @@ import asyncio
 import re
 import time
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -12,8 +13,9 @@ from chunk_me.core.logging import get_logger
 from chunk_me.schemas.arena import ArenaMode, ArenaSide
 from chunk_me.schemas.evals import ArenaEvalResult, CitationCheckResult, SideEvalScore
 from chunk_me.schemas.retrieval import RetrievedChunk
+from chunk_me.services.chunkers.base import count_tokens
 from chunk_me.services.llm.base import LLMProvider, LLMProviderError, MissingLLMApiKeyError
-from chunk_me.services.llm.catalog import get_model_spec
+from chunk_me.services.llm.catalog import calculate_cost_usd, get_model_spec
 
 _CODE_SEGMENT_RE = re.compile(r"```[\s\S]*?```|`[^`\n]+`")
 _CITATION_GROUP_RE = re.compile(r"(?<!!)\[(\d{1,3}(?:\s*[,;]\s*\d{1,3})*)\](?!\(|:)")
@@ -25,6 +27,30 @@ _TWO_OMISSIONS_RELEVANCY_CAP = 0.75
 _MANY_OMISSIONS_RELEVANCY_CAP = 0.65
 
 AbstentionLevel = Literal["none", "partial", "full"]
+
+
+@dataclass(frozen=True, slots=True)
+class JudgeUsage:
+    """Aggregated token usage and USD cost across both Judge LLM side evaluations."""
+
+    input_tokens: int = 0
+    output_tokens: int = 0
+    total_tokens: int = 0
+    cost_usd: float = 0.0
+    llm_calls: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class _SideEvalOutcome:
+    """Internal per-side evaluation result bundled with LLM token telemetry."""
+
+    score: SideEvalScore
+    used_fallback: bool
+    abstention: AbstentionLevel
+    input_tokens: int = 0
+    output_tokens: int = 0
+    llm_calls: int = 0
+
 
 _SINGLE_SIDE_JUDGE_PROMPT = (
     "You are an objective, calibrated RAG evaluation judge grading ONE assistant answer "
@@ -336,29 +362,29 @@ class ArenaEvaluator:
         judge_model: str,
         strict_citations: bool = True,
         include_metadata_headers: bool = True,
-    ) -> tuple[SideEvalScore, bool, AbstentionLevel]:
+    ) -> _SideEvalOutcome:
         if error is not None or not response.strip():
-            return (
-                _fallback_side_score(
+            return _SideEvalOutcome(
+                score=_fallback_side_score(
                     response=response,
                     error=error,
                     citation_check=check,
                     strict_citations=strict_citations,
                 ),
-                False,
-                "none",
+                used_fallback=False,
+                abstention="none",
             )
 
         if provider is None:
-            return (
-                _fallback_side_score(
+            return _SideEvalOutcome(
+                score=_fallback_side_score(
                     response=response,
                     error=error,
                     citation_check=check,
                     strict_citations=strict_citations,
                 ),
-                True,
-                "none",
+                used_fallback=True,
+                abstention="none",
             )
 
         reference_chunks = _extract_reference_context_diff(chunks, other_chunks)
@@ -394,17 +420,21 @@ class ArenaEvaluator:
                 judge_model=judge_model,
                 error=str(exc),
             )
-            return (
-                _fallback_side_score(
+            return _SideEvalOutcome(
+                score=_fallback_side_score(
                     response=response,
                     error=error,
                     citation_check=check,
                     strict_citations=strict_citations,
                 ),
-                True,
-                "none",
+                used_fallback=True,
+                abstention="none",
             )
 
+        input_tokens = result.input_tokens or (count_tokens(system_prompt) + count_tokens(prompt))
+        output_tokens = result.output_tokens or (
+            count_tokens(result.raw_text) if result.raw_text else 0
+        )
         score = self._normalize_side_score(
             faithfulness=parsed.faithfulness,
             relevancy=parsed.answer_relevancy,
@@ -418,7 +448,14 @@ class ArenaEvaluator:
             missing_details=parsed.missing_details,
             strict_citations=strict_citations,
         )
-        return score, False, parsed.abstention
+        return _SideEvalOutcome(
+            score=score,
+            used_fallback=False,
+            abstention=parsed.abstention,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            llm_calls=1,
+        )
 
     async def evaluate_run(
         self,
@@ -438,6 +475,41 @@ class ArenaEvaluator:
         judge_model: str | None = None,
     ) -> ArenaEvalResult:
         """Audit inline citations and grade Side A and Side B independently in parallel."""
+        eval_result, _ = await self.evaluate_run_with_usage(
+            query=query,
+            mode=mode,
+            chunks_a=chunks_a,
+            chunks_b=chunks_b,
+            response_a=response_a,
+            response_b=response_b,
+            error_a=error_a,
+            error_b=error_b,
+            strict_citations_a=strict_citations_a,
+            strict_citations_b=strict_citations_b,
+            include_metadata_headers_a=include_metadata_headers_a,
+            include_metadata_headers_b=include_metadata_headers_b,
+            judge_model=judge_model,
+        )
+        return eval_result
+
+    async def evaluate_run_with_usage(
+        self,
+        *,
+        query: str,
+        mode: ArenaMode,
+        chunks_a: Sequence[RetrievedChunk],
+        chunks_b: Sequence[RetrievedChunk],
+        response_a: str,
+        response_b: str,
+        error_a: str | None = None,
+        error_b: str | None = None,
+        strict_citations_a: bool = True,
+        strict_citations_b: bool = True,
+        include_metadata_headers_a: bool = True,
+        include_metadata_headers_b: bool = True,
+        judge_model: str | None = None,
+    ) -> tuple[ArenaEvalResult, JudgeUsage]:
+        """Audit citations, grade Side A/B in parallel, and return aggregated Judge usage."""
         _ = mode
         started = time.perf_counter()
         active_judge_model = judge_model or self._judge_model
@@ -455,25 +527,28 @@ class ArenaEvaluator:
 
         if a_failed and b_failed:
             elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
-            return ArenaEvalResult(
-                side_a=_fallback_side_score(
-                    response=response_a,
-                    error=error_a,
-                    citation_check=check_a,
-                    strict_citations=strict_citations_a,
+            return (
+                ArenaEvalResult(
+                    side_a=_fallback_side_score(
+                        response=response_a,
+                        error=error_a,
+                        citation_check=check_a,
+                        strict_citations=strict_citations_a,
+                    ),
+                    side_b=_fallback_side_score(
+                        response=response_b,
+                        error=error_b,
+                        citation_check=check_b,
+                        strict_citations=strict_citations_b,
+                    ),
+                    winner="tie",
+                    reasoning="Both sides failed or produced empty responses.",
+                    judge_model=active_judge_model,
+                    eval_ms=elapsed_ms,
+                    used_fallback=True,
+                    rubric=rubric,
                 ),
-                side_b=_fallback_side_score(
-                    response=response_b,
-                    error=error_b,
-                    citation_check=check_b,
-                    strict_citations=strict_citations_b,
-                ),
-                winner="tie",
-                reasoning="Both sides failed or produced empty responses.",
-                judge_model=active_judge_model,
-                eval_ms=elapsed_ms,
-                used_fallback=True,
-                rubric=rubric,
+                JudgeUsage(),
             )
 
         async with asyncio.TaskGroup() as tg:
@@ -508,32 +583,48 @@ class ArenaEvaluator:
                 )
             )
 
-        score_a, llm_fallback_a, abstention_a = task_a.result()
-        score_b, llm_fallback_b, abstention_b = task_b.result()
+        outcome_a = task_a.result()
+        outcome_b = task_b.result()
 
-        used_fallback = llm_fallback_a or llm_fallback_b
+        used_fallback = outcome_a.used_fallback or outcome_b.used_fallback
         winner, reasoning = self._derive_verdict(
             a_failed=a_failed,
             b_failed=b_failed,
-            score_a=score_a,
-            score_b=score_b,
+            score_a=outcome_a.score,
+            score_b=outcome_b.score,
             used_fallback=used_fallback,
             include_citations=include_citations,
-            llm_fallback_a=llm_fallback_a,
-            llm_fallback_b=llm_fallback_b,
-            abstention_a=abstention_a,
-            abstention_b=abstention_b,
+            llm_fallback_a=outcome_a.used_fallback,
+            llm_fallback_b=outcome_b.used_fallback,
+            abstention_a=outcome_a.abstention,
+            abstention_b=outcome_b.abstention,
         )
         elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
-        return ArenaEvalResult(
-            side_a=score_a,
-            side_b=score_b,
-            winner=winner,
-            reasoning=reasoning,
-            judge_model=active_judge_model,
-            eval_ms=elapsed_ms,
-            used_fallback=used_fallback,
-            rubric=rubric,
+        total_in = outcome_a.input_tokens + outcome_b.input_tokens
+        total_out = outcome_a.output_tokens + outcome_b.output_tokens
+        usage = JudgeUsage(
+            input_tokens=total_in,
+            output_tokens=total_out,
+            total_tokens=total_in + total_out,
+            cost_usd=calculate_cost_usd(
+                active_judge_model,
+                input_tokens=total_in,
+                output_tokens=total_out,
+            ),
+            llm_calls=outcome_a.llm_calls + outcome_b.llm_calls,
+        )
+        return (
+            ArenaEvalResult(
+                side_a=outcome_a.score,
+                side_b=outcome_b.score,
+                winner=winner,
+                reasoning=reasoning,
+                judge_model=active_judge_model,
+                eval_ms=elapsed_ms,
+                used_fallback=used_fallback,
+                rubric=rubric,
+            ),
+            usage,
         )
 
     @staticmethod
