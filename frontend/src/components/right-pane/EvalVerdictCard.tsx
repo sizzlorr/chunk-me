@@ -11,6 +11,8 @@ interface EvalVerdictCardProps {
   labelB: string;
   sideAFailed?: boolean;
   sideBFailed?: boolean;
+  strictCitationsA?: boolean;
+  strictCitationsB?: boolean;
 }
 
 function formatJudgeNote(note: string, failed: boolean): string {
@@ -129,12 +131,14 @@ function CitationWarnings({
   sideLabel,
   score,
   failed = false,
+  strictCitations = true,
 }: {
   sideLabel: string;
   score: SideEvalScore;
   failed?: boolean;
+  strictCitations?: boolean;
 }) {
-  if (failed) {
+  if (failed || !strictCitations) {
     return null;
   }
   const { citation_check } = score;
@@ -167,6 +171,8 @@ export function EvalVerdictCard({
   labelB,
   sideAFailed = false,
   sideBFailed = false,
+  strictCitationsA = true,
+  strictCitationsB = true,
 }: EvalVerdictCardProps) {
   const [expanded, setExpanded] = useState(true);
 
@@ -197,8 +203,15 @@ export function EvalVerdictCard({
   const noteA = formatJudgeNote(evalResult.side_a.notes, aFailed);
   const noteB = formatJudgeNote(evalResult.side_b.notes, bFailed);
 
-  const winnerBadge =
-    evalResult.winner === "a"
+  const isInconclusive = Boolean(
+    evalResult.used_fallback && evalResult.reasoning.startsWith("Inconclusive")
+  );
+  const winnerBadge = isInconclusive
+    ? {
+        text: "Inconclusive",
+        classes: "border-amber-500/40 bg-amber-500/15 text-amber-200",
+      }
+    : evalResult.winner === "a"
       ? {
           text: "Side A Wins",
           classes: "border-cyan-500/40 bg-cyan-500/15 text-cyan-200",
@@ -293,25 +306,48 @@ export function EvalVerdictCard({
             <span className="font-semibold text-indigo-300">Side B:</span> {noteB}
           </p>
         )}
-        <CitationWarnings sideLabel="Side A" score={evalResult.side_a} failed={aFailed} />
-        <CitationWarnings sideLabel="Side B" score={evalResult.side_b} failed={bFailed} />
+        <CitationWarnings
+          sideLabel="Side A"
+          score={evalResult.side_a}
+          failed={aFailed}
+          strictCitations={strictCitationsA}
+        />
+        <CitationWarnings
+          sideLabel="Side B"
+          score={evalResult.side_b}
+          failed={bFailed}
+          strictCitations={strictCitationsB}
+        />
       </div>
 
-      <div className="flex items-center justify-between font-mono text-xs text-slate-400">
-        <Tooltip
-          align="left"
-          position="top"
-          content={
-            evalResult.used_fallback
-              ? "The AI judge wasn't available, so scores were estimated automatically from citation checks."
-              : "The AI model that graded this run. Each answer is scored separately so order doesn't bias the verdict."
-          }
-        >
-          <span className="cursor-help transition-colors hover:text-slate-300">
-            Judge: {evalResult.judge_model}
-            {evalResult.used_fallback ? " (fallback)" : ""}
-          </span>
-        </Tooltip>
+      <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-xs text-slate-400">
+        <div className="flex items-center gap-2">
+          <Tooltip
+            align="left"
+            position="top"
+            content={
+              evalResult.used_fallback
+                ? "The AI judge wasn't available, so scores were estimated automatically from citation checks."
+                : "The AI model that graded this run. Each answer is scored separately so order doesn't bias the verdict."
+            }
+          >
+            <span className="cursor-help transition-colors hover:text-slate-300">
+              Judge: {evalResult.judge_model}
+              {evalResult.used_fallback ? " (fallback)" : ""}
+            </span>
+          </Tooltip>
+          {evalResult.rubric === "no_citations" && (
+            <Tooltip
+              align="left"
+              position="top"
+              content="Citations were disabled on at least one side, so the winner was decided on Faithfulness (55%) and Relevancy (45%)."
+            >
+              <span className="cursor-help rounded border border-indigo-500/30 bg-indigo-500/10 px-1.5 py-0.5 text-[10px] font-medium text-indigo-200">
+                55/45 rubric
+              </span>
+            </Tooltip>
+          )}
+        </div>
         <Tooltip
           align="right"
           position="top"

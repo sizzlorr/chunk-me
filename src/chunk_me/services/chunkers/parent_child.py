@@ -29,7 +29,7 @@ class ParentChildChunker:
         parent_spans = split_text_recursive_with_offsets(
             text,
             chunk_size=self._config.parent_chunk_size,
-            chunk_overlap=0,
+            chunk_overlap=self._config.parent_overlap,
             separators=DEFAULT_SEPARATORS,
         )
         if not parent_spans:

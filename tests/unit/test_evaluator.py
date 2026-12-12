@@ -118,7 +118,7 @@ async def test_evaluator_parses_structured_judge_and_caps_bad_citations() -> Non
     provider = _StubJudgeProvider(
         payload_by_side={
             "a": {
-                "is_abstention": False,
+                "abstention": "none",
                 "unsupported_claims": [],
                 "notes": "Well-grounded with exact citations.",
                 "faithfulness": 0.94,
@@ -126,7 +126,7 @@ async def test_evaluator_parses_structured_judge_and_caps_bad_citations() -> Non
                 "citation_accuracy": 0.95,
             },
             "b": {
-                "is_abstention": False,
+                "abstention": "none",
                 "unsupported_claims": ["uses magic"],
                 "notes": "Included unsupported citation.",
                 "faithfulness": 0.70,
@@ -188,7 +188,7 @@ async def test_evaluator_handles_single_failure_both_failure_and_llm_fallback() 
     # Single-side error skips LLM call for failing Side B and awards winner to healthy Side A
     bias_provider = _StubJudgeProvider(
         payload={
-            "is_abstention": False,
+            "abstention": "none",
             "unsupported_claims": [],
             "notes": "Ok",
             "faithfulness": 0.8,
@@ -236,7 +236,7 @@ async def test_evaluator_abstention_and_openrouter_judge_routing() -> None:
     openrouter_judge = _StubJudgeProvider(
         payload_by_side={
             "a": {
-                "is_abstention": True,
+                "abstention": "full",
                 "unsupported_claims": [],
                 "notes": "Honest abstention stating missing info.",
                 "faithfulness": 1.0,
@@ -268,10 +268,306 @@ async def test_evaluator_abstention_and_openrouter_judge_routing() -> None:
     assert openrouter_judge.models == ["openai/gpt-4o-mini", "openai/gpt-4o-mini"]
     assert result.judge_model == "openai/gpt-4o-mini"
     assert result.side_a.faithfulness == 1.0
+    assert result.side_a.answer_relevancy == 0.1  # clamped on full abstention
     assert result.side_a.citation_accuracy == 1.0
-    # Side B hit judge error -> fallback score only on Side B
+    # Asymmetric single-side judge fallback -> tie/inconclusive instead of LLM-vs-heuristic winner
     assert result.used_fallback is True
+    assert result.winner == "tie"
+    assert "Inconclusive" in result.reasoning
     assert result.side_b.faithfulness == 0.75
+
+
+async def test_evaluator_adaptive_rubric_and_full_long_chunk_context() -> None:
+    """strict_citations=False switches winner rubric to 55/45 and skips chunk truncation."""
+    provider = _StubJudgeProvider(
+        payload_by_side={
+            "a": {
+                "abstention": "none",
+                "unsupported_claims": [],
+                "notes": "Cited well.",
+                "faithfulness": 0.90,
+                "answer_relevancy": 0.90,
+                "citation_accuracy": 1.0,
+            },
+            "b": {
+                "abstention": "none",
+                "unsupported_claims": [],
+                "notes": "Clear uncited answer.",
+                "faithfulness": 0.90,
+                "answer_relevancy": 0.90,
+                "citation_accuracy": 1.0,
+            },
+        }
+    )
+    evaluator = ArenaEvaluator(llm_provider=provider)
+    giant_chunk = ("X" * 13_000) + " TAIL_BEYOND_12K_CHARS"
+    chunks = [_chunk(giant_chunk)]
+
+    result = await evaluator.evaluate_run(
+        query="Summarize",
+        mode="ablation",
+        chunks_a=chunks,
+        chunks_b=chunks,
+        response_a="Summary [1].",
+        response_b="Summary without citation tags.",
+        strict_citations_a=True,
+        strict_citations_b=False,
+    )
+
+    assert all("TAIL_BEYOND_12K_CHARS" in prompt for prompt in provider.prompts)
+    assert result.rubric == "no_citations"
+    assert result.winner == "tie"
+    assert result.side_a.citation_accuracy == 1.0
+    assert result.side_b.citation_accuracy == 1.0
+    assert "citation audit" in provider.prompts[0]
+    assert "citation audit" not in provider.prompts[1]
+
+
+async def test_evaluator_abstention_caps_relevancy_and_prevents_false_tie() -> None:
+    """Partial/full abstention from poor retrieval loses to complete answer, beats hallucinator."""
+    chunks_a = [_chunk("Bebop Hook restores health on hit.")]
+    chunks_b = [
+        _chunk("Abrams Infernal Resilience regenerates health from damage taken."),
+        _chunk("Apollo heals when hitting enemies.", idx=1),
+        _chunk("Bebop Hook restores health on hit.", idx=2),
+    ]
+
+    # 1. Partial abstention (even if LLM over-scores relevancy) loses to complete answer
+    partial_provider = _StubJudgeProvider(
+        payload_by_side={
+            "a": {
+                "abstention": "partial",
+                "unsupported_claims": [],
+                "notes": "Honest refusal for Abrams and Apollo; covered Bebop.",
+                "faithfulness": 1.0,
+                "answer_relevancy": 0.95,
+                "citation_accuracy": 1.0,
+            },
+            "b": {
+                "abstention": "none",
+                "unsupported_claims": [],
+                "notes": "Compared all three heroes accurately.",
+                "faithfulness": 1.0,
+                "answer_relevancy": 1.0,
+                "citation_accuracy": 1.0,
+            },
+        }
+    )
+    evaluator = ArenaEvaluator(llm_provider=partial_provider)
+    partial_res = await evaluator.evaluate_run(
+        query="Compare Abrams, Apollo, and Bebop healing.",
+        mode="ablation",
+        chunks_a=chunks_a,
+        chunks_b=chunks_b,
+        response_a="Bebop heals via Hook [1]. The provided text lacks Abrams and Apollo.",
+        response_b="Abrams heals from damage taken [1]; Apollo on hit [2]; Bebop via Hook [3].",
+        strict_citations_a=True,
+        strict_citations_b=False,
+    )
+    assert partial_res.side_a.faithfulness == 1.0
+    assert partial_res.side_a.answer_relevancy == 0.45
+    assert partial_res.winner == "b"
+    assert "lacked retrieved context for part of the query" in partial_res.reasoning
+
+    # 2. Honest full abstention still beats an ungrounded hallucinator
+    hallucinator_provider = _StubJudgeProvider(
+        payload_by_side={
+            "a": {
+                "abstention": "full",
+                "unsupported_claims": [],
+                "notes": "Honestly stated context does not answer.",
+                "faithfulness": 1.0,
+                "answer_relevancy": 0.1,
+                "citation_accuracy": 1.0,
+            },
+            "b": {
+                "abstention": "none",
+                "unsupported_claims": ["invented passive"],
+                "notes": "Fabricated answer.",
+                "faithfulness": 0.2,
+                "answer_relevancy": 0.9,
+                "citation_accuracy": 0.0,
+            },
+        }
+    )
+    honest_vs_hallucinator = await ArenaEvaluator(llm_provider=hallucinator_provider).evaluate_run(
+        query="Compare Abrams, Apollo, and Bebop.",
+        mode="ablation",
+        chunks_a=chunks_a,
+        chunks_b=chunks_a,
+        response_a="The provided text does not contain enough information.",
+        response_b="Abrams heals via an invented passive.",
+    )
+    assert honest_vs_hallucinator.winner == "a"
+
+    # 3. Both sides honestly abstain -> legitimate tie with capped relevancy
+    both_abstain_provider = _StubJudgeProvider(
+        payload={
+            "abstention": "full",
+            "unsupported_claims": [],
+            "notes": "Query unanswerable from context.",
+            "faithfulness": 1.0,
+            "answer_relevancy": 0.85,
+            "citation_accuracy": 1.0,
+        }
+    )
+    both_abstain = await ArenaEvaluator(llm_provider=both_abstain_provider).evaluate_run(
+        query="What is the secret cheat code?",
+        mode="ablation",
+        chunks_a=chunks_a,
+        chunks_b=chunks_b,
+        response_a="Not mentioned in passages.",
+        response_b="Not mentioned in passages.",
+    )
+    assert both_abstain.side_a.answer_relevancy == 0.1
+    assert both_abstain.side_b.answer_relevancy == 0.1
+    assert both_abstain.winner == "tie"
+
+
+async def test_evaluator_deducts_relevancy_for_sub_item_omissions_with_cross_side_reference() -> (
+    None
+):
+    """Cross-side reference chunks only appear when distinct, and missing_details caps relevancy."""
+    shared_chunks = [_chunk("Shared evidence passage.")]
+    shared_provider = _StubJudgeProvider(
+        payload={
+            "abstention": "none",
+            "unsupported_claims": [],
+            "missing_details": [],
+            "notes": "Complete.",
+            "faithfulness": 1.0,
+            "answer_relevancy": 1.0,
+            "citation_accuracy": 1.0,
+        }
+    )
+    await ArenaEvaluator(llm_provider=shared_provider).evaluate_run(
+        query="Summarize",
+        mode="model_comparison",
+        chunks_a=shared_chunks,
+        chunks_b=shared_chunks,
+        response_a="Summary [1].",
+        response_b="Summary [1].",
+    )
+    assert all("Additional Document Reference Passages" not in p for p in shared_provider.prompts)
+
+    # Side A (5/6 items, omits Apollo Riposte) vs Side B (5/6 items, omits Abrams Siphon Life)
+    chunks_a = [
+        _chunk("Abrams Siphon Life heals; Infernal Resilience regens."),
+        _chunk("Bebop Hook restores health.", idx=1),
+    ]
+    chunks_b = [
+        _chunk("Apollo Riposte T3 grants lifesteal.", idx=2),
+        _chunk("Bebop Hook restores health.", idx=1),
+    ]
+    two_partial_omissions = _StubJudgeProvider(
+        payload_by_side={
+            "a": {
+                "abstention": "none",
+                "unsupported_claims": [],
+                "missing_details": ["Apollo's Riposte T3 lifesteal"],
+                "notes": "Missed one ability shown in reference context.",
+                "faithfulness": 1.0,
+                "answer_relevancy": 1.0,  # Judge over-scored despite omission
+                "citation_accuracy": 1.0,
+            },
+            "b": {
+                "abstention": "none",
+                "unsupported_claims": [],
+                "missing_details": ["Abrams's Siphon Life"],
+                "notes": "Missed one ability shown in reference context.",
+                "faithfulness": 1.0,
+                "answer_relevancy": 1.0,
+                "citation_accuracy": 1.0,
+            },
+        }
+    )
+    both_five_of_six = await ArenaEvaluator(llm_provider=two_partial_omissions).evaluate_run(
+        query="List all healing abilities for Abrams, Apollo, and Bebop.",
+        mode="ablation",
+        chunks_a=chunks_a,
+        chunks_b=chunks_b,
+        response_a="Abrams Siphon Life & Infernal Resilience [1]; Bebop Hook [2].",
+        response_b="Apollo Riposte [1]; Bebop Hook [2].",
+    )
+    prompt_a = next(p for p in two_partial_omissions.prompts if "(Side A" in p)
+    prompt_b = next(p for p in two_partial_omissions.prompts if "(Side B" in p)
+    assert "Additional Document Reference Passages" in prompt_a
+    assert "Apollo Riposte T3 grants lifesteal." in prompt_a
+    assert "Additional Document Reference Passages" in prompt_b
+    assert "Abrams Siphon Life" in prompt_b
+    assert both_five_of_six.side_a.faithfulness == 1.0
+    assert both_five_of_six.side_a.answer_relevancy == 0.85
+    assert both_five_of_six.side_b.answer_relevancy == 0.85
+
+    # Complete 6/6 side beats 5/6 side
+    complete_vs_five = _StubJudgeProvider(
+        payload_by_side={
+            "a": {
+                "abstention": "none",
+                "unsupported_claims": [],
+                "missing_details": [],
+                "notes": "All 6 abilities covered.",
+                "faithfulness": 1.0,
+                "answer_relevancy": 1.0,
+                "citation_accuracy": 1.0,
+            },
+            "b": {
+                "abstention": "none",
+                "unsupported_claims": [],
+                "missing_details": ["Abrams's Siphon Life"],
+                "notes": "Omitted Abrams's Siphon Life.",
+                "faithfulness": 1.0,
+                "answer_relevancy": 0.98,
+                "citation_accuracy": 1.0,
+            },
+        }
+    )
+    complete_wins = await ArenaEvaluator(llm_provider=complete_vs_five).evaluate_run(
+        query="List all healing abilities.",
+        mode="ablation",
+        chunks_a=chunks_a,
+        chunks_b=chunks_b,
+        response_a="All 6 abilities [1, 2].",
+        response_b="5/6 abilities [1, 2].",
+    )
+    assert complete_wins.winner == "a"
+    assert complete_wins.side_a.answer_relevancy == 1.0
+    assert complete_wins.side_b.answer_relevancy == 0.85
+
+    # 2 omissions -> 0.75 cap; 3+ omissions -> 0.65 cap
+    multi_omissions = _StubJudgeProvider(
+        payload_by_side={
+            "a": {
+                "abstention": "none",
+                "unsupported_claims": [],
+                "missing_details": ["Item 1", "Item 2"],
+                "notes": "Missed two items.",
+                "faithfulness": 1.0,
+                "answer_relevancy": 0.95,
+                "citation_accuracy": 1.0,
+            },
+            "b": {
+                "abstention": "none",
+                "unsupported_claims": [],
+                "missing_details": ["Item 1", "Item 2", "Item 3"],
+                "notes": "Missed three items.",
+                "faithfulness": 1.0,
+                "answer_relevancy": 0.95,
+                "citation_accuracy": 1.0,
+            },
+        }
+    )
+    multi_res = await ArenaEvaluator(llm_provider=multi_omissions).evaluate_run(
+        query="List all items.",
+        mode="ablation",
+        chunks_a=chunks_a,
+        chunks_b=chunks_b,
+        response_a="Partial list A [1].",
+        response_b="Partial list B [1].",
+    )
+    assert multi_res.side_a.answer_relevancy == 0.75
+    assert multi_res.side_b.answer_relevancy == 0.65
+    assert multi_res.winner == "a"
 
 
 async def test_openrouter_provider_generate_structured_parses_fenced_json() -> None:

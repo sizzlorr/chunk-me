@@ -155,7 +155,7 @@ class ArenaRun(TimestampMixin, Base):
     __tablename__ = "arena_runs"
     __table_args__ = (
         CheckConstraint(
-            "mode IN ('model_comparison', 'strategy_comparison')",
+            "mode IN ('model_comparison', 'strategy_comparison', 'ablation')",
             name="mode_valid",
         ),
     )
@@ -189,4 +189,6 @@ class ArenaRun(TimestampMixin, Base):
     metrics_a: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
     metrics_b: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
     eval_result: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    config_a: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    config_b: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     langfuse_trace_id: Mapped[str | None] = mapped_column(String(128), nullable=True)

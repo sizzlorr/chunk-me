@@ -7,11 +7,18 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from chunk_me.schemas.evals import ArenaEvalResult
-from chunk_me.schemas.retrieval import RetrievalTelemetry, RetrievedChunk
+from chunk_me.schemas.retrieval import (
+    FtsMode,
+    RerankTarget,
+    RetrievalMode,
+    RetrievalTelemetry,
+    RetrievedChunk,
+)
 from chunk_me.services.llm.catalog import get_model_spec
 
-ArenaMode = Literal["model_comparison", "strategy_comparison"]
+ArenaMode = Literal["model_comparison", "strategy_comparison", "ablation"]
 ArenaSide = Literal["a", "b"]
+ContextOrder = Literal["relevance", "document_order", "lost_in_middle"]
 
 
 class ModelCatalogItem(BaseModel):
@@ -26,6 +33,53 @@ class ModelCatalogItem(BaseModel):
     output_cost_per_1m: float
     context_window: int
     available: bool
+    supports_temperature: bool = True
+
+
+class SidePipelineConfig(BaseModel):
+    """Per-side retrieval, prompt/context, and generation settings for Arena A/B ablations."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    retrieval_mode: RetrievalMode = "hybrid_rrf"
+    use_reranker: bool = True
+    top_k: int = Field(default=5, ge=1, le=20)
+    max_context_tokens: int | None = Field(default=None, ge=64, le=128_000)
+    hydrate_parents: bool = True
+    rerank_target: RerankTarget = "child"
+    rrf_k: int = Field(default=60, ge=1, le=1000)
+    dense_weight: float = Field(default=1.0, ge=0.0, le=10.0)
+    sparse_weight: float = Field(default=1.0, ge=0.0, le=10.0)
+    fts_mode: FtsMode = "strict_with_or_fallback"
+    fts_length_norm: bool = False
+    candidate_multiplier: int | None = Field(default=None, ge=1, le=20)
+    min_candidates: int | None = Field(default=None, ge=5, le=200)
+
+    strict_citations: bool = True
+    context_order: ContextOrder = "relevance"
+    include_metadata_headers: bool = True
+
+    temperature: float = Field(default=0.2, ge=0.0, le=1.5)
+    max_tokens: int = Field(default=2048, ge=64, le=8192)
+
+    def retrieval_key(self) -> tuple[object, ...]:
+        """Return an equality key covering all retrieval and context-ordering fields."""
+        return (
+            self.retrieval_mode,
+            self.use_reranker,
+            self.top_k,
+            self.max_context_tokens,
+            self.hydrate_parents,
+            self.rerank_target,
+            self.rrf_k,
+            self.dense_weight,
+            self.sparse_weight,
+            self.fts_mode,
+            self.fts_length_norm,
+            self.candidate_multiplier,
+            self.min_candidates,
+            self.context_order,
+        )
 
 
 class ArenaStreamRequest(BaseModel):
@@ -45,6 +99,18 @@ class ArenaStreamRequest(BaseModel):
     rrf_k: int = Field(default=60, ge=1, le=1000)
     temperature: float = Field(default=0.2, ge=0.0, le=1.5)
     judge_model: str | None = Field(default=None, max_length=128)
+    config_a: SidePipelineConfig | None = None
+    config_b: SidePipelineConfig | None = None
+
+    def resolved_configs(self) -> tuple[SidePipelineConfig, SidePipelineConfig]:
+        """Return concrete ``(config_a, config_b)`` falling back to top-level defaults."""
+        default_cfg = SidePipelineConfig(
+            top_k=self.top_k,
+            use_reranker=self.use_reranker,
+            rrf_k=self.rrf_k,
+            temperature=self.temperature,
+        )
+        return (self.config_a or default_cfg, self.config_b or default_cfg)
 
     @field_validator("query")
     @classmethod
@@ -69,15 +135,48 @@ class ArenaStreamRequest(BaseModel):
                     f"model_comparison requires a valid allowlisted model_b (got {self.model_b!r})."
                 )
             self.index_b_id = None
-        else:
+            if (
+                self.config_a is not None
+                and self.config_b is not None
+                and self.config_a != self.config_b
+            ):
+                raise ValueError(
+                    "model_comparison requires identical pipeline configs for both sides."
+                )
+        elif self.mode == "strategy_comparison":
             if self.index_b_id is None:
                 raise ValueError("strategy_comparison requires index_b_id.")
             if self.index_b_id == self.index_a_id:
                 raise ValueError("strategy_comparison requires two distinct index IDs.")
             if self.model_b is None:
                 self.model_b = self.model_a
-            elif get_model_spec(self.model_b) is None:
-                raise ValueError(f"Unsupported model_b '{self.model_b}'.")
+            elif self.model_b != self.model_a:
+                raise ValueError(
+                    "strategy_comparison requires a single shared model "
+                    "(model_b must match model_a)."
+                )
+            if (
+                self.config_a is not None
+                and self.config_b is not None
+                and self.config_a != self.config_b
+            ):
+                raise ValueError(
+                    "strategy_comparison requires identical pipeline configs for both sides."
+                )
+        else:
+            if self.index_b_id is None:
+                self.index_b_id = self.index_a_id
+            elif self.index_b_id != self.index_a_id:
+                raise ValueError(
+                    "ablation mode requires a single shared index "
+                    "(index_b_id must match index_a_id)."
+                )
+            if self.model_b is None:
+                self.model_b = self.model_a
+            elif self.model_b != self.model_a:
+                raise ValueError(
+                    "ablation mode requires a single shared model (model_b must match model_a)."
+                )
 
         return self
 
@@ -95,6 +194,7 @@ class SideMetrics(BaseModel):
     output_tokens: int = 0
     cost_usd: float = 0.0
     error: str | None = None
+    finish_reason: str | None = None
 
 
 class RetrievalSnapshot(BaseModel):
@@ -113,8 +213,9 @@ class ArenaRetrySideRequest(BaseModel):
 
     side: ArenaSide
     model: str | None = Field(default=None, max_length=128)
-    temperature: float = Field(default=0.2, ge=0.0, le=1.5)
+    temperature: float | None = Field(default=None, ge=0.0, le=1.5)
     judge_model: str | None = Field(default=None, max_length=128)
+    config: SidePipelineConfig | None = None
 
     @model_validator(mode="after")
     def validate_optional_model(self) -> "ArenaRetrySideRequest":
@@ -146,5 +247,7 @@ class ArenaRunRead(BaseModel):
     metrics_a: SideMetrics
     metrics_b: SideMetrics
     eval_result: ArenaEvalResult | None = None
+    config_a: SidePipelineConfig | None = None
+    config_b: SidePipelineConfig | None = None
     langfuse_trace_id: str | None = None
     created_at: datetime

@@ -13,19 +13,24 @@ export interface RecursiveConfig {
   chunk_size: number;
   chunk_overlap: number;
   separators: string[];
+  contextual_prefix?: boolean;
 }
 
 export interface ParentChildConfig {
   strategy: "parent_child";
   parent_chunk_size: number;
+  parent_overlap?: number;
   child_chunk_size: number;
   child_overlap: number;
+  contextual_prefix?: boolean;
 }
 
 export interface SemanticConfig {
   strategy: "semantic";
   breakpoint_threshold: number;
   min_chunk_size: number;
+  max_chunk_size?: number | null;
+  contextual_prefix?: boolean;
 }
 
 export interface MarkdownConfig {
@@ -33,6 +38,7 @@ export interface MarkdownConfig {
   headers_to_split_on: string[];
   max_chunk_size: number;
   strip_headers: boolean;
+  contextual_prefix?: boolean;
 }
 
 export type ChunkingConfig =
@@ -114,8 +120,13 @@ export interface ProfilerStateResponse {
   recommendation: ProfilerRecommendation;
 }
 
-export type ArenaMode = "model_comparison" | "strategy_comparison";
+export type ArenaMode = "model_comparison" | "strategy_comparison" | "ablation";
 export type ArenaSide = "a" | "b";
+export type RetrievalMode = "hybrid_rrf" | "dense_only" | "sparse_only";
+export type FtsMode = "strict_with_or_fallback" | "always_or";
+export type RerankTarget = "child" | "parent";
+export type ContextOrder = "relevance" | "document_order" | "lost_in_middle";
+export type EvalRubric = "standard" | "no_citations";
 
 export interface ModelCatalogItem {
   id: string;
@@ -125,6 +136,28 @@ export interface ModelCatalogItem {
   output_cost_per_1m: number;
   context_window: number;
   available: boolean;
+  supports_temperature?: boolean;
+}
+
+export interface SidePipelineConfig {
+  retrieval_mode: RetrievalMode;
+  use_reranker: boolean;
+  top_k: number;
+  max_context_tokens: number | null;
+  hydrate_parents: boolean;
+  rerank_target: RerankTarget;
+  rrf_k: number;
+  dense_weight: number;
+  sparse_weight: number;
+  fts_mode: FtsMode;
+  fts_length_norm: boolean;
+  candidate_multiplier: number | null;
+  min_candidates: number | null;
+  strict_citations: boolean;
+  context_order: ContextOrder;
+  include_metadata_headers: boolean;
+  temperature: number;
+  max_tokens: number;
 }
 
 export interface ArenaStreamRequest {
@@ -140,6 +173,8 @@ export interface ArenaStreamRequest {
   rrf_k?: number;
   temperature?: number;
   judge_model?: string | null;
+  config_a?: SidePipelineConfig | null;
+  config_b?: SidePipelineConfig | null;
 }
 
 export interface RetrievedChunk {
@@ -172,6 +207,9 @@ export interface RetrievalTelemetry {
   hydrated_candidates: number;
   reranker_enabled: boolean;
   strategy: string;
+  retrieval_mode?: RetrievalMode;
+  hydration_enabled?: boolean;
+  context_tokens?: number;
 }
 
 export interface RetrievalSnapshot {
@@ -188,6 +226,7 @@ export interface SideMetrics {
   output_tokens: number;
   cost_usd: number;
   error: string | null;
+  finish_reason?: string | null;
 }
 
 export interface CitationCheckResult {
@@ -215,6 +254,7 @@ export interface ArenaEvalResult {
   judge_model: string;
   eval_ms: number;
   used_fallback: boolean;
+  rubric?: EvalRubric;
 }
 
 export interface ArenaRunRead {
@@ -233,6 +273,8 @@ export interface ArenaRunRead {
   metrics_a: SideMetrics;
   metrics_b: SideMetrics;
   eval_result: ArenaEvalResult | null;
+  config_a?: SidePipelineConfig | null;
+  config_b?: SidePipelineConfig | null;
   langfuse_trace_id?: string | null;
   created_at: string;
 }

@@ -201,7 +201,7 @@ export function useArenaStream() {
         mode: request.mode,
         query: request.query,
         index_a_id: request.index_a_id,
-        index_b_id: request.mode === "strategy_comparison" ? (request.index_b_id ?? null) : null,
+        index_b_id: request.mode === "model_comparison" ? null : (request.index_b_id ?? null),
         model_a: request.model_a,
         model_b: request.model_b ?? request.model_a,
         retrieval_a: { chunks: [], telemetry: emptyTelemetry() },
@@ -211,6 +211,8 @@ export function useArenaStream() {
         metrics_a: emptyMetrics("a", request.model_a),
         metrics_b: emptyMetrics("b", request.model_b ?? request.model_a),
         eval_result: null,
+        config_a: request.config_a ?? null,
+        config_b: request.config_b ?? null,
         created_at: new Date().toISOString(),
       };
       setActiveRun(workingRun);

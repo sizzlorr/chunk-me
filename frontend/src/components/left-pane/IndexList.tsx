@@ -24,15 +24,20 @@ const DEFAULT_SECOND_STRATEGY: ChunkingConfig = {
 };
 
 function describeConfig(config: ChunkingConfig): string {
+  const prefixTag = config.contextual_prefix ? " · +prefix" : "";
   switch (config.strategy) {
     case "recursive":
-      return `size=${config.chunk_size}, overlap=${config.chunk_overlap}`;
-    case "parent_child":
-      return `parent=${config.parent_chunk_size}, child=${config.child_chunk_size}`;
-    case "semantic":
-      return `threshold=${config.breakpoint_threshold}, min=${config.min_chunk_size}`;
+      return `size=${config.chunk_size}, overlap=${config.chunk_overlap}${prefixTag}`;
+    case "parent_child": {
+      const pOverlap = config.parent_overlap ? `, p_overlap=${config.parent_overlap}` : "";
+      return `parent=${config.parent_chunk_size}${pOverlap}, child=${config.child_chunk_size}${prefixTag}`;
+    }
+    case "semantic": {
+      const maxCap = config.max_chunk_size ? `, max=${config.max_chunk_size}` : "";
+      return `threshold=${config.breakpoint_threshold}, min=${config.min_chunk_size}${maxCap}${prefixTag}`;
+    }
     case "markdown":
-      return `${config.headers_to_split_on.join(" ")} · max=${config.max_chunk_size}`;
+      return `${config.headers_to_split_on.join(" ")} · max=${config.max_chunk_size}${prefixTag}`;
   }
 }
 

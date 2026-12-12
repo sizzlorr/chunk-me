@@ -15,6 +15,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from chunk_me.core.logging import get_logger
 from chunk_me.db.models import Chunk, Document, DocumentIndex
 from chunk_me.schemas.retrieval import (
+    FtsMode,
+    RerankTarget,
+    RetrievalMode,
     RetrievalTelemetry,
     RetrievedChunk,
     RetrieveResponse,
@@ -175,6 +178,115 @@ def hydrate_parent_child_candidates(
     return hydrated
 
 
+_DENSE_ONLY_SQL = """
+WITH dense_candidates AS (
+    SELECT
+        id AS chunk_id,
+        (1.0 - (embedding <=> CAST(:query_vec AS vector))) AS dense_score,
+        ROW_NUMBER() OVER (
+            ORDER BY (embedding <=> CAST(:query_vec AS vector)) ASC, id ASC
+        ) AS dense_rank
+    FROM chunks
+    WHERE index_id = :index_id
+      AND embedding IS NOT NULL
+    ORDER BY (embedding <=> CAST(:query_vec AS vector)) ASC, id ASC
+    LIMIT :candidate_k
+)
+SELECT
+    c.id AS chunk_id,
+    c.parent_chunk_id AS parent_chunk_id,
+    c.chunk_level AS chunk_level,
+    c.chunk_index AS chunk_index,
+    c.content AS content,
+    c.token_count AS token_count,
+    c.page_number AS page_number,
+    c.section_path AS section_path,
+    d.dense_score AS dense_score,
+    CAST(NULL AS double precision) AS sparse_score,
+    (CAST(:dense_weight AS double precision) / (:rrf_k + d.dense_rank)) AS rrf_score
+FROM dense_candidates d
+JOIN chunks c ON c.id = d.chunk_id
+ORDER BY d.dense_score DESC, c.chunk_index ASC
+"""
+
+_SPARSE_ONLY_SQL = """
+WITH strict_sparse AS (
+    SELECT
+        id AS chunk_id,
+        ts_rank_cd(
+            tsv,
+            websearch_to_tsquery('english', :query_text),
+            CAST(:ts_norm AS integer)
+        ) AS sparse_score,
+        ROW_NUMBER() OVER (
+            ORDER BY ts_rank_cd(
+                tsv,
+                websearch_to_tsquery('english', :query_text),
+                CAST(:ts_norm AS integer)
+            ) DESC, id ASC
+        ) AS sparse_rank
+    FROM chunks
+    WHERE index_id = :index_id
+      AND embedding IS NOT NULL
+      AND NOT CAST(:always_or AS boolean)
+      AND tsv @@ websearch_to_tsquery('english', :query_text)
+    ORDER BY ts_rank_cd(
+        tsv,
+        websearch_to_tsquery('english', :query_text),
+        CAST(:ts_norm AS integer)
+    ) DESC, id ASC
+    LIMIT :candidate_k
+),
+relaxed_sparse AS (
+    SELECT
+        id AS chunk_id,
+        ts_rank_cd(
+            tsv,
+            websearch_to_tsquery('english', :relaxed_query_text),
+            CAST(:ts_norm AS integer)
+        ) AS sparse_score,
+        ROW_NUMBER() OVER (
+            ORDER BY ts_rank_cd(
+                tsv,
+                websearch_to_tsquery('english', :relaxed_query_text),
+                CAST(:ts_norm AS integer)
+            ) DESC, id ASC
+        ) AS sparse_rank
+    FROM chunks
+    WHERE index_id = :index_id
+      AND embedding IS NOT NULL
+      AND (CAST(:always_or AS boolean) OR NOT EXISTS (SELECT 1 FROM strict_sparse))
+      AND CAST(:relaxed_query_text AS text) <> ''
+      AND tsv @@ websearch_to_tsquery('english', :relaxed_query_text)
+    ORDER BY ts_rank_cd(
+        tsv,
+        websearch_to_tsquery('english', :relaxed_query_text),
+        CAST(:ts_norm AS integer)
+    ) DESC, id ASC
+    LIMIT :candidate_k
+),
+sparse_candidates AS (
+    SELECT chunk_id, sparse_score, sparse_rank FROM strict_sparse
+    UNION ALL
+    SELECT chunk_id, sparse_score, sparse_rank FROM relaxed_sparse
+)
+SELECT
+    c.id AS chunk_id,
+    c.parent_chunk_id AS parent_chunk_id,
+    c.chunk_level AS chunk_level,
+    c.chunk_index AS chunk_index,
+    c.content AS content,
+    c.token_count AS token_count,
+    c.page_number AS page_number,
+    c.section_path AS section_path,
+    CAST(NULL AS double precision) AS dense_score,
+    s.sparse_score AS sparse_score,
+    (CAST(:sparse_weight AS double precision) / (:rrf_k + s.sparse_rank)) AS rrf_score
+FROM sparse_candidates s
+JOIN chunks c ON c.id = s.chunk_id
+ORDER BY s.sparse_score DESC, c.chunk_index ASC
+"""
+
 _HYBRID_RRF_SQL = """
 WITH dense_candidates AS (
     SELECT
@@ -192,32 +304,56 @@ WITH dense_candidates AS (
 strict_sparse AS (
     SELECT
         id AS chunk_id,
-        ts_rank_cd(tsv, websearch_to_tsquery('english', :query_text)) AS sparse_score,
+        ts_rank_cd(
+            tsv,
+            websearch_to_tsquery('english', :query_text),
+            CAST(:ts_norm AS integer)
+        ) AS sparse_score,
         ROW_NUMBER() OVER (
-            ORDER BY ts_rank_cd(tsv, websearch_to_tsquery('english', :query_text)) DESC, id ASC
+            ORDER BY ts_rank_cd(
+                tsv,
+                websearch_to_tsquery('english', :query_text),
+                CAST(:ts_norm AS integer)
+            ) DESC, id ASC
         ) AS sparse_rank
     FROM chunks
     WHERE index_id = :index_id
       AND embedding IS NOT NULL
+      AND NOT CAST(:always_or AS boolean)
       AND tsv @@ websearch_to_tsquery('english', :query_text)
-    ORDER BY ts_rank_cd(tsv, websearch_to_tsquery('english', :query_text)) DESC, id ASC
+    ORDER BY ts_rank_cd(
+        tsv,
+        websearch_to_tsquery('english', :query_text),
+        CAST(:ts_norm AS integer)
+    ) DESC, id ASC
     LIMIT :candidate_k
 ),
 relaxed_sparse AS (
     SELECT
         id AS chunk_id,
-        ts_rank_cd(tsv, websearch_to_tsquery('english', :relaxed_query_text)) AS sparse_score,
+        ts_rank_cd(
+            tsv,
+            websearch_to_tsquery('english', :relaxed_query_text),
+            CAST(:ts_norm AS integer)
+        ) AS sparse_score,
         ROW_NUMBER() OVER (
-            ORDER BY ts_rank_cd(tsv, websearch_to_tsquery('english', :relaxed_query_text)) DESC,
-            id ASC
+            ORDER BY ts_rank_cd(
+                tsv,
+                websearch_to_tsquery('english', :relaxed_query_text),
+                CAST(:ts_norm AS integer)
+            ) DESC, id ASC
         ) AS sparse_rank
     FROM chunks
     WHERE index_id = :index_id
       AND embedding IS NOT NULL
-      AND NOT EXISTS (SELECT 1 FROM strict_sparse)
+      AND (CAST(:always_or AS boolean) OR NOT EXISTS (SELECT 1 FROM strict_sparse))
       AND CAST(:relaxed_query_text AS text) <> ''
       AND tsv @@ websearch_to_tsquery('english', :relaxed_query_text)
-    ORDER BY ts_rank_cd(tsv, websearch_to_tsquery('english', :relaxed_query_text)) DESC, id ASC
+    ORDER BY ts_rank_cd(
+        tsv,
+        websearch_to_tsquery('english', :relaxed_query_text),
+        CAST(:ts_norm AS integer)
+    ) DESC, id ASC
     LIMIT :candidate_k
 ),
 sparse_candidates AS (
@@ -231,8 +367,8 @@ fused AS (
         d.dense_score AS dense_score,
         s.sparse_score AS sparse_score,
         (
-            COALESCE(CAST(1.0 AS double precision) / (:rrf_k + d.dense_rank), 0.0)
-            + COALESCE(CAST(1.0 AS double precision) / (:rrf_k + s.sparse_rank), 0.0)
+            COALESCE(CAST(:dense_weight AS double precision) / (:rrf_k + d.dense_rank), 0.0)
+            + COALESCE(CAST(:sparse_weight AS double precision) / (:rrf_k + s.sparse_rank), 0.0)
         ) AS rrf_score
     FROM dense_candidates d
     FULL OUTER JOIN sparse_candidates s ON d.chunk_id = s.chunk_id
@@ -288,9 +424,19 @@ class HybridRetrievalService:
         top_k: int = 5,
         use_reranker: bool = True,
         rrf_k: int = 60,
+        retrieval_mode: RetrievalMode = "hybrid_rrf",
+        dense_weight: float = 1.0,
+        sparse_weight: float = 1.0,
+        hydrate_parents: bool = True,
+        rerank_target: RerankTarget = "child",
+        fts_mode: FtsMode = "strict_with_or_fallback",
+        fts_length_norm: bool = False,
+        candidate_multiplier: int | None = None,
+        min_candidates: int | None = None,
+        max_context_tokens: int | None = None,
         session_id: str | None = None,
     ) -> RetrieveResponse:
-        """Execute hybrid RRF retrieval, parent hydration, and optional reranking."""
+        """Execute hybrid/dense/sparse retrieval, parent hydration, and optional reranking."""
         total_started = time.perf_counter()
 
         index_row = await self._load_authorized_index(
@@ -300,42 +446,75 @@ class HybridRetrievalService:
             session_id=session_id,
         )
 
-        embed_started = time.perf_counter()
-        query_vec = await self._embedding_provider.embed_query(query)
-        embed_ms = (time.perf_counter() - embed_started) * 1000.0
+        if retrieval_mode == "sparse_only":
+            query_vec: list[float] | None = None
+            embed_ms = 0.0
+        else:
+            embed_started = time.perf_counter()
+            query_vec = await self._embedding_provider.embed_query(query)
+            embed_ms = (time.perf_counter() - embed_started) * 1000.0
 
         db_started = time.perf_counter()
-        candidate_k = max(top_k * self._candidate_multiplier, self._min_candidates)
-        fused_candidates = await self._execute_rrf_query(
+        eff_mult = (
+            max(1, candidate_multiplier)
+            if candidate_multiplier is not None
+            else self._candidate_multiplier
+        )
+        eff_min = max(1, min_candidates) if min_candidates is not None else self._min_candidates
+        candidate_k = max(top_k * eff_mult, eff_min)
+        fused_candidates = await self._execute_retrieval_query(
             session,
             index_id=index_id,
             query_text=query,
             query_vec=query_vec,
             candidate_k=candidate_k,
             rrf_k=rrf_k,
+            retrieval_mode=retrieval_mode,
+            dense_weight=dense_weight,
+            sparse_weight=sparse_weight,
+            fts_mode=fts_mode,
+            fts_length_norm=fts_length_norm,
         )
-        parent_ids = {
-            item.parent_chunk_id for item in fused_candidates if item.parent_chunk_id is not None
-        }
+        parent_ids = (
+            {item.parent_chunk_id for item in fused_candidates if item.parent_chunk_id is not None}
+            if hydrate_parents
+            else set()
+        )
         parents_by_id = await self._fetch_parents(session, parent_ids)
         hydrated = hydrate_parent_child_candidates(fused_candidates, parents_by_id)
         db_search_ms = (time.perf_counter() - db_started) * 1000.0
 
         reranker_active = bool(use_reranker and self._reranker is not None)
         rerank_started = time.perf_counter()
-        final_chunks, reranker_applied = await self._apply_reranking(
-            query=query,
-            hydrated=hydrated,
-            top_k=top_k,
-            use_reranker=reranker_active,
-        )
+        if reranker_active and hydrate_parents and parents_by_id and rerank_target == "child":
+            final_chunks, reranker_applied = await self._apply_child_rerank_then_hydrate(
+                query=query,
+                fused_candidates=fused_candidates,
+                parents_by_id=parents_by_id,
+                pre_rerank_hydrated=hydrated,
+                top_k=top_k,
+            )
+        else:
+            final_chunks, reranker_applied = await self._apply_reranking(
+                query=query,
+                hydrated=hydrated,
+                top_k=top_k,
+                use_reranker=reranker_active,
+            )
         rerank_ms = (
             (time.perf_counter() - rerank_started) * 1000.0 if reranker_active and hydrated else 0.0
         )
 
+        if max_context_tokens is not None and final_chunks:
+            final_chunks = self._apply_context_token_budget(
+                final_chunks,
+                max_context_tokens=max_context_tokens,
+            )
+
         total_ms = (time.perf_counter() - total_started) * 1000.0
         dense_count = sum(1 for item in fused_candidates if item.dense_score is not None)
         sparse_count = sum(1 for item in fused_candidates if item.sparse_score is not None)
+        context_tokens = sum(chunk.token_count for chunk in final_chunks)
 
         telemetry = RetrievalTelemetry(
             embed_ms=round(embed_ms, 2),
@@ -348,6 +527,9 @@ class HybridRetrievalService:
             hydrated_candidates=len(hydrated),
             reranker_enabled=reranker_applied,
             strategy=index_row.strategy,
+            retrieval_mode=retrieval_mode,
+            hydration_enabled=hydrate_parents,
+            context_tokens=context_tokens,
         )
         return RetrieveResponse(
             document_id=document_id,
@@ -401,30 +583,67 @@ class HybridRetrievalService:
             )
         return index_row
 
-    async def _execute_rrf_query(
+    async def _execute_retrieval_query(
         self,
         session: AsyncSession,
         *,
         index_id: UUID,
         query_text: str,
-        query_vec: list[float],
+        query_vec: list[float] | None,
         candidate_k: int,
         rrf_k: int,
+        retrieval_mode: RetrievalMode = "hybrid_rrf",
+        dense_weight: float = 1.0,
+        sparse_weight: float = 1.0,
+        fts_mode: FtsMode = "strict_with_or_fallback",
+        fts_length_norm: bool = False,
     ) -> list[FusedCandidate]:
-        stmt = text(_HYBRID_RRF_SQL).bindparams(
-            bindparam("query_vec", type_=Vector(self._embedding_provider.dimensions)),
-        )
-        result = await session.execute(
-            stmt,
-            {
+        always_or = fts_mode == "always_or"
+        ts_norm = 1 if fts_length_norm else 0
+
+        if retrieval_mode == "dense_only":
+            assert query_vec is not None
+            stmt = text(_DENSE_ONLY_SQL).bindparams(
+                bindparam("query_vec", type_=Vector(self._embedding_provider.dimensions)),
+            )
+            params: dict[str, object] = {
+                "index_id": index_id,
+                "query_vec": query_vec,
+                "candidate_k": candidate_k,
+                "rrf_k": rrf_k,
+                "dense_weight": dense_weight,
+            }
+        elif retrieval_mode == "sparse_only":
+            stmt = text(_SPARSE_ONLY_SQL)
+            params = {
+                "index_id": index_id,
+                "query_text": query_text,
+                "relaxed_query_text": build_relaxed_or_query(query_text),
+                "candidate_k": candidate_k,
+                "rrf_k": rrf_k,
+                "sparse_weight": sparse_weight,
+                "always_or": always_or,
+                "ts_norm": ts_norm,
+            }
+        else:
+            assert query_vec is not None
+            stmt = text(_HYBRID_RRF_SQL).bindparams(
+                bindparam("query_vec", type_=Vector(self._embedding_provider.dimensions)),
+            )
+            params = {
                 "index_id": index_id,
                 "query_text": query_text,
                 "relaxed_query_text": build_relaxed_or_query(query_text),
                 "query_vec": query_vec,
                 "candidate_k": candidate_k,
                 "rrf_k": rrf_k,
-            },
-        )
+                "dense_weight": dense_weight,
+                "sparse_weight": sparse_weight,
+                "always_or": always_or,
+                "ts_norm": ts_norm,
+            }
+
+        result = await session.execute(stmt, params)
         rows = result.mappings().all()
         return [
             FusedCandidate(
@@ -472,6 +691,153 @@ class HybridRetrievalService:
             for row in parent_rows
         }
 
+    @staticmethod
+    def _rrf_fallback(hydrated: Sequence[HydratedCandidate], top_k: int) -> list[RetrievedChunk]:
+        return [
+            RetrievedChunk(
+                chunk_id=item.chunk_id,
+                source_chunk_id=item.source_chunk_id,
+                parent_chunk_id=item.parent_chunk_id,
+                chunk_level=item.chunk_level,
+                chunk_index=item.chunk_index,
+                content=item.content,
+                matched_excerpt=item.matched_excerpt,
+                token_count=item.token_count,
+                page_number=item.page_number,
+                section_path=item.section_path,
+                dense_score=item.dense_score,
+                sparse_score=item.sparse_score,
+                rrf_score=item.rrf_score,
+                rerank_score=None,
+                raw_rank=item.raw_rank,
+                final_rank=item.raw_rank,
+            )
+            for item in hydrated[:top_k]
+        ]
+
+    @staticmethod
+    def _apply_context_token_budget(
+        chunks: Sequence[RetrievedChunk],
+        *,
+        max_context_tokens: int,
+    ) -> list[RetrievedChunk]:
+        budgeted: list[RetrievedChunk] = []
+        running_tokens = 0
+        for idx, chunk in enumerate(chunks):
+            if idx == 0 or running_tokens + chunk.token_count <= max_context_tokens:
+                budgeted.append(chunk.model_copy(update={"final_rank": len(budgeted) + 1}))
+                running_tokens += chunk.token_count
+            else:
+                break
+        return budgeted
+
+    async def _apply_child_rerank_then_hydrate(
+        self,
+        *,
+        query: str,
+        fused_candidates: Sequence[FusedCandidate],
+        parents_by_id: Mapping[UUID, ParentChunkData],
+        pre_rerank_hydrated: Sequence[HydratedCandidate],
+        top_k: int,
+    ) -> tuple[list[RetrievedChunk], bool]:
+        if not fused_candidates or self._reranker is None:
+            return self._rrf_fallback(pre_rerank_hydrated, top_k), False
+
+        pool_size = max(top_k * self._rerank_pool_multiplier, self._min_rerank_pool)
+        child_pool = list(fused_candidates[:pool_size])
+        try:
+            async with asyncio.timeout(self._rerank_timeout_seconds):
+                reranked = await self._reranker.rerank(
+                    query,
+                    [
+                        RerankCandidate(id=str(item.chunk_id), text=item.content)
+                        for item in child_pool
+                    ],
+                    top_k=len(child_pool),
+                )
+        except TimeoutError:
+            self._logger.warning(
+                "reranker_timeout_fallback",
+                timeout_seconds=self._rerank_timeout_seconds,
+                pool_size=len(child_pool),
+            )
+            return self._rrf_fallback(pre_rerank_hydrated, top_k), False
+
+        raw_rank_by_chunk_id = {item.chunk_id: item.raw_rank for item in pre_rerank_hydrated}
+        by_child_id = {str(item.chunk_id): item for item in child_pool}
+        seen_parents: set[UUID] = set()
+        seen_chunks: set[UUID] = set()
+        results: list[RetrievedChunk] = []
+
+        for scored in reranked:
+            candidate = by_child_id.get(scored.id)
+            if candidate is None:
+                continue
+
+            parent_id = candidate.parent_chunk_id
+            if parent_id is not None and parent_id in parents_by_id:
+                if parent_id in seen_parents:
+                    continue
+                seen_parents.add(parent_id)
+                parent = parents_by_id[parent_id]
+                results.append(
+                    RetrievedChunk(
+                        chunk_id=parent.id,
+                        source_chunk_id=candidate.chunk_id,
+                        parent_chunk_id=parent.id,
+                        chunk_level="parent",
+                        chunk_index=parent.chunk_index,
+                        content=parent.content,
+                        matched_excerpt=candidate.content,
+                        token_count=parent.token_count,
+                        page_number=(
+                            candidate.page_number
+                            if candidate.page_number is not None
+                            else parent.page_number
+                        ),
+                        section_path=(
+                            candidate.section_path
+                            if candidate.section_path is not None
+                            else parent.section_path
+                        ),
+                        dense_score=candidate.dense_score,
+                        sparse_score=candidate.sparse_score,
+                        rrf_score=candidate.rrf_score,
+                        rerank_score=scored.score,
+                        raw_rank=raw_rank_by_chunk_id.get(parent.id, len(results) + 1),
+                        final_rank=len(results) + 1,
+                    )
+                )
+            else:
+                if candidate.chunk_id in seen_chunks:
+                    continue
+                seen_chunks.add(candidate.chunk_id)
+                results.append(
+                    RetrievedChunk(
+                        chunk_id=candidate.chunk_id,
+                        source_chunk_id=candidate.chunk_id,
+                        parent_chunk_id=candidate.parent_chunk_id,
+                        chunk_level=candidate.chunk_level,
+                        chunk_index=candidate.chunk_index,
+                        content=candidate.content,
+                        matched_excerpt=None,
+                        token_count=candidate.token_count,
+                        page_number=candidate.page_number,
+                        section_path=candidate.section_path,
+                        dense_score=candidate.dense_score,
+                        sparse_score=candidate.sparse_score,
+                        rrf_score=candidate.rrf_score,
+                        rerank_score=scored.score,
+                        raw_rank=raw_rank_by_chunk_id.get(candidate.chunk_id, len(results) + 1),
+                        final_rank=len(results) + 1,
+                    )
+                )
+
+            if len(results) >= top_k:
+                break
+
+        return results, True
+
     async def _apply_reranking(
         self,
         *,
@@ -483,31 +849,8 @@ class HybridRetrievalService:
         if not hydrated:
             return [], False
 
-        def _rrf_fallback() -> list[RetrievedChunk]:
-            return [
-                RetrievedChunk(
-                    chunk_id=item.chunk_id,
-                    source_chunk_id=item.source_chunk_id,
-                    parent_chunk_id=item.parent_chunk_id,
-                    chunk_level=item.chunk_level,
-                    chunk_index=item.chunk_index,
-                    content=item.content,
-                    matched_excerpt=item.matched_excerpt,
-                    token_count=item.token_count,
-                    page_number=item.page_number,
-                    section_path=item.section_path,
-                    dense_score=item.dense_score,
-                    sparse_score=item.sparse_score,
-                    rrf_score=item.rrf_score,
-                    rerank_score=None,
-                    raw_rank=item.raw_rank,
-                    final_rank=item.raw_rank,
-                )
-                for item in hydrated[:top_k]
-            ]
-
         if not use_reranker or self._reranker is None:
-            return _rrf_fallback(), False
+            return self._rrf_fallback(hydrated, top_k), False
 
         pool_size = max(top_k * self._rerank_pool_multiplier, self._min_rerank_pool)
         pool = hydrated[:pool_size]
@@ -524,7 +867,7 @@ class HybridRetrievalService:
                 timeout_seconds=self._rerank_timeout_seconds,
                 pool_size=len(pool),
             )
-            return _rrf_fallback(), False
+            return self._rrf_fallback(hydrated, top_k), False
 
         by_id = {str(item.chunk_id): item for item in pool}
         results: list[RetrievedChunk] = []

@@ -166,3 +166,197 @@ def test_missing_parent_record_falls_back_to_child_safely() -> None:
     assert hydrated[0].chunk_id == child_id
     assert hydrated[0].matched_excerpt is None
     assert hydrated[0].content == "Orphaned child text"
+
+
+async def test_retrieval_modes_child_rerank_and_token_budget_with_fake_session() -> None:
+    """HybridRetrievalService supports sparse_only, child rerank, and token budget."""
+    from collections.abc import Sequence
+    from typing import Any
+
+    from chunk_me.db.models import Chunk, DocumentIndex
+    from chunk_me.services.embeddings import EmbeddingTaskType
+    from chunk_me.services.reranker import RerankCandidate, RerankScore
+    from chunk_me.services.retrieval import HybridRetrievalService
+
+    doc_id = uuid4()
+    index_id = uuid4()
+    parent1_id = uuid4()
+    parent2_id = uuid4()
+    child1_id = uuid4()
+    child2_id = uuid4()
+
+    class _CountingEmbedder:
+        model_name = "fake"
+        dimensions = 4
+
+        def __init__(self) -> None:
+            self.query_calls = 0
+
+        async def embed_texts(
+            self,
+            texts: Sequence[str],
+            *,
+            task_type: EmbeddingTaskType = "RETRIEVAL_DOCUMENT",
+        ) -> list[list[float]]:
+            _ = task_type
+            return [[1.0, 0.0, 0.0, 0.0] for _ in texts]
+
+        async def embed_query(self, query: str) -> list[float]:
+            _ = query
+            self.query_calls += 1
+            return [1.0, 0.0, 0.0, 0.0]
+
+    class _PromotingReranker:
+        def __init__(self) -> None:
+            self.seen_texts: list[str] = []
+
+        async def rerank(
+            self,
+            query: str,
+            candidates: Sequence[RerankCandidate],
+            *,
+            top_k: int,
+        ) -> list[RerankScore]:
+            _ = query
+            self.seen_texts = [c.text for c in candidates]
+            # Promote child2 over child1
+            scores = [
+                RerankScore(id=c.id, score=0.99 if c.id == str(child2_id) else 0.10)
+                for c in candidates
+            ]
+            scores.sort(key=lambda s: s.score, reverse=True)
+            return scores[:top_k]
+
+    index_row = DocumentIndex(
+        id=index_id,
+        document_id=doc_id,
+        config_hash="h" * 64,
+        strategy="parent_child",
+        config={},
+        status="ready",
+        total_chunks=2,
+        embedded_chunks=2,
+    )
+    parent1 = Chunk(
+        id=parent1_id,
+        index_id=index_id,
+        document_id=doc_id,
+        chunk_level="parent",
+        chunk_index=0,
+        content="Parent one long text.",
+        token_count=300,
+        page_number=1,
+        section_path="S1",
+        metadata_json={},
+        embedding=None,
+    )
+    parent2 = Chunk(
+        id=parent2_id,
+        index_id=index_id,
+        document_id=doc_id,
+        chunk_level="parent",
+        chunk_index=1,
+        content="Parent two long text.",
+        token_count=300,
+        page_number=2,
+        section_path="S2",
+        metadata_json={},
+        embedding=None,
+    )
+    raw_rows = [
+        {
+            "chunk_id": child1_id,
+            "parent_chunk_id": parent1_id,
+            "chunk_level": "child",
+            "chunk_index": 2,
+            "content": "Child one snippet",
+            "token_count": 40,
+            "page_number": 1,
+            "section_path": "S1",
+            "dense_score": None,
+            "sparse_score": 0.8,
+            "rrf_score": 0.03,
+        },
+        {
+            "chunk_id": child2_id,
+            "parent_chunk_id": parent2_id,
+            "chunk_level": "child",
+            "chunk_index": 3,
+            "content": "Child two snippet",
+            "token_count": 40,
+            "page_number": 2,
+            "section_path": "S2",
+            "dense_score": None,
+            "sparse_score": 0.4,
+            "rrf_score": 0.02,
+        },
+    ]
+
+    class _FakeMappings:
+        def all(self) -> list[dict[str, Any]]:
+            return raw_rows
+
+    class _FakeExecResult:
+        def mappings(self) -> _FakeMappings:
+            return _FakeMappings()
+
+    class _FakeSession:
+        def __init__(self) -> None:
+            self.executed_sql: list[str] = []
+
+        async def scalar(self, _stmt: Any) -> DocumentIndex:
+            return index_row
+
+        async def execute(self, stmt: Any, _params: Any = None) -> _FakeExecResult:
+            self.executed_sql.append(str(stmt))
+            return _FakeExecResult()
+
+        async def scalars(self, _stmt: Any) -> list[Chunk]:
+            return [parent1, parent2]
+
+    embedder = _CountingEmbedder()
+    reranker = _PromotingReranker()
+    service = HybridRetrievalService(
+        embedding_provider=embedder,
+        reranker=reranker,
+        min_candidates=10,
+    )
+    session = _FakeSession()
+
+    # 1. sparse_only skips embed_query, reranks child text, then hydrates + enforces budget
+    res_sparse = await service.retrieve(
+        session,  # type: ignore[arg-type]
+        document_id=doc_id,
+        index_id=index_id,
+        query="snippet",
+        top_k=5,
+        retrieval_mode="sparse_only",
+        hydrate_parents=True,
+        rerank_target="child",
+        max_context_tokens=350,
+    )
+    assert embedder.query_calls == 0
+    assert reranker.seen_texts == ["Child one snippet", "Child two snippet"]
+    assert res_sparse.telemetry.retrieval_mode == "sparse_only"
+    assert res_sparse.telemetry.hydration_enabled is True
+    assert len(res_sparse.chunks) == 1  # parent2 (300 tok) kept; parent1 would hit 600 > 350
+    assert res_sparse.chunks[0].chunk_id == parent2_id
+    assert res_sparse.chunks[0].matched_excerpt == "Child two snippet"
+    assert res_sparse.chunks[0].raw_rank == 2
+    assert res_sparse.chunks[0].final_rank == 1
+    assert res_sparse.telemetry.context_tokens == 300
+
+    # 2. dense_only + hydrate_parents=False returns child chunks directly
+    res_dense = await service.retrieve(
+        session,  # type: ignore[arg-type]
+        document_id=doc_id,
+        index_id=index_id,
+        query="snippet",
+        top_k=5,
+        retrieval_mode="dense_only",
+        hydrate_parents=False,
+    )
+    assert embedder.query_calls == 1
+    assert res_dense.telemetry.hydration_enabled is False
+    assert [c.chunk_id for c in res_dense.chunks] == [child2_id, child1_id]
+    assert all(c.chunk_level == "child" for c in res_dense.chunks)

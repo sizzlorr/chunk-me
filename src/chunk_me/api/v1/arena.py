@@ -49,6 +49,7 @@ async def list_models(
             output_cost_per_1m=spec.output_cost_per_1m,
             context_window=spec.context_window,
             available=is_model_available(spec, settings),
+            supports_temperature=spec.supports_temperature,
         )
         for spec in MODEL_CATALOG
     ]

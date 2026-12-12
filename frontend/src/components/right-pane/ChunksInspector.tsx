@@ -10,7 +10,7 @@ interface ChunksInspectorProps {
 }
 
 export function ChunksInspector({ run, highlightedCitation }: ChunksInspectorProps) {
-  const isStrategyMode = run.mode === "strategy_comparison" && run.retrieval_b !== null;
+  const isStrategyMode = run.retrieval_b !== null;
   const [expanded, setExpanded] = useState(
     Boolean(highlightedCitation && highlightedCitation.runId === run.id)
   );

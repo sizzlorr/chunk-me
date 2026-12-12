@@ -89,3 +89,29 @@ def test_compute_config_hash_is_deterministic_and_sensitive() -> None:
     assert len(h1) == 64
     assert h1 == h2
     assert h1 != h3
+
+
+def test_ablation_chunking_fields_and_backwards_compatible_defaults() -> None:
+    """New index-time fields validate bounds, affect hashes, and keep legacy defaults."""
+    pc_default = ParentChildConfig()
+    assert pc_default.parent_overlap == 0
+    assert pc_default.contextual_prefix is False
+    pc_overlap = ParentChildConfig(parent_overlap=64, contextual_prefix=True)
+    assert compute_config_hash(pc_default) != compute_config_hash(pc_overlap)
+
+    with pytest.raises(ValidationError):
+        ParentChildConfig(parent_chunk_size=512, parent_overlap=512, child_chunk_size=128)
+
+    sem_default = SemanticConfig()
+    assert sem_default.max_chunk_size is None
+    assert sem_default.contextual_prefix is False
+    sem_capped = SemanticConfig(min_chunk_size=64, max_chunk_size=256)
+    assert compute_config_hash(sem_default) != compute_config_hash(sem_capped)
+
+    with pytest.raises(ValidationError):
+        SemanticConfig(min_chunk_size=300, max_chunk_size=256)
+
+    rec = RecursiveConfig(contextual_prefix=True)
+    md = MarkdownConfig(contextual_prefix=True)
+    assert rec.contextual_prefix is True
+    assert md.contextual_prefix is True

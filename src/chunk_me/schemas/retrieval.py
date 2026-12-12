@@ -5,6 +5,10 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+RetrievalMode = Literal["hybrid_rrf", "dense_only", "sparse_only"]
+FtsMode = Literal["strict_with_or_fallback", "always_or"]
+RerankTarget = Literal["child", "parent"]
+
 
 class RetrieveRequest(BaseModel):
     """Query parameters submitted to ``POST /api/v1/documents/{document_id}/retrieve``."""
@@ -16,6 +20,16 @@ class RetrieveRequest(BaseModel):
     top_k: int = Field(default=5, ge=1, le=25)
     use_reranker: bool = True
     rrf_k: int = Field(default=60, ge=1, le=1000)
+    retrieval_mode: RetrievalMode = "hybrid_rrf"
+    dense_weight: float = Field(default=1.0, ge=0.0, le=10.0)
+    sparse_weight: float = Field(default=1.0, ge=0.0, le=10.0)
+    hydrate_parents: bool = True
+    rerank_target: RerankTarget = "child"
+    fts_mode: FtsMode = "strict_with_or_fallback"
+    fts_length_norm: bool = False
+    candidate_multiplier: int | None = Field(default=None, ge=1, le=20)
+    min_candidates: int | None = Field(default=None, ge=5, le=200)
+    max_context_tokens: int | None = Field(default=None, ge=64, le=128_000)
 
     @field_validator("query")
     @classmethod
@@ -65,6 +79,9 @@ class RetrievalTelemetry(BaseModel):
     hydrated_candidates: int
     reranker_enabled: bool
     strategy: str
+    retrieval_mode: RetrievalMode = "hybrid_rrf"
+    hydration_enabled: bool = True
+    context_tokens: int = 0
 
 
 class RetrieveResponse(BaseModel):

@@ -364,3 +364,94 @@ docker run --rm --entrypoint python chunk-me:prod -c "import importlib.util, os;
 - **Redis Advisory Pre-Reservation (`INCRBYFLOAT` Pre-Hold + Reconcile):** Reserve a conservative per-request estimate before launching `TaskGroup` streams and settle the delta afterward so high concurrency cannot overshoot the daily USD cap.
 - **Multi-Architecture / Alpine Slimming & Distroless Runtime:** Evaluate multi-arch `linux/amd64` + `linux/arm64` GitHub Actions CI builds pushing directly to GHCR / Hugging Face Spaces.
 - **Admin Telemetry Usage Endpoint:** Expose `/api/v1/admin/usage` (gated by `role == "admin"`) returning today's `DailyBudgetTracker` spend and active session document count in the UI header.
+
+
+---
+
+## Milestone 8A: RAG Experiment Lab — Backend, DB Migration & Adaptive Judge Engine
+
+### 1. Milestone Goal & Architecture Decisions
+- **Goal:** Upgrade the backend ingestion, retrieval, generation, and evaluation pipelines so every RAG feature can be configured and ablated independently on Side A vs Side B (`mode="ablation"` as well as `model_comparison` and `strategy_comparison`), while eliminating silent confounders discovered in the architectural audit.
+- **Additive Alembic Migration (`0002_ablation_configs.py`):** Extended `ck_arena_runs_mode_valid` to allow `'ablation'` and added nullable `config_a` / `config_b` JSONB columns on `arena_runs` so persisted history runs and `retry-side` replay retain full per-side experiment parameters with 100% backwards compatibility for existing rows.
+- **Smart Retrieval Deduplication:** `ArenaService.stream_run` compares `(index_a_id, cfg_a.retrieval_key())` against `(index_b_id, cfg_b.retrieval_key())`. When identical (including prompt `context_order`), retrieval executes once (`side="shared"`); whenever retrieval parameters or indexes differ—even on the same `DocumentIndex`—both retrieval pipelines execute concurrently via `asyncio.TaskGroup`.
+- **Child-First Reranking Default (`rerank_target="child"`):** Switched `parent_child` retrieval so FlashRank scores concise child chunks *before* deduplicating and hydrating to full parent passages (eliminating 512-token MiniLM parent tail truncation while preserving `rerank_target="parent"` for direct ablation).
+- **Adaptive Fair Judge Rubric:** Removed the Judge's `_MAX_CHUNK_CHARS = 12_000` truncation mismatch, raised `eval_timeout_seconds` from `12.0s` to `20.0s`, prevented asymmetric LLM-vs-heuristic winners when only one side falls back (`winner="tie"` with inconclusive notice), and introduced an adaptive `55% Faithfulness / 45% Relevancy` composite (`rubric="no_citations"`) whenever `strict_citations=False` on either side.
+
+### 2. Key Files & Code Walkthrough
+- **Database & Configuration:**
+  - [config.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/core/config.py): Increased default `eval_timeout_seconds` to `20.0`.
+  - [models.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/db/models.py) & [0002_ablation_configs.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/alembic/versions/0002_ablation_configs.py): Added `config_a` / `config_b` JSONB columns and `'ablation'` mode constraint.
+- **Index-Time Chunker Upgrades:**
+  - [chunking.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/schemas/chunking.py): Added backwards-compatible `parent_overlap` (`ParentChildConfig`), `max_chunk_size` (`SemanticConfig`), and `contextual_prefix` across all four strategy configs.
+  - [parent_child.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/services/chunkers/parent_child.py), [semantic.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/services/chunkers/semantic.py), and [indexing.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/services/indexing.py): Wired `parent_overlap`, recursive subdivision for oversized semantic groups, and `_apply_contextual_prefix()` prior to parent persistence and embedding.
+- **Parameterized Retrieval Engine:**
+  - [schemas/retrieval.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/schemas/retrieval.py), [services/retrieval.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/services/retrieval.py), and [api/v1/retrieval.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/api/v1/retrieval.py): Added `retrieval_mode` (`hybrid_rrf`, `dense_only`, `sparse_only`), `dense_weight` / `sparse_weight`, `hydrate_parents`, `rerank_target`, `fts_mode` (`strict_with_or_fallback` / `always_or`), `fts_length_norm`, `candidate_multiplier`, `min_candidates`, and `max_context_tokens` budget cutoff.
+- **Per-Side Arena & Adaptive Judge:**
+  - [schemas/arena.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/schemas/arena.py), [api/v1/arena.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/api/v1/arena.py), and [services/arena.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/services/arena.py): Added `SidePipelineConfig`, `supports_temperature` on `ModelCatalogItem`, `finish_reason` on `SideMetrics`, `order_chunks_for_context()` (`relevance`, `document_order`, `lost_in_middle`), `strict_citations` / `include_metadata_headers` prompt toggles, and `retry-side` config persistence/replay.
+  - [schemas/evals.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/schemas/evals.py) and [services/evaluator.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/services/evaluator.py): Implemented adaptive `rubric` switching, non-citation judge prompt, full-chunk context parity, and asymmetric-fallback guard.
+
+### 3. Python / AI Engineering Concepts Applied
+- **Zero-Breakage Schema Evolution:** Defaulting all new `ChunkingConfig`, `RetrieveRequest`, `ArenaStreamRequest`, and `ArenaRunRead` fields preserves existing `DocumentIndex.config_hash` digests, `ArenaRun` rows, and Milestone 4–7 API callers.
+- **Child-First Cross-Encoder Reranking (`_apply_child_rerank_then_hydrate`):** Reranks child passages within FlashRank's 512-token window before deduplicating by `parent_chunk_id`, resolving the size-truncation conflict between small cross-encoders and large parent passages.
+- **Token-Budget Context Parity (`_apply_context_token_budget`):** Enforces cumulative `token_count <= max_context_tokens` (while always keeping at least the top-1 chunk) so dissimilar chunking strategies can be compared under equal context volume.
+
+### 4. Verification Steps
+```bash
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy .
+uv run pytest -v
+```
+
+### 5. Agent's Critical Reflection & Trade-offs
+- **First-Child-Wins Aggregation in `parent_child`:** Deduplicating child hits by picking the top-scoring child per `parent_chunk_id` keeps attribution (`matched_excerpt`, `dense_score`, `sparse_score`) unambiguous, though it does not boost parents hit by multiple distinct child chunks.
+- **In-Memory `max_context_tokens` Greedy Slice:** Token-budget capping truncates at whole-chunk boundaries after reranking (`idx == 0` always preserved), meaning a single 1,200-token parent chunk can still exceed a tight `max_context_tokens=512` budget.
+- **Migration Requirement:** Existing PostgreSQL databases must run `uv run alembic upgrade head` to apply `0002_ablation_configs` before inserting `mode='ablation'` runs or reading `config_a`/`config_b`.
+
+### 6. Future Improvements
+- **Multi-Child Score Aggregation:** Experiment with Sum/Max/RRF bonus when multiple child chunks of the same parent match a query.
+- **Database Migration in CI:** Add an automated Alembic upgrade/downgrade round-trip check against `0002_ablation_configs` in integration tests.
+
+
+---
+
+## Milestone 8B: RAG Experiment Lab — Unified Frontend UI, Presets & Telemetry
+
+### 1. Milestone Goal & Architecture Decisions
+- **Goal:** Upgrade the React 19 + TypeScript frontend into a unified, low-clutter **RAG Experiment & Ablation Lab** matching Milestone 8A's backend contracts without bloating the main Arena feed.
+- **Explicit 3-Mode Switcher + Single-Variable Isolation (`Configure A / B` Drawer):** Added a 3-mode segmented switcher (`Model A vs B`, `Strategy A vs B`, `Pipeline Ablation`) alongside Side A and Side B summary cards, clickable active-diff pills, and a collapsible `PipelineConfigDrawer` that structurally locks baseline variables per mode (shared chunking index + shared pipeline in `model_comparison`, shared model + shared pipeline in `strategy_comparison`, and shared model + shared chunking index in `ablation`), matching `ArenaStreamRequest` invariants without allowing confounded setups.
+- **Mode-Aware Dispatch & Helpers:** `CenterArenaPane` enforces mode invariants on every mode switch, index/model/config change, preset click, and submit payload, while `resolveArenaMode()` cleanly maps identical custom pipeline configs to `model_comparison` / `strategy_comparison` and per-side pipeline differences to `ablation`.
+- **Dual-Retrieval Telemetry & Adaptive Verdict Parity:** Updated `ArenaRunCard`, `LatencyBreakdown`, and `ChunksInspector` to check `retrieval_b !== null` rather than `mode === "strategy_comparison"`, so `ablation` runs with differing retrieval configs expose both retrieval waterfalls, Side A/B chunk tabs, diff pills, `Truncated` stream warnings, `55/45 rubric` badges, and `Inconclusive` fallback badges.
+
+### 2. Key Files & Code Walkthrough
+- **Types & Pipeline Helpers:**
+  - [types.ts](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/api/types.ts): Added `SidePipelineConfig`, `ArenaMode` (`"ablation"`), `RetrievalMode`, `FtsMode`, `RerankTarget`, `ContextOrder`, `EvalRubric`, `supports_temperature`, `finish_reason`, `context_tokens`, and `config_a` / `config_b` fields.
+  - [pipelineConfig.ts](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/utils/pipelineConfig.ts): Defaults, deep equality, diff/customization pill generators (`describePipelineDiffs`, `describeActiveCustomizations`), and `resolveArenaMode()`.
+- **Index-Time Strategy Upgrades:**
+  - [StrategyForm.tsx](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/components/left-pane/StrategyForm.tsx) & [IndexList.tsx](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/components/left-pane/IndexList.tsx): Added `Parent Overlap`, optional Semantic `Max Size`, and `Contextual Prefix` toggle with validation and summary display.
+- **Arena Experiment Controls & Feed:**
+  - [PipelineConfigDrawer.tsx](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/components/center-pane/PipelineConfigDrawer.tsx), [ArenaControls.tsx](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/components/center-pane/ArenaControls.tsx), [CenterArenaPane.tsx](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/components/center-pane/CenterArenaPane.tsx), & [useArenaStream.ts](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/components/center-pane/useArenaStream.ts): Wired all 6 presets, per-side `SidePipelineConfig` state, `supports_temperature` disabled hints, and `config_a`/`config_b` SSE payload hydration.
+  - [StreamColumn.tsx](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/components/center-pane/StreamColumn.tsx) & [ArenaRunCard.tsx](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/components/center-pane/ArenaRunCard.tsx): Fixed `\d{1,3}` citation linkifier regex, added `Truncated` badge on `finish_reason`, added `Pipeline Ablation` badge, and rendered per-run config diff pills.
+- **Right Telemetry & Verdict Cards:**
+  - [RightTelemetryPane.tsx](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/components/right-pane/RightTelemetryPane.tsx), [LatencyBreakdown.tsx](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/components/right-pane/LatencyBreakdown.tsx), [ChunksInspector.tsx](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/components/right-pane/ChunksInspector.tsx), & [EvalVerdictCard.tsx](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/components/right-pane/EvalVerdictCard.tsx): Enabled dual-retrieval waterfalls and Side A/B chunk inspection for `ablation` runs, suppressed false missing-citation warnings when `strict_citations=false`, and added `55/45 rubric` + `Inconclusive` verdict badges.
+
+### 3. Frontend Engineering Concepts Applied
+- **Strict TypeScript Schema Parity:** Kept `frontend/src/api/types.ts` 1:1 with backend Pydantic v2 schemas under `tsc -b` strict checking.
+- **Progressive Disclosure UX:** Surfaced 1-click presets and concise diff pills in the main Arena header while tucking 18 per-side parameters into a collapsible drawer (and advanced RRF/FTS weights inside a secondary toggle) so the comparison feed remains spacious.
+
+### 4. Verification Steps
+```bash
+cd frontend && npm run build
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy .
+uv run pytest -v
+```
+
+### 5. Agent's Critical Reflection & Trade-offs
+- **Client-Side `SidePipelineConfig` State Without URL/LocalStorage Persistence:** Active preset and `configA`/`configB` reset to defaults on full page reload (`"Models A vs B"`), while historical runs preserve and display their own `config_a`/`config_b` pills.
+- **No Frontend Component Test Harness:** Verification relies on TypeScript `tsc -b` strict type-checking + Vite production bundling (`npm run build`) rather than Vitest/Playwright UI specs in this milestone.
+
+### 6. Future Improvements
+- **Load Config from History Card ("Re-run with these settings"):** One click on any past `ArenaRunCard` to populate `ArenaControls` with that run's `index_{a,b}_id`, `model_{a,b}`, and `config_{a,b}`.
+- **Playwright E2E Suite:** Automate end-to-end browser verification of preset switching, drawer edits, and dual-waterfall telemetry rendering.

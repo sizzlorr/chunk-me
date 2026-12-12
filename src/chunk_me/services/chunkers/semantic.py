@@ -7,7 +7,13 @@ import numpy as np
 
 from chunk_me.schemas.chunking import SemanticConfig
 from chunk_me.schemas.documents import PageSpan
-from chunk_me.services.chunkers.base import ChunkDraft, count_tokens, resolve_page_number
+from chunk_me.services.chunkers.base import (
+    DEFAULT_SEPARATORS,
+    ChunkDraft,
+    count_tokens,
+    resolve_page_number,
+)
+from chunk_me.services.chunkers.recursive import split_text_recursive_with_offsets
 from chunk_me.services.embeddings import EmbeddingProvider
 
 _SENTENCE_SPLIT_RE = re.compile(r"[^.!?\n]+(?:[.!?]+|\n+|$)")
@@ -143,7 +149,8 @@ class SemanticChunker:
                 merged_groups.append((pending_start, raw_groups[-1][1]))
 
         drafts: list[ChunkDraft] = []
-        for idx, (start, end) in enumerate(merged_groups):
+        max_size = self._config.max_chunk_size
+        for start, end in merged_groups:
             segment = text[start:end]
             stripped = segment.strip()
             if not stripped:
@@ -152,11 +159,34 @@ class SemanticChunker:
             trailing = len(segment) - len(segment.rstrip())
             adj_start = start + leading
             adj_end = end - trailing
+            token_count = count_tokens(stripped)
+            if max_size is not None and token_count > max_size:
+                sub_spans = split_text_recursive_with_offsets(
+                    stripped,
+                    chunk_size=max_size,
+                    chunk_overlap=min(64, max_size // 8),
+                    separators=DEFAULT_SEPARATORS,
+                    base_offset=adj_start,
+                )
+                for sub_text, sub_start, sub_end in sub_spans:
+                    drafts.append(
+                        ChunkDraft(
+                            chunk_index=len(drafts),
+                            content=sub_text,
+                            token_count=count_tokens(sub_text),
+                            chunk_level="standard",
+                            page_number=resolve_page_number(sub_start, page_map),
+                            start_char=sub_start,
+                            end_char=sub_end,
+                        )
+                    )
+                continue
+
             drafts.append(
                 ChunkDraft(
-                    chunk_index=idx,
+                    chunk_index=len(drafts),
                     content=stripped,
-                    token_count=count_tokens(stripped),
+                    token_count=token_count,
                     chunk_level="standard",
                     page_number=resolve_page_number(adj_start, page_map),
                     start_char=adj_start,

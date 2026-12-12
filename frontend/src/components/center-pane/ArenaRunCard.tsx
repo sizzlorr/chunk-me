@@ -1,4 +1,4 @@
-import { Activity, Award, BookOpen, Loader2, X } from "lucide-react";
+import { Activity, Award, BookOpen, Loader2, RotateCw, X } from "lucide-react";
 import { useState } from "react";
 import type {
   ActiveCitationPreview,
@@ -9,6 +9,7 @@ import type {
   RetrievedChunk,
 } from "../../api/types";
 import { formatDurationMs } from "../../utils/format";
+import { describeActiveCustomizations, formatRetrievalModeShort } from "../../utils/pipelineConfig";
 import { CopyButton } from "../ui/CopyButton";
 import { Tooltip } from "../ui/Tooltip";
 import { resolveModelDisplay } from "./ModelSelect";
@@ -16,10 +17,15 @@ import { StreamColumn } from "./StreamColumn";
 
 function formatRetrievalTooltip(snapshot: RetrievalSnapshot): string {
   const { telemetry } = snapshot;
+  const modeLabel = formatRetrievalModeShort(telemetry.retrieval_mode ?? "hybrid_rrf");
   const rerankPart = telemetry.reranker_enabled
     ? ` + ${formatDurationMs(telemetry.rerank_ms)} reranking`
     : " · reranking off";
-  return `Found passages in ${formatDurationMs(telemetry.total_ms)} (${formatDurationMs(telemetry.embed_ms)} reading question + ${formatDurationMs(telemetry.db_search_ms)} searching${rerankPart}).`;
+  const tokensPart =
+    telemetry.context_tokens && telemetry.context_tokens > 0
+      ? ` · ${telemetry.context_tokens} context tokens`
+      : "";
+  return `${modeLabel} found passages in ${formatDurationMs(telemetry.total_ms)} (${formatDurationMs(telemetry.embed_ms)} reading question + ${formatDurationMs(telemetry.db_search_ms)} searching${rerankPart}${tokensPart}).`;
 }
 
 export interface RetryModelOverride {
@@ -35,10 +41,12 @@ interface ArenaRunCardProps {
   selected?: boolean;
   retryingSide?: ArenaSide | null;
   retryDisabled?: boolean;
+  rerunDisabled?: boolean;
   fallbackModelA?: RetryModelOverride | null;
   fallbackModelB?: RetryModelOverride | null;
   onSelectRun?: () => void;
   onOpenTelemetry?: () => void;
+  onRerun?: () => void;
   onRetrySide?: (runId: string, side: ArenaSide, overrideModel?: string) => void;
   onSelectCitation?: (preview: ActiveCitationPreview) => void;
 }
@@ -51,10 +59,12 @@ export function ArenaRunCard({
   selected = false,
   retryingSide = null,
   retryDisabled = false,
+  rerunDisabled = false,
   fallbackModelA = null,
   fallbackModelB = null,
   onSelectRun,
   onOpenTelemetry,
+  onRerun,
   onRetrySide,
   onSelectCitation,
 }: ArenaRunCardProps) {
@@ -65,10 +75,7 @@ export function ArenaRunCard({
   } | null>(null);
 
   function handleCitationClick(side: ArenaSide, citationNumber: number) {
-    const snapshot =
-      side === "b" && run.mode === "strategy_comparison" && run.retrieval_b
-        ? run.retrieval_b
-        : run.retrieval_a;
+    const snapshot = side === "b" && run.retrieval_b ? run.retrieval_b : run.retrieval_a;
     const chunk = snapshot.chunks[citationNumber - 1] ?? null;
     setSelectedCite({ side, num: citationNumber, chunk });
     onSelectRun?.();
@@ -80,15 +87,12 @@ export function ArenaRunCard({
     });
   }
 
-  const snapshotB =
-    run.mode === "strategy_comparison" && run.retrieval_b ? run.retrieval_b : run.retrieval_a;
+  const snapshotB = run.retrieval_b ?? run.retrieval_a;
   const strategyA = run.retrieval_a.telemetry.strategy || "index-a";
-  const strategyB =
-    run.mode === "strategy_comparison"
-      ? run.retrieval_b?.telemetry.strategy || "index-b"
-      : strategyA;
+  const strategyB = run.retrieval_b?.telemetry.strategy || strategyA;
   const displayA = resolveModelDisplay(run.model_a, models);
   const displayB = resolveModelDisplay(run.model_b, models);
+  const runDiffPills = describeActiveCustomizations(run.config_a, run.config_b);
 
   return (
     <article
@@ -99,9 +103,9 @@ export function ArenaRunCard({
           : "border-slate-800/90 bg-slate-900/35 hover:border-slate-700/80"
       }`}
     >
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <p className="text-base font-semibold text-slate-100">{run.query}</p>
-        <div className="flex flex-wrap items-center gap-2 text-xs">
+      <div className="flex flex-col gap-2 md:flex-row md:items-start md:justify-between md:gap-4">
+        <p className="min-w-0 flex-1 text-base font-semibold text-slate-100">{run.query}</p>
+        <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 text-xs">
           {selected && (
             <Tooltip
               align="right"
@@ -160,11 +164,17 @@ export function ArenaRunCard({
             content={
               run.mode === "model_comparison"
                 ? "Model A vs B — both AI models answered using the exact same passages."
-                : "Strategy A vs B — the same AI model answered using passages from two different splitting setups."
+                : run.mode === "strategy_comparison"
+                  ? "Strategy A vs B — the same AI model answered using passages from two different splitting setups."
+                  : "Pipeline Ablation — Side A and Side B tested different retrieval, prompt, or generation settings."
             }
           >
             <span className="cursor-help rounded-full border border-slate-700 bg-slate-900 px-2 py-0.5 font-medium text-slate-300">
-              {run.mode === "model_comparison" ? "Model A vs B" : "Strategy A vs B"}
+              {run.mode === "model_comparison"
+                ? "Model A vs B"
+                : run.mode === "strategy_comparison"
+                  ? "Strategy A vs B"
+                  : "Pipeline Ablation"}
             </span>
           </Tooltip>
           <span className="font-mono text-slate-500">
@@ -173,8 +183,43 @@ export function ArenaRunCard({
               minute: "2-digit",
             })}
           </span>
+          {onRerun && !streaming && (
+            <Tooltip
+              align="right"
+              position="bottom"
+              focusable={false}
+              content="Run this question again using your current A/B configuration."
+            >
+              <button
+                type="button"
+                disabled={rerunDisabled}
+                aria-label="Re-run question with current configuration"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onRerun();
+                }}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-slate-700 bg-slate-900 px-2 py-0.5 font-medium text-slate-300 transition hover:border-cyan-500/45 hover:bg-cyan-500/10 hover:text-cyan-200 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <RotateCw className="h-3 w-3" />
+                <span>Rerun</span>
+              </button>
+            </Tooltip>
+          )}
         </div>
       </div>
+
+      {runDiffPills.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {runDiffPills.map((pill) => (
+            <span
+              key={pill}
+              className="rounded-full border border-cyan-500/25 bg-cyan-500/10 px-2 py-0.5 font-mono text-[11px] text-cyan-200"
+            >
+              {pill}
+            </span>
+          ))}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
         <StreamColumn

@@ -1,6 +1,7 @@
 """Asynchronous, idempotent document chunking and embedding indexing pipeline."""
 
 import asyncio
+from dataclasses import replace
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -12,8 +13,19 @@ from chunk_me.core.logging import get_logger
 from chunk_me.db.models import Chunk, Document, DocumentIndex
 from chunk_me.schemas.chunking import ChunkingConfig, ChunkingConfigAdapter, compute_config_hash
 from chunk_me.schemas.documents import PageSpan
-from chunk_me.services.chunkers import ChunkDraft, create_chunker
+from chunk_me.services.chunkers import ChunkDraft, count_tokens, create_chunker
 from chunk_me.services.embeddings import EmbeddingProvider
+
+
+def _apply_contextual_prefix(draft: ChunkDraft, *, filename: str) -> ChunkDraft:
+    """Prepend document filename and optional section path to chunk content."""
+    if draft.content.startswith("[Document:"):
+        return draft
+    parts = [f"Document: {filename}"]
+    if draft.section_path:
+        parts.append(f"Section: {draft.section_path}")
+    enriched = f"[{' | '.join(parts)}]\n{draft.content}"
+    return replace(draft, content=enriched, token_count=count_tokens(enriched))
 
 
 class DocumentNotFoundError(LookupError):
@@ -135,6 +147,7 @@ class IndexingService:
 
             config = ChunkingConfigAdapter.validate_python(index.config)
             document_id = document.id
+            filename = document.filename
             raw_text = document.raw_text
             page_map = [PageSpan.model_validate(span) for span in document.page_map]
 
@@ -144,6 +157,8 @@ class IndexingService:
             try:
                 chunker = create_chunker(config, embedding_provider=self._embedding_provider)
                 drafts = await chunker.chunk(raw_text, page_map=page_map)
+                if config.contextual_prefix:
+                    drafts = [_apply_contextual_prefix(d, filename=filename) for d in drafts]
 
                 parent_drafts = [d for d in drafts if d.chunk_level == "parent"]
                 embeddable_drafts = [d for d in drafts if d.chunk_level != "parent"]

@@ -18,8 +18,10 @@ import type {
   ArenaSide,
   DocumentSummary,
   ModelCatalogItem,
+  SidePipelineConfig,
 } from "../../api/types";
-import { ArenaControls } from "./ArenaControls";
+import { createSideConfig } from "../../utils/pipelineConfig";
+import { ArenaControls, type ExperimentPresetId } from "./ArenaControls";
 import { ArenaRunCard, type RetryModelOverride } from "./ArenaRunCard";
 import { useArenaStream } from "./useArenaStream";
 
@@ -72,8 +74,9 @@ export function CenterArenaPane({
   const [modelA, setModelA] = useState("");
   const [modelB, setModelB] = useState("");
   const [judgeModel, setJudgeModel] = useState("gemini-3.5-flash-lite");
-  const [topK, setTopK] = useState(5);
-  const [useReranker, setUseReranker] = useState(true);
+  const [configA, setConfigA] = useState<SidePipelineConfig>(() => createSideConfig());
+  const [configB, setConfigB] = useState<SidePipelineConfig>(() => createSideConfig());
+  const [activePreset, setActivePreset] = useState<ExperimentPresetId | null>("models");
   const [query, setQuery] = useState("");
 
   const feedContainerRef = useRef<HTMLDivElement | null>(null);
@@ -139,29 +142,53 @@ export function CenterArenaPane({
     };
   }, []);
 
-  // Sync default index selections when selected document or its ready indexes change.
+  // Sync default index selections and mode invariants when document or ready indexes change.
   useEffect(() => {
     if (readyIndexes.length === 0) {
-      setIndexAId("");
-      setIndexBId("");
+      if (indexAId !== "") {
+        setIndexAId("");
+      }
+      if (indexBId !== "") {
+        setIndexBId("");
+      }
       return;
     }
-    setIndexAId((prev) =>
-      readyIndexes.some((idx) => idx.id === prev) ? prev : readyIndexes[0].id
-    );
-    setIndexBId((prev) => {
+
+    const nextA = readyIndexes.some((idx) => idx.id === indexAId)
+      ? indexAId
+      : readyIndexes[0].id;
+
+    if (mode === "strategy_comparison") {
       if (readyIndexes.length < 2) {
-        return "";
+        setMode("model_comparison");
+        if (nextA !== indexAId) {
+          setIndexAId(nextA);
+        }
+        if (nextA !== indexBId) {
+          setIndexBId(nextA);
+        }
+        return;
       }
-      if (readyIndexes.some((idx) => idx.id === prev)) {
-        return prev;
+      const nextB =
+        readyIndexes.some((idx) => idx.id === indexBId) && indexBId !== nextA
+          ? indexBId
+          : (readyIndexes.find((idx) => idx.id !== nextA)?.id ?? nextA);
+      if (nextA !== indexAId) {
+        setIndexAId(nextA);
       }
-      return readyIndexes[1].id;
-    });
-    if (readyIndexes.length < 2 && mode === "strategy_comparison") {
-      setMode("model_comparison");
+      if (nextB !== indexBId) {
+        setIndexBId(nextB);
+      }
+      return;
     }
-  }, [mode, readyIndexes]);
+
+    if (nextA !== indexAId) {
+      setIndexAId(nextA);
+    }
+    if (nextA !== indexBId) {
+      setIndexBId(nextA);
+    }
+  }, [indexAId, indexBId, mode, readyIndexes]);
 
   const selectedDocumentId = selectedDocument?.id ?? null;
   const indexIdsKey = (selectedDocument?.indexes ?? [])
@@ -351,33 +378,160 @@ export function CenterArenaPane({
     }
   }, [activeRun, streaming]);
 
-  async function submitQuery() {
+  function handleModeChange(nextMode: ArenaMode) {
+    setActivePreset(null);
+    const availableModels = models.filter((m) => m.available);
+
+    switch (nextMode) {
+      case "model_comparison": {
+        setMode("model_comparison");
+        setIndexBId(indexAId);
+        setConfigB({ ...configA });
+        if (modelA && modelB === modelA) {
+          const alt = availableModels.find((m) => m.id !== modelA);
+          if (alt) {
+            setModelB(alt.id);
+          }
+        }
+        break;
+      }
+      case "strategy_comparison": {
+        if (readyIndexes.length < 2) {
+          return;
+        }
+        setMode("strategy_comparison");
+        setModelB(modelA);
+        setConfigB({ ...configA });
+        if (!indexBId || indexBId === indexAId) {
+          const altIndex = readyIndexes.find((idx) => idx.id !== indexAId)?.id ?? indexAId;
+          setIndexBId(altIndex);
+        }
+        break;
+      }
+      case "ablation": {
+        setMode("ablation");
+        setIndexBId(indexAId);
+        setModelB(modelA);
+        break;
+      }
+    }
+  }
+
+  function handleSelectPreset(preset: ExperimentPresetId) {
+    if (preset === "strategies" && readyIndexes.length < 2) {
+      return;
+    }
+    setActivePreset(preset);
+    const primaryIdx = indexAId || readyIndexes[0]?.id || "";
+    const availableModels = models.filter((m) => m.available);
+
+    switch (preset) {
+      case "models": {
+        setMode("model_comparison");
+        setIndexAId(primaryIdx);
+        setIndexBId(primaryIdx);
+        if (modelA && modelB === modelA) {
+          const alt = availableModels.find((m) => m.id !== modelA);
+          if (alt) {
+            setModelB(alt.id);
+          }
+        }
+        setConfigA(createSideConfig());
+        setConfigB(createSideConfig());
+        break;
+      }
+      case "strategies": {
+        setMode("strategy_comparison");
+        const first = readyIndexes[0].id;
+        const second = readyIndexes.find((idx) => idx.id !== first)?.id ?? first;
+        setIndexAId(first);
+        setIndexBId(second);
+        setModelB(modelA);
+        setConfigA(createSideConfig());
+        setConfigB(createSideConfig());
+        break;
+      }
+      case "hybrid_vs_dense": {
+        setMode("ablation");
+        setIndexAId(primaryIdx);
+        setIndexBId(primaryIdx);
+        setModelB(modelA);
+        setConfigA(createSideConfig({ retrieval_mode: "hybrid_rrf" }));
+        setConfigB(createSideConfig({ retrieval_mode: "dense_only" }));
+        break;
+      }
+      case "rerank_on_vs_off": {
+        setMode("ablation");
+        setIndexAId(primaryIdx);
+        setIndexBId(primaryIdx);
+        setModelB(modelA);
+        setConfigA(createSideConfig({ use_reranker: true }));
+        setConfigB(createSideConfig({ use_reranker: false }));
+        break;
+      }
+      case "hydration_on_vs_off": {
+        setMode("ablation");
+        const pcIndex = readyIndexes.find((idx) => idx.strategy === "parent_child");
+        const targetIdx = pcIndex?.id ?? primaryIdx;
+        setIndexAId(targetIdx);
+        setIndexBId(targetIdx);
+        setModelB(modelA);
+        setConfigA(createSideConfig({ hydrate_parents: true }));
+        setConfigB(createSideConfig({ hydrate_parents: false }));
+        break;
+      }
+      case "citations_strict_vs_free": {
+        setMode("ablation");
+        setIndexAId(primaryIdx);
+        setIndexBId(primaryIdx);
+        setModelB(modelA);
+        setConfigA(createSideConfig({ strict_citations: true }));
+        setConfigB(createSideConfig({ strict_citations: false }));
+        break;
+      }
+    }
+  }
+
+  const isConfigValid =
+    Boolean(indexAId && modelA) &&
+    (mode === "model_comparison"
+      ? Boolean(modelB)
+      : mode === "strategy_comparison"
+        ? Boolean(indexBId) && indexAId !== indexBId
+        : true);
+
+  async function submitQuery(overrideQuery?: string) {
     if (!selectedDocument || streaming) {
       return;
     }
-    const trimmed = query.trim();
-    if (!trimmed || !indexAId || !modelA) {
-      return;
-    }
-    if (mode === "strategy_comparison" && (!indexBId || indexBId === indexAId)) {
-      return;
-    }
-    if (mode === "model_comparison" && !modelB) {
+    const trimmed = (overrideQuery ?? query).trim();
+    if (!trimmed || !isConfigValid) {
       return;
     }
 
-    setQuery("");
+    const effectiveIndexBId =
+      mode === "model_comparison" ? null : mode === "ablation" ? indexAId : indexBId;
+    const effectiveModelB = mode === "model_comparison" ? modelB : modelA;
+    const effectiveConfigB = mode === "ablation" ? configB : configA;
+
+    if (overrideQuery === undefined) {
+      setQuery("");
+    }
     await startStream(
       {
         document_id: selectedDocument.id,
         mode,
         query: trimmed,
         index_a_id: indexAId,
-        index_b_id: mode === "strategy_comparison" ? indexBId : null,
+        index_b_id: effectiveIndexBId,
         model_a: modelA,
-        model_b: mode === "model_comparison" ? modelB : modelA,
-        top_k: topK,
-        use_reranker: useReranker,
+        model_b: effectiveModelB,
+        top_k: configA.top_k,
+        use_reranker: configA.use_reranker,
+        rrf_k: configA.rrf_k,
+        temperature: configA.temperature,
+        config_a: configA,
+        config_b: effectiveConfigB,
         judge_model: judgeModel || null,
       },
       {
@@ -547,9 +701,7 @@ export function CenterArenaPane({
     Boolean(selectedDocument) &&
     readyIndexes.length > 0 &&
     Boolean(query.trim()) &&
-    Boolean(indexAId) &&
-    Boolean(modelA) &&
-    (mode === "model_comparison" ? Boolean(modelB) : Boolean(indexBId) && indexBId !== indexAId);
+    isConfigValid;
 
   if (!selectedDocument) {
     return (
@@ -569,27 +721,79 @@ export function CenterArenaPane({
   return (
     <section className="flex h-full min-h-0 flex-col border-b border-slate-800/80 bg-slate-950 lg:border-b-0">
       <ArenaControls
-        mode={mode}
-        onModeChange={setMode}
         models={models}
         readyIndexes={readyIndexes}
+        mode={mode}
         indexAId={indexAId}
         indexBId={indexBId}
         modelA={modelA}
         modelB={modelB}
         judgeModel={judgeModel}
-        topK={topK}
-        useReranker={useReranker}
+        configA={configA}
+        configB={configB}
+        activePreset={activePreset}
         disabled={streaming}
         runCount={runs.length}
         clearingHistory={clearingHistory}
-        onIndexAChange={setIndexAId}
-        onIndexBChange={setIndexBId}
-        onModelAChange={setModelA}
-        onModelBChange={setModelB}
+        onModeChange={handleModeChange}
+        onIndexAChange={(id) => {
+          if (mode === "strategy_comparison") {
+            if (id === indexBId) {
+              setIndexBId(indexAId);
+            }
+            setIndexAId(id);
+          } else {
+            setIndexAId(id);
+            setIndexBId(id);
+          }
+          setActivePreset(null);
+        }}
+        onIndexBChange={(id) => {
+          if (mode === "strategy_comparison") {
+            if (id === indexAId) {
+              setIndexAId(indexBId);
+            }
+            setIndexBId(id);
+          } else {
+            setIndexAId(id);
+            setIndexBId(id);
+          }
+          setActivePreset(null);
+        }}
+        onModelAChange={(id) => {
+          setModelA(id);
+          if (mode !== "model_comparison") {
+            setModelB(id);
+          }
+          setActivePreset(null);
+        }}
+        onModelBChange={(id) => {
+          if (mode === "model_comparison") {
+            setModelB(id);
+          } else {
+            setModelA(id);
+            setModelB(id);
+          }
+          setActivePreset(null);
+        }}
         onJudgeModelChange={setJudgeModel}
-        onTopKChange={setTopK}
-        onUseRerankerChange={setUseReranker}
+        onConfigAChange={(next) => {
+          setConfigA(next);
+          if (mode !== "ablation") {
+            setConfigB({ ...next });
+          }
+          setActivePreset(null);
+        }}
+        onConfigBChange={(next) => {
+          if (mode === "ablation") {
+            setConfigB(next);
+          } else {
+            setConfigA({ ...next });
+            setConfigB(next);
+          }
+          setActivePreset(null);
+        }}
+        onSelectPreset={handleSelectPreset}
         onClearHistory={() => void handleClearHistory()}
       />
 
@@ -628,11 +832,17 @@ export function CenterArenaPane({
             <div className="max-w-md space-y-2 rounded-2xl border border-dashed border-slate-800/90 bg-slate-900/25 p-6">
               <Columns2 className="mx-auto h-6 w-6 text-cyan-400/80" />
               <h3 className="text-sm font-semibold uppercase tracking-wider text-slate-200">
-                Dual-Mode Side-by-Side Arena
+                RAG Experiment &amp; Comparison Arena
               </h3>
               <p className="text-sm leading-relaxed text-slate-400">
                 Ask a grounded question about <span className="text-slate-200">{selectedDocument.filename}</span> to
-                compare {mode === "model_comparison" ? "two models over shared retrieval" : "two chunking strategies side-by-side"}.
+                compare{" "}
+                {mode === "model_comparison"
+                  ? "two models over shared retrieval"
+                  : mode === "strategy_comparison"
+                    ? "two chunking strategies side-by-side"
+                    : "Side A and Side B pipeline settings side-by-side"}
+                .
               </p>
             </div>
           </div>
@@ -667,14 +877,12 @@ export function CenterArenaPane({
                 selected={selectedRunId === run.id}
                 retryingSide={retryingTarget?.runId === run.id ? retryingTarget.side : null}
                 retryDisabled={streaming}
+                rerunDisabled={streaming || evaluating || !isConfigValid}
                 fallbackModelA={getFallbackRetryModel(run.model_a, run.metrics_a.error, modelA)}
-                fallbackModelB={getFallbackRetryModel(
-                  run.model_b,
-                  run.metrics_b.error,
-                  run.mode === "strategy_comparison" ? modelA : modelB
-                )}
+                fallbackModelB={getFallbackRetryModel(run.model_b, run.metrics_b.error, modelB)}
                 onSelectRun={() => onSelectRun?.(run.id)}
                 onOpenTelemetry={onOpenTelemetry}
+                onRerun={() => void submitQuery(run.query)}
                 onRetrySide={handleRetrySide}
                 onSelectCitation={onSelectCitation}
               />

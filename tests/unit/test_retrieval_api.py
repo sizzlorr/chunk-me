@@ -38,6 +38,7 @@ class _StubRetrievalService:
         use_reranker: bool = True,
         rrf_k: int = 60,
         session_id: str | None = None,
+        **_extra: object,
     ) -> RetrieveResponse:
         _ = (document_id, index_id, query, top_k, use_reranker, rrf_k)
         self.seen_session_id = session_id

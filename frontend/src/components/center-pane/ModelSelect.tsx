@@ -64,6 +64,8 @@ interface ModelSelectProps {
   value: string;
   disabled?: boolean;
   accent?: "cyan" | "indigo" | "slate";
+  size?: "sm" | "md";
+  dropdownPosition?: "bottom" | "top";
   ariaLabel: string;
   onChange: (modelId: string) => void;
 }
@@ -73,6 +75,8 @@ export function ModelSelect({
   value,
   disabled = false,
   accent = "slate",
+  size = "md",
+  dropdownPosition = "bottom",
   ariaLabel,
   onChange,
 }: ModelSelectProps) {
@@ -112,6 +116,11 @@ export function ModelSelect({
       : accent === "indigo"
         ? "border-indigo-500/30 focus:border-indigo-400"
         : "border-slate-800 focus:border-cyan-500";
+  const triggerSizeClasses = size === "sm" ? "h-8 px-2.5 text-xs" : "px-2.5 py-2 text-sm";
+  const optionSizeClasses = size === "sm" ? "px-2.5 py-1.5 text-xs" : "px-2.5 py-1.5 text-sm";
+  const selectedRowClasses =
+    accent === "indigo" ? "bg-indigo-500/15 text-indigo-100" : "bg-cyan-500/15 text-cyan-100";
+  const selectedCheckClasses = accent === "indigo" ? "text-indigo-400" : "text-cyan-400";
 
   return (
     <div ref={containerRef} className="relative">
@@ -122,7 +131,7 @@ export function ModelSelect({
         aria-haspopup="listbox"
         aria-expanded={open}
         onClick={() => setOpen((prev) => !prev)}
-        className={`flex w-full items-center justify-between gap-2 rounded-lg border bg-slate-900 px-2.5 py-2 text-left text-sm text-slate-100 transition focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 ${borderClasses}`}
+        className={`flex w-full items-center justify-between gap-2 rounded-lg border bg-slate-900 text-left text-slate-100 transition focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 ${triggerSizeClasses} ${borderClasses}`}
       >
         <span className="flex min-w-0 items-center gap-2">
           {selectedModel && <ProviderIcon provider={selectedModel.provider} />}
@@ -141,7 +150,9 @@ export function ModelSelect({
         <ul
           role="listbox"
           aria-label={ariaLabel}
-          className="absolute left-0 right-0 top-full z-50 mt-1 max-h-64 overflow-y-auto rounded-xl border border-slate-700/90 bg-slate-900 p-1 shadow-2xl"
+          className={`absolute left-0 right-0 z-50 max-h-64 overflow-y-auto rounded-xl border border-slate-700/90 bg-slate-900 p-1 shadow-2xl ${
+            dropdownPosition === "top" ? "bottom-full mb-1" : "top-full mt-1"
+          }`}
         >
           {models.map((model) => {
             const isSelected = model.id === value;
@@ -154,9 +165,9 @@ export function ModelSelect({
                     onChange(model.id);
                     setOpen(false);
                   }}
-                  className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm transition ${
+                  className={`flex w-full items-center justify-between gap-2 rounded-lg text-left transition ${optionSizeClasses} ${
                     isSelected
-                      ? "bg-cyan-500/15 text-cyan-100"
+                      ? selectedRowClasses
                       : model.available
                         ? "text-slate-200 hover:bg-slate-800"
                         : "cursor-not-allowed text-slate-500"
@@ -169,7 +180,7 @@ export function ModelSelect({
                       <span className="shrink-0 text-[11px] text-slate-500">(No key)</span>
                     )}
                   </span>
-                  {isSelected && <Check className="h-3.5 w-3.5 shrink-0 text-cyan-400" />}
+                  {isSelected && <Check className={`h-3.5 w-3.5 shrink-0 ${selectedCheckClasses}`} />}
                 </button>
               </li>
             );

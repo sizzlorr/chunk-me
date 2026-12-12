@@ -42,3 +42,4 @@ class ArenaEvalResult(BaseModel):
     judge_model: str
     eval_ms: float = Field(ge=0.0)
     used_fallback: bool = False
+    rubric: Literal["standard", "no_citations"] = "standard"

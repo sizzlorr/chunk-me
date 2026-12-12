@@ -167,15 +167,16 @@ class _TimeoutTestRetrievalService(HybridRetrievalService):
             embedded_chunks=1,
         )
 
-    async def _execute_rrf_query(
+    async def _execute_retrieval_query(
         self,
         session: AsyncSession,
         *,
         index_id: Any,
         query_text: str,
-        query_vec: list[float],
+        query_vec: list[float] | None,
         candidate_k: int,
         rrf_k: int,
+        **_kwargs: Any,
     ) -> list[FusedCandidate]:
         _ = (session, index_id, query_text, query_vec, candidate_k, rrf_k)
         return [

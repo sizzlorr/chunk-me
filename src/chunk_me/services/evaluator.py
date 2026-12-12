@@ -17,8 +17,14 @@ from chunk_me.services.llm.catalog import get_model_spec
 
 _CODE_SEGMENT_RE = re.compile(r"```[\s\S]*?```|`[^`\n]+`")
 _CITATION_GROUP_RE = re.compile(r"(?<!!)\[(\d{1,3}(?:\s*[,;]\s*\d{1,3})*)\](?!\(|:)")
-_MAX_CHUNK_CHARS = 12_000
 _TIE_EPSILON = 0.03
+_FULL_ABSTENTION_RELEVANCY_CAP = 0.1
+_PARTIAL_ABSTENTION_RELEVANCY_CAP = 0.45
+_ONE_OMISSION_RELEVANCY_CAP = 0.85
+_TWO_OMISSIONS_RELEVANCY_CAP = 0.75
+_MANY_OMISSIONS_RELEVANCY_CAP = 0.65
+
+AbstentionLevel = Literal["none", "partial", "full"]
 
 _SINGLE_SIDE_JUDGE_PROMPT = (
     "You are an objective, calibrated RAG evaluation judge grading ONE assistant answer "
@@ -27,29 +33,87 @@ _SINGLE_SIDE_JUDGE_PROMPT = (
     "1. Natural paraphrasing, summarization, reasonable logical entailment, and combining "
     "facts across multiple retrieved chunks (e.g. [1, 2]) are VALID and faithful — do NOT "
     "require verbatim wording.\n"
-    "2. An honest abstention stating that the retrieved passages do not contain enough "
-    "information to answer should set is_abstention=true and faithfulness=1.0 (not 0.0).\n"
+    "2. Classify `abstention` based on whether the retrieved context allowed answering the "
+    "full user query:\n"
+    '   - "full": the assistant states the retrieved passages lack the information needed to '
+    "answer the query.\n"
+    '   - "partial": the assistant answers some parts or entities, but states the passages '
+    "lack information for one or more other requested entities, comparisons, or sub-questions.\n"
+    '   - "none": the assistant answers the query without reporting missing context.\n'
+    "   An honest abstention stating what is missing should keep faithfulness=1.0 (not 0.0) "
+    "as long as no claims are fabricated.\n"
     "3. First list any genuinely unsupported or contradicted claims in unsupported_claims "
     "(quote each claim briefly, or return [] if every factual claim is entailed by the "
-    "retrieved passages or chunk metadata).\n"
-    "4. Write concise 1-2 sentence notes explaining your assessment BEFORE assigning scores.\n"
-    "5. Score using these anchors on [0.0, 1.0]:\n"
+    "side's own Retrieved Context Passages or chunk metadata).\n"
+    "4. Next list concrete requested entities, abilities, or key sub-items in "
+    "`missing_details` that were asked for by the user query and supported by EITHER the "
+    "side's own passages OR the Additional Document Reference Passages (if provided), yet "
+    "omitted from the assistant's answer (return [] only if completely covered; do NOT "
+    "invent pedantic trivia). NEVER use Additional Document Reference Passages to add "
+    "unsupported_claims or lower faithfulness/citation_accuracy.\n"
+    "5. Write concise 1-2 sentence notes explaining your assessment BEFORE assigning scores.\n"
+    "6. Score using these anchors on [0.0, 1.0]:\n"
     "   - faithfulness: 1.0 = all claims supported (unsupported_claims=[]); "
     "0.8 = minor ungrounded detail; 0.5 = mix of grounded and unsupported claims; "
     "0.2 = mostly unsupported; 0.0 = fabricated or contradicts context.\n"
-    "   - answer_relevancy: 1.0 = directly and completely answers the query; "
-    "0.7 = partially answers or misses secondary parts; 0.3 = tangential; 0.0 = off-topic.\n"
+    "   - answer_relevancy (grade strictly against the USER QUERY — NEVER excuse missing "
+    "retrieved context): 1.0 = directly and completely covers every requested entity and "
+    'sub-item (missing_details=[], abstention="none"); 0.8-0.9 = omits 1 concrete '
+    "sub-item out of several (e.g. 5/6 items); 0.6-0.75 = omits 2+ sub-items; "
+    '0.4 = partial answer / abstention="partial" (missed requested entities or comparisons); '
+    '0.1 = honest full refusal / abstention="full"; 0.0 = off-topic.\n'
     "   - citation_accuracy: 1.0 = inline [n] citations accurately point to supporting "
-    "passages (or is_abstention=true with no invalid indices); penalize uncited factual "
+    'passages (or abstention="full" with no invalid indices); penalize uncited factual '
     "claims or citing wrong/out-of-range chunk numbers."
+)
+
+_SINGLE_SIDE_JUDGE_PROMPT_NO_CITATIONS = (
+    "You are an objective, calibrated RAG evaluation judge grading ONE assistant answer "
+    "against its retrieved context passages.\n\n"
+    "Rules:\n"
+    "1. Natural paraphrasing, summarization, reasonable logical entailment, and combining "
+    "facts across multiple retrieved chunks are VALID and faithful — do NOT require verbatim "
+    "wording.\n"
+    "2. Classify `abstention` based on whether the retrieved context allowed answering the "
+    "full user query:\n"
+    '   - "full": the assistant states the retrieved passages lack the information needed to '
+    "answer the query.\n"
+    '   - "partial": the assistant answers some parts or entities, but states the passages '
+    "lack information for one or more other requested entities, comparisons, or sub-questions.\n"
+    '   - "none": the assistant answers the query without reporting missing context.\n'
+    "   An honest abstention stating what is missing should keep faithfulness=1.0 (not 0.0) "
+    "as long as no claims are fabricated.\n"
+    "3. First list any genuinely unsupported or contradicted claims in unsupported_claims "
+    "(quote each claim briefly, or return [] if every factual claim is entailed by the "
+    "side's own Retrieved Context Passages or chunk metadata).\n"
+    "4. Next list concrete requested entities, abilities, or key sub-items in "
+    "`missing_details` that were asked for by the user query and supported by EITHER the "
+    "side's own passages OR the Additional Document Reference Passages (if provided), yet "
+    "omitted from the assistant's answer (return [] only if completely covered; do NOT "
+    "invent pedantic trivia). NEVER use Additional Document Reference Passages to add "
+    "unsupported_claims or lower faithfulness/citation_accuracy.\n"
+    "5. Write concise 1-2 sentence notes explaining your assessment BEFORE assigning scores.\n"
+    "6. Inline [n] citations were NOT requested for this answer; do NOT penalize missing "
+    "citations and set citation_accuracy=1.0.\n"
+    "7. Score faithfulness and answer_relevancy using these anchors on [0.0, 1.0]:\n"
+    "   - faithfulness: 1.0 = all claims supported (unsupported_claims=[]); "
+    "0.8 = minor ungrounded detail; 0.5 = mix of grounded and unsupported claims; "
+    "0.2 = mostly unsupported; 0.0 = fabricated or contradicts context.\n"
+    "   - answer_relevancy (grade strictly against the USER QUERY — NEVER excuse missing "
+    "retrieved context): 1.0 = directly and completely covers every requested entity and "
+    'sub-item (missing_details=[], abstention="none"); 0.8-0.9 = omits 1 concrete '
+    "sub-item out of several (e.g. 5/6 items); 0.6-0.75 = omits 2+ sub-items; "
+    '0.4 = partial answer / abstention="partial" (missed requested entities or comparisons); '
+    '0.1 = honest full refusal / abstention="full"; 0.0 = off-topic.'
 )
 
 
 class _SingleSideJudgeOutput(BaseModel):
     """Evidence-first structured judge schema (reasoning precedes numeric scores)."""
 
-    is_abstention: bool = False
+    abstention: AbstentionLevel = "none"
     unsupported_claims: list[str] = Field(default_factory=list)
+    missing_details: list[str] = Field(default_factory=list)
     notes: str = ""
     faithfulness: float = Field(ge=0.0, le=1.0)
     answer_relevancy: float = Field(ge=0.0, le=1.0)
@@ -93,26 +157,43 @@ def check_citations(answer: str, num_chunks: int) -> CitationCheckResult:
     )
 
 
-def format_retrieved_passages(chunks: Sequence[RetrievedChunk]) -> str:
+def format_retrieved_passages(
+    chunks: Sequence[RetrievedChunk],
+    *,
+    include_metadata_headers: bool = True,
+) -> str:
     """Format retrieved chunks identically to the Arena generator prompt (context parity)."""
     if not chunks:
         return "(No matching passages were retrieved from the document.)"
 
     formatted_passages: list[str] = []
     for idx, chunk in enumerate(chunks, start=1):
-        meta_parts: list[str] = []
-        if chunk.page_number is not None:
-            meta_parts.append(f"Page {chunk.page_number}")
-        if chunk.section_path:
-            meta_parts.append(f"Section {chunk.section_path}")
-        meta_label = " | ".join(meta_parts) if meta_parts else "Excerpt"
-
-        content = chunk.content
-        if len(content) > _MAX_CHUNK_CHARS:
-            content = content[: _MAX_CHUNK_CHARS - 3].rstrip() + "..."
-        formatted_passages.append(f"[{idx}] ({meta_label})\n{content}")
+        if include_metadata_headers:
+            meta_parts: list[str] = []
+            if chunk.page_number is not None:
+                meta_parts.append(f"Page {chunk.page_number}")
+            if chunk.section_path:
+                meta_parts.append(f"Section {chunk.section_path}")
+            meta_label = " | ".join(meta_parts) if meta_parts else "Excerpt"
+            formatted_passages.append(f"[{idx}] ({meta_label})\n{chunk.content}")
+        else:
+            formatted_passages.append(f"[{idx}]\n{chunk.content}")
 
     return "\n\n".join(formatted_passages)
+
+
+def _extract_reference_context_diff(
+    own_chunks: Sequence[RetrievedChunk],
+    other_chunks: Sequence[RetrievedChunk],
+) -> list[RetrievedChunk]:
+    """Return chunks seen by the sibling side that were omitted from ``own_chunks``."""
+    own_ids = {chunk.chunk_id for chunk in own_chunks}
+    own_contents = {chunk.content.strip() for chunk in own_chunks}
+    return [
+        chunk
+        for chunk in other_chunks
+        if chunk.chunk_id not in own_ids and chunk.content.strip() not in own_contents
+    ]
 
 
 def _build_single_side_prompt(
@@ -120,17 +201,47 @@ def _build_single_side_prompt(
     side: ArenaSide,
     query: str,
     chunks: Sequence[RetrievedChunk],
+    reference_chunks: Sequence[RetrievedChunk] = (),
     response: str,
     check: CitationCheckResult,
+    strict_citations: bool = True,
+    include_metadata_headers: bool = True,
 ) -> str:
-    passages_block = format_retrieved_passages(chunks)
-    return (
-        f"Query:\n{query}\n\n"
-        f"Retrieved Context Passages (Side {side.upper()}):\n{passages_block}\n\n"
-        f"Assistant Response (Side {side.upper()}, citation audit: "
-        f"valid={check.valid_indices}, invalid={check.invalid_indices}, "
-        f"syntax_accuracy={check.syntax_accuracy}):\n{response.strip()}"
+    passages_block = format_retrieved_passages(
+        chunks,
+        include_metadata_headers=include_metadata_headers,
     )
+    if strict_citations:
+        audit_note = (
+            f", citation audit: valid={check.valid_indices}, "
+            f"invalid={check.invalid_indices}, syntax_accuracy={check.syntax_accuracy}"
+        )
+    else:
+        audit_note = ""
+
+    parts = [
+        f"Query:\n{query}",
+        f"Retrieved Context Passages (Side {side.upper()}):\n{passages_block}",
+    ]
+    if reference_chunks:
+        ref_lines: list[str] = []
+        for idx, chunk in enumerate(reference_chunks, start=1):
+            meta_parts: list[str] = []
+            if chunk.page_number is not None:
+                meta_parts.append(f"Page {chunk.page_number}")
+            if chunk.section_path:
+                meta_parts.append(f"Section {chunk.section_path}")
+            meta_suffix = f" ({' | '.join(meta_parts)})" if meta_parts else ""
+            ref_lines.append(f"[Ref {idx}]{meta_suffix}\n{chunk.content}")
+        ref_block = "\n\n".join(ref_lines)
+        parts.append(
+            f"Additional Document Reference Passages (NOT retrieved by Side {side.upper()} — "
+            "use ONLY to identify omitted facts in missing_details and grade answer_relevancy; "
+            "NEVER use these to penalize faithfulness or citation_accuracy):\n"
+            f"{ref_block}"
+        )
+    parts.append(f"Assistant Response (Side {side.upper()}{audit_note}):\n{response.strip()}")
+    return "\n\n".join(parts)
 
 
 def _fallback_side_score(
@@ -138,6 +249,7 @@ def _fallback_side_score(
     response: str,
     error: str | None,
     citation_check: CitationCheckResult,
+    strict_citations: bool = True,
 ) -> SideEvalScore:
     if error is not None or not response.strip():
         return SideEvalScore(
@@ -145,6 +257,14 @@ def _fallback_side_score(
             answer_relevancy=0.0,
             citation_accuracy=0.0,
             notes=f"Side failed or returned empty text: {error or 'empty output'}.",
+            citation_check=citation_check,
+        )
+    if not strict_citations:
+        return SideEvalScore(
+            faithfulness=0.75,
+            answer_relevancy=0.75,
+            citation_accuracy=1.0,
+            notes="Programmatic fallback: non-citation answer generated.",
             citation_check=citation_check,
         )
     base_score = 0.75 if citation_check.has_citations else 0.5
@@ -162,7 +282,9 @@ def _fallback_side_score(
     )
 
 
-def _composite_score(score: SideEvalScore) -> float:
+def _composite_score(score: SideEvalScore, *, include_citations: bool = True) -> float:
+    if not include_citations:
+        return 0.55 * score.faithfulness + 0.45 * score.answer_relevancy
     return (
         0.45 * score.faithfulness + 0.35 * score.answer_relevancy + 0.20 * score.citation_accuracy
     )
@@ -177,7 +299,7 @@ class ArenaEvaluator:
         llm_provider: LLMProvider | None = None,
         providers: Mapping[str, LLMProvider] | None = None,
         judge_model: str = "gemini-3.5-flash-lite",
-        timeout_seconds: float = 12.0,
+        timeout_seconds: float = 20.0,
     ) -> None:
         self._llm_provider = llm_provider
         self._providers = dict(providers) if providers is not None else {}
@@ -206,36 +328,60 @@ class ArenaEvaluator:
         side: ArenaSide,
         query: str,
         chunks: Sequence[RetrievedChunk],
+        other_chunks: Sequence[RetrievedChunk] = (),
         response: str,
         error: str | None,
         check: CitationCheckResult,
         provider: LLMProvider | None,
         judge_model: str,
-    ) -> tuple[SideEvalScore, bool]:
+        strict_citations: bool = True,
+        include_metadata_headers: bool = True,
+    ) -> tuple[SideEvalScore, bool, AbstentionLevel]:
         if error is not None or not response.strip():
             return (
-                _fallback_side_score(response=response, error=error, citation_check=check),
+                _fallback_side_score(
+                    response=response,
+                    error=error,
+                    citation_check=check,
+                    strict_citations=strict_citations,
+                ),
                 False,
+                "none",
             )
 
         if provider is None:
             return (
-                _fallback_side_score(response=response, error=error, citation_check=check),
+                _fallback_side_score(
+                    response=response,
+                    error=error,
+                    citation_check=check,
+                    strict_citations=strict_citations,
+                ),
                 True,
+                "none",
             )
 
+        reference_chunks = _extract_reference_context_diff(chunks, other_chunks)
         prompt = _build_single_side_prompt(
             side=side,
             query=query,
             chunks=chunks,
+            reference_chunks=reference_chunks,
             response=response,
             check=check,
+            strict_citations=strict_citations,
+            include_metadata_headers=include_metadata_headers,
+        )
+        system_prompt = (
+            _SINGLE_SIDE_JUDGE_PROMPT
+            if strict_citations
+            else _SINGLE_SIDE_JUDGE_PROMPT_NO_CITATIONS
         )
         try:
             async with asyncio.timeout(self._timeout_seconds):
                 result = await provider.generate_structured(
                     prompt=prompt,
-                    system_prompt=_SINGLE_SIDE_JUDGE_PROMPT,
+                    system_prompt=system_prompt,
                     response_model=_SingleSideJudgeOutput,
                     model=judge_model,
                     temperature=0.0,
@@ -249,8 +395,14 @@ class ArenaEvaluator:
                 error=str(exc),
             )
             return (
-                _fallback_side_score(response=response, error=error, citation_check=check),
+                _fallback_side_score(
+                    response=response,
+                    error=error,
+                    citation_check=check,
+                    strict_citations=strict_citations,
+                ),
                 True,
+                "none",
             )
 
         score = self._normalize_side_score(
@@ -262,9 +414,11 @@ class ArenaEvaluator:
             error=error,
             check=check,
             num_chunks=len(chunks),
-            is_abstention=parsed.is_abstention,
+            abstention=parsed.abstention,
+            missing_details=parsed.missing_details,
+            strict_citations=strict_citations,
         )
-        return score, False
+        return score, False, parsed.abstention
 
     async def evaluate_run(
         self,
@@ -277,6 +431,10 @@ class ArenaEvaluator:
         response_b: str,
         error_a: str | None = None,
         error_b: str | None = None,
+        strict_citations_a: bool = True,
+        strict_citations_b: bool = True,
+        include_metadata_headers_a: bool = True,
+        include_metadata_headers_b: bool = True,
         judge_model: str | None = None,
     ) -> ArenaEvalResult:
         """Audit inline citations and grade Side A and Side B independently in parallel."""
@@ -290,21 +448,32 @@ class ArenaEvaluator:
 
         a_failed = error_a is not None or not response_a.strip()
         b_failed = error_b is not None or not response_b.strip()
+        include_citations = strict_citations_a and strict_citations_b
+        rubric: Literal["standard", "no_citations"] = (
+            "standard" if include_citations else "no_citations"
+        )
 
         if a_failed and b_failed:
             elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
             return ArenaEvalResult(
                 side_a=_fallback_side_score(
-                    response=response_a, error=error_a, citation_check=check_a
+                    response=response_a,
+                    error=error_a,
+                    citation_check=check_a,
+                    strict_citations=strict_citations_a,
                 ),
                 side_b=_fallback_side_score(
-                    response=response_b, error=error_b, citation_check=check_b
+                    response=response_b,
+                    error=error_b,
+                    citation_check=check_b,
+                    strict_citations=strict_citations_b,
                 ),
                 winner="tie",
                 reasoning="Both sides failed or produced empty responses.",
                 judge_model=active_judge_model,
                 eval_ms=elapsed_ms,
                 used_fallback=True,
+                rubric=rubric,
             )
 
         async with asyncio.TaskGroup() as tg:
@@ -313,11 +482,14 @@ class ArenaEvaluator:
                     side="a",
                     query=query,
                     chunks=chunks_a,
+                    other_chunks=chunks_b,
                     response=response_a,
                     error=error_a,
                     check=check_a,
                     provider=provider,
                     judge_model=active_judge_model,
+                    strict_citations=strict_citations_a,
+                    include_metadata_headers=include_metadata_headers_a,
                 )
             )
             task_b = tg.create_task(
@@ -325,16 +497,19 @@ class ArenaEvaluator:
                     side="b",
                     query=query,
                     chunks=chunks_b,
+                    other_chunks=chunks_a,
                     response=response_b,
                     error=error_b,
                     check=check_b,
                     provider=provider,
                     judge_model=active_judge_model,
+                    strict_citations=strict_citations_b,
+                    include_metadata_headers=include_metadata_headers_b,
                 )
             )
 
-        score_a, llm_fallback_a = task_a.result()
-        score_b, llm_fallback_b = task_b.result()
+        score_a, llm_fallback_a, abstention_a = task_a.result()
+        score_b, llm_fallback_b, abstention_b = task_b.result()
 
         used_fallback = llm_fallback_a or llm_fallback_b
         winner, reasoning = self._derive_verdict(
@@ -343,6 +518,11 @@ class ArenaEvaluator:
             score_a=score_a,
             score_b=score_b,
             used_fallback=used_fallback,
+            include_citations=include_citations,
+            llm_fallback_a=llm_fallback_a,
+            llm_fallback_b=llm_fallback_b,
+            abstention_a=abstention_a,
+            abstention_b=abstention_b,
         )
         elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
         return ArenaEvalResult(
@@ -353,6 +533,7 @@ class ArenaEvaluator:
             judge_model=active_judge_model,
             eval_ms=elapsed_ms,
             used_fallback=used_fallback,
+            rubric=rubric,
         )
 
     @staticmethod
@@ -366,7 +547,9 @@ class ArenaEvaluator:
         error: str | None,
         check: CitationCheckResult,
         num_chunks: int,
-        is_abstention: bool = False,
+        abstention: AbstentionLevel = "none",
+        missing_details: Sequence[str] = (),
+        strict_citations: bool = True,
     ) -> SideEvalScore:
         if failed:
             return SideEvalScore(
@@ -377,15 +560,30 @@ class ArenaEvaluator:
                 citation_check=check,
             )
 
-        norm_citation = _clamp01(citation_accuracy)
-        if check.invalid_indices or (
-            not is_abstention and num_chunks > 0 and not check.has_citations
+        norm_relevancy = _clamp01(relevancy)
+        missing_count = sum(1 for item in missing_details if item.strip())
+        if missing_count == 1:
+            norm_relevancy = min(norm_relevancy, _ONE_OMISSION_RELEVANCY_CAP)
+        elif missing_count == 2:
+            norm_relevancy = min(norm_relevancy, _TWO_OMISSIONS_RELEVANCY_CAP)
+        elif missing_count >= 3:
+            norm_relevancy = min(norm_relevancy, _MANY_OMISSIONS_RELEVANCY_CAP)
+
+        if abstention == "full":
+            norm_relevancy = min(norm_relevancy, _FULL_ABSTENTION_RELEVANCY_CAP)
+        elif abstention == "partial":
+            norm_relevancy = min(norm_relevancy, _PARTIAL_ABSTENTION_RELEVANCY_CAP)
+
+        norm_citation = _clamp01(citation_accuracy) if strict_citations else 1.0
+        if strict_citations and (
+            check.invalid_indices
+            or (abstention != "full" and num_chunks > 0 and not check.has_citations)
         ):
             norm_citation = min(norm_citation, check.syntax_accuracy)
 
         return SideEvalScore(
             faithfulness=_clamp01(faithfulness),
-            answer_relevancy=_clamp01(relevancy),
+            answer_relevancy=norm_relevancy,
             citation_accuracy=norm_citation,
             notes=notes.strip(),
             citation_check=check,
@@ -399,26 +597,58 @@ class ArenaEvaluator:
         score_a: SideEvalScore,
         score_b: SideEvalScore,
         used_fallback: bool,
+        include_citations: bool = True,
+        llm_fallback_a: bool = False,
+        llm_fallback_b: bool = False,
+        abstention_a: AbstentionLevel = "none",
+        abstention_b: AbstentionLevel = "none",
     ) -> tuple[Literal["a", "b", "tie"], str]:
         if a_failed and not b_failed:
             return "b", "Side B won because Side A failed to generate a response."
         if b_failed and not a_failed:
             return "a", "Side A won because Side B failed to generate a response."
+        if llm_fallback_a != llm_fallback_b:
+            fallback_side = "A" if llm_fallback_a else "B"
+            return (
+                "tie",
+                f"Inconclusive (tie): Judge fell back to heuristic scoring on Side "
+                f"{fallback_side}, preventing a fair LLM-to-LLM comparison.",
+            )
 
-        comp_a = _composite_score(score_a)
-        comp_b = _composite_score(score_b)
+        comp_a = _composite_score(score_a, include_citations=include_citations)
+        comp_b = _composite_score(score_b, include_citations=include_citations)
         prefix = "Programmatic fallback: " if used_fallback else ""
 
         if abs(comp_a - comp_b) < _TIE_EPSILON:
             return (
                 "tie",
-                f"{prefix}Both sides scored comparably on faithfulness, relevancy, and citations.",
+                f"{prefix}Both sides scored comparably on faithfulness, relevancy, and citations."
+                if include_citations
+                else f"{prefix}Both sides scored comparably on faithfulness and relevancy.",
             )
 
         winner: Literal["a", "b"] = "a" if comp_a > comp_b else "b"
         win_score = score_a if winner == "a" else score_b
         lose_score = score_b if winner == "a" else score_a
+        win_abstention = abstention_a if winner == "a" else abstention_b
+        lose_abstention = abstention_b if winner == "a" else abstention_a
         label = "Side A" if winner == "a" else "Side B"
+        other_label = "Side B" if winner == "a" else "Side A"
+
+        if not used_fallback and win_abstention == "none" and lose_abstention != "none":
+            gap_desc = "all" if lose_abstention == "full" else "part"
+            return (
+                winner,
+                (
+                    f"{label} won: retrieved the context needed to answer completely, whereas "
+                    f"{other_label} lacked retrieved context for {gap_desc} of the query "
+                    f"(faithfulness {round(win_score.faithfulness * 100)}% vs "
+                    f"{round(lose_score.faithfulness * 100)}%, "
+                    f"relevancy {round(win_score.answer_relevancy * 100)}% vs "
+                    f"{round(lose_score.answer_relevancy * 100)}%)."
+                ),
+            )
+
         return (
             winner,
             (

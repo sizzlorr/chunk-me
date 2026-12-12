@@ -20,12 +20,17 @@ from chunk_me.core.config import Settings
 from chunk_me.core.database import get_db_session
 from chunk_me.core.security import create_access_token
 from chunk_me.db.models import ArenaRun
-from chunk_me.schemas.arena import ArenaRetrySideRequest, ArenaStreamRequest
+from chunk_me.schemas.arena import (
+    ArenaRetrySideRequest,
+    ArenaStreamRequest,
+    SidePipelineConfig,
+)
 from chunk_me.schemas.retrieval import RetrievalTelemetry, RetrievedChunk, RetrieveResponse
 from chunk_me.services.arena import (
     ArenaRunNotFoundError,
     ArenaService,
     build_grounded_rag_prompt,
+    order_chunks_for_context,
 )
 from chunk_me.services.llm.base import LLMStreamEvent, MissingLLMApiKeyError
 from chunk_me.services.llm.openrouter import OpenRouterProvider
@@ -150,6 +155,75 @@ def test_arena_stream_request_validation_and_grounded_prompt() -> None:
             model_b="gemini-3.5-flash-lite",
         )
 
+    with pytest.raises(ValidationError):
+        ArenaStreamRequest(
+            document_id=doc_id,
+            mode="model_comparison",
+            query="Explain RRF",
+            index_a_id=idx_a,
+            model_a="gemini-3.5-flash-lite",
+            model_b="openai/gpt-4o-mini",
+            config_a=SidePipelineConfig(use_reranker=True),
+            config_b=SidePipelineConfig(use_reranker=False),
+        )
+
+    identical_custom = SidePipelineConfig(use_reranker=False, top_k=8)
+    req_model_custom = ArenaStreamRequest(
+        document_id=doc_id,
+        mode="model_comparison",
+        query="Explain RRF",
+        index_a_id=idx_a,
+        model_a="gemini-3.5-flash-lite",
+        model_b="openai/gpt-4o-mini",
+        config_a=identical_custom,
+        config_b=identical_custom,
+    )
+    assert req_model_custom.resolved_configs() == (identical_custom, identical_custom)
+
+    with pytest.raises(ValidationError):
+        ArenaStreamRequest(
+            document_id=doc_id,
+            mode="strategy_comparison",
+            query="Explain RRF",
+            index_a_id=idx_a,
+            index_b_id=idx_b,
+            model_a="gemini-3.5-flash-lite",
+            model_b="openai/gpt-4o-mini",
+        )
+
+    with pytest.raises(ValidationError):
+        ArenaStreamRequest(
+            document_id=doc_id,
+            mode="strategy_comparison",
+            query="Explain RRF",
+            index_a_id=idx_a,
+            index_b_id=idx_b,
+            model_a="gemini-3.5-flash-lite",
+            config_a=SidePipelineConfig(top_k=5),
+            config_b=SidePipelineConfig(top_k=8),
+        )
+
+    with pytest.raises(ValidationError):
+        ArenaStreamRequest(
+            document_id=doc_id,
+            mode="ablation",
+            query="Explain RRF",
+            index_a_id=idx_a,
+            index_b_id=idx_b,
+            model_a="gemini-3.5-flash-lite",
+        )
+
+    with pytest.raises(ValidationError):
+        ArenaStreamRequest(
+            document_id=doc_id,
+            mode="ablation",
+            query="Explain RRF",
+            index_a_id=idx_a,
+            index_b_id=idx_a,
+            model_a="gemini-3.5-flash-lite",
+            model_b="openai/gpt-4o-mini",
+        )
+
     sys_p, user_p = build_grounded_rag_prompt("Explain RRF", [_sample_chunk(0, "Chunk body")])
     assert "[1]" in sys_p
     assert "[1] (Page 1 | Section Overview)\nChunk body" in user_p
@@ -234,6 +308,7 @@ class _FakeRetrievalService:
         use_reranker: bool = True,
         rrf_k: int = 60,
         session_id: str | None = None,
+        **_extra: object,
     ) -> RetrieveResponse:
         _ = (document_id, query, top_k, use_reranker, rrf_k, session_id)
         self.calls.append(index_id)
@@ -961,3 +1036,158 @@ async def test_arena_service_streams_live_eval_result_and_persists_trace_scores(
         "llm_judge",
     }
     assert ("winner", "a") in recording_trace.scores
+
+
+async def test_arena_ablation_mode_dedup_prompt_ordering_and_retry_config() -> None:
+    """mode='ablation' deduplicates shared retrieval, isolates diffs, and tracks finish_reason."""
+    doc_id = uuid4()
+    idx_a = uuid4()
+
+    chunks_5 = [
+        _sample_chunk(idx, f"Chunk {idx}").model_copy(update={"page_number": 5 - idx})
+        for idx in range(5)
+    ]
+    assert [c.chunk_index for c in order_chunks_for_context(chunks_5, "relevance")] == [
+        0,
+        1,
+        2,
+        3,
+        4,
+    ]
+    assert [c.chunk_index for c in order_chunks_for_context(chunks_5, "document_order")] == [
+        4,
+        3,
+        2,
+        1,
+        0,
+    ]
+    assert [c.chunk_index for c in order_chunks_for_context(chunks_5, "lost_in_middle")] == [
+        0,
+        2,
+        4,
+        3,
+        1,
+    ]
+
+    std_sys, plain_user = build_grounded_rag_prompt(
+        "Explain",
+        [chunks_5[0]],
+        strict_citations=False,
+        include_metadata_headers=False,
+    )
+    assert "[1]" not in std_sys
+    assert "[1]\nChunk 0" in plain_user
+
+    saved_runs: list[ArenaRun] = []
+
+    class _TrackingRetrieval:
+        def __init__(self) -> None:
+            self.modes: list[str] = []
+
+        async def retrieve(
+            self,
+            _session: AsyncSession,
+            *,
+            document_id: UUID,
+            index_id: UUID,
+            query: str,
+            retrieval_mode: str = "hybrid_rrf",
+            **_kwargs: Any,
+        ) -> RetrieveResponse:
+            _ = (document_id, query)
+            self.modes.append(retrieval_mode)
+            return _sample_retrieval_response(doc_id, index_id, "recursive")
+
+    class _RecordingProvider:
+        def __init__(self) -> None:
+            self.calls: list[dict[str, Any]] = []
+
+        async def stream(
+            self,
+            *,
+            prompt: str,
+            system_prompt: str,
+            model: str,
+            temperature: float = 0.2,
+            max_tokens: int = 2048,
+        ) -> AsyncIterator[LLMStreamEvent]:
+            self.calls.append(
+                {
+                    "prompt": prompt,
+                    "system_prompt": system_prompt,
+                    "model": model,
+                    "temperature": temperature,
+                    "max_tokens": max_tokens,
+                }
+            )
+            yield LLMStreamEvent(delta="Answer")
+            yield LLMStreamEvent(
+                is_final=True,
+                input_tokens=40,
+                output_tokens=15,
+                finish_reason="MAX_TOKENS",
+            )
+
+    retrieval = _TrackingRetrieval()
+    provider = _RecordingProvider()
+    service = ArenaService(
+        session_factory=_make_recording_session_factory(saved_runs),
+        retrieval_service=retrieval,  # type: ignore[arg-type]
+        providers={"gemini": provider},
+    )
+
+    # Identical retrieval configs on same index -> shared retrieval (1 call)
+    req_shared = ArenaStreamRequest(
+        document_id=doc_id,
+        mode="ablation",
+        query="Compare prompt strictness",
+        index_a_id=idx_a,
+        model_a="gemini-3.5-flash-lite",
+        config_a=SidePipelineConfig(strict_citations=True, temperature=0.1, max_tokens=512),
+        config_b=SidePipelineConfig(strict_citations=False, temperature=0.7, max_tokens=1024),
+    )
+    assert req_shared.index_b_id == idx_a
+    assert req_shared.model_b == "gemini-3.5-flash-lite"
+
+    frames_shared = _parse_sse_frames(
+        "".join([f async for f in service.stream_run(req_shared, session_id="s-abl")])
+    )
+    assert retrieval.modes == ["hybrid_rrf"]
+    assert [p["side"] for n, p in frames_shared if n == "retrieval"] == ["shared"]
+    metrics_map = {p["side"]: p for n, p in frames_shared if n == "metrics"}
+    assert metrics_map["a"]["finish_reason"] == "MAX_TOKENS"
+    assert saved_runs[0].mode == "ablation"
+    assert saved_runs[0].config_a is not None
+    assert saved_runs[0].config_a["max_tokens"] == 512
+    assert saved_runs[0].config_b is not None
+    assert saved_runs[0].config_b["strict_citations"] is False
+
+    # Different retrieval modes on same index -> parallel dual retrieval (2 calls)
+    retrieval.modes.clear()
+    req_dual = ArenaStreamRequest(
+        document_id=doc_id,
+        mode="ablation",
+        query="Hybrid vs Dense",
+        index_a_id=idx_a,
+        model_a="gemini-3.5-flash-lite",
+        config_a=SidePipelineConfig(retrieval_mode="hybrid_rrf"),
+        config_b=SidePipelineConfig(retrieval_mode="dense_only"),
+    )
+    frames_dual = _parse_sse_frames(
+        "".join([f async for f in service.stream_run(req_dual, session_id="s-abl")])
+    )
+    assert sorted(retrieval.modes) == ["dense_only", "hybrid_rrf"]
+    assert [p["side"] for n, p in frames_dual if n == "retrieval"] == ["a", "b"]
+
+
+async def test_models_endpoint_exposes_supports_temperature(
+    async_client: AsyncClient,
+    test_settings: Settings,
+) -> None:
+    """GET /api/v1/models includes supports_temperature per catalog item."""
+    token, _ = create_access_token(test_settings, role="demo", session_id="sess-models")
+    resp = await async_client.get("/api/v1/models", headers={"Authorization": f"Bearer {token}"})
+    assert resp.status_code == 200
+    by_id = {item["id"]: item for item in resp.json()}
+    assert by_id["anthropic/claude-haiku-5.5"]["supports_temperature"] is False
+    assert by_id["gemini-3.5-flash-lite"]["supports_temperature"] is True

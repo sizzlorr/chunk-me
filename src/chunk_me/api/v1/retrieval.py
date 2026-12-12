@@ -44,6 +44,7 @@ def get_retrieval_service(
         reranker=reranker,
         candidate_multiplier=settings.retrieval_candidate_multiplier,
         min_candidates=settings.retrieval_min_candidates,
+        rerank_timeout_seconds=settings.flashrank_timeout_seconds,
     )
 
 
@@ -66,6 +67,16 @@ async def retrieve_document_chunks(
             top_k=payload.top_k,
             use_reranker=payload.use_reranker,
             rrf_k=payload.rrf_k,
+            retrieval_mode=payload.retrieval_mode,
+            dense_weight=payload.dense_weight,
+            sparse_weight=payload.sparse_weight,
+            hydrate_parents=payload.hydrate_parents,
+            rerank_target=payload.rerank_target,
+            fts_mode=payload.fts_mode,
+            fts_length_norm=payload.fts_length_norm,
+            candidate_multiplier=payload.candidate_multiplier,
+            min_candidates=payload.min_candidates,
+            max_context_tokens=payload.max_context_tokens,
             session_id=session.session_id,
         )
     except IndexNotFoundError as exc:

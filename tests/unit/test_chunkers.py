@@ -287,3 +287,95 @@ def test_chunker_factory_dispatches_and_validates_dependencies() -> None:
 
     semantic = create_chunker(SemanticConfig(), embedding_provider=_FakeEmbeddingProvider())
     assert isinstance(semantic, SemanticChunker)
+
+
+async def test_parent_child_parent_overlap_and_semantic_max_chunk_size() -> None:
+    """ParentChildChunker honors parent_overlap and SemanticChunker caps oversized groups."""
+    text = " ".join(f"word{i}" for i in range(180))
+    pc = ParentChildChunker(
+        ParentChildConfig(
+            parent_chunk_size=80,
+            parent_overlap=20,
+            child_chunk_size=32,
+            child_overlap=4,
+        )
+    )
+    pc_drafts = await pc.chunk(text)
+    parents = [d for d in pc_drafts if d.chunk_level == "parent"]
+    assert len(parents) >= 2
+    assert parents[1].start_char < parents[0].end_char
+
+    uniform_long = " ".join(f"Postgres table {i} stores vectors cleanly." for i in range(60))
+    sem = SemanticChunker(
+        SemanticConfig(breakpoint_threshold=0.75, min_chunk_size=16, max_chunk_size=64),
+        embedding_provider=_FakeEmbeddingProvider(),
+    )
+    sem_drafts = await sem.chunk(uniform_long)
+    assert len(sem_drafts) >= 2
+    assert all(d.token_count <= 64 for d in sem_drafts)
+
+
+async def test_indexing_contextual_prefix_enriches_chunks_before_embedding() -> None:
+    """IndexingService prepends document and section prefix when contextual_prefix=True."""
+    from contextlib import asynccontextmanager
+    from typing import Any
+    from uuid import uuid4
+
+    from chunk_me.db.models import Chunk, Document, DocumentIndex
+    from chunk_me.services.indexing import IndexingService
+
+    doc_id = uuid4()
+    index_id = uuid4()
+    doc_row = Document(
+        id=doc_id,
+        session_id="s1",
+        is_demo=False,
+        filename="guide.md",
+        content_type="text/markdown",
+        byte_size=128,
+        sha256="a" * 64,
+        raw_text="# Intro\n\nHybrid search blends dense and sparse signals.",
+        page_map=[],
+    )
+    idx_row = DocumentIndex(
+        id=index_id,
+        document_id=doc_id,
+        config_hash="h" * 64,
+        strategy="markdown",
+        config=MarkdownConfig(contextual_prefix=True).model_dump(mode="json"),
+        status="pending",
+        total_chunks=0,
+        embedded_chunks=0,
+    )
+    added_chunks: list[Chunk] = []
+
+    class _FakeSession:
+        async def get(self, model: Any, key: Any) -> Any:
+            if model is DocumentIndex and key == index_id:
+                return idx_row
+            if model is Document and key == doc_id:
+                return doc_row
+            return None
+
+        def add_all(self, rows: list[Any]) -> None:
+            added_chunks.extend(r for r in rows if isinstance(r, Chunk))
+
+        async def flush(self) -> None:
+            return None
+
+        async def commit(self) -> None:
+            return None
+
+        async def rollback(self) -> None:
+            return None
+
+    @asynccontextmanager
+    async def _factory() -> Any:
+        yield _FakeSession()
+
+    service = IndexingService(_factory, _FakeEmbeddingProvider())  # type: ignore[arg-type]
+    await service.process_index(index_id=index_id)
+
+    assert len(added_chunks) == 1
+    assert added_chunks[0].content.startswith("[Document: guide.md | Section: Intro]\n")
+    assert idx_row.status == "ready"

@@ -17,23 +17,29 @@ const DEFAULT_CONFIGS: Record<ChunkingStrategy, ChunkingConfig> = {
     chunk_size: 512,
     chunk_overlap: 64,
     separators: ["\n\n", "\n", ". ", " ", ""],
+    contextual_prefix: false,
   },
   parent_child: {
     strategy: "parent_child",
     parent_chunk_size: 1200,
+    parent_overlap: 0,
     child_chunk_size: 256,
     child_overlap: 32,
+    contextual_prefix: false,
   },
   semantic: {
     strategy: "semantic",
     breakpoint_threshold: 0.75,
     min_chunk_size: 128,
+    max_chunk_size: null,
+    contextual_prefix: false,
   },
   markdown: {
     strategy: "markdown",
     headers_to_split_on: ["#", "##", "###"],
     max_chunk_size: 800,
     strip_headers: false,
+    contextual_prefix: false,
   },
 };
 
@@ -50,6 +56,9 @@ function validateConfig(config: ChunkingConfig): string | null {
       }
       return null;
     case "parent_child":
+      if ((config.parent_overlap ?? 0) < 0 || (config.parent_overlap ?? 0) >= config.parent_chunk_size) {
+        return "parent_overlap must be >= 0 and strictly less than parent_chunk_size.";
+      }
       if (config.child_overlap < 0 || config.child_overlap >= config.child_chunk_size) {
         return "child_overlap must be strictly less than child_chunk_size.";
       }
@@ -63,6 +72,15 @@ function validateConfig(config: ChunkingConfig): string | null {
       }
       if (config.min_chunk_size < 16) {
         return "min_chunk_size must be at least 16 tokens.";
+      }
+      if (
+        config.max_chunk_size !== null &&
+        config.max_chunk_size !== undefined &&
+        (config.max_chunk_size < 64 ||
+          config.max_chunk_size > 8192 ||
+          config.min_chunk_size > config.max_chunk_size)
+      ) {
+        return "max_chunk_size must be between 64 and 8192 tokens and >= min_chunk_size.";
       }
       return null;
     case "markdown":
@@ -198,7 +216,7 @@ export function StrategyForm({
       )}
 
       {config.strategy === "parent_child" && (
-        <div className="grid grid-cols-3 gap-2">
+        <div className="grid grid-cols-2 gap-2">
           <label className="space-y-1 text-xs text-slate-400">
             <Tooltip
               align="left"
@@ -218,12 +236,34 @@ export function StrategyForm({
               onChange={(event) =>
                 setConfig({ ...config, parent_chunk_size: Number(event.target.value) || 0 })
               }
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-sm text-slate-100"
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm text-slate-100"
             />
           </label>
           <label className="space-y-1 text-xs text-slate-400">
             <Tooltip
-              align="center"
+              align="right"
+              position="top"
+              focusable={false}
+              content="Text repeated between neighboring parent passages so ideas near a parent split aren't lost."
+            >
+              <span className="cursor-help transition-colors hover:text-slate-200">
+                Parent Overlap
+              </span>
+            </Tooltip>
+            <input
+              type="number"
+              min={0}
+              max={4096}
+              value={config.parent_overlap ?? 0}
+              onChange={(event) =>
+                setConfig({ ...config, parent_overlap: Number(event.target.value) || 0 })
+              }
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm text-slate-100"
+            />
+          </label>
+          <label className="space-y-1 text-xs text-slate-400">
+            <Tooltip
+              align="left"
               position="top"
               focusable={false}
               content="The smaller snippet size searched to pinpoint exact matches in your document."
@@ -240,7 +280,7 @@ export function StrategyForm({
               onChange={(event) =>
                 setConfig({ ...config, child_chunk_size: Number(event.target.value) || 0 })
               }
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-sm text-slate-100"
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm text-slate-100"
             />
           </label>
           <label className="space-y-1 text-xs text-slate-400">
@@ -250,7 +290,9 @@ export function StrategyForm({
               focusable={false}
               content="Text shared between neighboring search snippets inside the same larger passage."
             >
-              <span className="cursor-help transition-colors hover:text-slate-200">Overlap</span>
+              <span className="cursor-help transition-colors hover:text-slate-200">
+                Child Overlap
+              </span>
             </Tooltip>
             <input
               type="number"
@@ -260,14 +302,14 @@ export function StrategyForm({
               onChange={(event) =>
                 setConfig({ ...config, child_overlap: Number(event.target.value) || 0 })
               }
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-sm text-slate-100"
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm text-slate-100"
             />
           </label>
         </div>
       )}
 
       {config.strategy === "semantic" && (
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-3 gap-2">
           <label className="space-y-1 text-xs text-slate-400">
             <Tooltip
               align="left"
@@ -276,7 +318,7 @@ export function StrategyForm({
               content="How big a topic shift is needed to start a new passage (0.10–0.99). Higher values create fewer, larger passages."
             >
               <span className="cursor-help transition-colors hover:text-slate-200">
-                Breakpoint Quantile
+                Breakpoint
               </span>
             </Tooltip>
             <input
@@ -288,18 +330,18 @@ export function StrategyForm({
               onChange={(event) =>
                 setConfig({ ...config, breakpoint_threshold: Number(event.target.value) || 0 })
               }
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm text-slate-100"
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-sm text-slate-100"
             />
           </label>
           <label className="space-y-1 text-xs text-slate-400">
             <Tooltip
-              align="right"
+              align="center"
               position="top"
               focusable={false}
               content="Smallest allowed passage size. Shorter pieces are automatically merged with a neighbor."
             >
               <span className="cursor-help transition-colors hover:text-slate-200">
-                Min Chunk Size
+                Min Size
               </span>
             </Tooltip>
             <input
@@ -310,7 +352,34 @@ export function StrategyForm({
               onChange={(event) =>
                 setConfig({ ...config, min_chunk_size: Number(event.target.value) || 0 })
               }
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm text-slate-100"
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-sm text-slate-100"
+            />
+          </label>
+          <label className="space-y-1 text-xs text-slate-400">
+            <Tooltip
+              align="right"
+              position="top"
+              focusable={false}
+              content="Optional upper size limit per passage. Leave blank for no limit."
+            >
+              <span className="cursor-help transition-colors hover:text-slate-200">
+                Max Size
+              </span>
+            </Tooltip>
+            <input
+              type="number"
+              min={64}
+              max={8192}
+              placeholder="No cap"
+              value={config.max_chunk_size ?? ""}
+              onChange={(event) => {
+                const raw = event.target.value.trim();
+                setConfig({
+                  ...config,
+                  max_chunk_size: raw === "" ? null : Number(raw) || 0,
+                });
+              }}
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-sm text-slate-100 placeholder:text-slate-600"
             />
           </label>
         </div>
@@ -400,6 +469,25 @@ export function StrategyForm({
           </div>
         </div>
       )}
+
+      <label className="flex items-center gap-2 rounded-lg border border-slate-800/90 bg-slate-950/70 px-2.5 py-1.5 text-xs text-slate-300">
+        <input
+          type="checkbox"
+          checked={config.contextual_prefix ?? false}
+          onChange={(event) => setConfig({ ...config, contextual_prefix: event.target.checked })}
+          className="rounded border-slate-600 bg-slate-900 text-cyan-500"
+        />
+        <Tooltip
+          align="left"
+          position="top"
+          focusable={false}
+          content="Prepend filename & section header to each passage before indexing so search knows where every snippet came from."
+        >
+          <span className="cursor-help transition-colors hover:text-white">
+            Contextual Prefix
+          </span>
+        </Tooltip>
+      </label>
 
       {error && (
         <div

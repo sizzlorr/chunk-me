@@ -18,6 +18,7 @@ class RecursiveConfig(BaseModel):
     chunk_size: int = Field(default=512, ge=32, le=8192)
     chunk_overlap: int = Field(default=64, ge=0, le=4096)
     separators: list[str] = Field(default_factory=lambda: ["\n\n", "\n", ". ", " ", ""])
+    contextual_prefix: bool = False
 
     @field_validator("separators")
     @classmethod
@@ -42,12 +43,16 @@ class ParentChildConfig(BaseModel):
 
     strategy: Literal["parent_child"] = "parent_child"
     parent_chunk_size: int = Field(default=1200, ge=64, le=16384)
+    parent_overlap: int = Field(default=0, ge=0, le=4096)
     child_chunk_size: int = Field(default=256, ge=32, le=4096)
     child_overlap: int = Field(default=32, ge=0, le=2048)
+    contextual_prefix: bool = False
 
     @model_validator(mode="after")
     def validate_hierarchy(self) -> "ParentChildConfig":
-        """Enforce child_overlap < child_chunk_size < parent_chunk_size."""
+        """Enforce parent_overlap < parent_chunk_size and child_overlap < child_chunk_size."""
+        if self.parent_overlap >= self.parent_chunk_size:
+            raise ValueError("parent_overlap must be strictly less than parent_chunk_size")
         if self.child_overlap >= self.child_chunk_size:
             raise ValueError("child_overlap must be strictly less than child_chunk_size")
         if self.child_chunk_size >= self.parent_chunk_size:
@@ -63,6 +68,15 @@ class SemanticConfig(BaseModel):
     strategy: Literal["semantic"] = "semantic"
     breakpoint_threshold: float = Field(default=0.75, ge=0.1, le=0.99)
     min_chunk_size: int = Field(default=128, ge=16, le=4096)
+    max_chunk_size: int | None = Field(default=None, ge=64, le=8192)
+    contextual_prefix: bool = False
+
+    @model_validator(mode="after")
+    def validate_size_bounds(self) -> "SemanticConfig":
+        """Ensure min_chunk_size does not exceed optional max_chunk_size."""
+        if self.max_chunk_size is not None and self.min_chunk_size > self.max_chunk_size:
+            raise ValueError("min_chunk_size must be less than or equal to max_chunk_size")
+        return self
 
 
 class MarkdownConfig(BaseModel):
@@ -74,6 +88,7 @@ class MarkdownConfig(BaseModel):
     headers_to_split_on: list[str] = Field(default_factory=lambda: ["#", "##", "###"])
     max_chunk_size: int = Field(default=800, ge=64, le=8192)
     strip_headers: bool = False
+    contextual_prefix: bool = False
 
     @field_validator("headers_to_split_on")
     @classmethod

@@ -86,7 +86,7 @@ class Settings(BaseSettings):
 
     # Observability & Live Arena Evaluation (Milestone 6)
     judge_model: str = "gemini-3.5-flash-lite"
-    eval_timeout_seconds: float = Field(default=12.0, gt=0.0)
+    eval_timeout_seconds: float = Field(default=20.0, gt=0.0)
 
     # Production Hardening & Single-Container Deployment (Milestone 7)
     serve_static: bool = False

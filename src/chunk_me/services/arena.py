@@ -21,8 +21,10 @@ from chunk_me.schemas.arena import (
     ArenaRetrySideRequest,
     ArenaSide,
     ArenaStreamRequest,
+    ContextOrder,
     RetrievalSnapshot,
     SideMetrics,
+    SidePipelineConfig,
 )
 from chunk_me.schemas.evals import ArenaEvalResult
 from chunk_me.schemas.retrieval import RetrievedChunk, RetrieveResponse
@@ -40,33 +42,65 @@ _RAG_SYSTEM_PROMPT = (
     "If the context does not contain enough information to answer, state clearly what is missing."
 )
 
+_RAG_STANDARD_SYSTEM_PROMPT = (
+    "You are a precise technical RAG assistant inside the ChunkMe Arena workbench. "
+    "Answer the user's question strictly using the context passages below. "
+    "Be clear, concise, and faithful to the provided text. "
+    "If the context does not contain enough information to answer, state clearly what is missing."
+)
+
 
 def format_sse_event(event: str, data: dict[str, object]) -> str:
     """Serialize a named SSE frame with compact JSON payload."""
     return f"event: {event}\ndata: {json.dumps(data)}\n\n"
 
 
+def order_chunks_for_context(
+    chunks: Sequence[RetrievedChunk],
+    order: ContextOrder = "relevance",
+) -> list[RetrievedChunk]:
+    """Reorder retrieved chunks for prompt injection without changing underlying scores."""
+    items = list(chunks)
+    if order == "document_order":
+        return sorted(
+            items,
+            key=lambda c: (c.page_number if c.page_number is not None else 0, c.chunk_index),
+        )
+    if order == "lost_in_middle":
+        front = items[0::2]
+        back = list(reversed(items[1::2]))
+        return [*front, *back]
+    return items
+
+
 def build_grounded_rag_prompt(
     query: str,
     chunks: Sequence[RetrievedChunk],
+    *,
+    strict_citations: bool = True,
+    include_metadata_headers: bool = True,
 ) -> tuple[str, str]:
-    """Build ``(system_prompt, user_prompt)`` with numbered ``[n]`` context passages."""
+    """Build ``(system_prompt, user_prompt)`` from ordered context passages."""
+    system_prompt = _RAG_SYSTEM_PROMPT if strict_citations else _RAG_STANDARD_SYSTEM_PROMPT
     if not chunks:
         context_block = "(No matching passages were retrieved from the document.)"
     else:
         formatted_passages: list[str] = []
         for idx, chunk in enumerate(chunks, start=1):
-            meta_parts: list[str] = []
-            if chunk.page_number is not None:
-                meta_parts.append(f"Page {chunk.page_number}")
-            if chunk.section_path:
-                meta_parts.append(f"Section {chunk.section_path}")
-            meta_label = " | ".join(meta_parts) if meta_parts else "Excerpt"
-            formatted_passages.append(f"[{idx}] ({meta_label})\n{chunk.content}")
+            if include_metadata_headers:
+                meta_parts: list[str] = []
+                if chunk.page_number is not None:
+                    meta_parts.append(f"Page {chunk.page_number}")
+                if chunk.section_path:
+                    meta_parts.append(f"Section {chunk.section_path}")
+                meta_label = " | ".join(meta_parts) if meta_parts else "Excerpt"
+                formatted_passages.append(f"[{idx}] ({meta_label})\n{chunk.content}")
+            else:
+                formatted_passages.append(f"[{idx}]\n{chunk.content}")
         context_block = "\n\n".join(formatted_passages)
 
     user_prompt = f"Context Passages:\n{context_block}\n\nQuestion:\n{query}"
-    return _RAG_SYSTEM_PROMPT, user_prompt
+    return system_prompt, user_prompt
 
 
 def _snapshot_payload(result: RetrieveResponse) -> dict[str, object]:
@@ -117,7 +151,7 @@ class ArenaService:
             index_id=request.index_a_id,
             session_id=session_id,
         )
-        if request.mode == "strategy_comparison" and request.index_b_id is not None:
+        if request.index_b_id is not None and request.index_b_id != request.index_a_id:
             await self._retrieval_service.ensure_index_ready(
                 session,
                 document_id=request.document_id,
@@ -130,20 +164,35 @@ class ArenaService:
         *,
         document_id: UUID,
         index_id: UUID,
-        request: ArenaStreamRequest,
+        query: str,
+        side_config: SidePipelineConfig,
         session_id: str,
     ) -> RetrieveResponse:
         async with self._session_factory() as session:
-            return await self._retrieval_service.retrieve(
+            result = await self._retrieval_service.retrieve(
                 session,
                 document_id=document_id,
                 index_id=index_id,
-                query=request.query,
-                top_k=request.top_k,
-                use_reranker=request.use_reranker,
-                rrf_k=request.rrf_k,
+                query=query,
+                top_k=side_config.top_k,
+                use_reranker=side_config.use_reranker,
+                rrf_k=side_config.rrf_k,
+                retrieval_mode=side_config.retrieval_mode,
+                dense_weight=side_config.dense_weight,
+                sparse_weight=side_config.sparse_weight,
+                hydrate_parents=side_config.hydrate_parents,
+                rerank_target=side_config.rerank_target,
+                fts_mode=side_config.fts_mode,
+                fts_length_norm=side_config.fts_length_norm,
+                candidate_multiplier=side_config.candidate_multiplier,
+                min_candidates=side_config.min_candidates,
+                max_context_tokens=side_config.max_context_tokens,
                 session_id=session_id,
             )
+        ordered_chunks = order_chunks_for_context(result.chunks, side_config.context_order)
+        if ordered_chunks != result.chunks:
+            return result.model_copy(update={"chunks": ordered_chunks})
+        return result
 
     async def load_accessible_run(
         self,
@@ -173,24 +222,34 @@ class ArenaService:
         side: ArenaSide,
         model_id: str,
         query: str,
-        temperature: float,
+        side_config: SidePipelineConfig,
         chunks: Sequence[RetrievedChunk],
         queue: asyncio.Queue[tuple[str, dict[str, object]] | None],
         trace: TraceHandle | None = None,
     ) -> tuple[str, SideMetrics]:
-        system_prompt, user_prompt = build_grounded_rag_prompt(query, chunks)
+        system_prompt, user_prompt = build_grounded_rag_prompt(
+            query,
+            chunks,
+            strict_citations=side_config.strict_citations,
+            include_metadata_headers=side_config.include_metadata_headers,
+        )
         started = time.perf_counter()
         ttft_ms: float | None = None
         parts: list[str] = []
         input_tokens = 0
         output_tokens = 0
+        finish_reason: str | None = None
         error_message: str | None = None
         gen_span = (
             trace.start_generation(
                 f"generation_{side}",
                 model=model_id,
                 input_data={"query": query, "chunk_count": len(chunks)},
-                metadata={"side": side, "temperature": temperature},
+                metadata={
+                    "side": side,
+                    "temperature": side_config.temperature,
+                    "max_tokens": side_config.max_tokens,
+                },
             )
             if trace is not None
             else None
@@ -209,7 +268,8 @@ class ArenaService:
                     prompt=user_prompt,
                     system_prompt=system_prompt,
                     model=model_id,
-                    temperature=temperature,
+                    temperature=side_config.temperature,
+                    max_tokens=side_config.max_tokens,
                 ):
                     if event.delta:
                         if ttft_ms is None:
@@ -221,6 +281,8 @@ class ArenaService:
                             input_tokens = event.input_tokens
                         if event.output_tokens is not None:
                             output_tokens = event.output_tokens
+                        if event.finish_reason is not None:
+                            finish_reason = event.finish_reason
         except Exception as exc:
             # Isolate failures to the failing side so TaskGroup lets the sibling side complete.
             error_message = str(exc)
@@ -253,13 +315,18 @@ class ArenaService:
             output_tokens=output_tokens,
             cost_usd=cost_usd,
             error=error_message,
+            finish_reason=finish_reason,
         )
         if gen_span is not None:
             gen_span.update(
                 output=full_text if error_message is None else None,
                 usage_details={"input": input_tokens, "output": output_tokens},
                 cost_details={"total": cost_usd},
-                metadata={"ttft_ms": ttft_ms, "total_ms": total_ms},
+                metadata={
+                    "ttft_ms": ttft_ms,
+                    "total_ms": total_ms,
+                    "finish_reason": finish_reason,
+                },
                 level="ERROR" if error_message is not None else "DEFAULT",
                 status_message=error_message,
             )
@@ -279,6 +346,10 @@ class ArenaService:
         response_b: str,
         error_a: str | None,
         error_b: str | None,
+        strict_citations_a: bool = True,
+        strict_citations_b: bool = True,
+        include_metadata_headers_a: bool = True,
+        include_metadata_headers_b: bool = True,
         judge_model: str | None = None,
     ) -> ArenaEvalResult | None:
         if self._evaluator is None:
@@ -299,6 +370,10 @@ class ArenaService:
             response_b=response_b,
             error_a=error_a,
             error_b=error_b,
+            strict_citations_a=strict_citations_a,
+            strict_citations_b=strict_citations_b,
+            include_metadata_headers_a=include_metadata_headers_a,
+            include_metadata_headers_b=include_metadata_headers_b,
             judge_model=active_judge,
         )
         judge_span.update(
@@ -328,6 +403,16 @@ class ArenaService:
         session_id: str,
     ) -> AsyncIterator[str]:
         """Execute retrieval + concurrent Side A/B streaming and persist the ``ArenaRun``."""
+        cfg_a, cfg_b = request.resolved_configs()
+        index_b_id = (
+            request.index_a_id
+            if request.mode == "model_comparison"
+            else (request.index_b_id or request.index_a_id)
+        )
+        shared_retrieval = (
+            request.index_a_id == index_b_id and cfg_a.retrieval_key() == cfg_b.retrieval_key()
+        )
+
         run_id = uuid4()
         created_at = datetime.now(tz=UTC)
         trace = self._observability.start_trace(
@@ -340,7 +425,8 @@ class ArenaService:
                 "mode": request.mode,
                 "model_a": request.model_a,
                 "model_b": request.model_b or request.model_a,
-                "use_reranker": request.use_reranker,
+                "use_reranker_a": cfg_a.use_reranker,
+                "use_reranker_b": cfg_b.use_reranker,
             },
             input_data={"query": request.query, "mode": request.mode},
         )
@@ -355,17 +441,18 @@ class ArenaService:
         )
 
         try:
-            if request.mode == "model_comparison":
+            if shared_retrieval:
                 ret_span = trace.start_span(
                     "retrieval_shared",
-                    input_data={"query": request.query, "top_k": request.top_k},
+                    input_data={"query": request.query, "top_k": cfg_a.top_k},
                     metadata={"index_id": str(request.index_a_id)},
                 )
                 try:
                     retrieval_a = await self._retrieve_for_index(
                         document_id=request.document_id,
                         index_id=request.index_a_id,
-                        request=request,
+                        query=request.query,
+                        side_config=cfg_a,
                         session_id=session_id,
                     )
                     ret_span.update(
@@ -382,16 +469,15 @@ class ArenaService:
                 chunks_a = retrieval_a.chunks
                 chunks_b = retrieval_a.chunks
             else:
-                assert request.index_b_id is not None
                 ret_span_a = trace.start_span(
                     "retrieval_a",
-                    input_data={"query": request.query, "top_k": request.top_k},
+                    input_data={"query": request.query, "top_k": cfg_a.top_k},
                     metadata={"index_id": str(request.index_a_id)},
                 )
                 ret_span_b = trace.start_span(
                     "retrieval_b",
-                    input_data={"query": request.query, "top_k": request.top_k},
-                    metadata={"index_id": str(request.index_b_id)},
+                    input_data={"query": request.query, "top_k": cfg_b.top_k},
+                    metadata={"index_id": str(index_b_id)},
                 )
                 try:
                     async with asyncio.TaskGroup() as ret_tg:
@@ -399,15 +485,17 @@ class ArenaService:
                             self._retrieve_for_index(
                                 document_id=request.document_id,
                                 index_id=request.index_a_id,
-                                request=request,
+                                query=request.query,
+                                side_config=cfg_a,
                                 session_id=session_id,
                             )
                         )
                         ret_task_b = ret_tg.create_task(
                             self._retrieve_for_index(
                                 document_id=request.document_id,
-                                index_id=request.index_b_id,
-                                request=request,
+                                index_id=index_b_id,
+                                query=request.query,
+                                side_config=cfg_b,
                                 session_id=session_id,
                             )
                         )
@@ -450,7 +538,7 @@ class ArenaService:
                             side="a",
                             model_id=model_a,
                             query=request.query,
-                            temperature=request.temperature,
+                            side_config=cfg_a,
                             chunks=chunks_a,
                             queue=queue,
                             trace=trace,
@@ -461,7 +549,7 @@ class ArenaService:
                             side="b",
                             model_id=model_b,
                             query=request.query,
-                            temperature=request.temperature,
+                            side_config=cfg_b,
                             chunks=chunks_b,
                             queue=queue,
                             trace=trace,
@@ -482,6 +570,10 @@ class ArenaService:
                     response_b=response_b,
                     error_a=metrics_a.error,
                     error_b=metrics_b.error,
+                    strict_citations_a=cfg_a.strict_citations,
+                    strict_citations_b=cfg_b.strict_citations,
+                    include_metadata_headers_a=cfg_a.include_metadata_headers,
+                    include_metadata_headers_b=cfg_b.include_metadata_headers,
                     judge_model=request.judge_model,
                 )
                 if eval_result is not None:
@@ -500,6 +592,8 @@ class ArenaService:
                     metrics_a=metrics_a,
                     metrics_b=metrics_b,
                     eval_result=eval_result,
+                    config_a=cfg_a.model_dump(mode="json"),
+                    config_b=cfg_b.model_dump(mode="json"),
                     langfuse_trace_id=trace.trace_id,
                     created_at=created_at,
                 )
@@ -548,11 +642,34 @@ class ArenaService:
             snapshot_a = RetrievalSnapshot.model_validate(run.retrieval_a)
             snapshot_b = (
                 RetrievalSnapshot.model_validate(run.retrieval_b)
-                if run.mode == "strategy_comparison" and run.retrieval_b is not None
+                if run.retrieval_b is not None
                 else snapshot_a
             )
             snapshot = snapshot_b if request.side == "b" else snapshot_a
             model_id = request.model or (run.model_a if request.side == "a" else run.model_b)
+            stored_cfg_a = (
+                SidePipelineConfig.model_validate(run.config_a)
+                if run.config_a
+                else SidePipelineConfig()
+            )
+            stored_cfg_b = (
+                SidePipelineConfig.model_validate(run.config_b)
+                if run.config_b
+                else SidePipelineConfig()
+            )
+            base_cfg = stored_cfg_b if request.side == "b" else stored_cfg_a
+            if request.config is not None:
+                side_cfg = request.config
+                config_override: dict[str, object] | None = side_cfg.model_dump(mode="json")
+            elif request.temperature is not None:
+                side_cfg = base_cfg.model_copy(update={"temperature": request.temperature})
+                config_override = side_cfg.model_dump(mode="json")
+            else:
+                side_cfg = base_cfg
+                config_override = None
+
+            cfg_a = side_cfg if request.side == "a" else stored_cfg_a
+            cfg_b = side_cfg if request.side == "b" else stored_cfg_b
 
         trace = self._observability.start_trace(
             name="arena_retry_side",
@@ -569,7 +686,7 @@ class ArenaService:
                     side=request.side,
                     model_id=model_id,
                     query=query,
-                    temperature=request.temperature,
+                    side_config=side_cfg,
                     chunks=snapshot.chunks,
                     queue=queue,
                     trace=trace,
@@ -583,6 +700,7 @@ class ArenaService:
                         model_id=model_id,
                         response_text=full_text,
                         metrics=metrics,
+                        side_config=config_override,
                         return_run=True,
                     )
                     if refreshed is not None:
@@ -598,6 +716,10 @@ class ArenaService:
                             response_b=refreshed.response_b,
                             error_a=metrics_a_obj.error,
                             error_b=metrics_b_obj.error,
+                            strict_citations_a=cfg_a.strict_citations,
+                            strict_citations_b=cfg_b.strict_citations,
+                            include_metadata_headers_a=cfg_a.include_metadata_headers,
+                            include_metadata_headers_b=cfg_b.include_metadata_headers,
                             judge_model=request.judge_model,
                         )
                         if eval_result is not None:
@@ -615,6 +737,7 @@ class ArenaService:
                         model_id=model_id,
                         response_text=full_text,
                         metrics=metrics,
+                        side_config=config_override,
                     )
                 await queue.put(("done", {"run_id": str(run_id), "side": request.side}))
             finally:
@@ -644,6 +767,7 @@ class ArenaService:
         model_id: str,
         response_text: str,
         metrics: SideMetrics,
+        side_config: dict[str, object] | None = None,
         return_run: bool = False,
     ) -> ArenaRun | None:
         try:
@@ -657,10 +781,14 @@ class ArenaService:
                     run.model_a = model_id
                     run.response_a = response_text
                     run.metrics_a = metrics.model_dump(mode="json")
+                    if side_config is not None:
+                        run.config_a = side_config
                 else:
                     run.model_b = model_id
                     run.response_b = response_text
                     run.metrics_b = metrics.model_dump(mode="json")
+                    if side_config is not None:
+                        run.config_b = side_config
                 await session.commit()
                 return run if return_run else None
         except Exception as exc:
@@ -710,6 +838,8 @@ class ArenaService:
         metrics_a: SideMetrics,
         metrics_b: SideMetrics,
         eval_result: ArenaEvalResult | None,
+        config_a: dict[str, object] | None,
+        config_b: dict[str, object] | None,
         langfuse_trace_id: str | None,
         created_at: datetime,
     ) -> None:
@@ -735,6 +865,8 @@ class ArenaService:
                         eval_result=(
                             eval_result.model_dump(mode="json") if eval_result is not None else None
                         ),
+                        config_a=config_a,
+                        config_b=config_b,
                         langfuse_trace_id=langfuse_trace_id,
                         created_at=created_at,
                     )

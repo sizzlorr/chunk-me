@@ -143,14 +143,14 @@ function linkifyCitations(markdown: string): string {
       }
       return segment
         .replace(
-          /(?<!!)\[(\d{1,2}(?:\s*[,;]\s*\d{1,2})*)\](?!\(|:)/g,
+          /(?<!!)\[(\d{1,3}(?:\s*[,;]\s*\d{1,3})*)\](?!\(|:)/g,
           (_match, group: string) =>
             group
               .split(/\s*[,;]\s*/)
               .map((num) => `[[${num.trim()}]](#cite-${num.trim()})`)
               .join(" ")
         )
-        .replace(/(\(#cite-\d{1,2}\))[ \t]+([.,;:!?])/g, "$1$2");
+        .replace(/(\(#cite-\d{1,3}\))[ \t]+([.,;:!?])/g, "$1$2");
     })
     .join("");
 }
@@ -186,6 +186,9 @@ export function StreamColumn({
     ? formatProviderError(metrics.error, title, retryModelLabel)
     : null;
   const hasEmptyFailure = Boolean(metrics.error && !content.trim());
+  const isTruncated = Boolean(
+    metrics.finish_reason && /max_tokens|length/i.test(metrics.finish_reason)
+  );
   const canCopyAnswer = Boolean(content.trim() && !streaming && !retrying);
 
   return (
@@ -420,6 +423,18 @@ export function StreamColumn({
                 {formatCost(metrics.cost_usd)}
               </span>
             </Tooltip>
+
+            {isTruncated && (
+              <Tooltip
+                align="right"
+                position="top"
+                content="Answer hit the max output token limit and was cut off early."
+              >
+                <span className="inline-flex cursor-help items-center rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-medium text-amber-200">
+                  Truncated
+                </span>
+              </Tooltip>
+            )}
           </>
         )}
       </div>

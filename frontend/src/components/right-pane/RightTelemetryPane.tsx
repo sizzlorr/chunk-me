@@ -35,11 +35,15 @@ export function RightTelemetryPane({
   const labelA =
     selectedRun?.mode === "strategy_comparison"
       ? selectedRun.retrieval_a.telemetry.strategy || "Strategy A"
-      : selectedRun?.model_a || "Side A";
+      : selectedRun?.mode === "ablation"
+        ? `${selectedRun.model_a} (${selectedRun.retrieval_a.telemetry.strategy || "A"})`
+        : selectedRun?.model_a || "Side A";
   const labelB =
     selectedRun?.mode === "strategy_comparison"
       ? selectedRun.retrieval_b?.telemetry.strategy || "Strategy B"
-      : selectedRun?.model_b || "Side B";
+      : selectedRun?.mode === "ablation"
+        ? `${selectedRun.model_b} (${(selectedRun.retrieval_b ?? selectedRun.retrieval_a).telemetry.strategy || "B"})`
+        : selectedRun?.model_b || "Side B";
 
   return (
     <aside className="flex h-full min-h-0 flex-col border-l border-slate-800/90 bg-slate-950">
@@ -122,6 +126,8 @@ export function RightTelemetryPane({
               labelB={labelB}
               sideAFailed={Boolean(selectedRun.metrics_a.error)}
               sideBFailed={Boolean(selectedRun.metrics_b.error)}
+              strictCitationsA={selectedRun.config_a?.strict_citations ?? true}
+              strictCitationsB={selectedRun.config_b?.strict_citations ?? true}
             />
             <LatencyBreakdown run={selectedRun} />
             <ChunksInspector run={selectedRun} highlightedCitation={highlightedCitation} />

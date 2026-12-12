@@ -2,6 +2,7 @@ import { ChevronDown, Gauge } from "lucide-react";
 import { useState } from "react";
 import type { ArenaRunRead, RetrievalTelemetry } from "../../api/types";
 import { formatDurationMs } from "../../utils/format";
+import { formatRetrievalModeShort } from "../../utils/pipelineConfig";
 import { Tooltip } from "../ui/Tooltip";
 
 interface LatencyBreakdownProps {
@@ -180,8 +181,12 @@ function RetrievalWaterfallRow({
         content="How matches were narrowed down: meaning matches + keyword matches → unique combined results → final passages sent to the AI."
       >
         <div className="cursor-help font-mono text-xs text-slate-400">
-          Dense {telemetry.dense_candidates} · Sparse {telemetry.sparse_candidates} → Fused{" "}
+          {formatRetrievalModeShort(telemetry.retrieval_mode ?? "hybrid_rrf")} · Dense{" "}
+          {telemetry.dense_candidates} · Sparse {telemetry.sparse_candidates} → Fused{" "}
           {telemetry.fused_candidates} → Hydrated {telemetry.hydrated_candidates}
+          {telemetry.context_tokens && telemetry.context_tokens > 0
+            ? ` · ${telemetry.context_tokens} tok`
+            : ""}
         </div>
       </Tooltip>
     </div>
@@ -288,7 +293,7 @@ function HeadToHeadLatencyRow({
 
 export function LatencyBreakdown({ run }: LatencyBreakdownProps) {
   const [expanded, setExpanded] = useState(true);
-  const isStrategyMode = run.mode === "strategy_comparison" && run.retrieval_b !== null;
+  const hasDualRetrieval = run.retrieval_b !== null;
   const retA = run.retrieval_a.telemetry;
   const retB = run.retrieval_b?.telemetry ?? null;
   const maxRetrievalMs = retB ? Math.max(1, retA.total_ms, retB.total_ms) : Math.max(1, retA.total_ms);
@@ -323,7 +328,7 @@ export function LatencyBreakdown({ run }: LatencyBreakdownProps) {
       {expanded && (
         <div className="mt-3 space-y-3">
 
-      {isStrategyMode && retB ? (
+      {hasDualRetrieval && retB ? (
         <div className="space-y-3 rounded-lg border border-slate-800/80 bg-slate-950/60 p-2.5">
           <div className="flex items-center justify-between gap-2 text-xs">
             <span className="font-medium text-slate-300">Retrieval Waterfall (A vs B)</span>
