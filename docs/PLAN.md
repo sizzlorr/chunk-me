@@ -1,4 +1,4 @@
-# IMPLEMENTATION PLAN: ChunkMe — Master Index & Architecture (Milestones 1–11)
+# IMPLEMENTATION PLAN: ChunkMe — Master Index & Architecture (Milestones 1–12)
 
 This document is the master index and cross-cutting architecture reference for **ChunkMe**, aligned with [SPEC.md](SPEC.md) and [AGENTS.md](../AGENTS.md). Detailed per-milestone blueprints live under [docs/plan/](plan/).
 
@@ -28,7 +28,7 @@ chunk_me/
 │   ├── DEV_LOG.md
 │   ├── ENGINEERING_CHALLENGES.md
 │   ├── PLAN.md                   # Master index & cross-cutting contracts (this file)
-│   └── plan/                     # Per-milestone blueprints (milestone-01..11)
+│   └── plan/                     # Per-milestone blueprints (milestone-01..12)
 ├── scripts/
 │   └── seed_demo.py              # Pre-seeded read-only demo docs (M4+)
 ├── src/
@@ -52,7 +52,7 @@ chunk_me/
 ```
 
 ### 0.2 Core PostgreSQL Schema Summary
-Introduced cleanly via Alembic in Milestone 2 (extended with `arena_runs` in Milestone 5, and `documents.custom_instructions` in Milestone 9; Milestones 8, 10, and 11 require zero new database tables):
+Introduced cleanly via Alembic in Milestone 2 (extended with `arena_runs` in Milestone 5, and `documents.custom_instructions` in Milestone 9; Milestones 8, 10, 11, and 12 require zero new database tables):
 
 | Table | Purpose | Key Columns & Indexes |
 | :--- | :--- | :--- |
@@ -101,3 +101,4 @@ Introduced cleanly via Alembic in Milestone 2 (extended with `arena_runs` in Mil
 | **Milestone 9** | Planned | Document-Level Custom Instructions (General Prompt) | [milestone-09-document-instructions.md](plan/milestone-09-document-instructions.md) |
 | **Milestone 10** | Planned | 2D Embedding Space Visualization (Chunk & Query Vector Map) | [milestone-10-vector-map.md](plan/milestone-10-vector-map.md) |
 | **Milestone 11** | Planned | Synthetic Test Query Generator & Batch Evaluation Suite Runner | [milestone-11-query-gen-batch-runner.md](plan/milestone-11-query-gen-batch-runner.md) |
+| **Milestone 12** | Planned | Client-Side Chunk Highlighting in ChunksInspector | [milestone-12-chunk-highlighting.md](plan/milestone-12-chunk-highlighting.md) |

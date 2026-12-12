@@ -62,6 +62,11 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     llm_provider = GeminiProvider(settings)
     openrouter_provider = OpenRouterProvider(settings)
     observability = ObservabilityClient.from_settings(settings)
+    if observability.enabled and settings.app_env != "test":
+        try:
+            await observability.warmup_project_id()
+        except Exception as exc:
+            logger.warning("langfuse_project_warmup_failed", error=str(exc))
     evaluator = ArenaEvaluator(
         llm_provider=llm_provider,
         providers={"gemini": llm_provider, "openrouter": openrouter_provider},
@@ -248,6 +253,13 @@ def _mount_static_spa(application: FastAPI, settings: Settings) -> None:
                 return FileResponse(candidate)
 
         return FileResponse(index_html, headers={"Cache-Control": "no-cache"})
+
+
+def __getattr__(name: str) -> FastAPI:
+    """Lazily build the ASGI app on ``chunk_me.main:app`` lookup without import side effects."""
+    if name == "app":
+        return create_app()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def run() -> None:

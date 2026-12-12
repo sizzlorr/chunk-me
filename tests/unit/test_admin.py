@@ -20,7 +20,7 @@ from tests.conftest import FakeRedis
 
 def test_main_module_uses_lazy_factory_without_eager_app() -> None:
     """chunk_me.main exposes create_app factory without instantiating app at import time."""
-    assert not hasattr(main_module, "app")
+    assert "app" not in vars(main_module)
     assert callable(main_module.create_app)
 
 

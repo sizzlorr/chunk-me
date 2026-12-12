@@ -650,8 +650,8 @@ def test_observability_client_degrades_safely_without_langfuse_keys() -> None:
     assert client.get_trace_url("trace-123") is None
 
 
-def test_build_langfuse_trace_url_and_active_client_url() -> None:
-    """build_langfuse_trace_url handles project_id, trailing slashes, and blank trace IDs."""
+async def test_build_langfuse_trace_url_and_active_client_url() -> None:
+    """build_langfuse_trace_url requires project_id and resolve_trace_url caches SDK lookup."""
     assert (
         build_langfuse_trace_url(
             "abc-123",
@@ -660,12 +660,17 @@ def test_build_langfuse_trace_url_and_active_client_url() -> None:
         )
         == "https://cloud.langfuse.com/project/proj-9/traces/abc-123"
     )
+    assert build_langfuse_trace_url("abc-123", host="https://langfuse.internal") is None
     assert (
-        build_langfuse_trace_url("abc-123", host="https://langfuse.internal")
-        == "https://langfuse.internal/trace/abc-123"
+        build_langfuse_trace_url("abc-123", host="https://cloud.langfuse.com", project_id="  ")
+        is None
     )
-    assert build_langfuse_trace_url(None, host="https://cloud.langfuse.com") is None
-    assert build_langfuse_trace_url("   ", host="https://cloud.langfuse.com") is None
+    assert (
+        build_langfuse_trace_url(None, host="https://cloud.langfuse.com", project_id="p1") is None
+    )
+    assert (
+        build_langfuse_trace_url("   ", host="https://cloud.langfuse.com", project_id="p1") is None
+    )
 
     active = ObservabilityClient(
         client=SimpleNamespace(),  # type: ignore[arg-type]
@@ -676,6 +681,30 @@ def test_build_langfuse_trace_url_and_active_client_url() -> None:
         active.get_trace_url("tr-77") == "https://cloud.langfuse.com/project/proj-42/traces/tr-77"
     )
     assert active.get_trace_url(None) is None
+
+    calls = 0
+
+    class _SdkStub:
+        def get_trace_url(self, *, trace_id: str | None = None) -> str:
+            nonlocal calls
+            calls += 1
+            return f"https://cloud.langfuse.com/project/proj-auto/traces/{trace_id}"
+
+    auto_client = ObservabilityClient(
+        client=_SdkStub(),  # type: ignore[arg-type]
+        host="https://cloud.langfuse.com/",
+        project_id=None,
+    )
+    assert auto_client.get_trace_url("tr-1") is None
+    assert (
+        await auto_client.resolve_trace_url("tr-1")
+        == "https://cloud.langfuse.com/project/proj-auto/traces/tr-1"
+    )
+    assert (
+        await auto_client.resolve_trace_url("tr-2")
+        == "https://cloud.langfuse.com/project/proj-auto/traces/tr-2"
+    )
+    assert calls == 1
 
 
 async def test_openrouter_omits_temperature_when_model_does_not_support_it() -> None:

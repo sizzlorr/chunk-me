@@ -654,9 +654,9 @@ class ArenaService:
                 done_payload: dict[str, object] = {"run_id": str(run_id)}
                 if trace.trace_id is not None:
                     done_payload["langfuse_trace_id"] = trace.trace_id
-                    done_payload["langfuse_trace_url"] = self._observability.get_trace_url(
-                        trace.trace_id
-                    )
+                    done_payload[
+                        "langfuse_trace_url"
+                    ] = await self._observability.resolve_trace_url(trace.trace_id)
                 await queue.put(("done", done_payload))
             finally:
                 trace.end()

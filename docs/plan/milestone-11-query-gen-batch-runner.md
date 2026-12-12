@@ -1,4 +1,4 @@
-← [Master Plan](../PLAN.md) · [Prev: M10](milestone-10-vector-map.md)
+← [Master Plan](../PLAN.md) · [Prev: M10](milestone-10-vector-map.md) · [Next: M12](milestone-12-chunk-highlighting.md)
 
 # Milestone 11: Synthetic Test Query Generator & Batch Evaluation Suite Runner
 

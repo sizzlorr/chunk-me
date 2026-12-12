@@ -16,7 +16,7 @@ from chunk_me.core.database import get_db_session
 from chunk_me.core.rate_limit import require_session_rate_limit
 from chunk_me.core.security import get_app_settings, get_current_session
 from chunk_me.db.models import ArenaRun, Document
-from chunk_me.observability import build_langfuse_trace_url
+from chunk_me.observability import ObservabilityClient, build_langfuse_trace_url
 from chunk_me.schemas.arena import (
     ArenaBenchmarksResponse,
     ArenaModeCounts,
@@ -244,6 +244,7 @@ async def get_arena_benchmarks(
 
 @router.get("/arena/runs", response_model=list[ArenaRunRead])
 async def list_arena_runs(
+    request: Request,
     document_id: UUID,
     limit: int = Query(default=20, ge=1, le=100),
     before_created_at: datetime | None = Query(default=None),
@@ -273,19 +274,20 @@ async def list_arena_runs(
 
     stmt = stmt.order_by(ArenaRun.created_at.desc(), ArenaRun.id.desc()).limit(limit)
     runs = list(await db.scalars(stmt))
+    observability = getattr(request.app.state, "observability", None)
     results: list[ArenaRunRead] = []
     for run in runs:
         item = ArenaRunRead.model_validate(run)
         if item.langfuse_trace_id:
-            item = item.model_copy(
-                update={
-                    "langfuse_trace_url": build_langfuse_trace_url(
-                        item.langfuse_trace_id,
-                        host=settings.langfuse_host,
-                        project_id=settings.langfuse_project_id,
-                    )
-                }
-            )
+            if isinstance(observability, ObservabilityClient) and observability.enabled:
+                trace_url = await observability.resolve_trace_url(item.langfuse_trace_id)
+            else:
+                trace_url = build_langfuse_trace_url(
+                    item.langfuse_trace_id,
+                    host=settings.langfuse_host,
+                    project_id=settings.langfuse_project_id,
+                )
+            item = item.model_copy(update={"langfuse_trace_url": trace_url})
         results.append(item)
     return results
 

@@ -1,5 +1,7 @@
 """Typed Langfuse v5 OpenTelemetry adapter with graceful no-op fallback."""
 
+import asyncio
+import re
 from contextlib import nullcontext
 from typing import Any, Literal
 
@@ -192,21 +194,33 @@ class TraceHandle:
             _logger.debug("langfuse_trace_end_failed", error=str(exc))
 
 
+_PROJECT_ID_PATH_RE = re.compile(r"/project/([^/]+)/traces/")
+
+
+def _extract_project_id_from_url(url: str | None) -> str | None:
+    """Extract the Langfuse project ID from a ``/project/{id}/traces/{trace_id}`` URL."""
+    if not url:
+        return None
+    match = _PROJECT_ID_PATH_RE.search(url)
+    if match is None:
+        return None
+    project_id = match.group(1).strip()
+    return project_id or None
+
+
 def build_langfuse_trace_url(
     trace_id: str | None,
     *,
     host: str,
     project_id: str | None = None,
 ) -> str | None:
-    """Build a Langfuse UI trace deep-link URL when ``trace_id`` and ``host`` are non-empty."""
+    """Build a Langfuse UI trace deep-link URL when trace, host, and project IDs are present."""
     clean_trace = (trace_id or "").strip()
     clean_host = host.strip().rstrip("/")
-    if not clean_trace or not clean_host:
-        return None
     clean_project = (project_id or "").strip()
-    if clean_project:
-        return f"{clean_host}/project/{clean_project}/traces/{clean_trace}"
-    return f"{clean_host}/trace/{clean_trace}"
+    if not clean_trace or not clean_host or not clean_project:
+        return None
+    return f"{clean_host}/project/{clean_project}/traces/{clean_trace}"
 
 
 class ObservabilityClient:
@@ -221,7 +235,9 @@ class ObservabilityClient:
     ) -> None:
         self._client = client
         self._host = host
-        self._project_id = project_id
+        clean_project = (project_id or "").strip()
+        self._project_id: str | None = clean_project or None
+        self._project_lookup_attempted = bool(self._project_id)
 
     @classmethod
     def noop(cls) -> "ObservabilityClient":
@@ -264,8 +280,34 @@ class ObservabilityClient:
         """Return whether an active Langfuse client is configured."""
         return self._client is not None
 
+    async def warmup_project_id(self) -> str | None:
+        """Fetch and cache the Langfuse project ID off-thread when not explicitly configured."""
+        if self._project_id or self._client is None or self._project_lookup_attempted:
+            return self._project_id
+        self._project_lookup_attempted = True
+        try:
+            url = await asyncio.to_thread(self._client.get_trace_url, trace_id="probe")
+            resolved = _extract_project_id_from_url(url)
+            if resolved:
+                self._project_id = resolved
+        except Exception as exc:
+            _logger.debug("langfuse_project_lookup_failed", error=str(exc))
+        return self._project_id
+
+    async def resolve_trace_url(self, trace_id: str | None) -> str | None:
+        """Resolve a Langfuse UI trace deep-link URL, looking up ``project_id`` if needed."""
+        if not trace_id or self._client is None:
+            return None
+        if not self._project_id and not self._project_lookup_attempted:
+            await self.warmup_project_id()
+        return build_langfuse_trace_url(
+            trace_id,
+            host=self._host,
+            project_id=self._project_id,
+        )
+
     def get_trace_url(self, trace_id: str | None) -> str | None:
-        """Return the Langfuse UI trace deep-link URL when tracing is active."""
+        """Return the Langfuse UI trace deep-link URL when ``project_id`` is known."""
         if self._client is None:
             return None
         return build_langfuse_trace_url(

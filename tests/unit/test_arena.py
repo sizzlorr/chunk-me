@@ -583,6 +583,9 @@ async def test_arena_http_endpoints_auth_validation_and_sse(
             yield 'event: run_started\ndata: {"run_id":"1"}\n\n'
             yield 'event: done\ndata: {"run_id":"1"}\n\n'
 
+    test_app.state.settings = test_settings.model_copy(
+        update={"langfuse_project_id": "proj-http-1"}
+    )
     test_app.dependency_overrides[get_db_session] = _override_db
     try:
         runs_resp = await async_client.get(
@@ -594,7 +597,8 @@ async def test_arena_http_endpoints_auth_validation_and_sse(
         assert len(runs_body) == 1
         assert runs_body[0]["langfuse_trace_id"] == "trace-http-123"
         assert (
-            runs_body[0]["langfuse_trace_url"] == "https://cloud.langfuse.com/trace/trace-http-123"
+            runs_body[0]["langfuse_trace_url"]
+            == "https://cloud.langfuse.com/project/proj-http-1/traces/trace-http-123"
         )
 
         req_payload = {
