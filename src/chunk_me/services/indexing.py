@@ -1,6 +1,7 @@
 """Asynchronous, idempotent document chunking and embedding indexing pipeline."""
 
 import asyncio
+from collections.abc import Mapping
 from dataclasses import replace
 from datetime import UTC, datetime
 from uuid import UUID
@@ -14,7 +15,7 @@ from chunk_me.db.models import Chunk, Document, DocumentIndex
 from chunk_me.schemas.chunking import ChunkingConfig, ChunkingConfigAdapter, compute_config_hash
 from chunk_me.schemas.documents import PageSpan
 from chunk_me.services.chunkers import ChunkDraft, count_tokens, create_chunker
-from chunk_me.services.embeddings import EmbeddingProvider
+from chunk_me.services.embeddings import EmbeddingProvider, EmbeddingServiceError
 
 
 def _apply_contextual_prefix(draft: ChunkDraft, *, filename: str) -> ChunkDraft:
@@ -40,13 +41,24 @@ class IndexingService:
         session_factory: async_sessionmaker[AsyncSession],
         embedding_provider: EmbeddingProvider,
         *,
+        embedding_providers: Mapping[str, EmbeddingProvider] | None = None,
         batch_size: int = 64,
     ) -> None:
         self._session_factory = session_factory
         self._embedding_provider = embedding_provider
+        self._embedding_providers: dict[str, EmbeddingProvider] = {
+            "gemini": embedding_provider,
+            **(dict(embedding_providers) if embedding_providers is not None else {}),
+        }
         self._batch_size = max(1, batch_size)
         self._active_tasks: set[asyncio.Task[DocumentIndex | None]] = set()
         self._logger = get_logger(__name__)
+
+    def _resolve_embedding_provider(self, provider_name: str) -> EmbeddingProvider:
+        provider = self._embedding_providers.get(provider_name)
+        if provider is None:
+            raise EmbeddingServiceError(f"Embedding provider '{provider_name}' is not configured.")
+        return provider
 
     async def retry_failed_index(
         self,
@@ -155,7 +167,8 @@ class IndexingService:
             await session.commit()
 
             try:
-                chunker = create_chunker(config, embedding_provider=self._embedding_provider)
+                provider = self._resolve_embedding_provider(config.embedding_provider)
+                chunker = create_chunker(config, embedding_provider=provider)
                 drafts = await chunker.chunk(raw_text, page_map=page_map)
                 if config.contextual_prefix:
                     drafts = [_apply_contextual_prefix(d, filename=filename) for d in drafts]
@@ -176,7 +189,7 @@ class IndexingService:
 
                 for start in range(0, len(embeddable_drafts), self._batch_size):
                     batch = embeddable_drafts[start : start + self._batch_size]
-                    vectors = await self._embedding_provider.embed_texts(
+                    vectors = await provider.embed_texts(
                         [draft.content for draft in batch],
                         task_type="RETRIEVAL_DOCUMENT",
                     )

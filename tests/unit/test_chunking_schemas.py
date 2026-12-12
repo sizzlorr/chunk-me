@@ -115,3 +115,27 @@ def test_ablation_chunking_fields_and_backwards_compatible_defaults() -> None:
     md = MarkdownConfig(contextual_prefix=True)
     assert rec.contextual_prefix is True
     assert md.contextual_prefix is True
+
+
+def test_embedding_provider_config_defaults_hashing_and_validation() -> None:
+    """Default gemini keeps legacy hash; openrouter produces a distinct hash; invalid rejected."""
+    gem = RecursiveConfig(chunk_size=512, chunk_overlap=64)
+    assert gem.embedding_provider == "gemini"
+    assert compute_config_hash(gem) == compute_config_hash(
+        RecursiveConfig(chunk_size=512, chunk_overlap=64, embedding_provider="gemini")
+    )
+
+    or_cfg = RecursiveConfig(chunk_size=512, chunk_overlap=64, embedding_provider="openrouter")
+    assert compute_config_hash(or_cfg) != compute_config_hash(gem)
+
+    for variant in (
+        ParentChildConfig(embedding_provider="openrouter"),
+        SemanticConfig(embedding_provider="openrouter"),
+        MarkdownConfig(embedding_provider="openrouter"),
+    ):
+        assert variant.embedding_provider == "openrouter"
+
+    with pytest.raises(ValidationError):
+        ChunkingConfigAdapter.validate_python(
+            {"strategy": "recursive", "embedding_provider": "cohere"}
+        )

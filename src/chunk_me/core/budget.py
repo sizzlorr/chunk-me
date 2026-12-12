@@ -16,6 +16,7 @@ from chunk_me.core.security import get_app_settings
 _BUDGET_KEY_PREFIX = "budget:daily"
 _BUDGET_KEY_TTL_SECONDS = 60 * 60 * 48
 EMBEDDING_COST_PER_1M_TOKENS_USD = 0.15
+OPENROUTER_EMBEDDING_COST_PER_1M_TOKENS_USD = 0.02
 
 # Atomic check-and-hold: rejects if current spend already meets or exceeds cap,
 # otherwise increments by the conservative estimate and refreshes TTL.

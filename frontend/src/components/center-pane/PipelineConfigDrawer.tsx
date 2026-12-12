@@ -46,7 +46,8 @@ interface PipelineConfigDrawerProps {
 }
 
 function formatIndexOption(idx: IndexJobStatus): string {
-  return `${idx.strategy.replace("_", "-")} (#${idx.config_hash.slice(0, 6)} · ${idx.total_chunks} chunks)`;
+  const providerTag = idx.config.embedding_provider === "openrouter" ? " · OpenRouter" : "";
+  return `${idx.strategy.replace("_", "-")}${providerTag} (#${idx.config_hash.slice(0, 6)} · ${idx.total_chunks} chunks)`;
 }
 
 function StyledSelect({

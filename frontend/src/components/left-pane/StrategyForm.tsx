@@ -1,12 +1,19 @@
 import { ChevronDown, Loader2, Play } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
-import type { ChunkingConfig, ChunkingStrategy } from "../../api/types";
+import type { ChunkingConfig, ChunkingStrategy, EmbeddingProvider } from "../../api/types";
+import { ProviderIcon } from "../center-pane/ModelSelect";
 import { Tooltip } from "../ui/Tooltip";
+
+export interface EmbeddingProviderAvailability {
+  gemini: boolean;
+  openrouter: boolean;
+}
 
 interface StrategyFormProps {
   initialConfig: ChunkingConfig;
   submitLabel: string;
   submitting: boolean;
+  providerAvailability?: EmbeddingProviderAvailability;
   onSubmit: (config: ChunkingConfig) => void;
   onCancel?: () => void;
 }
@@ -98,14 +105,21 @@ export function StrategyForm({
   initialConfig,
   submitLabel,
   submitting,
+  providerAvailability = { gemini: true, openrouter: true },
   onSubmit,
   onCancel,
 }: StrategyFormProps) {
-  const [config, setConfig] = useState<ChunkingConfig>(initialConfig);
+  const [config, setConfig] = useState<ChunkingConfig>(() => ({
+    ...initialConfig,
+    embedding_provider: initialConfig.embedding_provider ?? "gemini",
+  }));
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    setConfig(initialConfig);
+    setConfig({
+      ...initialConfig,
+      embedding_provider: initialConfig.embedding_provider ?? "gemini",
+    });
     setError(null);
   }, [initialConfig]);
 
@@ -113,13 +127,19 @@ export function StrategyForm({
     if (nextStrategy === config.strategy) {
       return;
     }
-    setConfig(
+    const activeProvider = config.embedding_provider ?? "gemini";
+    const baseNext =
       nextStrategy === initialConfig.strategy
         ? initialConfig
-        : structuredClone(DEFAULT_CONFIGS[nextStrategy])
-    );
+        : structuredClone(DEFAULT_CONFIGS[nextStrategy]);
+    setConfig({
+      ...baseNext,
+      embedding_provider: activeProvider,
+    });
     setError(null);
   }
+
+  const selectedEmbeddingProvider: EmbeddingProvider = config.embedding_provider ?? "gemini";
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -488,6 +508,79 @@ export function StrategyForm({
           </span>
         </Tooltip>
       </label>
+
+      <div className="space-y-1.5">
+        <Tooltip
+          align="left"
+          position="top"
+          focusable={false}
+          content="Choose which 768-dim embedding provider indexes these chunks (and embeds queries when searching this strategy)."
+        >
+          <span className="cursor-help text-xs font-medium text-slate-400 transition-colors hover:text-slate-200">
+            Embedding Model
+          </span>
+        </Tooltip>
+        <div
+          role="radiogroup"
+          aria-label="Embedding Model Provider"
+          className="grid grid-cols-2 gap-1.5"
+        >
+          {(
+            [
+              {
+                id: "gemini" as const,
+                name: "Gemini",
+                subtitle: "gemini-embedding-001 · 768d",
+                available: providerAvailability.gemini,
+                activeCls:
+                  "border-cyan-500/60 bg-cyan-500/15 text-cyan-100 ring-1 ring-cyan-500/30",
+              },
+              {
+                id: "openrouter" as const,
+                name: "OpenRouter",
+                subtitle: "text-embedding-3-small · 768d",
+                available: providerAvailability.openrouter,
+                activeCls:
+                  "border-violet-500/60 bg-violet-500/15 text-violet-100 ring-1 ring-violet-500/30",
+              },
+            ] as const
+          ).map((option) => {
+            const isSelected = selectedEmbeddingProvider === option.id;
+            return (
+              <button
+                key={option.id}
+                type="button"
+                role="radio"
+                aria-checked={isSelected}
+                disabled={!option.available}
+                onClick={() => setConfig({ ...config, embedding_provider: option.id })}
+                className={`flex items-start gap-2 rounded-lg border px-2.5 py-1.5 text-left transition ${
+                  isSelected
+                    ? option.activeCls
+                    : option.available
+                      ? "border-slate-800 bg-slate-950/80 text-slate-300 hover:border-slate-700 hover:text-slate-100"
+                      : "cursor-not-allowed border-slate-800/60 bg-slate-950/40 text-slate-500 opacity-60"
+                }`}
+              >
+                <span className="mt-0.5 shrink-0">
+                  <ProviderIcon provider={option.id} />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center gap-1 text-xs font-semibold">
+                    <span className="truncate">{option.name}</span>
+                    {!option.available && (
+                      <span className="text-[10px] font-normal text-slate-500">(No key)</span>
+                    )}
+                  </span>
+                  <span className="block truncate font-mono text-[10px] text-slate-400">
+                    {option.subtitle}
+                  </span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
 
       {error && (
         <div

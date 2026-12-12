@@ -59,6 +59,7 @@ class Settings(BaseSettings):
     # Ingestion & Embeddings (Milestone 2)
     max_upload_bytes: int = Field(default=10 * 1024 * 1024, ge=1024)
     embedding_model: str = "gemini-embedding-001"
+    openrouter_embedding_model: str = "openai/text-embedding-3-small"
     embedding_dimensions: int = Field(default=768, ge=128, le=3072)
     embedding_batch_size: int = Field(default=64, ge=1, le=100)
     embedding_concurrency: int = Field(default=4, ge=1, le=32)

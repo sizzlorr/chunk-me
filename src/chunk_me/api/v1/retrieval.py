@@ -1,5 +1,6 @@
 """Hybrid retrieval debug/inspection API endpoint."""
 
+from collections.abc import Mapping
 from typing import cast
 from uuid import UUID
 
@@ -28,6 +29,14 @@ def get_embedding_provider(request: Request) -> EmbeddingProvider:
     return cast(EmbeddingProvider, request.app.state.embedding_provider)
 
 
+def get_embedding_providers(request: Request) -> Mapping[str, EmbeddingProvider] | None:
+    """Retrieve the map of configured ``EmbeddingProvider`` instances from app state."""
+    return cast(
+        Mapping[str, EmbeddingProvider] | None,
+        getattr(request.app.state, "embedding_providers", None),
+    )
+
+
 def get_reranker(request: Request) -> Reranker | None:
     """Retrieve the optional ``Reranker`` singleton from FastAPI application state."""
     return cast(Reranker | None, getattr(request.app.state, "reranker", None))
@@ -36,11 +45,13 @@ def get_reranker(request: Request) -> Reranker | None:
 def get_retrieval_service(
     settings: Settings = Depends(get_app_settings),
     embedding_provider: EmbeddingProvider = Depends(get_embedding_provider),
+    embedding_providers: Mapping[str, EmbeddingProvider] | None = Depends(get_embedding_providers),
     reranker: Reranker | None = Depends(get_reranker),
 ) -> HybridRetrievalService:
     """Construct ``HybridRetrievalService`` wired with app-state dependencies."""
     return HybridRetrievalService(
         embedding_provider=embedding_provider,
+        embedding_providers=embedding_providers,
         reranker=reranker,
         candidate_multiplier=settings.retrieval_candidate_multiplier,
         min_candidates=settings.retrieval_min_candidates,

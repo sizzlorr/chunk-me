@@ -14,6 +14,7 @@ from chunk_me.schemas.auth import LoginRequest, SessionClaims, SessionRole, Toke
 from chunk_me.schemas.chunking import (
     ChunkingConfig,
     ChunkingConfigAdapter,
+    EmbeddingProviderName,
     MarkdownConfig,
     ParentChildConfig,
     RecursiveConfig,
@@ -56,6 +57,7 @@ __all__ = [
     "DependencyStatus",
     "DocumentFeatures",
     "DocumentSummary",
+    "EmbeddingProviderName",
     "ErrorResponse",
     "HealthResponse",
     "IndexJobStatus",

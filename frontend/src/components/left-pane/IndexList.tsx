@@ -1,9 +1,15 @@
 import { AlertCircle, CheckCircle2, Layers, Loader2, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { apiClient } from "../../api/client";
-import type { ChunkingConfig, DocumentSummary, IndexJobStatus } from "../../api/types";
+import type {
+  ChunkingConfig,
+  DocumentSummary,
+  EmbeddingProvider,
+  IndexJobStatus,
+} from "../../api/types";
+import { ProviderIcon } from "../center-pane/ModelSelect";
 import { Tooltip } from "../ui/Tooltip";
-import { StrategyForm } from "./StrategyForm";
+import { StrategyForm, type EmbeddingProviderAvailability } from "./StrategyForm";
 
 interface IndexListProps {
   document: DocumentSummary;
@@ -14,6 +20,7 @@ interface IndexListProps {
   deletingIndexId: string | null;
   onRetryIndex?: (indexId: string) => void;
   retryingIndexId?: string | null;
+  providerAvailability?: EmbeddingProviderAvailability;
 }
 
 const DEFAULT_SECOND_STRATEGY: ChunkingConfig = {
@@ -41,8 +48,13 @@ function describeConfig(config: ChunkingConfig): string {
   }
 }
 
-function formatIndexError(rawError: string): { summary: string; hint: string; raw: string } {
+function formatIndexError(
+  rawError: string,
+  provider: EmbeddingProvider = "gemini"
+): { summary: string; hint: string; raw: string } {
   const lower = rawError.toLowerCase();
+  const providerLabel = provider === "openrouter" ? "OpenRouter" : "Gemini";
+  const keyName = provider === "openrouter" ? "OPENROUTER_API_KEY" : "GEMINI_API_KEY";
 
   if (
     lower.includes("429") ||
@@ -51,15 +63,18 @@ function formatIndexError(rawError: string): { summary: string; hint: string; ra
     lower.includes("rate limit")
   ) {
     return {
-      summary: "Gemini embedding quota limit reached (HTTP 429).",
-      hint: "Large documents can exceed the free-tier per-minute embedding limit. Wait ~60s and click Retry (completed batches stay cached), or use Recursive / Markdown chunking.",
+      summary: `${providerLabel} embedding quota limit reached (HTTP 429).`,
+      hint:
+        provider === "gemini"
+          ? "Large documents can exceed the free-tier per-minute limit. Wait ~60s and click Retry (completed batches stay cached), switch to OpenRouter embeddings, or use Recursive / Markdown chunking."
+          : "Rate limit hit on OpenRouter embeddings. Wait ~60s and click Retry (completed batches stay cached).",
       raw: rawError,
     };
   }
 
   if (lower.includes("503") || lower.includes("unavailable") || lower.includes("overloaded")) {
     return {
-      summary: "Gemini embedding service is temporarily overloaded (HTTP 503).",
+      summary: `${providerLabel} embedding service is temporarily overloaded (HTTP 503).`,
       hint: "Wait a moment and click Retry.",
       raw: rawError,
     };
@@ -67,8 +82,8 @@ function formatIndexError(rawError: string): { summary: string; hint: string; ra
 
   if (lower.includes("401") || lower.includes("403") || lower.includes("api_key")) {
     return {
-      summary: "Gemini API key was rejected (HTTP 401/403).",
-      hint: "Verify GEMINI_API_KEY configuration before retrying.",
+      summary: `${providerLabel} API key was rejected or missing (HTTP 401/403).`,
+      hint: `Verify ${keyName} configuration before retrying.`,
       raw: rawError,
     };
   }
@@ -90,6 +105,7 @@ export function IndexList({
   deletingIndexId,
   onRetryIndex,
   retryingIndexId = null,
+  providerAvailability = { gemini: true, openrouter: true },
 }: IndexListProps) {
   const [showAddForm, setShowAddForm] = useState(false);
   const onIndexUpdatedRef = useRef(onIndexUpdated);
@@ -188,6 +204,7 @@ export function IndexList({
             initialConfig={DEFAULT_SECOND_STRATEGY}
             submitLabel="Create & Index"
             submitting={addingStrategy}
+            providerAvailability={providerAvailability}
             onSubmit={async (cfg) => {
               await onAddStrategy(cfg);
               setShowAddForm(false);
@@ -211,6 +228,11 @@ export function IndexList({
                 ? Math.min(100, Math.round((idx.embedded_chunks / idx.total_chunks) * 100))
                 : 0;
             const isActiveJob = idx.status === "pending" || idx.status === "running";
+            const embProvider: EmbeddingProvider = idx.config.embedding_provider ?? "gemini";
+            const embTooltip =
+              embProvider === "openrouter"
+                ? "Embedded with OpenRouter (openai/text-embedding-3-small · 768d)"
+                : "Embedded with Google Gemini (gemini-embedding-001 · 768d)";
             return (
               <li
                 key={idx.id}
@@ -218,6 +240,11 @@ export function IndexList({
               >
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
+                    <Tooltip align="left" position="top" content={embTooltip}>
+                      <span className="inline-flex cursor-help items-center">
+                        <ProviderIcon provider={embProvider} />
+                      </span>
+                    </Tooltip>
                     <span className="font-semibold text-slate-100">
                       {idx.strategy.replace("_", "-")}
                     </span>
@@ -315,7 +342,7 @@ export function IndexList({
                 )}
 
                 {idx.status === "failed" && idx.error_message && (() => {
-                  const formatted = formatIndexError(idx.error_message);
+                  const formatted = formatIndexError(idx.error_message, embProvider);
                   return (
                     <div className="mt-2 overflow-hidden rounded-lg border border-rose-500/30 bg-rose-950/30 p-2.5 text-xs text-rose-200">
                       <p className="font-medium break-words">{formatted.summary}</p>

@@ -2,21 +2,30 @@
 
 import asyncio
 from collections.abc import Sequence
-from typing import cast
+from types import SimpleNamespace
+from typing import Any, cast
+from uuid import uuid4
 
+import httpx
+import openai
 import pytest
 from pydantic import SecretStr
 from redis.asyncio import Redis
 
 from chunk_me.core.config import Settings
+from chunk_me.db.models import Document, DocumentIndex
+from chunk_me.schemas.chunking import RecursiveConfig
 from chunk_me.services.embeddings import (
     EmbeddingServiceError,
     EmbeddingTaskType,
     GeminiEmbeddingService,
     MissingEmbeddingApiKeyError,
+    OpenRouterEmbeddingService,
     build_embedding_cache_key,
     extract_quota_retry_delay,
 )
+from chunk_me.services.indexing import IndexingService
+from chunk_me.services.retrieval import FusedCandidate, HybridRetrievalService
 from tests.conftest import FakeRedis
 
 
@@ -246,3 +255,248 @@ async def test_embedding_respects_quota_429_retry_delay() -> None:
     vectors = await service.embed_texts(["one", "two"])
     assert attempts == 2
     assert len(vectors) == 2
+
+
+async def test_openrouter_embedding_service_batching_sorting_cache_and_retry(
+    fake_redis: FakeRedis,
+) -> None:
+    """OpenRouterEmbeddingService calls embeddings.create, sorts by index, caches, and retries."""
+    calls: list[dict[str, Any]] = []
+    attempt_num = 0
+
+    class _FakeEmbeddingsAPI:
+        async def create(self, **kwargs: Any) -> Any:
+            nonlocal attempt_num
+            attempt_num += 1
+            calls.append(kwargs)
+            if attempt_num == 1:
+                req = httpx.Request("POST", "https://openrouter.ai/api/v1/embeddings")
+                resp = httpx.Response(429, request=req, headers={"Retry-After": "1"})
+                raise openai.RateLimitError("rate limited", response=cast(Any, resp), body=None)
+            # Return out-of-order indexes to verify sorting by item.index.
+            return SimpleNamespace(
+                data=[
+                    SimpleNamespace(index=1, embedding=_make_vec(2.0, dims=768)),
+                    SimpleNamespace(index=0, embedding=_make_vec(1.0, dims=768)),
+                ]
+            )
+
+    fake_openai = SimpleNamespace(embeddings=_FakeEmbeddingsAPI())
+    settings = Settings(
+        app_env="test",
+        openrouter_api_key=SecretStr("or-test-key"),
+        openrouter_embedding_model="openai/text-embedding-3-small",
+        embedding_dimensions=768,
+        embedding_batch_size=8,
+        embedding_concurrency=2,
+        embedding_cache_ttl_seconds=3600,
+        embedding_timeout_seconds=5.0,
+    )
+    service = OpenRouterEmbeddingService(
+        settings,
+        redis_client=cast(Redis, fake_redis),
+        openai_client=cast(openai.AsyncOpenAI, fake_openai),
+        max_retries=2,
+        max_quota_retry_wait_seconds=0.01,
+    )
+
+    vectors = await service.embed_texts(["first", "second"])
+    assert attempt_num == 2
+    assert calls[1]["model"] == "openai/text-embedding-3-small"
+    assert calls[1]["dimensions"] == 768
+    assert calls[1]["encoding_format"] == "float"
+    assert vectors == [_make_vec(1.0, dims=768), _make_vec(2.0, dims=768)]
+
+    or_key = build_embedding_cache_key(
+        model="openai/text-embedding-3-small",
+        dimensions=768,
+        task_type="RETRIEVAL_DOCUMENT",
+        text="first",
+    )
+    gem_key = build_embedding_cache_key(
+        model="gemini-embedding-001",
+        dimensions=768,
+        task_type="RETRIEVAL_DOCUMENT",
+        text="first",
+    )
+    assert or_key in fake_redis.kv
+    assert gem_key not in fake_redis.kv
+
+    no_key_settings = Settings(
+        app_env="test",
+        openrouter_api_key=None,
+        embedding_dimensions=768,
+    )
+    with pytest.raises(MissingEmbeddingApiKeyError, match="OPENROUTER_API_KEY"):
+        await OpenRouterEmbeddingService(no_key_settings).embed_texts(["hello"])
+
+
+async def test_indexing_and_retrieval_route_to_configured_embedding_provider() -> None:
+    """IndexingService and HybridRetrievalService pick Gemini vs OpenRouter per index config."""
+
+    class _StubProvider:
+        def __init__(self, name: str, head: float) -> None:
+            self._name = name
+            self._head = head
+            self.embed_texts_calls = 0
+            self.embed_query_calls = 0
+
+        @property
+        def model_name(self) -> str:
+            return self._name
+
+        @property
+        def dimensions(self) -> int:
+            return 4
+
+        async def embed_texts(
+            self,
+            texts: Sequence[str],
+            *,
+            task_type: EmbeddingTaskType = "RETRIEVAL_DOCUMENT",
+        ) -> list[list[float]]:
+            _ = task_type
+            self.embed_texts_calls += 1
+            return [_make_vec(self._head, dims=4) for _ in texts]
+
+        async def embed_query(self, query: str) -> list[float]:
+            _ = query
+            self.embed_query_calls += 1
+            return _make_vec(self._head, dims=4)
+
+    gem_provider = _StubProvider("gemini-embedding-001", 1.0)
+    or_provider = _StubProvider("openai/text-embedding-3-small", 2.0)
+
+    doc_id = uuid4()
+    gem_idx_id = uuid4()
+    or_idx_id = uuid4()
+
+    class _FakeSession:
+        def __init__(self) -> None:
+            self.doc = Document(
+                id=doc_id,
+                session_id="s1",
+                is_demo=False,
+                filename="notes.md",
+                content_type="text/markdown",
+                byte_size=20,
+                sha256="a" * 64,
+                raw_text="Hello world paragraph.",
+                page_map=[],
+            )
+            self.indexes = {
+                gem_idx_id: DocumentIndex(
+                    id=gem_idx_id,
+                    document_id=doc_id,
+                    config_hash="g" * 64,
+                    strategy="recursive",
+                    config={"strategy": "recursive", "chunk_size": 512, "chunk_overlap": 64},
+                    status="pending",
+                    total_chunks=0,
+                    embedded_chunks=0,
+                ),
+                or_idx_id: DocumentIndex(
+                    id=or_idx_id,
+                    document_id=doc_id,
+                    config_hash="o" * 64,
+                    strategy="recursive",
+                    config=RecursiveConfig(
+                        chunk_size=512,
+                        chunk_overlap=64,
+                        embedding_provider="openrouter",
+                    ).model_dump(mode="json"),
+                    status="pending",
+                    total_chunks=0,
+                    embedded_chunks=0,
+                ),
+            }
+            self.added: list[Any] = []
+
+        async def get(self, model: Any, key: Any) -> Any:
+            if model is Document:
+                return self.doc
+            if model is DocumentIndex:
+                return self.indexes.get(key)
+            return None
+
+        def add_all(self, rows: Sequence[Any]) -> None:
+            self.added.extend(rows)
+
+        async def commit(self) -> None:
+            return None
+
+        async def rollback(self) -> None:
+            return None
+
+    fake_session = _FakeSession()
+
+    class _SessionFactoryCtx:
+        async def __aenter__(self) -> _FakeSession:
+            return fake_session
+
+        async def __aexit__(self, *_args: Any) -> None:
+            return None
+
+    indexing = IndexingService(
+        lambda: _SessionFactoryCtx(),  # type: ignore[arg-type]
+        gem_provider,
+        embedding_providers={"gemini": gem_provider, "openrouter": or_provider},
+    )
+    await indexing.process_index(index_id=gem_idx_id)
+    await indexing.process_index(index_id=or_idx_id)
+    assert gem_provider.embed_texts_calls == 1
+    assert or_provider.embed_texts_calls == 1
+    assert fake_session.indexes[gem_idx_id].status == "ready"
+    assert fake_session.indexes[or_idx_id].status == "ready"
+
+    # Retrieval routes legacy index (missing embedding_provider) -> Gemini, openrouter -> OpenRouter
+    seen_query_vecs: list[list[float] | None] = []
+
+    class _RoutingRetrievalService(HybridRetrievalService):
+        async def _load_authorized_index(
+            self,
+            session: Any,
+            *,
+            document_id: Any,
+            index_id: Any,
+            session_id: str | None,
+        ) -> DocumentIndex:
+            _ = (session, document_id, session_id)
+            return fake_session.indexes[index_id]
+
+        async def _execute_retrieval_query(
+            self,
+            session: Any,
+            *,
+            query_vec: list[float] | None,
+            **_kwargs: Any,
+        ) -> list[FusedCandidate]:
+            _ = session
+            seen_query_vecs.append(query_vec)
+            return []
+
+        async def _fetch_parents(self, session: Any, parent_ids: set[Any]) -> dict[Any, Any]:
+            _ = (session, parent_ids)
+            return {}
+
+    retrieval = _RoutingRetrievalService(
+        embedding_provider=gem_provider,
+        embedding_providers={"gemini": gem_provider, "openrouter": or_provider},
+    )
+    await retrieval.retrieve(
+        None,  # type: ignore[arg-type]
+        document_id=doc_id,
+        index_id=gem_idx_id,
+        query="hello",
+        use_reranker=False,
+    )
+    await retrieval.retrieve(
+        None,  # type: ignore[arg-type]
+        document_id=doc_id,
+        index_id=or_idx_id,
+        query="hello",
+        use_reranker=False,
+    )
+    assert gem_provider.embed_query_calls == 1
+    assert or_provider.embed_query_calls == 1
+    assert seen_query_vecs == [_make_vec(1.0, dims=4), _make_vec(2.0, dims=4)]

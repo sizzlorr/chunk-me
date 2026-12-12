@@ -8,12 +8,15 @@ export interface TokenResponse {
   role: SessionRole;
 }
 
+export type EmbeddingProvider = "gemini" | "openrouter";
+
 export interface RecursiveConfig {
   strategy: "recursive";
   chunk_size: number;
   chunk_overlap: number;
   separators: string[];
   contextual_prefix?: boolean;
+  embedding_provider?: EmbeddingProvider;
 }
 
 export interface ParentChildConfig {
@@ -23,6 +26,7 @@ export interface ParentChildConfig {
   child_chunk_size: number;
   child_overlap: number;
   contextual_prefix?: boolean;
+  embedding_provider?: EmbeddingProvider;
 }
 
 export interface SemanticConfig {
@@ -31,6 +35,7 @@ export interface SemanticConfig {
   min_chunk_size: number;
   max_chunk_size?: number | null;
   contextual_prefix?: boolean;
+  embedding_provider?: EmbeddingProvider;
 }
 
 export interface MarkdownConfig {
@@ -39,6 +44,7 @@ export interface MarkdownConfig {
   max_chunk_size: number;
   strip_headers: boolean;
   contextual_prefix?: boolean;
+  embedding_provider?: EmbeddingProvider;
 }
 
 export type ChunkingConfig =

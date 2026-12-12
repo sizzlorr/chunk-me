@@ -18,7 +18,7 @@ import { Tooltip } from "../ui/Tooltip";
 import { DocumentSelector } from "./DocumentSelector";
 import { IndexList } from "./IndexList";
 import { ProfilerCard } from "./ProfilerCard";
-import { StrategyForm } from "./StrategyForm";
+import { StrategyForm, type EmbeddingProviderAvailability } from "./StrategyForm";
 
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 const ALLOWED_EXTENSIONS = [".pdf", ".md", ".txt"];
@@ -49,6 +49,10 @@ export function LeftPane({
   const [recommendationsByDoc, setRecommendationsByDoc] = useState<
     Record<string, ProfilerRecommendation>
   >({});
+  const [providerAvailability, setProviderAvailability] = useState<EmbeddingProviderAvailability>({
+    gemini: true,
+    openrouter: true,
+  });
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const dragDepthRef = useRef(0);
   const selectedDocumentIdRef = useRef(selectedDocumentId);
@@ -83,6 +87,22 @@ export function LeftPane({
           setLoading(false);
         }
       });
+
+    void apiClient
+      .listModels()
+      .then((catalog) => {
+        if (cancelled) {
+          return;
+        }
+        setProviderAvailability({
+          gemini: catalog.some((m) => m.provider === "gemini" && m.available),
+          openrouter: catalog.some((m) => m.provider === "openrouter" && m.available),
+        });
+      })
+      .catch(() => {
+        // Keep optimistic defaults when model catalog is temporarily unreachable
+      });
+
     return () => {
       cancelled = true;
     };
@@ -433,8 +453,8 @@ export function LeftPane({
                   Human-in-the-Loop Approval
                 </div>
                 <p className="text-xs leading-relaxed text-amber-100/80">
-                  Review or customize the Profiler Agent&apos;s chunking parameters before starting
-                  background Gemini embeddings.
+                  Review or customize the Profiler Agent&apos;s chunking and embedding settings
+                  before starting background indexing.
                 </p>
                 <StrategyForm
                   key={`${selectedDocument.id}-${activeRecommendation ? "hydrated" : "fallback"}`}
@@ -448,6 +468,7 @@ export function LeftPane({
                   }
                   submitLabel="Approve & Index"
                   submitting={approving}
+                  providerAvailability={providerAvailability}
                   onSubmit={(cfg) => void handleApprove(selectedDocument.id, cfg)}
                 />
               </div>
@@ -462,6 +483,7 @@ export function LeftPane({
               deletingIndexId={deletingIndexId}
               onRetryIndex={(indexId) => void handleRetryIndex(indexId)}
               retryingIndexId={retryingIndexId}
+              providerAvailability={providerAvailability}
             />
           </div>
         )}

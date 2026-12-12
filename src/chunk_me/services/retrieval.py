@@ -22,7 +22,7 @@ from chunk_me.schemas.retrieval import (
     RetrievedChunk,
     RetrieveResponse,
 )
-from chunk_me.services.embeddings import EmbeddingProvider
+from chunk_me.services.embeddings import EmbeddingProvider, EmbeddingServiceError
 from chunk_me.services.reranker import RerankCandidate, Reranker
 
 ChunkLevel = Literal["standard", "parent", "child"]
@@ -398,6 +398,7 @@ class HybridRetrievalService:
         self,
         *,
         embedding_provider: EmbeddingProvider,
+        embedding_providers: Mapping[str, EmbeddingProvider] | None = None,
         reranker: Reranker | None = None,
         candidate_multiplier: int = 4,
         min_candidates: int = 30,
@@ -406,6 +407,10 @@ class HybridRetrievalService:
         rerank_timeout_seconds: float = 8.0,
     ) -> None:
         self._embedding_provider = embedding_provider
+        self._embedding_providers: dict[str, EmbeddingProvider] = {
+            "gemini": embedding_provider,
+            **(dict(embedding_providers) if embedding_providers is not None else {}),
+        }
         self._reranker = reranker
         self._candidate_multiplier = max(1, candidate_multiplier)
         self._min_candidates = max(1, min_candidates)
@@ -446,13 +451,14 @@ class HybridRetrievalService:
             index_id=index_id,
             session_id=session_id,
         )
+        provider = self._resolve_embedding_provider_for_index(index_row)
 
         if retrieval_mode == "sparse_only":
             query_vec: list[float] | None = None
             embed_ms = 0.0
         else:
             embed_started = time.perf_counter()
-            query_vec = await self._embedding_provider.embed_query(query)
+            query_vec = await provider.embed_query(query)
             embed_ms = (time.perf_counter() - embed_started) * 1000.0
 
         db_started = time.perf_counter()
@@ -477,6 +483,7 @@ class HybridRetrievalService:
             sparse_weight=sparse_weight,
             fts_mode=fts_mode,
             fts_length_norm=fts_length_norm,
+            embedding_dimensions=provider.dimensions,
         )
         parent_ids = (
             {item.parent_chunk_id for item in fused_candidates if item.parent_chunk_id is not None}
@@ -598,6 +605,18 @@ class HybridRetrievalService:
             )
         return index_row
 
+    def _resolve_embedding_provider_for_index(self, index_row: DocumentIndex) -> EmbeddingProvider:
+        raw_provider = (
+            index_row.config.get("embedding_provider", "gemini")
+            if isinstance(index_row.config, Mapping)
+            else "gemini"
+        )
+        provider_name = str(raw_provider or "gemini")
+        provider = self._embedding_providers.get(provider_name)
+        if provider is None:
+            raise EmbeddingServiceError(f"Embedding provider '{provider_name}' is not configured.")
+        return provider
+
     async def _execute_retrieval_query(
         self,
         session: AsyncSession,
@@ -612,14 +631,16 @@ class HybridRetrievalService:
         sparse_weight: float = 1.0,
         fts_mode: FtsMode = "strict_with_or_fallback",
         fts_length_norm: bool = False,
+        embedding_dimensions: int | None = None,
     ) -> list[FusedCandidate]:
         always_or = fts_mode == "always_or"
         ts_norm = 1 if fts_length_norm else 0
+        vector_dims = embedding_dimensions or self._embedding_provider.dimensions
 
         if retrieval_mode == "dense_only":
             assert query_vec is not None
             stmt = text(_DENSE_ONLY_SQL).bindparams(
-                bindparam("query_vec", type_=Vector(self._embedding_provider.dimensions)),
+                bindparam("query_vec", type_=Vector(vector_dims)),
             )
             params: dict[str, object] = {
                 "index_id": index_id,
@@ -643,7 +664,7 @@ class HybridRetrievalService:
         else:
             assert query_vec is not None
             stmt = text(_HYBRID_RRF_SQL).bindparams(
-                bindparam("query_vec", type_=Vector(self._embedding_provider.dimensions)),
+                bindparam("query_vec", type_=Vector(vector_dims)),
             )
             params = {
                 "index_id": index_id,

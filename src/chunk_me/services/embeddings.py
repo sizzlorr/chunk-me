@@ -11,6 +11,7 @@ import time
 from collections.abc import Awaitable, Callable, Sequence
 from typing import Any, Literal, Protocol
 
+import openai
 from google import genai
 from google.genai import errors as genai_errors
 from google.genai import types as genai_types
@@ -18,6 +19,7 @@ from redis.asyncio import Redis
 
 from chunk_me.core.budget import (
     EMBEDDING_COST_PER_1M_TOKENS_USD,
+    OPENROUTER_EMBEDDING_COST_PER_1M_TOKENS_USD,
     BudgetReservation,
     DailyBudgetTracker,
 )
@@ -40,7 +42,7 @@ class EmbeddingServiceError(RuntimeError):
 
 
 class MissingEmbeddingApiKeyError(EmbeddingServiceError):
-    """Raised when Gemini API embedding is requested without ``GEMINI_API_KEY`` configured."""
+    """Raised when an embedding provider is requested without its required API key."""
 
 
 class EmbeddingProvider(Protocol):
@@ -71,11 +73,25 @@ class EmbeddingProvider(Protocol):
 
 
 def _is_retryable_error(exc: BaseException) -> bool:
-    """Identify transient network, timeout, and rate-limit/5xx Gemini API errors."""
-    if isinstance(exc, (TimeoutError, ConnectionError, OSError, genai_errors.ServerError)):
+    """Identify transient network, timeout, and rate-limit/5xx Gemini or OpenRouter API errors."""
+    if isinstance(
+        exc,
+        (
+            TimeoutError,
+            ConnectionError,
+            OSError,
+            genai_errors.ServerError,
+            openai.APIConnectionError,
+            openai.APITimeoutError,
+            openai.RateLimitError,
+            openai.InternalServerError,
+        ),
+    ):
         return True
     if isinstance(exc, genai_errors.APIError):
         return exc.code in _TRANSIENT_HTTP_CODES
+    if isinstance(exc, openai.APIStatusError):
+        return exc.status_code in _TRANSIENT_HTTP_CODES
     return False
 
 
@@ -84,11 +100,25 @@ def extract_quota_retry_delay(
     *,
     max_wait_seconds: float = 75.0,
 ) -> float | None:
-    """Parse Gemini's retryDelay hint (+2s buffer) on 429 / RESOURCE_EXHAUSTED errors."""
-    is_quota = isinstance(exc, genai_errors.APIError) and exc.code == 429
+    """Parse Gemini/OpenRouter retry hints (+2s buffer) on 429 / RESOURCE_EXHAUSTED errors."""
+    is_quota = (isinstance(exc, genai_errors.APIError) and exc.code == 429) or isinstance(
+        exc, openai.RateLimitError
+    )
+    if isinstance(exc, openai.APIStatusError) and exc.status_code == 429:
+        is_quota = True
+
     text = str(exc)
     if not is_quota and "429" not in text and "RESOURCE_EXHAUSTED" not in text:
         return None
+
+    if isinstance(exc, openai.APIStatusError):
+        retry_after = exc.response.headers.get("retry-after") if exc.response is not None else None
+        if retry_after is not None:
+            try:
+                hinted = float(retry_after) + 2.0
+                return min(max(hinted, 5.0), max_wait_seconds)
+            except ValueError:
+                pass
 
     for pattern in (_RETRY_IN_RE, _RETRY_DELAY_RE):
         match = pattern.search(text)
@@ -110,22 +140,24 @@ def build_embedding_cache_key(
     return f"emb:v1:{model}:{dimensions}:{task_type}:{digest}"
 
 
-class GeminiEmbeddingService:
-    """Async batched Gemini embedding service backed by Redis cache and bounded concurrency."""
+class _BaseBatchedEmbeddingService:
+    """Shared Redis-cached, semaphore-bounded batched embedding runner with quota retries."""
 
     def __init__(
         self,
         settings: Settings,
         *,
+        model: str,
+        cost_per_1m_tokens: float,
         redis_client: Redis | None = None,
-        genai_client: genai.Client | None = None,
         batch_embed_fn: BatchEmbedFn | None = None,
         budget_tracker: DailyBudgetTracker | None = None,
         max_retries: int = 4,
         max_quota_retry_wait_seconds: float = 75.0,
     ) -> None:
-        self._model = settings.embedding_model
+        self._model = model
         self._dimensions = settings.embedding_dimensions
+        self._cost_per_1m_tokens = cost_per_1m_tokens
         self._batch_size = settings.embedding_batch_size
         self._concurrency = settings.embedding_concurrency
         self._cache_ttl_seconds = settings.embedding_cache_ttl_seconds
@@ -133,21 +165,15 @@ class GeminiEmbeddingService:
         self._max_retries = max(1, max_retries)
         self._max_quota_retry_wait_seconds = max(0.0, max_quota_retry_wait_seconds)
         self._redis = redis_client
-        self._genai_client = genai_client
         self._batch_embed_fn = batch_embed_fn
         self._budget_tracker = budget_tracker
-        self._api_key = (
-            settings.gemini_api_key.get_secret_value()
-            if settings.gemini_api_key is not None
-            else None
-        )
         self._semaphore = asyncio.Semaphore(self._concurrency)
         self._cooldown_until = 0.0
         self._logger = get_logger(__name__)
 
     @property
     def model_name(self) -> str:
-        """Return the configured Gemini embedding model name."""
+        """Return the configured embedding model name."""
         return self._model
 
     @property
@@ -155,41 +181,12 @@ class GeminiEmbeddingService:
         """Return the configured embedding vector dimensionality (default 768)."""
         return self._dimensions
 
-    def _get_genai_client(self) -> genai.Client:
-        if self._genai_client is not None:
-            return self._genai_client
-        if not self._api_key:
-            raise MissingEmbeddingApiKeyError(
-                "GEMINI_API_KEY is required to generate embeddings with Gemini."
-            )
-        self._genai_client = genai.Client(api_key=self._api_key)
-        return self._genai_client
-
     async def _call_provider_batch(
         self,
         batch: Sequence[str],
         task_type: EmbeddingTaskType,
     ) -> list[list[float]]:
-        if self._batch_embed_fn is not None:
-            return await self._batch_embed_fn(batch, task_type)
-
-        client = self._get_genai_client()
-        config = genai_types.EmbedContentConfig(
-            task_type=task_type,
-            output_dimensionality=self._dimensions,
-        )
-        response = await client.aio.models.embed_content(
-            model=self._model,
-            contents=list(batch),
-            config=config,
-        )
-        raw_embeddings = response.embeddings or []
-        vectors: list[list[float]] = []
-        for item in raw_embeddings:
-            if item.values is None:
-                raise EmbeddingServiceError("Gemini returned an embedding item with empty values.")
-            vectors.append([float(v) for v in item.values])
-        return vectors
+        raise NotImplementedError
 
     async def _embed_batch_with_retry(
         self,
@@ -317,7 +314,7 @@ class GeminiEmbeddingService:
             async def _run_and_cache_batch(batch_keys: list[str]) -> None:
                 batch_texts = [unique_text_by_key[key] for key in batch_keys]
                 est_tokens = max(1, sum(len(text) for text in batch_texts) // 4)
-                est_cost = (est_tokens / 1_000_000.0) * EMBEDDING_COST_PER_1M_TOKENS_USD
+                est_cost = (est_tokens / 1_000_000.0) * self._cost_per_1m_tokens
                 reservation: BudgetReservation | None = None
                 if self._budget_tracker is not None:
                     reservation = await self._budget_tracker.reserve(est_cost)
@@ -351,3 +348,149 @@ class GeminiEmbeddingService:
         """Embed a single search query with ``RETRIEVAL_QUERY`` task type."""
         vectors = await self.embed_texts([query], task_type="RETRIEVAL_QUERY")
         return vectors[0]
+
+
+class GeminiEmbeddingService(_BaseBatchedEmbeddingService):
+    """Async batched Gemini embedding service backed by Redis cache and bounded concurrency."""
+
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        redis_client: Redis | None = None,
+        genai_client: genai.Client | None = None,
+        batch_embed_fn: BatchEmbedFn | None = None,
+        budget_tracker: DailyBudgetTracker | None = None,
+        max_retries: int = 4,
+        max_quota_retry_wait_seconds: float = 75.0,
+    ) -> None:
+        super().__init__(
+            settings,
+            model=settings.embedding_model,
+            cost_per_1m_tokens=EMBEDDING_COST_PER_1M_TOKENS_USD,
+            redis_client=redis_client,
+            batch_embed_fn=batch_embed_fn,
+            budget_tracker=budget_tracker,
+            max_retries=max_retries,
+            max_quota_retry_wait_seconds=max_quota_retry_wait_seconds,
+        )
+        self._genai_client = genai_client
+        self._api_key = (
+            settings.gemini_api_key.get_secret_value()
+            if settings.gemini_api_key is not None
+            else None
+        )
+
+    def _get_genai_client(self) -> genai.Client:
+        if self._genai_client is not None:
+            return self._genai_client
+        if not self._api_key:
+            raise MissingEmbeddingApiKeyError(
+                "GEMINI_API_KEY is required to generate embeddings with Gemini."
+            )
+        self._genai_client = genai.Client(api_key=self._api_key)
+        return self._genai_client
+
+    async def _call_provider_batch(
+        self,
+        batch: Sequence[str],
+        task_type: EmbeddingTaskType,
+    ) -> list[list[float]]:
+        if self._batch_embed_fn is not None:
+            return await self._batch_embed_fn(batch, task_type)
+
+        client = self._get_genai_client()
+        config = genai_types.EmbedContentConfig(
+            task_type=task_type,
+            output_dimensionality=self._dimensions,
+        )
+        response = await client.aio.models.embed_content(
+            model=self._model,
+            contents=list(batch),
+            config=config,
+        )
+        raw_embeddings = response.embeddings or []
+        vectors: list[list[float]] = []
+        for item in raw_embeddings:
+            if item.values is None:
+                raise EmbeddingServiceError("Gemini returned an embedding item with empty values.")
+            vectors.append([float(v) for v in item.values])
+        return vectors
+
+
+class OpenRouterEmbeddingService(_BaseBatchedEmbeddingService):
+    """Async batched OpenRouter embedding service using ``openai.AsyncOpenAI``."""
+
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        redis_client: Redis | None = None,
+        openai_client: openai.AsyncOpenAI | None = None,
+        batch_embed_fn: BatchEmbedFn | None = None,
+        budget_tracker: DailyBudgetTracker | None = None,
+        max_retries: int = 4,
+        max_quota_retry_wait_seconds: float = 75.0,
+    ) -> None:
+        super().__init__(
+            settings,
+            model=settings.openrouter_embedding_model,
+            cost_per_1m_tokens=OPENROUTER_EMBEDDING_COST_PER_1M_TOKENS_USD,
+            redis_client=redis_client,
+            batch_embed_fn=batch_embed_fn,
+            budget_tracker=budget_tracker,
+            max_retries=max_retries,
+            max_quota_retry_wait_seconds=max_quota_retry_wait_seconds,
+        )
+        self._base_url = settings.openrouter_base_url
+        self._site_url = settings.openrouter_site_url
+        self._app_name = settings.openrouter_app_name
+        self._client = openai_client
+        self._owns_client = openai_client is None
+        self._api_key = (
+            settings.openrouter_api_key.get_secret_value()
+            if settings.openrouter_api_key is not None
+            else None
+        )
+
+    def _get_client(self) -> openai.AsyncOpenAI:
+        if self._client is not None:
+            return self._client
+        if not self._api_key or not self._api_key.strip():
+            raise MissingEmbeddingApiKeyError(
+                "OPENROUTER_API_KEY is required to generate embeddings with OpenRouter."
+            )
+        self._client = openai.AsyncOpenAI(
+            api_key=self._api_key,
+            base_url=self._base_url,
+            default_headers={
+                "HTTP-Referer": self._site_url,
+                "X-Title": self._app_name,
+            },
+        )
+        return self._client
+
+    async def aclose(self) -> None:
+        """Close the underlying AsyncOpenAI HTTP client if owned by this service."""
+        if self._owns_client and self._client is not None:
+            await self._client.close()
+            self._client = None
+
+    async def _call_provider_batch(
+        self,
+        batch: Sequence[str],
+        task_type: EmbeddingTaskType,
+    ) -> list[list[float]]:
+        _ = task_type
+        if self._batch_embed_fn is not None:
+            return await self._batch_embed_fn(batch, task_type)
+
+        client = self._get_client()
+        response = await client.embeddings.create(
+            model=self._model,
+            input=list(batch),
+            dimensions=self._dimensions,
+            encoding_format="float",
+        )
+        sorted_items = sorted(response.data, key=lambda item: item.index)
+        return [[float(v) for v in item.embedding] for item in sorted_items]

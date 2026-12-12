@@ -7,6 +7,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator, model_validator
 
 _VALID_ATX_HEADERS = frozenset({"#", "##", "###", "####", "#####", "######"})
+EmbeddingProviderName = Literal["gemini", "openrouter"]
 
 
 class RecursiveConfig(BaseModel):
@@ -19,6 +20,7 @@ class RecursiveConfig(BaseModel):
     chunk_overlap: int = Field(default=64, ge=0, le=4096)
     separators: list[str] = Field(default_factory=lambda: ["\n\n", "\n", ". ", " ", ""])
     contextual_prefix: bool = False
+    embedding_provider: EmbeddingProviderName = "gemini"
 
     @field_validator("separators")
     @classmethod
@@ -47,6 +49,7 @@ class ParentChildConfig(BaseModel):
     child_chunk_size: int = Field(default=256, ge=32, le=4096)
     child_overlap: int = Field(default=32, ge=0, le=2048)
     contextual_prefix: bool = False
+    embedding_provider: EmbeddingProviderName = "gemini"
 
     @model_validator(mode="after")
     def validate_hierarchy(self) -> "ParentChildConfig":
@@ -70,6 +73,7 @@ class SemanticConfig(BaseModel):
     min_chunk_size: int = Field(default=128, ge=16, le=4096)
     max_chunk_size: int | None = Field(default=None, ge=64, le=8192)
     contextual_prefix: bool = False
+    embedding_provider: EmbeddingProviderName = "gemini"
 
     @model_validator(mode="after")
     def validate_size_bounds(self) -> "SemanticConfig":
@@ -89,6 +93,7 @@ class MarkdownConfig(BaseModel):
     max_chunk_size: int = Field(default=800, ge=64, le=8192)
     strip_headers: bool = False
     contextual_prefix: bool = False
+    embedding_provider: EmbeddingProviderName = "gemini"
 
     @field_validator("headers_to_split_on")
     @classmethod
@@ -120,8 +125,12 @@ ChunkingConfigAdapter: TypeAdapter[ChunkingConfig] = TypeAdapter(ChunkingConfig)
 
 def compute_config_hash(config: ChunkingConfig) -> str:
     """Return a deterministic SHA-256 hex digest for any ``ChunkingConfig`` variant."""
+    payload = config.model_dump(mode="json")
+    # Omit default "gemini" so existing pre-M8+ indexes keep identical canonical hashes.
+    if payload.get("embedding_provider") == "gemini":
+        payload.pop("embedding_provider", None)
     canonical_json = json.dumps(
-        config.model_dump(mode="json"),
+        payload,
         sort_keys=True,
         separators=(",", ":"),
         ensure_ascii=False,
