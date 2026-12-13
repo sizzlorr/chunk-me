@@ -33,6 +33,51 @@ def _resolve_temperature(model_id: str, temperature: float) -> float | openai.Om
     return temperature
 
 
+def _extract_openrouter_error_parts(
+    exc: openai.APIStatusError,
+) -> tuple[str | None, str | None, str | None]:
+    body = exc.body
+    if not isinstance(body, dict):
+        return None, None, None
+    nested_err = body.get("error")
+    err = nested_err if isinstance(nested_err, dict) else body
+    message = str(err["message"]).strip() if err.get("message") else None
+    meta = err.get("metadata")
+    if not isinstance(meta, dict):
+        return message, None, None
+    provider_name = str(meta["provider_name"]).strip() if meta.get("provider_name") else None
+    raw = str(meta["raw"]).strip() if meta.get("raw") else None
+    return message, provider_name, raw
+
+
+def _format_openrouter_error(exc: Exception) -> str:
+    """Include upstream OpenRouter provider metadata when available on APIStatusError."""
+    if isinstance(exc, openai.APIStatusError):
+        message, provider_name, raw = _extract_openrouter_error_parts(exc)
+        if message or provider_name or raw:
+            prefix = f"HTTP {exc.status_code}"
+            if provider_name:
+                prefix = f"{prefix} ({provider_name})"
+            detail = message or str(exc)
+            if raw and raw not in detail:
+                return f"{prefix}: {detail} — {raw}"
+            return f"{prefix}: {detail}"
+    return str(exc)
+
+
+def _is_response_format_unsupported_error(exc: BaseException) -> bool:
+    """Detect HTTP 400/404 or upstream provider 403 errors from ``response_format`` routing."""
+    if not isinstance(exc, openai.APIStatusError):
+        return False
+    if exc.status_code in (400, 404):
+        return True
+    if exc.status_code == 403:
+        _message, provider_name, _raw = _extract_openrouter_error_parts(exc)
+        if provider_name or "provider returned error" in str(exc).lower():
+            return True
+    return False
+
+
 def _is_retryable_error(exc: BaseException) -> bool:
     if isinstance(
         exc,
@@ -99,6 +144,40 @@ class OpenRouterProvider:
             await self._client.close()
             self._client = None
 
+    async def _request_structured_completion(
+        self,
+        client: openai.AsyncOpenAI,
+        *,
+        model: str,
+        system_prompt: str,
+        prompt: str,
+        temperature: float,
+        use_response_format: bool,
+        ignore_providers: list[str] | None = None,
+    ) -> openai.types.chat.ChatCompletion:
+        completion: openai.types.chat.ChatCompletion | None = None
+        async for attempt in AsyncRetrying(
+            retry=retry_if_exception(_is_retryable_error),
+            stop=stop_after_attempt(self._max_retries),
+            wait=wait_exponential_jitter(initial=0.5, max=4.0),
+            reraise=True,
+        ):
+            with attempt:
+                completion = await client.chat.completions.create(
+                    model=model,
+                    messages=[
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": prompt},
+                    ],
+                    temperature=_resolve_temperature(model, temperature),
+                    response_format={"type": "json_object"} if use_response_format else openai.omit,
+                    extra_body={"provider": {"ignore": ignore_providers}}
+                    if ignore_providers
+                    else None,
+                )
+        assert completion is not None
+        return completion
+
     async def generate_structured[T: BaseModel](
         self,
         *,
@@ -119,27 +198,34 @@ class OpenRouterProvider:
 
         try:
             async with asyncio.timeout(self._timeout_seconds):
-                completion = None
-                async for attempt in AsyncRetrying(
-                    retry=retry_if_exception(_is_retryable_error),
-                    stop=stop_after_attempt(self._max_retries),
-                    wait=wait_exponential_jitter(initial=0.5, max=4.0),
-                    reraise=True,
-                ):
-                    with attempt:
-                        completion = await client.chat.completions.create(
-                            model=target_model,
-                            messages=[
-                                {"role": "system", "content": augmented_system},
-                                {"role": "user", "content": prompt},
-                            ],
-                            temperature=_resolve_temperature(target_model, temperature),
-                            response_format={"type": "json_object"},
-                        )
+                try:
+                    completion = await self._request_structured_completion(
+                        client,
+                        model=target_model,
+                        system_prompt=augmented_system,
+                        prompt=prompt,
+                        temperature=temperature,
+                        use_response_format=True,
+                    )
+                except openai.APIStatusError as exc:
+                    if not _is_response_format_unsupported_error(exc):
+                        raise
+                    _message, failed_provider, _raw = _extract_openrouter_error_parts(exc)
+                    completion = await self._request_structured_completion(
+                        client,
+                        model=target_model,
+                        system_prompt=augmented_system,
+                        prompt=prompt,
+                        temperature=temperature,
+                        use_response_format=False,
+                        ignore_providers=[failed_provider] if failed_provider else None,
+                    )
         except MissingLLMApiKeyError:
             raise
         except Exception as exc:
-            raise LLMProviderError(f"OpenRouter structured generation failed: {exc}") from exc
+            raise LLMProviderError(
+                f"OpenRouter structured generation failed: {_format_openrouter_error(exc)}"
+            ) from exc
 
         assert completion is not None
         raw_content = (completion.choices[0].message.content or "") if completion.choices else ""
@@ -216,7 +302,9 @@ class OpenRouterProvider:
         except MissingLLMApiKeyError:
             raise
         except Exception as exc:
-            raise LLMProviderError(f"OpenRouter streaming failed: {exc}") from exc
+            raise LLMProviderError(
+                f"OpenRouter streaming failed: {_format_openrouter_error(exc)}"
+            ) from exc
 
         yield LLMStreamEvent(
             is_final=True,

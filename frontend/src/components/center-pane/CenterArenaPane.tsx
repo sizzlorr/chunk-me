@@ -78,6 +78,7 @@ export function CenterArenaPane({
   const [configB, setConfigB] = useState<SidePipelineConfig>(() => createSideConfig());
   const [activePreset, setActivePreset] = useState<ExperimentPresetId | null>("models");
   const [query, setQuery] = useState("");
+  const [deletingRunId, setDeletingRunId] = useState<string | null>(null);
 
   const feedContainerRef = useRef<HTMLDivElement | null>(null);
   const topSentinelRef = useRef<HTMLDivElement | null>(null);
@@ -690,6 +691,26 @@ export function CenterArenaPane({
     }
   }
 
+  async function handleDeleteRun(runId: string) {
+    if (streaming || deletingRunId) {
+      return;
+    }
+    setDeletingRunId(runId);
+    setHistoryError(null);
+    try {
+      await apiClient.deleteArenaRun(runId);
+      setRuns((prev) => prev.filter((item) => item.id !== runId));
+      if (selectedRunId === runId) {
+        onSelectRun?.(null);
+        onSelectCitation?.(null);
+      }
+    } catch (err) {
+      setHistoryError(err instanceof ApiError ? err.detail : "Failed to remove Arena run.");
+    } finally {
+      setDeletingRunId(null);
+    }
+  }
+
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
@@ -879,11 +900,14 @@ export function CenterArenaPane({
                 retryingSide={retryingTarget?.runId === run.id ? retryingTarget.side : null}
                 retryDisabled={streaming}
                 rerunDisabled={streaming || evaluating || !isConfigValid}
+                deleting={deletingRunId === run.id}
+                deleteDisabled={streaming || evaluating || deletingRunId !== null}
                 fallbackModelA={getFallbackRetryModel(run.model_a, run.metrics_a.error, modelA)}
                 fallbackModelB={getFallbackRetryModel(run.model_b, run.metrics_b.error, modelB)}
                 onSelectRun={() => onSelectRun?.(run.id)}
                 onOpenTelemetry={onOpenTelemetry}
                 onRerun={() => void submitQuery(run.query)}
+                onDelete={() => void handleDeleteRun(run.id)}
                 onRetrySide={handleRetrySide}
                 onSelectCitation={onSelectCitation}
               />

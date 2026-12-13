@@ -1,5 +1,18 @@
-import { Activity, Award, BookOpen, FileJson2, Loader2, RotateCw, X } from "lucide-react";
-import { useState } from "react";
+import {
+  Activity,
+  Award,
+  BookOpen,
+  Check,
+  Copy,
+  ExternalLink,
+  FileJson2,
+  Loader2,
+  MoreVertical,
+  RotateCw,
+  Trash2,
+  X,
+} from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import type {
   ActiveCitationPreview,
   ArenaRunRead,
@@ -10,7 +23,7 @@ import type {
 } from "../../api/types";
 import { formatDurationMs } from "../../utils/format";
 import { describeActiveCustomizations, formatRetrievalModeShort } from "../../utils/pipelineConfig";
-import { CopyButton } from "../ui/CopyButton";
+import { CopyButton, copyText } from "../ui/CopyButton";
 import { Tooltip } from "../ui/Tooltip";
 import { ExportEvalModal } from "./ExportEvalModal";
 import { resolveModelDisplay } from "./ModelSelect";
@@ -44,11 +57,14 @@ interface ArenaRunCardProps {
   retryingSide?: ArenaSide | null;
   retryDisabled?: boolean;
   rerunDisabled?: boolean;
+  deleting?: boolean;
+  deleteDisabled?: boolean;
   fallbackModelA?: RetryModelOverride | null;
   fallbackModelB?: RetryModelOverride | null;
   onSelectRun?: () => void;
   onOpenTelemetry?: () => void;
   onRerun?: () => void;
+  onDelete?: () => void;
   onRetrySide?: (runId: string, side: ArenaSide, overrideModel?: string) => void;
   onSelectCitation?: (preview: ActiveCitationPreview) => void;
 }
@@ -63,20 +79,78 @@ export function ArenaRunCard({
   retryingSide = null,
   retryDisabled = false,
   rerunDisabled = false,
+  deleting = false,
+  deleteDisabled = false,
   fallbackModelA = null,
   fallbackModelB = null,
   onSelectRun,
   onOpenTelemetry,
   onRerun,
+  onDelete,
   onRetrySide,
   onSelectCitation,
 }: ArenaRunCardProps) {
   const [exportOpen, setExportOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [copiedTrace, setCopiedTrace] = useState(false);
+  const copyTraceTimerRef = useRef<number | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
   const [selectedCite, setSelectedCite] = useState<{
     side: ArenaSide;
     num: number;
     chunk: RetrievedChunk | null;
   } | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTraceTimerRef.current !== null) {
+        window.clearTimeout(copyTraceTimerRef.current);
+      }
+    };
+  }, []);
+
+  async function handleCopyTraceId() {
+    if (!run.langfuse_trace_id) {
+      return;
+    }
+    const ok = await copyText(run.langfuse_trace_id);
+    if (!ok) {
+      return;
+    }
+    setCopiedTrace(true);
+    if (copyTraceTimerRef.current !== null) {
+      window.clearTimeout(copyTraceTimerRef.current);
+    }
+    copyTraceTimerRef.current = window.setTimeout(() => {
+      setCopiedTrace(false);
+      copyTraceTimerRef.current = null;
+    }, 1500);
+  }
+
+  useEffect(() => {
+    if (!menuOpen) {
+      return;
+    }
+
+    function handleMouseDown(event: MouseEvent) {
+      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
+        setMenuOpen(false);
+      }
+    }
+
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setMenuOpen(false);
+      }
+    }
+
+    document.addEventListener("mousedown", handleMouseDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handleMouseDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [menuOpen]);
 
   function handleCitationClick(side: ArenaSide, citationNumber: number) {
     const snapshot = side === "b" && run.retrieval_b ? run.retrieval_b : run.retrieval_a;
@@ -188,47 +262,127 @@ export function ArenaRunCard({
             })}
           </span>
           {!streaming && (
-            <Tooltip
-              align="right"
-              position="bottom"
-              focusable={false}
-              content="Export this trial into tests/evals/golden_dataset.json format."
-            >
+            <div ref={menuRef} className="relative">
               <button
                 type="button"
-                aria-label="Export Golden Eval Case"
+                aria-label="Run actions"
+                aria-haspopup="menu"
+                aria-expanded={menuOpen}
+                title="Run actions"
                 onClick={(event) => {
                   event.stopPropagation();
-                  setExportOpen(true);
+                  setMenuOpen((prev) => !prev);
                 }}
-                className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-slate-700 bg-slate-900 px-2 py-0.5 font-medium text-slate-300 transition hover:border-indigo-500/45 hover:bg-indigo-500/10 hover:text-indigo-200"
+                className={`inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-full border transition ${
+                  menuOpen
+                    ? "border-cyan-500/50 bg-cyan-500/15 text-cyan-200"
+                    : "border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-600 hover:bg-slate-800 hover:text-slate-100"
+                }`}
               >
-                <FileJson2 className="h-3 w-3" />
-                <span>Export Eval</span>
+                <MoreVertical className="h-3.5 w-3.5" />
               </button>
-            </Tooltip>
-          )}
-          {onRerun && !streaming && (
-            <Tooltip
-              align="right"
-              position="bottom"
-              focusable={false}
-              content="Run this question again using your current A/B configuration."
-            >
-              <button
-                type="button"
-                disabled={rerunDisabled}
-                aria-label="Re-run question with current configuration"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onRerun();
-                }}
-                className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-slate-700 bg-slate-900 px-2 py-0.5 font-medium text-slate-300 transition hover:border-cyan-500/45 hover:bg-cyan-500/10 hover:text-cyan-200 disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                <RotateCw className="h-3 w-3" />
-                <span>Rerun</span>
-              </button>
-            </Tooltip>
+
+              {menuOpen && (
+                <div
+                  role="menu"
+                  aria-label="Run actions"
+                  onClick={(event) => event.stopPropagation()}
+                  className="absolute right-0 top-full z-40 mt-1.5 w-48 rounded-xl border border-slate-700/90 bg-slate-900 p-1 shadow-2xl"
+                >
+                  {onRerun && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={rerunDisabled}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setMenuOpen(false);
+                        onRerun();
+                      }}
+                      className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-slate-200 transition hover:bg-cyan-500/15 hover:text-cyan-200 disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      <RotateCw className="h-3.5 w-3.5 text-cyan-400" />
+                      <span>Rerun</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      setMenuOpen(false);
+                      setExportOpen(true);
+                    }}
+                    className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-slate-200 transition hover:bg-indigo-500/15 hover:text-indigo-200"
+                  >
+                    <FileJson2 className="h-3.5 w-3.5 text-indigo-400" />
+                    <span>Export Eval Case</span>
+                  </button>
+                  {run.langfuse_trace_id && (
+                    <>
+                      <div className="my-1 border-t border-slate-800" />
+                      <button
+                        type="button"
+                        role="menuitem"
+                        title={run.langfuse_trace_id}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          void handleCopyTraceId();
+                        }}
+                        className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-slate-200 transition hover:bg-cyan-500/15 hover:text-cyan-200"
+                      >
+                        {copiedTrace ? (
+                          <>
+                            <Check className="h-3.5 w-3.5 text-emerald-400" />
+                            <span className="text-emerald-300">Copied trace ID</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3.5 w-3.5 text-cyan-400" />
+                            <span>Copy trace ID</span>
+                          </>
+                        )}
+                      </button>
+                      {run.langfuse_trace_url && (
+                        <a
+                          role="menuitem"
+                          href={run.langfuse_trace_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            setMenuOpen(false);
+                          }}
+                          className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-slate-200 transition hover:bg-indigo-500/15 hover:text-indigo-200"
+                        >
+                          <ExternalLink className="h-3.5 w-3.5 text-indigo-400" />
+                          <span>Open in Langfuse</span>
+                        </a>
+                      )}
+                    </>
+                  )}
+                  {onDelete && (
+                    <>
+                      <div className="my-1 border-t border-slate-800" />
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={deleting || deleteDisabled}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          setMenuOpen(false);
+                          onDelete();
+                        }}
+                        className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-rose-300 transition hover:bg-rose-950/60 hover:text-rose-200 disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        <Trash2 className="h-3.5 w-3.5 text-rose-400" />
+                        <span>{deleting ? "Removing..." : "Remove card"}</span>
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
           )}
         </div>
       </div>

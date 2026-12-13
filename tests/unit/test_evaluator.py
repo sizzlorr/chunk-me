@@ -2,9 +2,10 @@
 
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from uuid import uuid4
 
+import httpx
 import openai
 import pytest
 from pydantic import BaseModel, SecretStr
@@ -18,7 +19,11 @@ from chunk_me.observability import (
     build_langfuse_trace_url,
 )
 from chunk_me.schemas.retrieval import RetrievedChunk
-from chunk_me.services.evaluator import ArenaEvaluator, check_citations
+from chunk_me.services.evaluator import (
+    ArenaEvaluator,
+    check_citations,
+    sanitize_fallback_reason,
+)
 from chunk_me.services.llm.base import LLMProviderError, LLMResult
 from chunk_me.services.llm.openrouter import OpenRouterProvider
 
@@ -891,3 +896,280 @@ def test_span_handle_forwards_completion_start_time_and_otel_service_name(
         captured_langfuse_kwargs[1]["tracer_provider"].resource.attributes["service.name"]
         == "custom-chunkme-svc"
     )
+
+
+async def test_openrouter_generate_structured_retries_without_response_format_on_404_400() -> None:
+    """OpenRouterProvider falls back to prompt-only JSON when response_format fails with 404/400."""
+
+    class _JudgeSchema(BaseModel):
+        score: float
+
+    seen_calls: list[dict[str, Any]] = []
+
+    class _Completions404ThenOk:
+        async def create(self, **kwargs: Any) -> Any:
+            seen_calls.append(kwargs)
+            if kwargs.get("response_format") == {"type": "json_object"}:
+                req = httpx.Request("POST", "https://openrouter.ai/api/v1/chat/completions")
+                resp = httpx.Response(404, request=req)
+                raise openai.APIStatusError(
+                    "No endpoints found that can handle the requested parameters.",
+                    response=cast(Any, resp),
+                    body={"error": {"message": "No endpoints found"}},
+                )
+            return SimpleNamespace(
+                choices=[
+                    SimpleNamespace(
+                        message=SimpleNamespace(content='```json\n{"score": 0.88}\n```')
+                    )
+                ],
+                usage=SimpleNamespace(prompt_tokens=90, completion_tokens=12),
+            )
+
+    settings = Settings(
+        app_env="test",
+        openrouter_api_key=SecretStr("or-test-key"),
+        jwt_secret_key=SecretStr("test-jwt-secret-key-at-least-32-bytes-long"),
+    )
+    provider = OpenRouterProvider(
+        settings,
+        openai_client=cast(
+            openai.AsyncOpenAI,
+            SimpleNamespace(chat=SimpleNamespace(completions=_Completions404ThenOk())),
+        ),
+        max_retries=1,
+    )
+    res = await provider.generate_structured(
+        prompt="Grade",
+        system_prompt="Return JSON",
+        response_model=_JudgeSchema,
+        model="deepseek/deepseek-chat-v3-0324",
+    )
+    assert res.parsed.score == 0.88
+    assert len(seen_calls) == 2
+    assert seen_calls[0]["response_format"] == {"type": "json_object"}
+    assert seen_calls[1]["response_format"] is openai.omit
+
+    # Auth / billing errors (401 / 402) must NOT trigger a parameterless retry.
+    auth_calls = 0
+
+    class _Completions401:
+        async def create(self, **_kwargs: Any) -> Any:
+            nonlocal auth_calls
+            auth_calls += 1
+            req = httpx.Request("POST", "https://openrouter.ai/api/v1/chat/completions")
+            resp = httpx.Response(401, request=req)
+            raise openai.AuthenticationError("Invalid API key", response=cast(Any, resp), body=None)
+
+    auth_provider = OpenRouterProvider(
+        settings,
+        openai_client=cast(
+            openai.AsyncOpenAI,
+            SimpleNamespace(chat=SimpleNamespace(completions=_Completions401())),
+        ),
+        max_retries=1,
+    )
+    with pytest.raises(LLMProviderError, match=r"401|Invalid API key"):
+        await auth_provider.generate_structured(
+            prompt="Grade",
+            system_prompt="Return JSON",
+            response_model=_JudgeSchema,
+            model="deepseek/deepseek-chat-v3-0324",
+        )
+    assert auth_calls == 1
+
+    # Upstream provider 403 ("Provider returned error") retries without response_format
+    # and excludes the failing upstream provider.
+    seen_403_calls: list[dict[str, Any]] = []
+
+    class _CompletionsProvider403ThenOk:
+        async def create(self, **kwargs: Any) -> Any:
+            seen_403_calls.append(kwargs)
+            if kwargs.get("response_format") == {"type": "json_object"}:
+                req = httpx.Request("POST", "https://openrouter.ai/api/v1/chat/completions")
+                resp = httpx.Response(403, request=req)
+                raise openai.PermissionDeniedError(
+                    "Error code: 403 - Provider returned error",
+                    response=cast(Any, resp),
+                    body={
+                        "message": "Provider returned error",
+                        "metadata": {"provider_name": "SiliconFlow", "raw": "Forbidden"},
+                    },
+                )
+            return SimpleNamespace(
+                choices=[SimpleNamespace(message=SimpleNamespace(content='{"score": 0.91}'))],
+                usage=SimpleNamespace(prompt_tokens=80, completion_tokens=10),
+            )
+
+    provider_403 = OpenRouterProvider(
+        settings,
+        openai_client=cast(
+            openai.AsyncOpenAI,
+            SimpleNamespace(chat=SimpleNamespace(completions=_CompletionsProvider403ThenOk())),
+        ),
+        max_retries=1,
+    )
+    res_403 = await provider_403.generate_structured(
+        prompt="Grade",
+        system_prompt="Return JSON",
+        response_model=_JudgeSchema,
+        model="deepseek/deepseek-chat-v3-0324",
+    )
+    assert res_403.parsed.score == 0.91
+    assert len(seen_403_calls) == 2
+    assert seen_403_calls[0]["extra_body"] is None
+    assert seen_403_calls[1]["response_format"] is openai.omit
+    assert seen_403_calls[1]["extra_body"] == {"provider": {"ignore": ["SiliconFlow"]}}
+
+    # Account-level 403 (no upstream provider metadata) must NOT retry, and surfaces detail
+    acct_403_calls = 0
+
+    class _CompletionsAccount403:
+        async def create(self, **_kwargs: Any) -> Any:
+            nonlocal acct_403_calls
+            acct_403_calls += 1
+            req = httpx.Request("POST", "https://openrouter.ai/api/v1/chat/completions")
+            resp = httpx.Response(403, request=req)
+            raise openai.PermissionDeniedError(
+                "Key limit exceeded",
+                response=cast(Any, resp),
+                body={
+                    "message": "Key limit exceeded",
+                    "metadata": {"provider_name": "", "raw": "Monthly spend cap hit"},
+                },
+            )
+
+    acct_provider = OpenRouterProvider(
+        settings,
+        openai_client=cast(
+            openai.AsyncOpenAI,
+            SimpleNamespace(chat=SimpleNamespace(completions=_CompletionsAccount403())),
+        ),
+        max_retries=1,
+    )
+    with pytest.raises(LLMProviderError, match=r"HTTP 403: Key limit exceeded — Monthly spend cap"):
+        await acct_provider.generate_structured(
+            prompt="Grade",
+            system_prompt="Return JSON",
+            response_model=_JudgeSchema,
+            model="deepseek/deepseek-chat-v3-0324",
+        )
+    assert acct_403_calls == 1
+
+    # Upstream provider metadata (provider_name + raw) is unpacked for both unwrapped and nested
+    # OpenAI SDK error bodies when both attempts fail.
+    class _CompletionsAlwaysProvider403:
+        def __init__(self, *, nested: bool = False) -> None:
+            self._nested = nested
+
+        async def create(self, **_kwargs: Any) -> Any:
+            req = httpx.Request("POST", "https://openrouter.ai/api/v1/chat/completions")
+            resp = httpx.Response(403, request=req)
+            err_payload: dict[str, Any] = {
+                "message": "Provider returned error",
+                "metadata": {
+                    "provider_name": "SiliconFlow",
+                    "raw": "Account suspended on upstream",
+                },
+            }
+            body: dict[str, Any] = {"error": err_payload} if self._nested else err_payload
+            raise openai.PermissionDeniedError(
+                "Provider returned error",
+                response=cast(Any, resp),
+                body=body,
+            )
+
+    for nested in (False, True):
+        always_403 = OpenRouterProvider(
+            settings,
+            openai_client=cast(
+                openai.AsyncOpenAI,
+                SimpleNamespace(
+                    chat=SimpleNamespace(completions=_CompletionsAlwaysProvider403(nested=nested))
+                ),
+            ),
+            max_retries=1,
+        )
+        with pytest.raises(
+            LLMProviderError,
+            match=(
+                r"HTTP 403 \(SiliconFlow\): Provider returned error — Account suspended on upstream"
+            ),
+        ):
+            await always_403.generate_structured(
+                prompt="Grade",
+                system_prompt="Return JSON",
+                response_model=_JudgeSchema,
+                model="deepseek/deepseek-chat-v3-0324",
+            )
+
+
+async def test_evaluator_captures_sanitized_fallback_reason() -> None:
+    """ArenaEvaluator captures sanitized fallback_reason on error, missing provider, and fails."""
+    redacted = sanitize_fallback_reason(
+        LLMProviderError(
+            "Auth failed with Bearer sk-or-v1-secret1234567890 and api_key=AIzaSySecretKey123456"
+        )
+    )
+    assert "sk-or-v1" not in redacted
+    assert "AIzaSy" not in redacted
+    assert "[REDACTED]" in redacted
+    assert redacted.startswith("LLMProviderError:")
+
+    chunks = [_chunk("Evidence passage.")]
+    err_provider = _StubJudgeProvider(
+        error=LLMProviderError("OpenRouter HTTP 402 using token sk-or-secret99999999")
+    )
+    res = await ArenaEvaluator(llm_provider=err_provider).evaluate_run(
+        query="Q?",
+        mode="ablation",
+        chunks_a=chunks,
+        chunks_b=chunks,
+        response_a="Answer A [1].",
+        response_b="Answer B [1].",
+    )
+    assert res.used_fallback is True
+    assert res.fallback_reason is not None
+    assert "LLMProviderError:" in res.fallback_reason
+    assert "sk-or-secret" not in res.fallback_reason
+    assert "[REDACTED]" in res.fallback_reason
+
+    no_provider_res = await ArenaEvaluator(llm_provider=None, providers={}).evaluate_run(
+        query="Q?",
+        mode="ablation",
+        chunks_a=chunks,
+        chunks_b=chunks,
+        response_a="A [1].",
+        response_b="B [1].",
+    )
+    assert no_provider_res.used_fallback is True
+    assert no_provider_res.fallback_reason is not None
+    assert "No LLM provider configured" in no_provider_res.fallback_reason
+
+    both_failed_res = await ArenaEvaluator(llm_provider=err_provider).evaluate_run(
+        query="Q?",
+        mode="ablation",
+        chunks_a=chunks,
+        chunks_b=chunks,
+        response_a="",
+        response_b="",
+        error_a="err",
+        error_b="err",
+    )
+    assert both_failed_res.used_fallback is True
+    assert both_failed_res.fallback_reason == "Both sides failed or produced empty responses."
+
+    timeout_provider = _StubJudgeProvider(error=TimeoutError())
+    timeout_res = await ArenaEvaluator(
+        llm_provider=timeout_provider,
+        timeout_seconds=12.0,
+    ).evaluate_run(
+        query="Q?",
+        mode="ablation",
+        chunks_a=chunks,
+        chunks_b=chunks,
+        response_a="Answer A [1].",
+        response_b="Answer B [1].",
+    )
+    assert timeout_res.used_fallback is True
+    assert timeout_res.fallback_reason == "TimeoutError: Judge timed out after 12s"

@@ -843,6 +843,76 @@ async def test_clear_arena_runs_enforces_auth_and_session_scope(
         test_app.dependency_overrides.clear()
 
 
+async def test_delete_arena_run_enforces_auth_and_session_scope(
+    test_app: FastAPI,
+    async_client: AsyncClient,
+    test_settings: Settings,
+) -> None:
+    """DELETE /api/v1/arena/runs/{run_id} deletes a single accessible run and guards 401/404."""
+    run_id = uuid4()
+    token, _ = create_access_token(test_settings, role="demo", session_id="sess-del-one")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    unauth = await async_client.delete(f"/api/v1/arena/runs/{run_id}")
+    assert unauth.status_code == 401
+
+    dummy_run = ArenaRun(
+        id=run_id,
+        session_id="sess-del-one",
+        document_id=uuid4(),
+        mode="model_comparison",
+        query="Q?",
+        index_a_id=uuid4(),
+        model_a="gemini-3.5-flash-lite",
+        model_b="openai/gpt-4o-mini",
+        retrieval_a={},
+        response_a="A",
+        response_b="B",
+        metrics_a={},
+        metrics_b={},
+    )
+
+    class _SingleDeleteSession:
+        def __init__(self, *, run_obj: ArenaRun | None) -> None:
+            self._run_obj = run_obj
+            self.deleted: list[Any] = []
+            self.committed = False
+
+        async def scalar(self, _stmt: Any) -> ArenaRun | None:
+            return self._run_obj
+
+        async def delete(self, obj: Any) -> None:
+            self.deleted.append(obj)
+
+        async def commit(self) -> None:
+            self.committed = True
+
+    try:
+        missing_db = _SingleDeleteSession(run_obj=None)
+
+        async def _override_missing() -> AsyncIterator[AsyncSession]:
+            yield missing_db  # type: ignore[misc]
+
+        test_app.dependency_overrides[get_db_session] = _override_missing
+        r404 = await async_client.delete(f"/api/v1/arena/runs/{run_id}", headers=headers)
+        assert r404.status_code == 404
+        assert missing_db.deleted == []
+        assert missing_db.committed is False
+
+        ok_db = _SingleDeleteSession(run_obj=dummy_run)
+
+        async def _override_ok() -> AsyncIterator[AsyncSession]:
+            yield ok_db  # type: ignore[misc]
+
+        test_app.dependency_overrides[get_db_session] = _override_ok
+        r204 = await async_client.delete(f"/api/v1/arena/runs/{run_id}", headers=headers)
+        assert r204.status_code == 204
+        assert ok_db.deleted == [dummy_run]
+        assert ok_db.committed is True
+    finally:
+        test_app.dependency_overrides.clear()
+
+
 async def test_list_arena_runs_supports_cursor_pagination(
     test_app: FastAPI,
     async_client: AsyncClient,
@@ -1699,3 +1769,130 @@ async def test_arena_langfuse_generation_ttft_judge_generation_and_dual_retrieva
     assert judge.input_data["rubric"] == "standard"
     assert judge.usage_details == {"input": 420, "output": 90, "total": 510}
     assert judge.cost_details is not None and judge.cost_details["total"] > 0.0
+
+
+async def test_arena_logs_judge_fallback_reason_warning_and_status_message() -> None:
+    """When LLM Judge falls back, Arena emits fallback_reason in SSE and logs Langfuse warning."""
+    from pydantic import BaseModel
+
+    from chunk_me.observability import ObservabilityClient, SpanHandle, TraceHandle
+    from chunk_me.services.evaluator import ArenaEvaluator
+    from chunk_me.services.llm.base import LLMProviderError, LLMResult
+
+    doc_id = uuid4()
+    idx_a = uuid4()
+    saved_runs: list[ArenaRun] = []
+
+    class _SimpleRetrieval:
+        async def retrieve(self, *_args: Any, **_kwargs: Any) -> RetrieveResponse:
+            return RetrieveResponse(
+                document_id=doc_id,
+                index_id=idx_a,
+                query="Q?",
+                chunks=[_sample_chunk(0, "Evidence.")],
+                near_miss_chunks=[],
+                telemetry=RetrievalTelemetry(
+                    embed_ms=1.0,
+                    db_search_ms=2.0,
+                    rerank_ms=0.0,
+                    total_ms=3.0,
+                    dense_candidates=1,
+                    sparse_candidates=1,
+                    fused_candidates=1,
+                    hydrated_candidates=1,
+                    reranker_enabled=False,
+                    strategy="recursive",
+                ),
+            )
+
+    class _StreamingProvider:
+        async def stream(self, **_kwargs: Any) -> AsyncIterator[LLMStreamEvent]:
+            yield LLMStreamEvent(delta="Answer [1].")
+            yield LLMStreamEvent(
+                is_final=True, input_tokens=20, output_tokens=5, finish_reason="stop"
+            )
+
+    class _FailingJudge:
+        async def generate_structured[T: BaseModel](
+            self,
+            **_kwargs: Any,
+        ) -> LLMResult[T]:
+            raise LLMProviderError("OpenRouter 404: No endpoints found for deepseek")
+
+    class _ObsSpy(SpanHandle):
+        def __init__(self, name: str) -> None:
+            super().__init__(None)
+            self.name = name
+            self.output: Any = None
+            self.metadata: dict[str, Any] | None = None
+            self.level: str | None = None
+            self.status_message: str | None = None
+
+        def update(self, **kwargs: Any) -> None:
+            if kwargs.get("output") is not None:
+                self.output = kwargs["output"]
+            if kwargs.get("metadata") is not None:
+                self.metadata = kwargs["metadata"]
+            if kwargs.get("level") is not None:
+                self.level = kwargs["level"]
+            if kwargs.get("status_message") is not None:
+                self.status_message = kwargs["status_message"]
+
+    class _TraceSpy(TraceHandle):
+        def __init__(self) -> None:
+            super().__init__(None, None, trace_id="trace-fb-1")
+            self.spans: dict[str, _ObsSpy] = {}
+
+        def start_span(self, name: str, **_kwargs: Any) -> SpanHandle:
+            s = _ObsSpy(name)
+            self.spans[name] = s
+            return s
+
+        def start_generation(self, name: str, **_kwargs: Any) -> SpanHandle:
+            s = _ObsSpy(name)
+            self.spans[name] = s
+            return s
+
+    spy_trace = _TraceSpy()
+
+    class _ObsClient(ObservabilityClient):
+        def __init__(self) -> None:
+            super().__init__(None)
+
+        def start_trace(self, **_kwargs: Any) -> TraceHandle:
+            return spy_trace
+
+    service = ArenaService(
+        session_factory=_make_recording_session_factory(saved_runs),
+        retrieval_service=_SimpleRetrieval(),  # type: ignore[arg-type]
+        providers={"gemini": _StreamingProvider()},
+        evaluator=ArenaEvaluator(
+            providers={"openrouter": _FailingJudge()},
+            judge_model="deepseek/deepseek-chat-v3-0324",
+        ),
+        observability=_ObsClient(),
+    )
+    req = ArenaStreamRequest(
+        document_id=doc_id,
+        mode="ablation",
+        query="Q?",
+        index_a_id=idx_a,
+        index_b_id=idx_a,
+        model_a="gemini-3.5-flash-lite",
+        model_b="gemini-3.5-flash-lite",
+        judge_model="deepseek/deepseek-chat-v3-0324",
+    )
+
+    frames = _parse_sse_frames(
+        "".join([frame async for frame in service.stream_run(req, session_id="sess-fb")])
+    )
+    eval_payload = next(p for n, p in frames if n == "eval_result")
+    assert eval_payload["used_fallback"] is True
+    assert "No endpoints found for deepseek" in eval_payload["fallback_reason"]
+
+    judge_obs = spy_trace.spans["llm_judge"]
+    assert judge_obs.level == "WARNING"
+    assert judge_obs.status_message == eval_payload["fallback_reason"]
+    assert judge_obs.metadata is not None
+    assert judge_obs.metadata["fallback_reason"] == eval_payload["fallback_reason"]
+    assert judge_obs.output["fallback_reason"] == eval_payload["fallback_reason"]

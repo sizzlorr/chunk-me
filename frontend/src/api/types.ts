@@ -261,6 +261,7 @@ export interface ArenaEvalResult {
   judge_model: string;
   eval_ms: number;
   used_fallback: boolean;
+  fallback_reason?: string | null;
   rubric?: EvalRubric;
 }
 

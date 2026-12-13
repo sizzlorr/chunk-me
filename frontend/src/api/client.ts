@@ -201,6 +201,12 @@ export const apiClient = {
     });
   },
 
+  async deleteArenaRun(runId: string): Promise<void> {
+    await apiFetch<void>(`/api/v1/arena/runs/${runId}`, {
+      method: "DELETE",
+    });
+  },
+
   async getArenaBenchmarks(documentId: string): Promise<ArenaBenchmarksResponse> {
     return apiFetch<ArenaBenchmarksResponse>(
       `/api/v1/arena/benchmarks?document_id=${encodeURIComponent(documentId)}`

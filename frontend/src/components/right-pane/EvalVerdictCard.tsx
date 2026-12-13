@@ -318,6 +318,14 @@ export function EvalVerdictCard({
           failed={bFailed}
           strictCitations={strictCitationsB}
         />
+        {evalResult.used_fallback && evalResult.fallback_reason && (
+          <div className="flex items-start gap-1.5 rounded border border-amber-500/25 bg-amber-950/25 px-2 py-1.5 text-xs text-amber-200">
+            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+            <span className="break-words">
+              <span className="font-semibold">Fallback reason:</span> {evalResult.fallback_reason}
+            </span>
+          </div>
+        )}
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-xs text-slate-400">
@@ -327,7 +335,9 @@ export function EvalVerdictCard({
             position="top"
             content={
               evalResult.used_fallback
-                ? "The AI judge wasn't available, so scores were estimated automatically from citation checks."
+                ? evalResult.fallback_reason
+                  ? `The AI judge fell back to citation checks: ${evalResult.fallback_reason}`
+                  : "The AI judge wasn't available, so scores were estimated automatically from citation checks."
                 : "The AI model that graded this run. Each answer is scored separately so order doesn't bias the verdict."
             }
           >

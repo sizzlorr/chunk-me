@@ -54,6 +54,14 @@ MODEL_CATALOG: tuple[ModelSpec, ...] = (
         context_window=131_072,
     ),
     ModelSpec(
+        id="deepseek/deepseek-v3.2",
+        label="DeepSeek V3.2",
+        provider="openrouter",
+        input_cost_per_1m=0.28,
+        output_cost_per_1m=0.42,
+        context_window=163_840,
+    ),
+    ModelSpec(
         id="deepseek/deepseek-chat-v3-0324",
         label="DeepSeek V3 0324",
         provider="openrouter",

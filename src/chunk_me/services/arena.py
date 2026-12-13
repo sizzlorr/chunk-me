@@ -472,9 +472,12 @@ class ArenaService:
             metadata={
                 "eval_ms": eval_result.eval_ms,
                 "used_fallback": eval_result.used_fallback,
+                "fallback_reason": eval_result.fallback_reason,
                 "rubric": eval_result.rubric,
                 "judge_calls": judge_usage.llm_calls,
             },
+            level="WARNING" if eval_result.used_fallback else "DEFAULT",
+            status_message=eval_result.fallback_reason if eval_result.used_fallback else None,
         )
         judge_span.end()
 

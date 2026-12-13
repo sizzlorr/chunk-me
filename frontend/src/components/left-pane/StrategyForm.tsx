@@ -490,12 +490,12 @@ export function StrategyForm({
         </div>
       )}
 
-      <label className="flex items-center gap-2 rounded-lg border border-slate-800/90 bg-slate-950/70 px-2.5 py-1.5 text-xs text-slate-300">
+      <label className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-slate-300">
         <input
           type="checkbox"
           checked={config.contextual_prefix ?? false}
           onChange={(event) => setConfig({ ...config, contextual_prefix: event.target.checked })}
-          className="rounded border-slate-600 bg-slate-900 text-cyan-500"
+          className="rounded text-cyan-500"
         />
         <Tooltip
           align="left"

@@ -320,6 +320,34 @@ async def clear_arena_runs(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+@router.delete("/arena/runs/{run_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_arena_run(
+    run_id: UUID,
+    session: SessionClaims = Depends(get_current_session),
+    db: AsyncSession = Depends(get_db_session),
+) -> Response:
+    """Delete a single saved Arena run belonging to the current session."""
+    stmt = (
+        select(ArenaRun)
+        .join(Document, ArenaRun.document_id == Document.id)
+        .where(
+            ArenaRun.id == run_id,
+            ArenaRun.session_id == session.session_id,
+            Document.is_demo.is_(True) | (Document.session_id == session.session_id),
+        )
+    )
+    run = await db.scalar(stmt)
+    if run is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Arena run {run_id} was not found.",
+        )
+
+    await db.delete(run)
+    await db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @router.post("/arena/stream")
 async def stream_arena_comparison(
     payload: ArenaStreamRequest,

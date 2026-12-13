@@ -19,6 +19,9 @@ from chunk_me.services.llm.catalog import calculate_cost_usd, get_model_spec
 
 _CODE_SEGMENT_RE = re.compile(r"```[\s\S]*?```|`[^`\n]+`")
 _CITATION_GROUP_RE = re.compile(r"(?<!!)\[(\d{1,3}(?:\s*[,;]\s*\d{1,3})*)\](?!\(|:)")
+_SECRET_BEARER_RE = re.compile(r"(Bearer\s+)[A-Za-z0-9._\-]+", re.IGNORECASE)
+_SECRET_TOKEN_RE = re.compile(r"\b(?:sk-or-v1-|sk-or-|sk-|AIza)[A-Za-z0-9_\-]{8,}")
+_SECRET_PARAM_RE = re.compile(r"((?:api_?key|token|secret)\s*[=:]\s*)[^\s,;\"']+", re.IGNORECASE)
 _TIE_EPSILON = 0.03
 _FULL_ABSTENTION_RELEVANCY_CAP = 0.1
 _PARTIAL_ABSTENTION_RELEVANCY_CAP = 0.45
@@ -47,9 +50,40 @@ class _SideEvalOutcome:
     score: SideEvalScore
     used_fallback: bool
     abstention: AbstentionLevel
+    fallback_reason: str | None = None
     input_tokens: int = 0
     output_tokens: int = 0
     llm_calls: int = 0
+
+
+def sanitize_fallback_reason(exc: BaseException | str, *, max_len: int = 240) -> str:
+    """Format a concise, single-line fallback reason with API keys and tokens redacted."""
+    if isinstance(exc, BaseException):
+        raw = f"{type(exc).__name__}: {exc}" if str(exc).strip() else type(exc).__name__
+    else:
+        raw = exc
+    collapsed = " ".join(raw.split())
+    redacted = _SECRET_BEARER_RE.sub(r"\1[REDACTED]", collapsed)
+    redacted = _SECRET_TOKEN_RE.sub("[REDACTED]", redacted)
+    redacted = _SECRET_PARAM_RE.sub(r"\1[REDACTED]", redacted)
+    if len(redacted) <= max_len:
+        return redacted
+    return redacted[: max_len - 3].rstrip() + "..."
+
+
+def _combine_fallback_reasons(
+    reason_a: str | None,
+    reason_b: str | None,
+) -> str | None:
+    if reason_a and reason_b:
+        if reason_a == reason_b:
+            return reason_a
+        return f"Side A: {reason_a} | Side B: {reason_b}"
+    if reason_a:
+        return f"Side A: {reason_a}"
+    if reason_b:
+        return f"Side B: {reason_b}"
+    return None
 
 
 _SINGLE_SIDE_JUDGE_PROMPT = (
@@ -385,6 +419,7 @@ class ArenaEvaluator:
                 ),
                 used_fallback=True,
                 abstention="none",
+                fallback_reason=f"No LLM provider configured for judge model '{judge_model}'.",
             )
 
         reference_chunks = _extract_reference_context_diff(chunks, other_chunks)
@@ -414,11 +449,18 @@ class ArenaEvaluator:
                 )
             parsed = result.parsed
         except (TimeoutError, LLMProviderError, MissingLLMApiKeyError, ValueError) as exc:
+            reason = (
+                sanitize_fallback_reason(
+                    f"TimeoutError: Judge timed out after {self._timeout_seconds:g}s"
+                )
+                if isinstance(exc, TimeoutError)
+                else sanitize_fallback_reason(exc)
+            )
             self._logger.warning(
                 "arena_judge_side_fallback",
                 side=side,
                 judge_model=judge_model,
-                error=str(exc),
+                error=reason,
             )
             return _SideEvalOutcome(
                 score=_fallback_side_score(
@@ -429,6 +471,7 @@ class ArenaEvaluator:
                 ),
                 used_fallback=True,
                 abstention="none",
+                fallback_reason=reason,
             )
 
         input_tokens = result.input_tokens or (count_tokens(system_prompt) + count_tokens(prompt))
@@ -546,6 +589,7 @@ class ArenaEvaluator:
                     judge_model=active_judge_model,
                     eval_ms=elapsed_ms,
                     used_fallback=True,
+                    fallback_reason="Both sides failed or produced empty responses.",
                     rubric=rubric,
                 ),
                 JudgeUsage(),
@@ -587,6 +631,11 @@ class ArenaEvaluator:
         outcome_b = task_b.result()
 
         used_fallback = outcome_a.used_fallback or outcome_b.used_fallback
+        fallback_reason = (
+            _combine_fallback_reasons(outcome_a.fallback_reason, outcome_b.fallback_reason)
+            if used_fallback
+            else None
+        )
         winner, reasoning = self._derive_verdict(
             a_failed=a_failed,
             b_failed=b_failed,
@@ -622,6 +671,7 @@ class ArenaEvaluator:
                 judge_model=active_judge_model,
                 eval_ms=elapsed_ms,
                 used_fallback=used_fallback,
+                fallback_reason=fallback_reason,
                 rubric=rubric,
             ),
             usage,
