@@ -9,7 +9,7 @@ import {
 import type { ActiveCitationPreview, ArenaRunRead, DocumentSummary } from "./api/types";
 import { Header } from "./components/Header";
 import { LoginGate } from "./components/LoginGate";
-import { CenterArenaPane } from "./components/center-pane/CenterArenaPane";
+import { CenterArenaPane, type ArenaOpenDrawer } from "./components/center-pane/CenterArenaPane";
 import { LeftPane } from "./components/left-pane/LeftPane";
 import { RightTelemetryPane } from "./components/right-pane/RightTelemetryPane";
 import { Tooltip } from "./components/ui/Tooltip";
@@ -54,6 +54,7 @@ export default function App() {
   const [evaluating, setEvaluating] = useState(false);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [citationPreview, setCitationPreview] = useState<ActiveCitationPreview | null>(null);
+  const [arenaDrawer, setArenaDrawer] = useState<ArenaOpenDrawer>("none");
 
   useEffect(() => {
     try {
@@ -104,6 +105,7 @@ export default function App() {
     setEvaluating(false);
     setSelectedRunId(null);
     setCitationPreview(null);
+    setArenaDrawer("none");
     setAuth(null);
   }, []);
 
@@ -154,14 +156,14 @@ export default function App() {
 
         <div
           aria-hidden={!leftOpen}
-          className={`absolute inset-y-0 left-0 z-30 h-full w-[340px] max-w-[85vw] transition-[transform,width] duration-300 ease-out motion-reduce:transition-none lg:static lg:z-auto lg:max-w-none lg:shrink-0 lg:overflow-hidden ${
+          className={`absolute inset-y-0 left-0 z-30 h-full w-[300px] max-w-[85vw] transition-[transform,width] duration-300 ease-out motion-reduce:transition-none lg:static lg:z-auto lg:max-w-none lg:shrink-0 lg:overflow-hidden ${
             leftOpen
-              ? "translate-x-0 shadow-2xl lg:w-[350px] lg:shadow-none 2xl:w-[390px]"
+              ? "translate-x-0 shadow-2xl lg:w-[300px] lg:shadow-none xl:w-[312px] 2xl:w-[360px]"
               : "pointer-events-none -translate-x-full lg:w-0 lg:translate-x-0"
           }`}
         >
           <div
-            className={`h-full w-[340px] max-w-[85vw] transition-transform duration-300 ease-out motion-reduce:transition-none lg:w-[350px] lg:max-w-none 2xl:w-[390px] ${
+            className={`relative h-full w-[300px] max-w-[85vw] transition-transform duration-300 ease-out motion-reduce:transition-none lg:w-[300px] lg:max-w-none xl:w-[312px] 2xl:w-[360px] ${
               leftOpen ? "translate-x-0" : "lg:-translate-x-full"
             }`}
           >
@@ -171,86 +173,81 @@ export default function App() {
               onDocumentChange={setSelectedDocument}
               onCollapse={() => setLeftOpen(false)}
             />
+            {arenaDrawer !== "none" && (
+              <div
+                aria-hidden="true"
+                onClick={() => setArenaDrawer("none")}
+                className="absolute inset-0 z-40 bg-slate-950/60 backdrop-blur-[2px]"
+              />
+            )}
           </div>
         </div>
 
         <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
-          <div
-            className={`absolute left-0 top-1/2 z-30 -translate-y-1/2 ${
-              leftOpen ? "hidden lg:block" : "block"
-            }`}
-          >
-            <Tooltip
-              align="left"
-              position="top"
-              focusable={false}
-              content={leftOpen ? "Hide Documents panel" : "Show Documents panel"}
-            >
-              <button
-                type="button"
-                onClick={() => setLeftOpen((prev) => !prev)}
-                aria-label={leftOpen ? "Hide Documents panel" : "Show Documents panel"}
-                aria-expanded={leftOpen}
-                className="flex items-center justify-center rounded-r-lg border border-l-0 border-slate-700/75 bg-slate-900/90 px-0.5 py-4 text-slate-400 shadow-md backdrop-blur-sm transition-all duration-200 hover:border-cyan-500/60 hover:bg-slate-800 hover:px-1 hover:text-cyan-200"
+          {!leftOpen && arenaDrawer === "none" && (
+            <div className="absolute left-0 top-1/2 z-30 -translate-y-1/2">
+              <Tooltip
+                align="left"
+                position="top"
+                focusable={false}
+                content="Show Documents panel"
               >
-                {leftOpen ? (
-                  <ChevronLeft className="h-3.5 w-3.5" />
-                ) : (
+                <button
+                  type="button"
+                  onClick={() => setLeftOpen(true)}
+                  aria-label="Show Documents panel"
+                  aria-expanded={false}
+                  className="flex items-center justify-center rounded-r-lg border border-l-0 border-slate-700/75 bg-slate-900/90 px-0.5 py-4 text-slate-400 shadow-md backdrop-blur-sm transition-all duration-200 hover:border-cyan-500/60 hover:bg-slate-800 hover:px-1 hover:text-cyan-200"
+                >
                   <ChevronRight className="h-3.5 w-3.5" />
-                )}
-              </button>
-            </Tooltip>
-          </div>
+                </button>
+              </Tooltip>
+            </div>
+          )}
 
           <CenterArenaPane
             selectedDocument={selectedDocument}
             selectedRunId={selectedRunId}
+            openDrawer={arenaDrawer}
+            onOpenDrawerChange={setArenaDrawer}
             onSelectRun={setSelectedRunId}
             onOpenTelemetry={() => setRightOpen(true)}
             onRunsChange={handleRunsChange}
             onSelectCitation={handleSelectCitation}
           />
 
-          <div
-            className={`absolute right-0 top-1/2 z-30 -translate-y-1/2 ${
-              rightOpen ? "hidden lg:block" : "block"
-            }`}
-          >
-            <Tooltip
-              align="right"
-              position="top"
-              focusable={false}
-              content={rightOpen ? "Hide Telemetry & Evals panel" : "Show Telemetry & Evals panel"}
-            >
-              <button
-                type="button"
-                onClick={() => setRightOpen((prev) => !prev)}
-                aria-label={
-                  rightOpen ? "Hide Telemetry & Evals panel" : "Show Telemetry & Evals panel"
-                }
-                aria-expanded={rightOpen}
-                className="flex items-center justify-center rounded-l-lg border border-r-0 border-slate-700/75 bg-slate-900/90 px-0.5 py-4 text-slate-400 shadow-md backdrop-blur-sm transition-all duration-200 hover:border-indigo-500/60 hover:bg-slate-800 hover:px-1 hover:text-indigo-200"
+          {!rightOpen && arenaDrawer === "none" && (
+            <div className="absolute right-0 top-1/2 z-30 -translate-y-1/2">
+              <Tooltip
+                align="right"
+                position="top"
+                focusable={false}
+                content="Show Telemetry & Evals panel"
               >
-                {rightOpen ? (
-                  <ChevronRight className="h-3.5 w-3.5" />
-                ) : (
+                <button
+                  type="button"
+                  onClick={() => setRightOpen(true)}
+                  aria-label="Show Telemetry & Evals panel"
+                  aria-expanded={false}
+                  className="flex items-center justify-center rounded-l-lg border border-r-0 border-slate-700/75 bg-slate-900/90 px-0.5 py-4 text-slate-400 shadow-md backdrop-blur-sm transition-all duration-200 hover:border-indigo-500/60 hover:bg-slate-800 hover:px-1 hover:text-indigo-200"
+                >
                   <ChevronLeft className="h-3.5 w-3.5" />
-                )}
-              </button>
-            </Tooltip>
-          </div>
+                </button>
+              </Tooltip>
+            </div>
+          )}
         </div>
 
         <div
           aria-hidden={!rightOpen}
-          className={`absolute inset-y-0 right-0 z-30 h-full w-[340px] max-w-[85vw] transition-[transform,width] duration-300 ease-out motion-reduce:transition-none lg:static lg:z-auto lg:max-w-none lg:shrink-0 lg:overflow-hidden ${
+          className={`absolute inset-y-0 right-0 z-30 h-full w-[308px] max-w-[85vw] transition-[transform,width] duration-300 ease-out motion-reduce:transition-none lg:static lg:z-auto lg:max-w-none lg:shrink-0 lg:overflow-hidden ${
             rightOpen
-              ? "translate-x-0 shadow-2xl lg:w-[340px] lg:shadow-none 2xl:w-[380px]"
+              ? "translate-x-0 shadow-2xl lg:w-[308px] lg:shadow-none xl:w-[320px] 2xl:w-[360px]"
               : "pointer-events-none translate-x-full lg:w-0 lg:translate-x-0"
           }`}
         >
           <div
-            className={`h-full w-[340px] max-w-[85vw] transition-transform duration-300 ease-out motion-reduce:transition-none lg:w-[340px] lg:max-w-none 2xl:w-[380px] ${
+            className={`relative h-full w-[308px] max-w-[85vw] transition-transform duration-300 ease-out motion-reduce:transition-none lg:w-[308px] lg:max-w-none xl:w-[320px] 2xl:w-[360px] ${
               rightOpen ? "translate-x-0" : "lg:translate-x-full"
             }`}
           >
@@ -262,6 +259,13 @@ export default function App() {
               highlightedCitation={citationPreview}
               onCollapse={() => setRightOpen(false)}
             />
+            {arenaDrawer !== "none" && (
+              <div
+                aria-hidden="true"
+                onClick={() => setArenaDrawer("none")}
+                className="absolute inset-0 z-40 bg-slate-950/60 backdrop-blur-[2px]"
+              />
+            )}
           </div>
         </div>
       </main>

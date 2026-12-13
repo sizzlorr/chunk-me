@@ -73,7 +73,7 @@ function ScoreMetricRow({
           };
 
   return (
-    <div className="space-y-1.5 rounded-lg border border-slate-800/70 bg-slate-950/40 px-2.5 py-2">
+    <div className="space-y-1 rounded-lg border border-slate-800/70 bg-slate-950/40 px-2.5 py-1.5">
       <div className="flex items-center justify-between gap-2 text-xs">
         <Tooltip align="left" position="bottom" content={tooltip}>
           <span className="cursor-help font-medium text-slate-200 transition-colors hover:text-white">
@@ -97,7 +97,7 @@ function ScoreMetricRow({
           </span>
         </div>
 
-        <div className="flex h-2 w-full overflow-hidden rounded-full bg-slate-800/90">
+        <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-slate-800/90">
           {total > 0 && (
             <>
               <div

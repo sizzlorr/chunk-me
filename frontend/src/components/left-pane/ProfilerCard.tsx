@@ -1,10 +1,18 @@
-import { AlertTriangle, Bot, Sparkles } from "lucide-react";
+import { AlertTriangle, Bot, ChevronDown, Sparkles } from "lucide-react";
+import { useEffect, useState } from "react";
 import type {
   ConfidenceTier,
   DocumentFeatures,
   ProfilerRecommendation,
 } from "../../api/types";
 import { Tooltip } from "../ui/Tooltip";
+
+function formatCompactTokens(tokens: number): string {
+  if (tokens >= 1000) {
+    return `${(tokens / 1000).toFixed(1).replace(/\.0$/, "")}k`;
+  }
+  return String(tokens);
+}
 
 interface ProfilerCardProps {
   features: DocumentFeatures;
@@ -47,6 +55,14 @@ function formatTierLabel(tier: ConfidenceTier): string {
 }
 
 export function ProfilerCard({ features, recommendation }: ProfilerCardProps) {
+  const [expanded, setExpanded] = useState<boolean>(() => Boolean(recommendation));
+
+  useEffect(() => {
+    if (recommendation) {
+      setExpanded(true);
+    }
+  }, [recommendation]);
+
   const p95Tokens = features.paragraph_token_p95 ?? 0;
   const maxCodeTokens = features.max_code_block_tokens ?? 0;
   const lateCodePct = Math.round((features.late_code_ratio ?? 0) * 100);
@@ -125,15 +141,33 @@ export function ProfilerCard({ features, recommendation }: ProfilerCardProps) {
         .join(" ")
     : "";
 
+  const compactSummaryParts = [
+    features.detected_format.toUpperCase(),
+    `${features.page_count}p`,
+    `${formatCompactTokens(features.token_count)} tok`,
+    `${features.header_count} hdr`,
+    `${features.table_line_count} tbl`,
+  ];
+
   return (
-    <div className="space-y-3 rounded-xl border border-indigo-500/30 bg-indigo-950/20 p-3">
+    <div className="space-y-2.5 rounded-xl border border-indigo-500/30 bg-indigo-950/20 p-2.5">
       <div className="flex items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-1.5 text-sm font-semibold text-indigo-200">
+        <button
+          type="button"
+          onClick={() => setExpanded((prev) => !prev)}
+          aria-expanded={expanded}
+          className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-sm font-semibold text-indigo-200 transition hover:text-indigo-100"
+        >
           <Bot className="h-4 w-4 shrink-0 text-indigo-400" />
           <span className="truncate" title={heading}>
             {heading}
           </span>
-        </div>
+          <ChevronDown
+            className={`h-3.5 w-3.5 shrink-0 text-indigo-400 transition-transform ${
+              expanded ? "rotate-180" : ""
+            }`}
+          />
+        </button>
         {recommendation && tier && (
           <Tooltip
             align="right"
@@ -152,60 +186,68 @@ export function ProfilerCard({ features, recommendation }: ProfilerCardProps) {
         )}
       </div>
 
-      <div className="grid grid-cols-3 gap-1.5">
-        {stats.map((stat) => {
-          const tile = (
-            <div
-              className={`w-full min-w-0 rounded-lg border border-slate-800/80 bg-slate-950/60 px-2.5 py-1.5 transition-colors hover:border-slate-700 ${
-                stat.tooltip ? "cursor-help" : ""
-              }`}
-            >
-              <div className="text-xs text-slate-400">{stat.label}</div>
-              <div className="truncate font-mono text-xs font-medium text-slate-200">
-                {stat.value}
-              </div>
-            </div>
-          );
+      {!expanded ? (
+        <div className="truncate font-mono text-[11px] text-slate-400">
+          {compactSummaryParts.join(" · ")}
+        </div>
+      ) : (
+        <>
+          <div className="grid grid-cols-3 gap-1.5">
+            {stats.map((stat) => {
+              const tile = (
+                <div
+                  className={`w-full min-w-0 rounded-lg border border-slate-800/80 bg-slate-950/60 px-2 py-1 transition-colors hover:border-slate-700 ${
+                    stat.tooltip ? "cursor-help" : ""
+                  }`}
+                >
+                  <div className="text-[11px] text-slate-400">{stat.label}</div>
+                  <div className="truncate font-mono text-xs font-medium text-slate-200">
+                    {stat.value}
+                  </div>
+                </div>
+              );
 
-          if (!stat.tooltip) {
-            return <div key={stat.label}>{tile}</div>;
-          }
+              if (!stat.tooltip) {
+                return <div key={stat.label}>{tile}</div>;
+              }
 
-          return (
-            <Tooltip
-              key={stat.label}
-              align={stat.align}
-              position="top"
-              className="w-full"
-              content={stat.tooltip}
-            >
-              {tile}
-            </Tooltip>
-          );
-        })}
-      </div>
-
-      {recommendation && (
-        <div className="space-y-2 rounded-lg border border-indigo-500/20 bg-slate-950/60 p-3 text-sm leading-relaxed text-slate-300">
-          <div className="text-xs font-semibold uppercase tracking-wider text-indigo-300">
-            Recommended: {recommendation.recommended_config.strategy.replace("_", "-")}
+              return (
+                <Tooltip
+                  key={stat.label}
+                  align={stat.align}
+                  position="top"
+                  className="w-full"
+                  content={stat.tooltip}
+                >
+                  {tile}
+                </Tooltip>
+              );
+            })}
           </div>
-          <p>{recommendation.reasoning}</p>
 
-          {riskWarnings.length > 0 && (
-            <div className="rounded-lg border border-amber-500/30 bg-amber-950/25 p-2.5 text-xs text-amber-100/90">
-              <div className="mb-1 flex items-center gap-1.5 font-semibold text-amber-200">
-                <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" />
-                <span>Risk &amp; Trade-offs</span>
+          {recommendation && (
+            <div className="space-y-2 rounded-lg border border-indigo-500/20 bg-slate-950/60 p-2.5 text-sm leading-relaxed text-slate-300">
+              <div className="text-xs font-semibold uppercase tracking-wider text-indigo-300">
+                Recommended: {recommendation.recommended_config.strategy.replace("_", "-")}
               </div>
-              <ul className="list-disc space-y-1 pl-4 leading-snug text-amber-100/85">
-                {riskWarnings.map((warning) => (
-                  <li key={warning}>{warning}</li>
-                ))}
-              </ul>
+              <p>{recommendation.reasoning}</p>
+
+              {riskWarnings.length > 0 && (
+                <div className="rounded-lg border border-amber-500/30 bg-amber-950/25 p-2 text-xs text-amber-100/90">
+                  <div className="mb-1 flex items-center gap-1.5 font-semibold text-amber-200">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+                    <span>Risk &amp; Trade-offs</span>
+                  </div>
+                  <ul className="list-disc space-y-1 pl-4 leading-snug text-amber-100/85">
+                    {riskWarnings.map((warning) => (
+                      <li key={warning}>{warning}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             </div>
           )}
-        </div>
+        </>
       )}
     </div>
   );

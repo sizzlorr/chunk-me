@@ -109,6 +109,26 @@ export interface ProfilerRecommendation {
   used_fallback: boolean;
 }
 
+export type QuestionCategory =
+  | "fact_lookup"
+  | "multi_chunk_synthesis"
+  | "tail_retrieval"
+  | "comparison"
+  | "abstention_probe";
+
+export interface SuggestedQuestion {
+  question: string;
+  category: QuestionCategory;
+  rationale: string;
+}
+
+export interface SuggestQuestionsResponse {
+  document_id: string;
+  questions: SuggestedQuestion[];
+  model: string;
+  cached: boolean;
+}
+
 export interface DocumentSummary {
   id: string;
   filename: string;
@@ -190,6 +210,7 @@ export interface ArenaStreamRequest {
   rrf_k?: number;
   temperature?: number;
   judge_model?: string | null;
+  run_eval?: boolean;
   config_a?: SidePipelineConfig | null;
   config_b?: SidePipelineConfig | null;
 }

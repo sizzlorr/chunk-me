@@ -5,9 +5,9 @@ import re
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from chunk_me.core.logging import get_logger
 from chunk_me.schemas.arena import ArenaMode, ArenaSide
@@ -124,7 +124,11 @@ _SINGLE_SIDE_JUDGE_PROMPT = (
     '0.1 = honest full refusal / abstention="full"; 0.0 = off-topic.\n'
     "   - citation_accuracy: 1.0 = inline [n] citations accurately point to supporting "
     'passages (or abstention="full" with no invalid indices); penalize uncited factual '
-    "claims or citing wrong/out-of-range chunk numbers."
+    "claims or citing wrong/out-of-range chunk numbers.\n"
+    "7. Output ONLY a flat JSON object whose top-level keys are: "
+    "`abstention`, `unsupported_claims`, `missing_details`, `notes`, "
+    "`faithfulness`, `answer_relevancy`, and `citation_accuracy`. "
+    "NEVER omit the three numeric score fields or nest them inside a `scores` sub-object."
 )
 
 _SINGLE_SIDE_JUDGE_PROMPT_NO_CITATIONS = (
@@ -164,7 +168,11 @@ _SINGLE_SIDE_JUDGE_PROMPT_NO_CITATIONS = (
     'sub-item (missing_details=[], abstention="none"); 0.8-0.9 = omits 1 concrete '
     "sub-item out of several (e.g. 5/6 items); 0.6-0.75 = omits 2+ sub-items; "
     '0.4 = partial answer / abstention="partial" (missed requested entities or comparisons); '
-    '0.1 = honest full refusal / abstention="full"; 0.0 = off-topic.'
+    '0.1 = honest full refusal / abstention="full"; 0.0 = off-topic.\n'
+    "8. Output ONLY a flat JSON object whose top-level keys are: "
+    "`abstention`, `unsupported_claims`, `missing_details`, `notes`, "
+    "`faithfulness`, `answer_relevancy`, and `citation_accuracy`. "
+    "NEVER omit the three numeric score fields or nest them inside a `scores` sub-object."
 )
 
 
@@ -178,6 +186,20 @@ class _SingleSideJudgeOutput(BaseModel):
     faithfulness: float = Field(ge=0.0, le=1.0)
     answer_relevancy: float = Field(ge=0.0, le=1.0)
     citation_accuracy: float = Field(ge=0.0, le=1.0)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _flatten_nested_scores(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        nested = data.get("scores")
+        if not isinstance(nested, dict):
+            return data
+        merged = dict(data)
+        for key in ("faithfulness", "answer_relevancy", "citation_accuracy"):
+            if key not in merged and key in nested:
+                merged[key] = nested[key]
+        return merged
 
 
 def _clamp01(value: float) -> float:

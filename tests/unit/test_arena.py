@@ -1896,3 +1896,116 @@ async def test_arena_logs_judge_fallback_reason_warning_and_status_message() -> 
     assert judge_obs.metadata is not None
     assert judge_obs.metadata["fallback_reason"] == eval_payload["fallback_reason"]
     assert judge_obs.output["fallback_reason"] == eval_payload["fallback_reason"]
+
+
+async def test_arena_run_eval_false_skips_judge_and_langfuse_span() -> None:
+    """When run_eval=False, ArenaService skips ArenaEvaluator, eval_result SSE, and llm_judge."""
+    from pydantic import BaseModel
+
+    from chunk_me.observability import ObservabilityClient, SpanHandle, TraceHandle
+    from chunk_me.services.evaluator import ArenaEvaluator
+    from chunk_me.services.llm.base import LLMResult
+
+    doc_id = uuid4()
+    idx_a = uuid4()
+    saved_runs: list[ArenaRun] = []
+
+    class _SimpleRetrieval:
+        async def retrieve(self, *_args: Any, **_kwargs: Any) -> RetrieveResponse:
+            return RetrieveResponse(
+                document_id=doc_id,
+                index_id=idx_a,
+                query="Q?",
+                chunks=[_sample_chunk(0, "Evidence.")],
+                near_miss_chunks=[],
+                telemetry=RetrievalTelemetry(
+                    embed_ms=1.0,
+                    db_search_ms=2.0,
+                    rerank_ms=0.0,
+                    total_ms=3.0,
+                    dense_candidates=1,
+                    sparse_candidates=1,
+                    fused_candidates=1,
+                    hydrated_candidates=1,
+                    reranker_enabled=False,
+                    strategy="recursive",
+                ),
+            )
+
+    class _StreamingProvider:
+        async def stream(self, **_kwargs: Any) -> AsyncIterator[LLMStreamEvent]:
+            yield LLMStreamEvent(delta="Fast answer [1].")
+            yield LLMStreamEvent(
+                is_final=True, input_tokens=20, output_tokens=5, finish_reason="stop"
+            )
+
+    class _UnusedJudge:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def generate_structured[T: BaseModel](
+            self,
+            **_kwargs: Any,
+        ) -> LLMResult[T]:
+            self.calls += 1
+            raise AssertionError("Judge should not be called when run_eval=False")
+
+    class _ObsSpy(SpanHandle):
+        def __init__(self, name: str) -> None:
+            super().__init__(None)
+            self.name = name
+
+    class _TraceSpy(TraceHandle):
+        def __init__(self) -> None:
+            super().__init__(None, None, trace_id="trace-noeval")
+            self.spans: dict[str, _ObsSpy] = {}
+
+        def start_span(self, name: str, **_kwargs: Any) -> SpanHandle:
+            s = _ObsSpy(name)
+            self.spans[name] = s
+            return s
+
+        def start_generation(self, name: str, **_kwargs: Any) -> SpanHandle:
+            s = _ObsSpy(name)
+            self.spans[name] = s
+            return s
+
+    spy_trace = _TraceSpy()
+
+    class _ObsClient(ObservabilityClient):
+        def __init__(self) -> None:
+            super().__init__(None)
+
+        def start_trace(self, **_kwargs: Any) -> TraceHandle:
+            return spy_trace
+
+    judge_stub = _UnusedJudge()
+    service = ArenaService(
+        session_factory=_make_recording_session_factory(saved_runs),
+        retrieval_service=_SimpleRetrieval(),  # type: ignore[arg-type]
+        providers={"gemini": _StreamingProvider()},
+        evaluator=ArenaEvaluator(llm_provider=judge_stub),
+        observability=_ObsClient(),
+    )
+    req = ArenaStreamRequest(
+        document_id=doc_id,
+        mode="ablation",
+        query="Q?",
+        index_a_id=idx_a,
+        index_b_id=idx_a,
+        model_a="gemini-3.5-flash-lite",
+        model_b="gemini-3.5-flash-lite",
+        run_eval=False,
+    )
+
+    frames = _parse_sse_frames(
+        "".join([frame async for frame in service.stream_run(req, session_id="sess-noeval")])
+    )
+    event_names = [name for name, _ in frames]
+    assert "streams_done" not in event_names
+    assert "eval_result" not in event_names
+    assert "done" in event_names
+    assert "llm_judge" not in spy_trace.spans
+    assert judge_stub.calls == 0
+    assert len(saved_runs) == 1
+    assert saved_runs[0].eval_result is None

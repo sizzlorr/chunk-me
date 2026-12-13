@@ -1,4 +1,4 @@
-import { Columns2, Loader2, Send, Square } from "lucide-react";
+import { Columns2, Loader2, RefreshCw, Send, Sparkles, Square, X } from "lucide-react";
 import {
   useCallback,
   useEffect,
@@ -6,8 +6,10 @@ import {
   useMemo,
   useRef,
   useState,
+  type Dispatch,
   type FormEvent,
   type KeyboardEvent,
+  type SetStateAction,
   type UIEvent,
 } from "react";
 import { ApiError, apiClient } from "../../api/client";
@@ -16,13 +18,25 @@ import type {
   ArenaMode,
   ArenaRunRead,
   ArenaSide,
+  ArenaStreamRequest,
   DocumentSummary,
   ModelCatalogItem,
+  QuestionCategory,
   SidePipelineConfig,
+  SuggestQuestionsResponse,
 } from "../../api/types";
 import { createSideConfig } from "../../utils/pipelineConfig";
+import { ConfirmModal } from "../ui/ConfirmModal";
 import { ArenaControls, type ExperimentPresetId } from "./ArenaControls";
 import { ArenaRunCard, type RetryModelOverride } from "./ArenaRunCard";
+import {
+  BatchRunnerPanel,
+  type BatchPacingSeconds,
+  type BatchQueueItem,
+  type BatchRunnerStatus,
+} from "./BatchRunnerPanel";
+import { BatchScorecard } from "./BatchScorecard";
+import { resolveModelDisplay } from "./ModelSelect";
 import { useArenaStream } from "./useArenaStream";
 
 const ARENA_PAGE_SIZE = 10;
@@ -39,9 +53,50 @@ function isUnavailableModelError(errorMessage: string | null): boolean {
   );
 }
 
+function formatQuestionCategory(category: QuestionCategory): {
+  label: string;
+  classes: string;
+} {
+  switch (category) {
+    case "fact_lookup":
+      return {
+        label: "Fact",
+        classes: "border-cyan-500/35 bg-cyan-500/15 text-cyan-200",
+      };
+    case "multi_chunk_synthesis":
+      return {
+        label: "Synthesis",
+        classes: "border-indigo-500/35 bg-indigo-500/15 text-indigo-200",
+      };
+    case "tail_retrieval":
+      return {
+        label: "Tail",
+        classes: "border-emerald-500/35 bg-emerald-500/15 text-emerald-200",
+      };
+    case "comparison":
+      return {
+        label: "Compare",
+        classes: "border-violet-500/35 bg-violet-500/15 text-violet-200",
+      };
+    case "abstention_probe":
+      return {
+        label: "Abstention",
+        classes: "border-amber-500/40 bg-amber-500/15 text-amber-200",
+      };
+  }
+}
+
+export type ArenaOpenDrawer = "none" | "config" | "batch";
+
+type PendingArenaConfirm =
+  | { kind: "clear_history"; filename: string; runCount: number }
+  | { kind: "delete_run"; runId: string; queryPreview: string };
+
 interface CenterArenaPaneProps {
   selectedDocument: DocumentSummary | null;
   selectedRunId?: string | null;
+  openDrawer: ArenaOpenDrawer;
+  onOpenDrawerChange: Dispatch<SetStateAction<ArenaOpenDrawer>>;
   onSelectRun?: (runId: string | null) => void;
   onOpenTelemetry?: () => void;
   onRunsChange?: (
@@ -55,6 +110,8 @@ interface CenterArenaPaneProps {
 export function CenterArenaPane({
   selectedDocument,
   selectedRunId = null,
+  openDrawer,
+  onOpenDrawerChange: setOpenDrawer,
   onSelectRun,
   onOpenTelemetry,
   onRunsChange,
@@ -74,15 +131,35 @@ export function CenterArenaPane({
   const [modelA, setModelA] = useState("");
   const [modelB, setModelB] = useState("");
   const [judgeModel, setJudgeModel] = useState("gemini-3.5-flash-lite");
+  const [runEval, setRunEval] = useState(true);
   const [configA, setConfigA] = useState<SidePipelineConfig>(() => createSideConfig());
   const [configB, setConfigB] = useState<SidePipelineConfig>(() => createSideConfig());
   const [activePreset, setActivePreset] = useState<ExperimentPresetId | null>("models");
   const [query, setQuery] = useState("");
   const [deletingRunId, setDeletingRunId] = useState<string | null>(null);
+  const [pendingConfirm, setPendingConfirm] = useState<PendingArenaConfirm | null>(null);
+
+  const configOpen = openDrawer === "config";
+  const batchOpen = openDrawer === "batch";
+  const [batchItems, setBatchItems] = useState<BatchQueueItem[]>([]);
+  const [batchStatus, setBatchStatus] = useState<BatchRunnerStatus>("idle");
+  const [batchCurrentIndex, setBatchCurrentIndex] = useState(0);
+  const [batchPacing, setBatchPacing] = useState<BatchPacingSeconds>(3);
+  const [batchCountdown, setBatchCountdown] = useState<number | null>(null);
+  const [batchPauseReason, setBatchPauseReason] = useState<string | null>(null);
+  const [scorecardVisible, setScorecardVisible] = useState(false);
+
+  const [suggestionsByDoc, setSuggestionsByDoc] = useState<
+    Record<string, SuggestQuestionsResponse>
+  >({});
+  const [suggestionsOpen, setSuggestionsOpen] = useState(false);
+  const [suggestLoading, setSuggestLoading] = useState(false);
+  const [suggestError, setSuggestError] = useState<string | null>(null);
 
   const feedContainerRef = useRef<HTMLDivElement | null>(null);
   const topSentinelRef = useRef<HTMLDivElement | null>(null);
   const feedBottomRef = useRef<HTMLDivElement | null>(null);
+  const composerInputRef = useRef<HTMLTextAreaElement | null>(null);
   const shouldScrollToBottomRef = useRef(false);
   const pendingScrollRestoreRef = useRef<{
     prevScrollHeight: number;
@@ -91,6 +168,16 @@ export function CenterArenaPane({
   const loadingMoreRef = useRef(false);
   const activeDocIdRef = useRef<string | null>(null);
   const requestSeqRef = useRef(0);
+
+  const batchItemsRef = useRef<BatchQueueItem[]>(batchItems);
+  batchItemsRef.current = batchItems;
+  const batchPacingRef = useRef<BatchPacingSeconds>(batchPacing);
+  batchPacingRef.current = batchPacing;
+  const batchRunTokenRef = useRef(0);
+  const batchStopRef = useRef(false);
+  const batchPauseRef = useRef(false);
+  const batchSkipRef = useRef(false);
+  const batchWakeupRef = useRef<(() => void) | null>(null);
   const {
     streaming,
     evaluating,
@@ -305,6 +392,24 @@ export function CenterArenaPane({
   }, [clearActiveRun, indexIdsKey, loadHistory, onSelectRun, selectedDocumentId]);
 
   useEffect(() => {
+    batchRunTokenRef.current += 1;
+    batchStopRef.current = true;
+    batchPauseRef.current = false;
+    batchSkipRef.current = false;
+    batchWakeupRef.current?.();
+    batchWakeupRef.current = null;
+    setBatchItems([]);
+    setBatchStatus("idle");
+    setBatchCurrentIndex(0);
+    setBatchCountdown(null);
+    setBatchPauseReason(null);
+    setScorecardVisible(false);
+    setOpenDrawer((prev) => (prev === "batch" ? "none" : prev));
+    setSuggestionsOpen(false);
+    setSuggestError(null);
+  }, [selectedDocumentId]);
+
+  useEffect(() => {
     onRunsChange?.(runs, activeRun, evaluating);
   }, [activeRun, evaluating, onRunsChange, runs]);
 
@@ -501,48 +606,370 @@ export function CenterArenaPane({
         ? Boolean(indexBId) && indexAId !== indexBId
         : true);
 
+  function buildArenaRequest(trimmedQuery: string): ArenaStreamRequest | null {
+    if (!selectedDocument || !isConfigValid) {
+      return null;
+    }
+    const effectiveIndexBId =
+      mode === "model_comparison" ? null : mode === "ablation" ? indexAId : indexBId;
+    const effectiveModelB = mode === "model_comparison" ? modelB : modelA;
+    const effectiveConfigB = mode === "ablation" ? configB : configA;
+    return {
+      document_id: selectedDocument.id,
+      mode,
+      query: trimmedQuery,
+      index_a_id: indexAId,
+      index_b_id: effectiveIndexBId,
+      model_a: modelA,
+      model_b: effectiveModelB,
+      top_k: configA.top_k,
+      use_reranker: configA.use_reranker,
+      rrf_k: configA.rrf_k,
+      temperature: configA.temperature,
+      run_eval: runEval,
+      config_a: configA,
+      config_b: effectiveConfigB,
+      judge_model: judgeModel || null,
+    };
+  }
+
   async function submitQuery(overrideQuery?: string) {
     if (!selectedDocument || streaming) {
       return;
     }
     const trimmed = (overrideQuery ?? query).trim();
-    if (!trimmed || !isConfigValid) {
+    const requestPayload = trimmed ? buildArenaRequest(trimmed) : null;
+    if (!requestPayload) {
       return;
     }
-
-    const effectiveIndexBId =
-      mode === "model_comparison" ? null : mode === "ablation" ? indexAId : indexBId;
-    const effectiveModelB = mode === "model_comparison" ? modelB : modelA;
-    const effectiveConfigB = mode === "ablation" ? configB : configA;
 
     if (overrideQuery === undefined) {
       setQuery("");
     }
-    await startStream(
-      {
-        document_id: selectedDocument.id,
-        mode,
-        query: trimmed,
-        index_a_id: indexAId,
-        index_b_id: effectiveIndexBId,
-        model_a: modelA,
-        model_b: effectiveModelB,
-        top_k: configA.top_k,
-        use_reranker: configA.use_reranker,
-        rrf_k: configA.rrf_k,
-        temperature: configA.temperature,
-        config_a: configA,
-        config_b: effectiveConfigB,
-        judge_model: judgeModel || null,
+    await startStream(requestPayload, {
+      onComplete: (completedRun) => {
+        setRuns((prev) => [...prev, completedRun]);
+        onSelectRun?.(completedRun.id);
+        clearActiveRun();
       },
-      {
+    });
+  }
+
+  async function fetchSuggestions(forceRefresh = false): Promise<SuggestQuestionsResponse | null> {
+    if (!selectedDocument) {
+      return null;
+    }
+    const docId = selectedDocument.id;
+    const existing = suggestionsByDoc[docId];
+    if (existing && !forceRefresh) {
+      setSuggestionsOpen(true);
+      setSuggestError(null);
+      return existing;
+    }
+    setSuggestLoading(true);
+    setSuggestError(null);
+    try {
+      const res = await apiClient.suggestQuestions(docId, { forceRefresh });
+      if (activeDocIdRef.current !== docId) {
+        return null;
+      }
+      setSuggestionsByDoc((prev) => ({ ...prev, [docId]: res }));
+      setSuggestionsOpen(true);
+      return res;
+    } catch (err) {
+      if (activeDocIdRef.current === docId) {
+        setSuggestError(
+          err instanceof ApiError ? err.detail : "Failed to generate suggested questions."
+        );
+      }
+      return null;
+    } finally {
+      if (activeDocIdRef.current === docId) {
+        setSuggestLoading(false);
+      }
+    }
+  }
+
+  async function handleLoadSuggestionsIntoBatch() {
+    const res = await fetchSuggestions(false);
+    if (!res || res.questions.length === 0) {
+      return;
+    }
+    const nextItems: BatchQueueItem[] = res.questions.map((item, idx) => ({
+      id: `${Date.now()}-${idx}`,
+      query: item.question,
+      expectedFacts: [],
+      status: "pending",
+    }));
+    setBatchItems(nextItems);
+    setBatchStatus("idle");
+    setBatchCurrentIndex(0);
+    setBatchPauseReason(null);
+    setOpenDrawer("batch");
+  }
+
+  function wakeBatchLoop() {
+    const resolver = batchWakeupRef.current;
+    batchWakeupRef.current = null;
+    resolver?.();
+  }
+
+  function waitForBatchWakeup(token: number): Promise<void> {
+    if (batchRunTokenRef.current !== token) {
+      return Promise.resolve();
+    }
+    return new Promise((resolve) => {
+      batchWakeupRef.current = resolve;
+    });
+  }
+
+  async function runPacingDelay(seconds: BatchPacingSeconds, token: number): Promise<void> {
+    if (seconds <= 0) {
+      return;
+    }
+    for (let rem = seconds; rem > 0; rem -= 1) {
+      if (
+        batchRunTokenRef.current !== token ||
+        batchStopRef.current ||
+        batchPauseRef.current ||
+        batchSkipRef.current
+      ) {
+        break;
+      }
+      setBatchCountdown(rem);
+      await new Promise<void>((resolve) => {
+        const timer = window.setTimeout(() => {
+          batchWakeupRef.current = null;
+          resolve();
+        }, 1000);
+        batchWakeupRef.current = () => {
+          window.clearTimeout(timer);
+          batchWakeupRef.current = null;
+          resolve();
+        };
+      });
+    }
+    setBatchCountdown(null);
+  }
+
+  async function executeBatchLoop(token: number) {
+    let idx = 0;
+    while (idx < batchItemsRef.current.length) {
+      if (batchRunTokenRef.current !== token || batchStopRef.current) {
+        break;
+      }
+
+      if (batchPauseRef.current) {
+        setBatchStatus("paused");
+        await waitForBatchWakeup(token);
+        if (batchRunTokenRef.current !== token || batchStopRef.current) {
+          break;
+        }
+        if (batchSkipRef.current) {
+          batchSkipRef.current = false;
+          const skipIdx = idx;
+          setBatchItems((prev) =>
+            prev.map((it, i) => (i === skipIdx ? { ...it, status: "skipped" } : it))
+          );
+          idx += 1;
+          continue;
+        }
+        setBatchStatus("running");
+      }
+
+      const currentItem = batchItemsRef.current[idx];
+      if (!currentItem) {
+        break;
+      }
+      if (currentItem.status === "done" || currentItem.status === "skipped") {
+        idx += 1;
+        continue;
+      }
+
+      const req = buildArenaRequest(currentItem.query);
+      if (!req) {
+        setBatchPauseReason("Arena configuration is incomplete for this mode.");
+        batchPauseRef.current = true;
+        continue;
+      }
+
+      batchSkipRef.current = false;
+      setBatchCurrentIndex(idx);
+      setBatchPauseReason(null);
+      setBatchItems((prev) =>
+        prev.map((it, i) => (i === idx ? { ...it, status: "running", error: undefined } : it))
+      );
+
+      const outcome = await startStream(req, {
         onComplete: (completedRun) => {
           setRuns((prev) => [...prev, completedRun]);
           onSelectRun?.(completedRun.id);
           clearActiveRun();
         },
+      });
+
+      if (batchRunTokenRef.current !== token) {
+        return;
       }
-    );
+
+      if (batchStopRef.current) {
+        break;
+      }
+
+      if (batchSkipRef.current) {
+        batchSkipRef.current = false;
+        const skipIdx = idx;
+        setBatchItems((prev) =>
+          prev.map((it, i) => (i === skipIdx ? { ...it, status: "skipped" } : it))
+        );
+        idx += 1;
+        continue;
+      }
+
+      if (outcome.status === "completed") {
+        const doneIdx = idx;
+        setBatchItems((prev) =>
+          prev.map((it, i) =>
+            i === doneIdx ? { ...it, status: "done", run: outcome.run } : it
+          )
+        );
+        setScorecardVisible(true);
+        idx += 1;
+        if (idx < batchItemsRef.current.length && !batchStopRef.current && !batchPauseRef.current) {
+          await runPacingDelay(batchPacingRef.current, token);
+        }
+        continue;
+      }
+
+      if (outcome.status === "aborted") {
+        const pausedIdx = idx;
+        setBatchItems((prev) =>
+          prev.map((it, i) => (i === pausedIdx ? { ...it, status: "paused" } : it))
+        );
+        if (!batchPauseRef.current) {
+          setBatchPauseReason("Query stream interrupted.");
+          batchPauseRef.current = true;
+        }
+        continue;
+      }
+
+      // Global HTTP error (e.g. 429, budget cap, network) or global SSE error -> auto-pause cleanly
+      const errIdx = idx;
+      const errPrefix = outcome.httpStatus ? `HTTP ${outcome.httpStatus}: ` : "";
+      setBatchPauseReason(`${errPrefix}${outcome.message}`);
+      setBatchItems((prev) =>
+        prev.map((it, i) =>
+          i === errIdx ? { ...it, status: "paused", error: outcome.message } : it
+        )
+      );
+      batchPauseRef.current = true;
+    }
+
+    if (batchRunTokenRef.current !== token) {
+      return;
+    }
+
+    setBatchCountdown(null);
+    if (batchStopRef.current) {
+      setBatchItems((prev) =>
+        prev.map((it) =>
+          it.status === "running" || it.status === "paused" ? { ...it, status: "pending" } : it
+        )
+      );
+      const anyDone = batchItemsRef.current.some((it) => it.status === "done");
+      setBatchStatus(anyDone ? "completed" : "idle");
+    } else {
+      setBatchStatus("completed");
+      setOpenDrawer((prev) => (prev === "batch" ? "none" : prev));
+    }
+  }
+
+  function handleStartBatch() {
+    if (!selectedDocument || !isConfigValid || readyIndexes.length === 0) {
+      return;
+    }
+    if (batchStatus === "running" || batchStatus === "paused" || streaming) {
+      return;
+    }
+    if (batchItems.length === 0) {
+      return;
+    }
+
+    const resetItems: BatchQueueItem[] = batchItems.map((it) => ({
+      ...it,
+      status: "pending",
+      run: undefined,
+      error: undefined,
+    }));
+    batchItemsRef.current = resetItems;
+    setBatchItems(resetItems);
+    setBatchCurrentIndex(0);
+    setBatchPauseReason(null);
+    setBatchCountdown(null);
+    setScorecardVisible(false);
+    setBatchStatus("running");
+
+    batchStopRef.current = false;
+    batchPauseRef.current = false;
+    batchSkipRef.current = false;
+    const token = ++batchRunTokenRef.current;
+    void executeBatchLoop(token);
+  }
+
+  function handlePauseBatch() {
+    if (batchStatus !== "running") {
+      return;
+    }
+    batchPauseRef.current = true;
+    setBatchPauseReason("Paused by user.");
+    setBatchStatus("paused");
+    wakeBatchLoop();
+    if (streaming) {
+      abortStream();
+    }
+  }
+
+  function handleResumeBatch() {
+    if (batchStatus !== "paused") {
+      return;
+    }
+    batchPauseRef.current = false;
+    setBatchPauseReason(null);
+    setBatchStatus("running");
+    wakeBatchLoop();
+  }
+
+  function handleSkipCurrentBatchItem() {
+    if (batchStatus !== "running" && batchStatus !== "paused") {
+      return;
+    }
+    batchSkipRef.current = true;
+    batchPauseRef.current = false;
+    setBatchPauseReason(null);
+    wakeBatchLoop();
+    if (streaming) {
+      abortStream();
+    }
+  }
+
+  function handleStopBatch() {
+    batchStopRef.current = true;
+    batchPauseRef.current = false;
+    batchSkipRef.current = false;
+    setBatchPauseReason(null);
+    setBatchCountdown(null);
+    wakeBatchLoop();
+    if (streaming) {
+      abortStream();
+    }
+  }
+
+  function handleSelectBatchRun(runId: string) {
+    onSelectRun?.(runId);
+    const card = window.document.querySelector(`[data-run-id="${runId}"]`);
+    if (card instanceof HTMLElement) {
+      card.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
   }
 
   function getFallbackRetryModel(
@@ -739,6 +1166,27 @@ export function CenterArenaPane({
     );
   }
 
+  const isBatchBusy = batchStatus === "running" || batchStatus === "paused";
+  const activeSuggestions = selectedDocument
+    ? suggestionsByDoc[selectedDocument.id] ?? null
+    : null;
+  const sideALabel =
+    mode === "strategy_comparison"
+      ? (readyIndexes.find((idx) => idx.id === indexAId)?.strategy.replace("_", "-") ?? "Side A")
+      : resolveModelDisplay(modelA, models).label;
+  const sideBLabel =
+    mode === "strategy_comparison"
+      ? (readyIndexes.find((idx) => idx.id === indexBId)?.strategy.replace("_", "-") ?? "Side B")
+      : mode === "ablation"
+        ? `${resolveModelDisplay(modelA, models).label} (B)`
+        : resolveModelDisplay(modelB, models).label;
+  const batchBadge =
+    isBatchBusy
+      ? `${Math.min(batchCurrentIndex + 1, batchItems.length)}/${batchItems.length}`
+      : batchItems.length > 0
+        ? String(batchItems.length)
+        : null;
+
   return (
     <section className="flex h-full min-h-0 flex-col border-b border-slate-800/80 bg-slate-950 lg:border-b-0">
       <ArenaControls
@@ -750,12 +1198,20 @@ export function CenterArenaPane({
         modelA={modelA}
         modelB={modelB}
         judgeModel={judgeModel}
+        runEval={runEval}
         configA={configA}
         configB={configB}
         activePreset={activePreset}
-        disabled={streaming}
+        disabled={streaming || isBatchBusy}
         runCount={runs.length}
         clearingHistory={clearingHistory}
+        configOpen={configOpen}
+        onConfigOpenChange={(open) =>
+          setOpenDrawer((prev) => (open ? "config" : prev === "config" ? "none" : prev))
+        }
+        batchOpen={batchOpen}
+        batchBadge={batchBadge}
+        onToggleBatch={() => setOpenDrawer((prev) => (prev === "batch" ? "none" : "batch"))}
         onModeChange={handleModeChange}
         onIndexAChange={(id) => {
           if (mode === "strategy_comparison") {
@@ -798,6 +1254,7 @@ export function CenterArenaPane({
           setActivePreset(null);
         }}
         onJudgeModelChange={setJudgeModel}
+        onRunEvalChange={setRunEval}
         onConfigAChange={(next) => {
           setConfigA(next);
           if (mode !== "ablation") {
@@ -815,14 +1272,62 @@ export function CenterArenaPane({
           setActivePreset(null);
         }}
         onSelectPreset={handleSelectPreset}
-        onClearHistory={() => void handleClearHistory()}
+        onClearHistory={() => {
+          if (!selectedDocument || runs.length === 0) {
+            return;
+          }
+          setPendingConfirm({
+            kind: "clear_history",
+            filename: selectedDocument.filename,
+            runCount: runs.length,
+          });
+        }}
+        batchContent={
+          <BatchRunnerPanel
+            documentFilename={selectedDocument.filename}
+            items={batchItems}
+            batchStatus={batchStatus}
+            currentIndex={batchCurrentIndex}
+            pacingSeconds={batchPacing}
+            countdownSeconds={batchCountdown}
+            runEval={runEval}
+            pauseReason={batchPauseReason}
+            isConfigValid={isConfigValid}
+            hasReadyIndex={readyIndexes.length > 0}
+            suggestLoading={suggestLoading}
+            onReplaceItems={(next) => {
+              setBatchItems(next);
+              if (batchStatus === "completed") {
+                setBatchStatus("idle");
+              }
+            }}
+            onPacingChange={setBatchPacing}
+            onRunEvalChange={setRunEval}
+            onUseSuggestions={() => void handleLoadSuggestionsIntoBatch()}
+            onStartBatch={handleStartBatch}
+            onPauseBatch={handlePauseBatch}
+            onResumeBatch={handleResumeBatch}
+            onSkipCurrent={handleSkipCurrentBatchItem}
+            onStopBatch={handleStopBatch}
+            onClose={() => setOpenDrawer((prev) => (prev === "batch" ? "none" : prev))}
+          />
+        }
       />
 
-      <div
-        ref={feedContainerRef}
-        onScroll={handleFeedScroll}
-        className="min-h-0 flex-1 overflow-y-auto px-8 py-4"
-      >
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        {openDrawer !== "none" && (
+          <div
+            aria-hidden="true"
+            onClick={() => setOpenDrawer("none")}
+            className="absolute inset-0 z-20 bg-slate-950/60 backdrop-blur-[2px]"
+          />
+        )}
+
+        <div
+          ref={feedContainerRef}
+          onScroll={handleFeedScroll}
+          className="min-h-0 flex-1 overflow-y-auto px-5 py-3.5 lg:px-6"
+        >
         <div className="mx-auto flex min-h-full w-full max-w-7xl flex-col space-y-4">
         {readyIndexes.length === 0 && (
           <div className="rounded-xl border border-amber-500/30 bg-amber-950/20 px-4 py-3 text-sm text-amber-200">
@@ -843,6 +1348,20 @@ export function CenterArenaPane({
           </div>
         )}
 
+        {scorecardVisible && (
+          <BatchScorecard
+            documentFilename={selectedDocument.filename}
+            mode={mode}
+            sideALabel={sideALabel}
+            sideBLabel={sideBLabel}
+            items={batchItems}
+            batchStatus={batchStatus}
+            selectedRunId={selectedRunId}
+            onSelectRun={handleSelectBatchRun}
+            onDismiss={() => setScorecardVisible(false)}
+          />
+        )}
+
         {loadingRuns && runs.length === 0 ? (
           <div className="flex items-center gap-2 py-6 text-sm text-slate-400">
             <Loader2 className="h-4 w-4 animate-spin text-cyan-400" />
@@ -850,7 +1369,7 @@ export function CenterArenaPane({
           </div>
         ) : runs.length === 0 && !activeRun ? (
           <div className="flex min-h-[220px] flex-1 flex-col items-center justify-center text-center">
-            <div className="max-w-md space-y-2 rounded-2xl border border-dashed border-slate-800/90 bg-slate-900/25 p-6">
+            <div className="max-w-md space-y-3 rounded-2xl border border-dashed border-slate-800/90 bg-slate-900/25 p-6">
               <Columns2 className="mx-auto h-6 w-6 text-cyan-400/80" />
               <h3 className="text-sm font-semibold uppercase tracking-wider text-slate-200">
                 RAG Experiment &amp; Comparison Arena
@@ -865,6 +1384,23 @@ export function CenterArenaPane({
                     : "Side A and Side B pipeline settings side-by-side"}
                 .
               </p>
+              {readyIndexes.length > 0 && (
+                <div className="pt-1">
+                  <button
+                    type="button"
+                    disabled={suggestLoading}
+                    onClick={() => void fetchSuggestions(false)}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-500/40 bg-cyan-500/15 px-3.5 py-2 text-xs font-semibold text-cyan-200 transition hover:bg-cyan-500/25 disabled:opacity-50"
+                  >
+                    {suggestLoading ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Sparkles className="h-3.5 w-3.5" />
+                    )}
+                    <span>{suggestLoading ? "Generating..." : "Suggest Questions"}</span>
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         ) : (
@@ -889,28 +1425,38 @@ export function CenterArenaPane({
             </div>
 
             {runs.map((run) => (
-              <ArenaRunCard
-                key={run.id}
-                run={run}
-                documentFilename={selectedDocument.filename}
-                models={models}
-                streaming={false}
-                evaluating={retryingTarget?.runId === run.id && evaluating}
-                selected={selectedRunId === run.id}
-                retryingSide={retryingTarget?.runId === run.id ? retryingTarget.side : null}
-                retryDisabled={streaming}
-                rerunDisabled={streaming || evaluating || !isConfigValid}
-                deleting={deletingRunId === run.id}
-                deleteDisabled={streaming || evaluating || deletingRunId !== null}
-                fallbackModelA={getFallbackRetryModel(run.model_a, run.metrics_a.error, modelA)}
-                fallbackModelB={getFallbackRetryModel(run.model_b, run.metrics_b.error, modelB)}
-                onSelectRun={() => onSelectRun?.(run.id)}
-                onOpenTelemetry={onOpenTelemetry}
-                onRerun={() => void submitQuery(run.query)}
-                onDelete={() => void handleDeleteRun(run.id)}
-                onRetrySide={handleRetrySide}
-                onSelectCitation={onSelectCitation}
-              />
+              <div key={run.id} data-run-id={run.id}>
+                <ArenaRunCard
+                  run={run}
+                  documentFilename={selectedDocument.filename}
+                  models={models}
+                  streaming={false}
+                  evaluating={retryingTarget?.runId === run.id && evaluating}
+                  selected={selectedRunId === run.id}
+                  retryingSide={retryingTarget?.runId === run.id ? retryingTarget.side : null}
+                  retryDisabled={streaming || isBatchBusy}
+                  rerunDisabled={streaming || evaluating || isBatchBusy || !isConfigValid}
+                  deleting={deletingRunId === run.id}
+                  deleteDisabled={streaming || evaluating || isBatchBusy || deletingRunId !== null}
+                  fallbackModelA={getFallbackRetryModel(run.model_a, run.metrics_a.error, modelA)}
+                  fallbackModelB={getFallbackRetryModel(run.model_b, run.metrics_b.error, modelB)}
+                  onSelectRun={() => onSelectRun?.(run.id)}
+                  onOpenTelemetry={onOpenTelemetry}
+                  onRerun={() => void submitQuery(run.query)}
+                  onDelete={() => {
+                    const trimmed = run.query.trim();
+                    const preview =
+                      trimmed.length > 120 ? `${trimmed.slice(0, 117).trimEnd()}...` : trimmed;
+                    setPendingConfirm({
+                      kind: "delete_run",
+                      runId: run.id,
+                      queryPreview: preview,
+                    });
+                  }}
+                  onRetrySide={handleRetrySide}
+                  onSelectCitation={onSelectCitation}
+                />
+              </div>
             ))}
             {activeRun && (
               <ArenaRunCard
@@ -936,42 +1482,206 @@ export function CenterArenaPane({
         onSubmit={handleSubmit}
         className="shrink-0 border-t border-slate-800/90 bg-slate-950/95 px-8 py-3"
       >
-        <div className="mx-auto flex w-full max-w-7xl items-stretch gap-2">
-          <textarea
-            rows={2}
-            value={query}
-            disabled={streaming || readyIndexes.length === 0}
-            onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={handleKeyDown}
-            placeholder={
-              readyIndexes.length > 0
-                ? `Ask ${selectedDocument.filename} (Enter to run both sides, Shift+Enter for newline)...`
-                : "Index a strategy first to enable Arena queries..."
-            }
-            className="min-h-[48px] max-h-36 flex-1 resize-none rounded-xl border border-slate-800 bg-slate-900 px-3.5 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 focus:border-cyan-500 focus:outline-none disabled:opacity-50"
-          />
-
-          {streaming ? (
-            <button
-              type="button"
-              onClick={abortStream}
-              className="inline-flex shrink-0 self-stretch items-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/15 px-4 text-sm font-semibold text-rose-200 transition hover:bg-rose-500/25"
+        <div className="mx-auto w-full max-w-7xl space-y-2">
+          {suggestError && (
+            <div
+              role="alert"
+              className="flex items-center justify-between gap-2 rounded-lg border border-rose-500/40 bg-rose-950/35 px-3 py-1.5 text-xs text-rose-200"
             >
-              <Square className="h-3.5 w-3.5 fill-current" />
-              <span>Stop</span>
-            </button>
-          ) : (
-            <button
-              type="submit"
-              disabled={!canSend}
-              className="inline-flex shrink-0 self-stretch items-center gap-1.5 rounded-xl border border-transparent bg-cyan-500 px-4 text-sm font-semibold text-slate-950 transition hover:bg-cyan-400 disabled:cursor-not-allowed disabled:border-slate-800 disabled:bg-slate-800/90 disabled:text-slate-500 disabled:hover:bg-slate-800/90"
-            >
-              <Send className="h-3.5 w-3.5" />
-              <span>Compare</span>
-            </button>
+              <span>{suggestError}</span>
+              <button
+                type="button"
+                onClick={() => setSuggestError(null)}
+                className="text-rose-300 hover:text-white"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
           )}
+
+          {suggestionsOpen && activeSuggestions && activeSuggestions.questions.length > 0 && (
+            <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-900/75 p-2.5 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-300">
+                  <Sparkles className="h-3.5 w-3.5 text-cyan-400" />
+                  <span>Suggested Questions</span>
+                  <span className="font-mono text-[10px] font-normal lowercase text-slate-500">
+                    {activeSuggestions.cached ? "cached" : activeSuggestions.model}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={isBatchBusy}
+                    onClick={() => void handleLoadSuggestionsIntoBatch()}
+                    className="rounded-md border border-indigo-500/40 bg-indigo-500/15 px-2 py-0.5 text-[11px] font-medium text-indigo-200 transition hover:bg-indigo-500/25 disabled:opacity-50"
+                  >
+                    Load into Batch
+                  </button>
+                  <button
+                    type="button"
+                    disabled={suggestLoading}
+                    onClick={() => void fetchSuggestions(true)}
+                    className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-950 px-2 py-0.5 text-[11px] text-slate-300 transition hover:border-slate-600 hover:text-white disabled:opacity-50"
+                  >
+                    <RefreshCw className={`h-3 w-3 ${suggestLoading ? "animate-spin" : ""}`} />
+                    <span>Refresh</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSuggestionsOpen(false)}
+                    aria-label="Hide suggested questions"
+                    className="rounded p-0.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                {activeSuggestions.questions.map((item) => {
+                  const badge = formatQuestionCategory(item.category);
+                  return (
+                    <button
+                      key={`${item.category}-${item.question}`}
+                      type="button"
+                      title={item.rationale || item.question}
+                      onClick={() => {
+                        setQuery(item.question);
+                        composerInputRef.current?.focus();
+                      }}
+                      className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-950/80 px-2 py-1 text-left text-xs text-slate-200 transition hover:border-cyan-500/45 hover:bg-slate-900"
+                    >
+                      <span
+                        className={`shrink-0 rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${badge.classes}`}
+                      >
+                        {badge.label}
+                      </span>
+                      <span className="truncate">{item.question}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {readyIndexes.length > 0 && (
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                disabled={suggestLoading}
+                onClick={() => {
+                  if (suggestionsOpen && activeSuggestions) {
+                    setSuggestionsOpen(false);
+                  } else {
+                    void fetchSuggestions(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-full border border-slate-800 bg-slate-900/80 px-2.5 py-0.5 text-[11px] font-medium text-slate-300 transition hover:border-cyan-500/45 hover:text-cyan-200 disabled:opacity-50"
+              >
+                {suggestLoading ? (
+                  <Loader2 className="h-3 w-3 animate-spin text-cyan-400" />
+                ) : (
+                  <Sparkles className="h-3 w-3 text-cyan-400" />
+                )}
+                <span>
+                  {suggestLoading
+                    ? "Suggesting..."
+                    : suggestionsOpen && activeSuggestions
+                      ? "Hide Suggestions"
+                      : activeSuggestions
+                        ? `Suggest Questions (${activeSuggestions.questions.length})`
+                        : "Suggest Questions"}
+                </span>
+              </button>
+              {!runEval && (
+                <span className="font-mono text-[11px] text-slate-500">
+                  AI Judge: Off (latency-only)
+                </span>
+              )}
+            </div>
+          )}
+
+          <div className="flex items-stretch gap-2">
+            <textarea
+              ref={composerInputRef}
+              rows={2}
+              value={query}
+              disabled={streaming || isBatchBusy || readyIndexes.length === 0}
+              onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={handleKeyDown}
+              placeholder={
+                isBatchBusy
+                  ? "Batch evaluation running — use Batch controls above to pause or stop..."
+                  : readyIndexes.length > 0
+                    ? `Ask ${selectedDocument.filename} (Enter to run both sides, Shift+Enter for newline)...`
+                    : "Index a strategy first to enable Arena queries..."
+              }
+              className="min-h-[48px] max-h-36 flex-1 resize-none rounded-xl border border-slate-800 bg-slate-900 px-3.5 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 focus:border-cyan-500 focus:outline-none disabled:opacity-50"
+            />
+
+            {streaming ? (
+              <button
+                type="button"
+                onClick={abortStream}
+                className="inline-flex shrink-0 self-stretch items-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/15 px-4 text-sm font-semibold text-rose-200 transition hover:bg-rose-500/25"
+              >
+                <Square className="h-3.5 w-3.5 fill-current" />
+                <span>Stop</span>
+              </button>
+            ) : (
+              <button
+                type="submit"
+                disabled={!canSend || isBatchBusy}
+                className="inline-flex shrink-0 self-stretch items-center gap-1.5 rounded-xl border border-transparent bg-cyan-500 px-4 text-sm font-semibold text-slate-950 transition hover:bg-cyan-400 disabled:cursor-not-allowed disabled:border-slate-800 disabled:bg-slate-800/90 disabled:text-slate-500 disabled:hover:bg-slate-800/90"
+              >
+                <Send className="h-3.5 w-3.5" />
+                <span>Compare</span>
+              </button>
+            )}
+          </div>
         </div>
       </form>
+      </div>
+
+      <ConfirmModal
+        open={pendingConfirm !== null}
+        title={
+          pendingConfirm?.kind === "clear_history"
+            ? "Clear Arena history?"
+            : "Remove Arena run?"
+        }
+        description={
+          pendingConfirm?.kind === "clear_history"
+            ? `This permanently deletes all ${pendingConfirm.runCount} Arena comparison ${
+                pendingConfirm.runCount === 1 ? "run" : "runs"
+              } for this document. This action cannot be undone.`
+            : "This permanently deletes this comparison card and its evaluation scores from Arena history."
+        }
+        detail={
+          pendingConfirm?.kind === "clear_history"
+            ? pendingConfirm.filename
+            : pendingConfirm?.kind === "delete_run"
+              ? pendingConfirm.queryPreview
+              : undefined
+        }
+        confirmLabel={
+          pendingConfirm?.kind === "clear_history" ? "Clear History" : "Remove Card"
+        }
+        confirming={clearingHistory || deletingRunId !== null}
+        onCancel={() => setPendingConfirm(null)}
+        onConfirm={async () => {
+          if (!pendingConfirm) {
+            return;
+          }
+          if (pendingConfirm.kind === "clear_history") {
+            await handleClearHistory();
+          } else {
+            await handleDeleteRun(pendingConfirm.runId);
+          }
+          setPendingConfirm(null);
+        }}
+      />
     </section>
   );
 }

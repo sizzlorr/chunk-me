@@ -99,6 +99,7 @@ class ArenaStreamRequest(BaseModel):
     rrf_k: int = Field(default=60, ge=1, le=1000)
     temperature: float = Field(default=0.2, ge=0.0, le=1.5)
     judge_model: str | None = Field(default=None, max_length=128)
+    run_eval: bool = True
     config_a: SidePipelineConfig | None = None
     config_b: SidePipelineConfig | None = None
 

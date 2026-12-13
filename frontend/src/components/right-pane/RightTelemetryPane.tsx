@@ -39,39 +39,20 @@ export function RightTelemetryPane({
 
   const labelA =
     selectedRun?.mode === "strategy_comparison"
-      ? selectedRun.retrieval_a.telemetry.strategy || "Strategy A"
+      ? (selectedRun.retrieval_a.telemetry.strategy || "Strategy A").replace(/_/g, "-")
       : selectedRun?.mode === "ablation"
-        ? `${selectedRun.model_a} (${selectedRun.retrieval_a.telemetry.strategy || "A"})`
+        ? `${selectedRun.model_a} (${(selectedRun.retrieval_a.telemetry.strategy || "A").replace(/_/g, "-")})`
         : selectedRun?.model_a || "Side A";
   const labelB =
     selectedRun?.mode === "strategy_comparison"
-      ? selectedRun.retrieval_b?.telemetry.strategy || "Strategy B"
+      ? (selectedRun.retrieval_b?.telemetry.strategy || "Strategy B").replace(/_/g, "-")
       : selectedRun?.mode === "ablation"
-        ? `${selectedRun.model_b} (${(selectedRun.retrieval_b ?? selectedRun.retrieval_a).telemetry.strategy || "B"})`
+        ? `${selectedRun.model_b} (${((selectedRun.retrieval_b ?? selectedRun.retrieval_a).telemetry.strategy || "B").replace(/_/g, "-")})`
         : selectedRun?.model_b || "Side B";
 
   return (
     <aside className="flex h-full min-h-0 flex-col border-l border-slate-800/90 bg-slate-950">
-      <div className="flex items-center justify-between gap-2 border-b border-slate-800/80 px-4 py-3">
-        {onCollapse && (
-          <div className="lg:hidden">
-            <Tooltip
-              align="right"
-              position="bottom"
-              focusable={false}
-              content="Hide Telemetry & Evals panel"
-            >
-              <button
-                type="button"
-                onClick={onCollapse}
-                aria-label="Hide Telemetry & Evals panel"
-                className="rounded-lg border border-slate-800 p-1.5 text-slate-400 transition hover:bg-slate-900 hover:text-slate-200"
-              >
-                <PanelRightClose className="h-3.5 w-3.5" />
-              </button>
-            </Tooltip>
-          </div>
-        )}
+      <div className="flex items-center justify-between gap-2 border-b border-slate-800/80 px-3.5 py-2.5">
         <div className="flex items-center gap-2">
           <Activity className="h-4 w-4 text-indigo-400" />
           <div>
@@ -80,9 +61,26 @@ export function RightTelemetryPane({
             </h2>
           </div>
         </div>
+        {onCollapse && (
+          <Tooltip
+            align="right"
+            position="bottom"
+            focusable={false}
+            content="Hide Telemetry & Evals panel"
+          >
+            <button
+              type="button"
+              onClick={onCollapse}
+              aria-label="Hide Telemetry & Evals panel"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-800 text-slate-400 transition hover:bg-slate-900 hover:text-slate-200"
+            >
+              <PanelRightClose className="h-3.5 w-3.5" />
+            </button>
+          </Tooltip>
+        )}
       </div>
 
-      <div className="grid grid-cols-2 gap-1 border-b border-slate-800/80 bg-slate-950/80 px-4 py-2 text-xs">
+      <div className="grid grid-cols-2 gap-1 border-b border-slate-800/80 bg-slate-950/80 px-3.5 py-2 text-xs">
         <button
           type="button"
           onClick={() => setTab("inspector")}
@@ -109,7 +107,7 @@ export function RightTelemetryPane({
         </button>
       </div>
 
-      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
+      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3.5">
         {tab === "benchmarks" ? (
           <SessionBenchmarks documentId={documentId} refreshKey={benchmarksRefreshKey} />
         ) : !selectedRun ? (

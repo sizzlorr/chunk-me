@@ -100,6 +100,6 @@ Introduced cleanly via Alembic in Milestone 2 (extended with `arena_runs` in Mil
 | **Milestone 8** | Done | Retrieval Near-Miss Inspector ("Cutoff Line"), Golden Eval Export & Langfuse Trace Enrichment | [milestone-08-near-miss-eval-export.md](plan/milestone-08-near-miss-eval-export.md) |
 | **Milestone 9** | Planned | Document-Level Custom Instructions (General Prompt) | [milestone-09-document-instructions.md](plan/milestone-09-document-instructions.md) |
 | **Milestone 10** | Planned | 2D Embedding Space Visualization (Chunk & Query Vector Map) | [milestone-10-vector-map.md](plan/milestone-10-vector-map.md) |
-| **Milestone 11** | Planned | Synthetic Test Query Generator & Batch Evaluation Suite Runner | [milestone-11-query-gen-batch-runner.md](plan/milestone-11-query-gen-batch-runner.md) |
+| **Milestone 11** | Done | Synthetic Test Query Generator & Batch Evaluation Suite Runner | [milestone-11-query-gen-batch-runner.md](plan/milestone-11-query-gen-batch-runner.md) |
 | **Milestone 12** | Planned | Client-Side Chunk Highlighting in ChunksInspector | [milestone-12-chunk-highlighting.md](plan/milestone-12-chunk-highlighting.md) |
 | **Milestone 13** | Done | Profiler Agent Audit, Calibration & Risk-Aware HITL Hardening | [milestone-13-profiler-calibration-hardening.md](plan/milestone-13-profiler-calibration-hardening.md) |

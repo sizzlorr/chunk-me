@@ -4,9 +4,12 @@ import asyncio
 import json
 import re
 from collections.abc import AsyncIterator
+from typing import Any
 
 import openai
-from pydantic import BaseModel
+from openai.types.chat import ChatCompletionMessageParam
+from openai.types.shared_params import ResponseFormatJSONSchema
+from pydantic import BaseModel, ValidationError
 from tenacity import AsyncRetrying, retry_if_exception, stop_after_attempt, wait_exponential_jitter
 
 from chunk_me.core.config import Settings
@@ -24,6 +27,65 @@ _JSON_FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
 
 def _strip_json_fences(raw: str) -> str:
     return _JSON_FENCE_RE.sub("", raw.strip()).strip()
+
+
+def _extract_json_payload(raw: str) -> str:
+    stripped = _strip_json_fences(raw)
+    if stripped.startswith("{") or stripped.startswith("["):
+        return stripped
+    first_brace = stripped.find("{")
+    last_brace = stripped.rfind("}")
+    if first_brace != -1 and last_brace > first_brace:
+        return stripped[first_brace : last_brace + 1]
+    return stripped
+
+
+def _normalize_strict_schema(node: Any) -> Any:
+    """Recursively normalize a JSON Schema for OpenAI/OpenRouter strict ``json_schema`` mode."""
+    if isinstance(node, list):
+        return [_normalize_strict_schema(item) for item in node]
+    if not isinstance(node, dict):
+        return node
+
+    result: dict[str, Any] = dict(node)
+    if "$ref" in result:
+        result.pop("default", None)
+
+    props = result.get("properties")
+    if isinstance(props, dict):
+        result["properties"] = {key: _normalize_strict_schema(val) for key, val in props.items()}
+        result["additionalProperties"] = False
+        result["required"] = list(result["properties"].keys())
+    elif result.get("type") == "object":
+        result["additionalProperties"] = False
+
+    for dict_key in ("$defs", "definitions"):
+        sub_defs = result.get(dict_key)
+        if isinstance(sub_defs, dict):
+            result[dict_key] = {key: _normalize_strict_schema(val) for key, val in sub_defs.items()}
+
+    if isinstance(result.get("additionalProperties"), dict):
+        result["additionalProperties"] = _normalize_strict_schema(result["additionalProperties"])
+    if "items" in result:
+        result["items"] = _normalize_strict_schema(result["items"])
+    for list_key in ("prefixItems", "anyOf", "oneOf", "allOf"):
+        seq = result.get(list_key)
+        if isinstance(seq, list):
+            result[list_key] = [_normalize_strict_schema(item) for item in seq]
+
+    return result
+
+
+def _build_json_schema_response_format(response_model: type[BaseModel]) -> ResponseFormatJSONSchema:
+    name = re.sub(r"[^a-zA-Z0-9_-]", "_", response_model.__name__)[:64] or "Response"
+    return {
+        "type": "json_schema",
+        "json_schema": {
+            "name": name,
+            "strict": True,
+            "schema": _normalize_strict_schema(response_model.model_json_schema()),
+        },
+    }
 
 
 def _resolve_temperature(model_id: str, temperature: float) -> float | openai.Omit:
@@ -149,10 +211,9 @@ class OpenRouterProvider:
         client: openai.AsyncOpenAI,
         *,
         model: str,
-        system_prompt: str,
-        prompt: str,
+        messages: list[ChatCompletionMessageParam],
         temperature: float,
-        use_response_format: bool,
+        response_format: ResponseFormatJSONSchema | openai.Omit,
         ignore_providers: list[str] | None = None,
     ) -> openai.types.chat.ChatCompletion:
         completion: openai.types.chat.ChatCompletion | None = None
@@ -165,12 +226,9 @@ class OpenRouterProvider:
             with attempt:
                 completion = await client.chat.completions.create(
                     model=model,
-                    messages=[
-                        {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": prompt},
-                    ],
+                    messages=messages,
                     temperature=_resolve_temperature(model, temperature),
-                    response_format={"type": "json_object"} if use_response_format else openai.omit,
+                    response_format=response_format,
                     extra_body={"provider": {"ignore": ignore_providers}}
                     if ignore_providers
                     else None,
@@ -195,58 +253,110 @@ class OpenRouterProvider:
             f"{system_prompt}\n\n"
             f"Respond ONLY with valid JSON conforming to this JSON Schema:\n{schema_json}"
         )
+        messages: list[ChatCompletionMessageParam] = [
+            {"role": "system", "content": augmented_system},
+            {"role": "user", "content": prompt},
+        ]
+        active_response_format: ResponseFormatJSONSchema | openai.Omit = (
+            _build_json_schema_response_format(response_model)
+        )
+        ignored_providers: list[str] = []
+        total_input_tokens = 0
+        total_output_tokens = 0
+        max_validation_attempts = 2
 
         try:
             async with asyncio.timeout(self._timeout_seconds):
-                try:
-                    completion = await self._request_structured_completion(
-                        client,
-                        model=target_model,
-                        system_prompt=augmented_system,
-                        prompt=prompt,
-                        temperature=temperature,
-                        use_response_format=True,
+                for attempt_idx in range(max_validation_attempts):
+                    try:
+                        completion = await self._request_structured_completion(
+                            client,
+                            model=target_model,
+                            messages=messages,
+                            temperature=temperature,
+                            response_format=active_response_format,
+                            ignore_providers=ignored_providers or None,
+                        )
+                    except openai.APIStatusError as exc:
+                        if (
+                            active_response_format is openai.omit
+                            or not _is_response_format_unsupported_error(exc)
+                        ):
+                            raise
+                        _message, failed_provider, _raw = _extract_openrouter_error_parts(exc)
+                        if failed_provider and failed_provider not in ignored_providers:
+                            ignored_providers.append(failed_provider)
+                        active_response_format = openai.omit
+                        completion = await self._request_structured_completion(
+                            client,
+                            model=target_model,
+                            messages=messages,
+                            temperature=temperature,
+                            response_format=openai.omit,
+                            ignore_providers=ignored_providers or None,
+                        )
+
+                    usage = completion.usage
+                    total_input_tokens += int(usage.prompt_tokens or 0) if usage is not None else 0
+                    total_output_tokens += (
+                        int(usage.completion_tokens or 0) if usage is not None else 0
                     )
-                except openai.APIStatusError as exc:
-                    if not _is_response_format_unsupported_error(exc):
-                        raise
-                    _message, failed_provider, _raw = _extract_openrouter_error_parts(exc)
-                    completion = await self._request_structured_completion(
-                        client,
-                        model=target_model,
-                        system_prompt=augmented_system,
-                        prompt=prompt,
-                        temperature=temperature,
-                        use_response_format=False,
-                        ignore_providers=[failed_provider] if failed_provider else None,
+
+                    raw_content = (
+                        (completion.choices[0].message.content or "") if completion.choices else ""
                     )
-        except MissingLLMApiKeyError:
+                    if not raw_content.strip():
+                        if attempt_idx == max_validation_attempts - 1:
+                            raise LLMProviderError("OpenRouter returned empty structured output.")
+                        messages.append(
+                            {
+                                "role": "user",
+                                "content": (
+                                    "Your previous response was empty. Return ONLY a single valid "
+                                    "JSON object matching the exact JSON Schema."
+                                ),
+                            }
+                        )
+                        continue
+
+                    try:
+                        parsed = response_model.model_validate_json(
+                            _extract_json_payload(raw_content)
+                        )
+                    except (ValidationError, ValueError) as exc:
+                        if attempt_idx == max_validation_attempts - 1:
+                            raise LLMProviderError(
+                                f"OpenRouter structured JSON validation failed: {exc}"
+                            ) from exc
+                        messages.append({"role": "assistant", "content": raw_content})
+                        messages.append(
+                            {
+                                "role": "user",
+                                "content": (
+                                    "Your previous JSON output failed schema validation:\n"
+                                    f"{exc}\n\n"
+                                    "Return ONLY a single valid JSON object matching the exact "
+                                    "schema with all required top-level fields."
+                                ),
+                            }
+                        )
+                        continue
+
+                    return LLMResult(
+                        parsed=parsed,
+                        raw_text=raw_content,
+                        model=target_model,
+                        input_tokens=total_input_tokens,
+                        output_tokens=total_output_tokens,
+                    )
+        except (MissingLLMApiKeyError, LLMProviderError):
             raise
         except Exception as exc:
             raise LLMProviderError(
                 f"OpenRouter structured generation failed: {_format_openrouter_error(exc)}"
             ) from exc
 
-        assert completion is not None
-        raw_content = (completion.choices[0].message.content or "") if completion.choices else ""
-        if not raw_content.strip():
-            raise LLMProviderError("OpenRouter returned empty structured output.")
-
-        try:
-            parsed = response_model.model_validate_json(_strip_json_fences(raw_content))
-        except Exception as exc:
-            raise LLMProviderError(f"OpenRouter structured JSON validation failed: {exc}") from exc
-
-        usage = completion.usage
-        input_tokens = int(usage.prompt_tokens or 0) if usage is not None else 0
-        output_tokens = int(usage.completion_tokens or 0) if usage is not None else 0
-        return LLMResult(
-            parsed=parsed,
-            raw_text=raw_content,
-            model=target_model,
-            input_tokens=input_tokens,
-            output_tokens=output_tokens,
-        )
+        raise LLMProviderError("OpenRouter structured generation failed without a result.")
 
     async def stream(
         self,

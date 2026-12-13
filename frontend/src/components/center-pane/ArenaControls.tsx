@@ -1,10 +1,11 @@
 import {
   ChevronDown,
   FlaskConical,
+  ListChecks,
   SlidersHorizontal,
   Trash2,
 } from "lucide-react";
-import { useState } from "react";
+import type { ReactNode } from "react";
 import type {
   ArenaMode,
   IndexJobStatus,
@@ -33,6 +34,7 @@ interface ArenaControlsProps {
   modelA: string;
   modelB: string;
   judgeModel: string;
+  runEval?: boolean;
   configA: SidePipelineConfig;
   configB: SidePipelineConfig;
   activePreset: ExperimentPresetId | null;
@@ -40,16 +42,39 @@ interface ArenaControlsProps {
   disabled: boolean;
   runCount: number;
   clearingHistory: boolean;
+  batchOpen?: boolean;
+  batchBadge?: string | null;
+  batchContent?: ReactNode;
+  configOpen: boolean;
   onModeChange: (mode: ArenaMode) => void;
   onIndexAChange: (id: string) => void;
   onIndexBChange: (id: string) => void;
   onModelAChange: (id: string) => void;
   onModelBChange: (id: string) => void;
   onJudgeModelChange: (id: string) => void;
+  onRunEvalChange?: (next: boolean) => void;
+  onConfigOpenChange: (open: boolean) => void;
+  onToggleBatch?: () => void;
   onConfigAChange: (next: SidePipelineConfig) => void;
   onConfigBChange: (next: SidePipelineConfig) => void;
   onSelectPreset: (preset: ExperimentPresetId) => void;
   onClearHistory: () => void;
+}
+
+function formatSameStrategyTag(idx: IndexJobStatus): string {
+  const cfg = idx.config;
+  const prefix = cfg.contextual_prefix ? " +prefix" : "";
+  const provider = cfg.embedding_provider === "openrouter" ? " · OpenRouter" : "";
+  switch (cfg.strategy) {
+    case "recursive":
+      return `${cfg.chunk_size}/${cfg.chunk_overlap}${prefix}${provider}`;
+    case "parent_child":
+      return `${cfg.parent_chunk_size}/${cfg.child_chunk_size}${prefix}${provider}`;
+    case "semantic":
+      return `t=${cfg.breakpoint_threshold}${cfg.max_chunk_size ? ` max=${cfg.max_chunk_size}` : ""}${prefix}${provider}`;
+    case "markdown":
+      return `max=${cfg.max_chunk_size}${prefix}${provider}`;
+  }
 }
 
 export function ArenaControls({
@@ -61,6 +86,7 @@ export function ArenaControls({
   modelA,
   modelB,
   judgeModel,
+  runEval = true,
   configA,
   configB,
   activePreset,
@@ -68,18 +94,24 @@ export function ArenaControls({
   disabled,
   runCount,
   clearingHistory,
+  batchOpen = false,
+  batchBadge = null,
+  batchContent = null,
+  configOpen,
   onModeChange,
   onIndexAChange,
   onIndexBChange,
   onModelAChange,
   onModelBChange,
   onJudgeModelChange,
+  onRunEvalChange,
+  onConfigOpenChange,
+  onToggleBatch,
   onConfigAChange,
   onConfigBChange,
   onSelectPreset,
   onClearHistory,
 }: ArenaControlsProps) {
-  const [drawerOpen, setDrawerOpen] = useState(false);
 
   const canCompareStrategies = readyIndexes.length >= 2;
   const hasParentChildIndex = readyIndexes.some((idx) => idx.strategy === "parent_child");
@@ -92,7 +124,7 @@ export function ArenaControls({
     mode === "strategy_comparison" && indexA && indexB && indexA.id !== indexB.id
       ? indexA.strategy !== indexB.strategy
         ? `Strategy: ${indexA.strategy.replace("_", "-")} vs ${indexB.strategy.replace("_", "-")}`
-        : `Index: #${indexA.config_hash.slice(0, 6)} vs #${indexB.config_hash.slice(0, 6)}`
+        : `${indexA.strategy.replace("_", "-")}: ${formatSameStrategyTag(indexA)} vs ${formatSameStrategyTag(indexB)}`
       : null;
 
   const activePills = [
@@ -172,8 +204,8 @@ export function ArenaControls({
   ];
 
   return (
-    <div className="shrink-0 border-b border-slate-800/80 bg-slate-950/90 px-6 py-3">
-      <div className="mx-auto w-full max-w-7xl space-y-2.5">
+    <div className="relative z-30 shrink-0 border-b border-slate-800/80 bg-slate-950/90 px-5 py-2.5 lg:px-6">
+      <div className="mx-auto w-full max-w-7xl space-y-2">
         {/* Row 1: Mode Switcher + Optional Presets + Configure Drawer + Clear */}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
@@ -245,12 +277,37 @@ export function ArenaControls({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-xs">
+            {onToggleBatch && (
+              <button
+                type="button"
+                aria-expanded={batchOpen}
+                onClick={onToggleBatch}
+                className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 font-medium transition ${
+                  batchOpen
+                    ? "border-indigo-500/50 bg-indigo-500/15 text-indigo-200"
+                    : "border-slate-800 bg-slate-900/80 text-slate-200 hover:border-slate-700 hover:bg-slate-900"
+                }`}
+              >
+                <ListChecks className="h-3.5 w-3.5 text-indigo-400" />
+                <span>Batch</span>
+                {batchBadge && (
+                  <span className="rounded-full bg-indigo-500/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-indigo-200">
+                    {batchBadge}
+                  </span>
+                )}
+                <ChevronDown
+                  className={`h-3.5 w-3.5 text-slate-400 transition-transform ${
+                    batchOpen ? "rotate-180" : ""
+                  }`}
+                />
+              </button>
+            )}
             <button
               type="button"
-              aria-expanded={drawerOpen}
-              onClick={() => setDrawerOpen((prev) => !prev)}
+              aria-expanded={configOpen}
+              onClick={() => onConfigOpenChange(!configOpen)}
               className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 font-medium transition ${
-                drawerOpen
+                configOpen
                   ? "border-cyan-500/50 bg-cyan-500/15 text-cyan-200"
                   : "border-slate-800 bg-slate-900/80 text-slate-200 hover:border-slate-700 hover:bg-slate-900"
               }`}
@@ -264,7 +321,7 @@ export function ArenaControls({
               )}
               <ChevronDown
                 className={`h-3.5 w-3.5 text-slate-400 transition-transform ${
-                  drawerOpen ? "rotate-180" : ""
+                  configOpen ? "rotate-180" : ""
                 }`}
               />
             </button>
@@ -286,63 +343,65 @@ export function ArenaControls({
           </div>
         </div>
 
-        {/* Row 2: Compact Side A & Side B Summary Cards */}
-        <div className="grid grid-cols-1 gap-2 xl:grid-cols-2">
-          <button
-            type="button"
-            disabled={disabled}
-            aria-expanded={drawerOpen}
-            onClick={() => setDrawerOpen((prev) => !prev)}
-            className="flex w-full items-center gap-2 rounded-xl border border-cyan-500/25 bg-slate-900/60 px-2.5 py-2 text-left transition hover:border-cyan-500/45 hover:bg-slate-900/90 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            <span className="shrink-0 rounded border border-cyan-500/35 bg-cyan-500/15 px-1.5 py-0.5 font-mono text-[11px] font-semibold uppercase text-cyan-200">
-              Side A
-            </span>
-            <span className="flex min-w-0 flex-1 items-center gap-1.5">
-              <ProviderIcon provider={modelADisplay.provider} />
-              <span className="truncate text-xs font-medium text-slate-100">
-                {modelADisplay.label}
+        {/* Row 2: Compact Side A & Side B Summary Cards (hidden while Configure A / B is open) */}
+        {!configOpen && (
+          <div className="grid grid-cols-1 gap-2 xl:grid-cols-2">
+            <button
+              type="button"
+              disabled={disabled}
+              aria-expanded={configOpen}
+              onClick={() => onConfigOpenChange(!configOpen)}
+              className="flex w-full items-center gap-2 rounded-xl border border-cyan-500/25 bg-slate-900/60 px-2.5 py-2 text-left transition hover:border-cyan-500/45 hover:bg-slate-900/90 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <span className="shrink-0 rounded border border-cyan-500/35 bg-cyan-500/15 px-1.5 py-0.5 font-mono text-[11px] font-semibold uppercase text-cyan-200">
+                Side A
               </span>
-            </span>
-            {indexA && (
-              <span className="shrink-0 rounded-md border border-slate-800 bg-slate-950 px-2 py-0.5 font-mono text-[11px] text-slate-300">
-                {indexA.strategy.replace("_", "-")}
+              <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                <ProviderIcon provider={modelADisplay.provider} />
+                <span className="truncate text-xs font-medium text-slate-100">
+                  {modelADisplay.label}
+                </span>
               </span>
-            )}
-          </button>
+              {indexA && (
+                <span className="shrink-0 rounded-md border border-slate-800 bg-slate-950 px-2 py-0.5 font-mono text-[11px] text-slate-300">
+                  {indexA.strategy.replace("_", "-")}
+                </span>
+              )}
+            </button>
 
-          <button
-            type="button"
-            disabled={disabled}
-            aria-expanded={drawerOpen}
-            onClick={() => setDrawerOpen((prev) => !prev)}
-            className="flex w-full items-center gap-2 rounded-xl border border-indigo-500/25 bg-slate-900/60 px-2.5 py-2 text-left transition hover:border-indigo-500/45 hover:bg-slate-900/90 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            <span className="shrink-0 rounded border border-indigo-500/35 bg-indigo-500/15 px-1.5 py-0.5 font-mono text-[11px] font-semibold uppercase text-indigo-200">
-              Side B
-            </span>
-            <span className="flex min-w-0 flex-1 items-center gap-1.5">
-              <ProviderIcon provider={modelBDisplay.provider} />
-              <span className="truncate text-xs font-medium text-slate-100">
-                {modelBDisplay.label}
+            <button
+              type="button"
+              disabled={disabled}
+              aria-expanded={configOpen}
+              onClick={() => onConfigOpenChange(!configOpen)}
+              className="flex w-full items-center gap-2 rounded-xl border border-indigo-500/25 bg-slate-900/60 px-2.5 py-2 text-left transition hover:border-indigo-500/45 hover:bg-slate-900/90 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <span className="shrink-0 rounded border border-indigo-500/35 bg-indigo-500/15 px-1.5 py-0.5 font-mono text-[11px] font-semibold uppercase text-indigo-200">
+                Side B
               </span>
-            </span>
-            {indexB && (
-              <span className="shrink-0 rounded-md border border-slate-800 bg-slate-950 px-2 py-0.5 font-mono text-[11px] text-slate-300">
-                {indexB.strategy.replace("_", "-")}
+              <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                <ProviderIcon provider={modelBDisplay.provider} />
+                <span className="truncate text-xs font-medium text-slate-100">
+                  {modelBDisplay.label}
+                </span>
               </span>
-            )}
-          </button>
-        </div>
+              {indexB && (
+                <span className="shrink-0 rounded-md border border-slate-800 bg-slate-950 px-2 py-0.5 font-mono text-[11px] text-slate-300">
+                  {indexB.strategy.replace("_", "-")}
+                </span>
+              )}
+            </button>
+          </div>
+        )}
 
         {/* Row 3: Active Diff / Customization Pills (shown when drawer is collapsed) */}
-        {!drawerOpen && activePills.length > 0 && (
+        {!configOpen && activePills.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5">
             {activePills.map((pill) => (
               <button
                 key={pill}
                 type="button"
-                onClick={() => setDrawerOpen(true)}
+                onClick={() => onConfigOpenChange(true)}
                 className="rounded-full border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 font-mono text-[11px] font-medium text-cyan-200 transition hover:border-cyan-400/60 hover:bg-cyan-500/20"
               >
                 {pill}
@@ -351,31 +410,40 @@ export function ArenaControls({
           </div>
         )}
 
-        {/* Collapsible Configure A / B Drawer */}
-        {drawerOpen && (
-          <PipelineConfigDrawer
-            mode={mode}
-            configA={configA}
-            configB={configB}
-            onChangeA={onConfigAChange}
-            onChangeB={onConfigBChange}
-            readyIndexes={readyIndexes}
-            indexAId={indexAId}
-            indexBId={indexBId}
-            onIndexAChange={onIndexAChange}
-            onIndexBChange={onIndexBChange}
-            models={models}
-            modelA={modelA}
-            modelB={modelB}
-            judgeModel={judgeModel}
-            onModelAChange={onModelAChange}
-            onModelBChange={onModelBChange}
-            onJudgeModelChange={onJudgeModelChange}
-            disabled={disabled}
-            onClose={() => setDrawerOpen(false)}
-          />
-        )}
       </div>
+
+      {(configOpen || (batchOpen && batchContent)) && (
+        <div className="pointer-events-none absolute inset-x-0 top-full z-30 px-5 pt-2.5 lg:px-6">
+          <div className="pointer-events-auto mx-auto w-full max-w-7xl">
+            {configOpen && (
+              <PipelineConfigDrawer
+                mode={mode}
+                configA={configA}
+                configB={configB}
+                onChangeA={onConfigAChange}
+                onChangeB={onConfigBChange}
+                readyIndexes={readyIndexes}
+                indexAId={indexAId}
+                indexBId={indexBId}
+                onIndexAChange={onIndexAChange}
+                onIndexBChange={onIndexBChange}
+                models={models}
+                modelA={modelA}
+                modelB={modelB}
+                judgeModel={judgeModel}
+                runEval={runEval}
+                onModelAChange={onModelAChange}
+                onModelBChange={onModelBChange}
+                onJudgeModelChange={onJudgeModelChange}
+                onRunEvalChange={onRunEvalChange}
+                disabled={disabled}
+                onClose={() => onConfigOpenChange(false)}
+              />
+            )}
+            {batchOpen && batchContent}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

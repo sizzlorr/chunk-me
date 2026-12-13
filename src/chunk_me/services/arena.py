@@ -531,6 +531,7 @@ class ArenaService:
                 "query": request.query,
                 "document_id": str(request.document_id),
                 "mode": request.mode,
+                "run_eval": request.run_eval,
                 "index_a_id": str(request.index_a_id),
                 "index_b_id": str(index_b_id) if request.mode != "model_comparison" else None,
                 "model_a": request.model_a,
@@ -679,26 +680,28 @@ class ArenaService:
 
                 response_a, metrics_a = task_a.result()
                 response_b, metrics_b = task_b.result()
-                await queue.put(("streams_done", {"run_id": str(run_id)}))
 
-                eval_result = await self._evaluate_and_score(
-                    trace=trace,
-                    query=request.query,
-                    mode=request.mode,
-                    chunks_a=chunks_a,
-                    chunks_b=chunks_b,
-                    response_a=response_a,
-                    response_b=response_b,
-                    error_a=metrics_a.error,
-                    error_b=metrics_b.error,
-                    strict_citations_a=cfg_a.strict_citations,
-                    strict_citations_b=cfg_b.strict_citations,
-                    include_metadata_headers_a=cfg_a.include_metadata_headers,
-                    include_metadata_headers_b=cfg_b.include_metadata_headers,
-                    judge_model=request.judge_model,
-                )
-                if eval_result is not None:
-                    await queue.put(("eval_result", eval_result.model_dump(mode="json")))
+                eval_result: ArenaEvalResult | None = None
+                if request.run_eval:
+                    await queue.put(("streams_done", {"run_id": str(run_id)}))
+                    eval_result = await self._evaluate_and_score(
+                        trace=trace,
+                        query=request.query,
+                        mode=request.mode,
+                        chunks_a=chunks_a,
+                        chunks_b=chunks_b,
+                        response_a=response_a,
+                        response_b=response_b,
+                        error_a=metrics_a.error,
+                        error_b=metrics_b.error,
+                        strict_citations_a=cfg_a.strict_citations,
+                        strict_citations_b=cfg_b.strict_citations,
+                        include_metadata_headers_a=cfg_a.include_metadata_headers,
+                        include_metadata_headers_b=cfg_b.include_metadata_headers,
+                        judge_model=request.judge_model,
+                    )
+                    if eval_result is not None:
+                        await queue.put(("eval_result", eval_result.model_dump(mode="json")))
 
                 await self._persist_run(
                     run_id=run_id,

@@ -53,17 +53,17 @@ export function Header({ role, sessionId, onLogout }: HeaderProps) {
         ? "border-amber-500/40 bg-amber-950/40 text-amber-200 hover:border-amber-400/60"
         : "border-emerald-500/35 bg-emerald-950/30 text-emerald-200 hover:border-emerald-400/55";
   return (
-    <header className="relative z-40 flex h-14 shrink-0 items-center justify-between border-b border-slate-800/90 bg-slate-950/90 px-4 backdrop-blur">
-      <div className="flex items-center gap-4">
+    <header className="relative z-40 flex h-12 shrink-0 items-center justify-between border-b border-slate-800/90 bg-slate-950/90 px-4 backdrop-blur">
+      <div className="flex items-center gap-3.5">
         <a
           href="#top"
           onClick={(event) => event.preventDefault()}
-          className="chunkme-logo group relative inline-flex items-center gap-2.5 rounded-lg px-1.5 py-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
+          className="chunkme-logo group relative inline-flex items-center gap-2 rounded-lg px-1.5 py-0.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
           aria-label="ChunkMe Adaptive RAG Workbench"
         >
           <svg
             viewBox="0 0 36 32"
-            className="h-7 w-8 overflow-visible"
+            className="h-6 w-7 overflow-visible"
             aria-hidden="true"
           >
             <polygon
@@ -83,7 +83,7 @@ export function Header({ role, sessionId, onLogout }: HeaderProps) {
             />
           </svg>
 
-          <span className="flex items-baseline text-lg font-bold tracking-tight">
+          <span className="flex items-baseline text-base font-bold tracking-tight">
             <span className="chunk-piece chunk-piece-a inline-block text-slate-100">Chu</span>
             <span className="chunk-piece chunk-piece-b inline-block text-cyan-300">nk</span>
             <span className="chunk-piece chunk-piece-c inline-block text-indigo-300">Me</span>

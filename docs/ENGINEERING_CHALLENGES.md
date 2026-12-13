@@ -128,3 +128,32 @@ Live evaluation in the Arena (`ArenaEvaluator` in [src/chunk_me/services/evaluat
 ### Verification / Impact
 - Updated [tests/unit/test_evaluator.py](../tests/unit/test_evaluator.py) and [tests/unit/test_arena.py](../tests/unit/test_arena.py) verifying full-context parity past 1,000 chars, abstention citation handling, single-side judge fallback isolation, and OpenRouter structured judge routing.
 - Verified `npm --prefix frontend run build`, `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy .`, and `uv run pytest -v`.
+
+
+---
+
+## Case #5: OpenRouter Structured Output Validation Failure in LLM Judge (`_SingleSideJudgeOutput`)
+
+### Context
+Arena live evaluation using `anthropic/claude-haiku-5.5` via OpenRouter (`OpenRouterProvider.generate_structured()`) calling `ArenaEvaluator._evaluate_side()` in parallel for Side A and Side B with `_SingleSideJudgeOutput`.
+
+### Symptom
+- Side B succeeded on `_SingleSideJudgeOutput`, while Side A failed with `LLMProviderError: OpenRouter structured JSON validation failed: 3 validation errors for _SingleSideJudgeOutput` (`faithfulness`, `answer_relevancy`, and `citation_accuracy` reported missing while `unsupported_claims`, `missing_details`, and `notes` were present).
+- Because Side A fell back to heuristic scoring (`used_fallback: true`) while Side B did not, `ArenaEvaluator._derive_verdict()` returned an inconclusive `tie` verdict instead of completing the LLM comparison.
+
+### Root Cause
+1. **Weak `response_format` constraint (`json_object`):** `OpenRouterProvider.generate_structured()` sent `response_format={"type": "json_object"}`, which only guarantees syntactically valid JSON rather than schema-enforced required top-level fields.
+2. **Non-deterministic sampling without `temperature`:** `anthropic/claude-haiku-5.5` has `supports_temperature=False` in [src/chunk_me/services/llm/catalog.py](../src/chunk_me/services/llm/catalog.py), causing `_resolve_temperature()` to omit `temperature` and allowing parallel judge calls to vary in JSON structure (dropping or nesting the three numeric score fields).
+3. **Zero validation retry & prompt ambiguity:** Pydantic `model_validate_json()` ran once outside any retry loop, raising immediately on the first schema miss without attempting a corrective repair turn, while `_SINGLE_SIDE_JUDGE_PROMPT` / `_SINGLE_SIDE_JUDGE_PROMPT_NO_CITATIONS` did not explicitly prohibit nesting scores under a `scores` key.
+
+### Solution
+1. **Strict `json_schema` Mode with Graceful Fallback ([src/chunk_me/services/llm/openrouter.py](../src/chunk_me/services/llm/openrouter.py)):**
+   - Added `_normalize_strict_schema()` and `_build_json_schema_response_format()` to send `response_format={"type": "json_schema", "json_schema": {"name": ..., "strict": True, "schema": ...}}` (`additionalProperties: False`, all properties in `required`), falling back to `openai.omit` + provider ignore when an upstream returns `400`/`403`/`404` for `response_format`.
+   - Added `_extract_json_payload()` and a 1-shot validation repair retry (up to 2 attempts within the same timeout budget) that feeds Pydantic's exact `ValidationError` back to the model and aggregates token usage across both turns, while re-raising `LLMProviderError` directly without double-wrapping.
+2. **Schema & Prompt Hardening ([src/chunk_me/services/evaluator.py](../src/chunk_me/services/evaluator.py)):**
+   - Updated `_SINGLE_SIDE_JUDGE_PROMPT` and `_SINGLE_SIDE_JUDGE_PROMPT_NO_CITATIONS` to require a flat top-level JSON object with all seven fields present.
+   - Added `@model_validator(mode="before")` (`_flatten_nested_scores`) on `_SingleSideJudgeOutput` to unwrap a nested `"scores"` object when present.
+
+### Verification / Impact
+- Updated `test_openrouter_generate_structured_retries_without_response_format_on_404_400` and added `test_openrouter_generate_structured_repairs_validation_failure_and_sums_tokens` and `test_single_side_judge_output_flattens_nested_scores_dict` in [tests/unit/test_evaluator.py](../tests/unit/test_evaluator.py).
+- Verified `uv run ruff format --check .`, `uv run ruff check .`, `uv run mypy .`, and `uv run pytest -v`.

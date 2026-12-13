@@ -32,6 +32,7 @@ from chunk_me.services.evaluator import ArenaEvaluator
 from chunk_me.services.indexing import IndexingService
 from chunk_me.services.llm.gemini import GeminiProvider
 from chunk_me.services.llm.openrouter import OpenRouterProvider
+from chunk_me.services.query_generator import QueryGeneratorService
 from chunk_me.services.reranker import FlashRankReranker
 from chunk_me.services.retrieval import HybridRetrievalService
 
@@ -118,6 +119,13 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         checkpointer=checkpointer,
         observability=observability,
     )
+    query_generator = QueryGeneratorService(
+        settings=settings,
+        gemini_provider=llm_provider,
+        openrouter_provider=openrouter_provider,
+        redis_client=redis_client,
+        observability=observability,
+    )
 
     if settings.flashrank_prewarm and settings.app_env != "test":
         try:
@@ -157,6 +165,7 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.checkpoint_pool = checkpoint_pool
     app.state.checkpointer = checkpointer
     app.state.profiler_agent = profiler_agent
+    app.state.query_generator = query_generator
 
     logger.info(
         "chunkme_startup",

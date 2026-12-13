@@ -8,6 +8,7 @@ import type {
   ModelCatalogItem,
   ProfilerStateResponse,
   SessionRole,
+  SuggestQuestionsResponse,
   TokenResponse,
   UploadDocumentResponse,
 } from "./types";
@@ -156,6 +157,19 @@ export const apiClient = {
       method: "POST",
       body: JSON.stringify({ config }),
     });
+  },
+
+  async suggestQuestions(
+    documentId: string,
+    options: { forceRefresh?: boolean } = {}
+  ): Promise<SuggestQuestionsResponse> {
+    return apiFetch<SuggestQuestionsResponse>(
+      `/api/v1/documents/${documentId}/suggest-questions`,
+      {
+        method: "POST",
+        body: JSON.stringify({ force_refresh: Boolean(options.forceRefresh) }),
+      }
+    );
   },
 
   async getIndexStatus(indexId: string): Promise<IndexJobStatus> {

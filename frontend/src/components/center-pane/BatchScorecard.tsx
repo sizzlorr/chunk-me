@@ -1,0 +1,410 @@
+import { Award, Check, Copy, Download, X } from "lucide-react";
+import { useMemo, useRef, useState } from "react";
+import type { ArenaMode } from "../../api/types";
+import { formatDurationMs } from "../../utils/format";
+import { copyText } from "../ui/CopyButton";
+import type { BatchQueueItem, BatchRunnerStatus } from "./BatchRunnerPanel";
+
+interface BatchScorecardProps {
+  documentFilename: string;
+  mode: ArenaMode;
+  sideALabel: string;
+  sideBLabel: string;
+  items: BatchQueueItem[];
+  batchStatus: BatchRunnerStatus;
+  selectedRunId?: string | null;
+  onSelectRun: (runId: string) => void;
+  onDismiss: () => void;
+}
+
+function countFactHits(response: string, facts: string[]): number {
+  const lower = response.toLowerCase();
+  return facts.filter((fact) => lower.includes(fact.toLowerCase())).length;
+}
+
+function mean(values: number[]): number | null {
+  if (values.length === 0) {
+    return null;
+  }
+  return values.reduce((sum, v) => sum + v, 0) / values.length;
+}
+
+function pctLabel(value: number | null): string {
+  return value === null ? "—" : `${Math.round(value * 100)}%`;
+}
+
+function msLabel(value: number | null): string {
+  return value === null ? "—" : formatDurationMs(value);
+}
+
+export function BatchScorecard({
+  documentFilename,
+  mode,
+  sideALabel,
+  sideBLabel,
+  items,
+  batchStatus,
+  selectedRunId = null,
+  onSelectRun,
+  onDismiss,
+}: BatchScorecardProps) {
+  const [copiedMd, setCopiedMd] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
+
+  const doneItems = useMemo(
+    () => items.filter((item) => item.status === "done" && item.run !== undefined),
+    [items]
+  );
+
+  const summary = useMemo(() => {
+    let winsA = 0;
+    let winsB = 0;
+    let ties = 0;
+    let totalCostUsd = 0;
+    const ttftA: number[] = [];
+    const ttftB: number[] = [];
+    const latencyA: number[] = [];
+    const latencyB: number[] = [];
+    const faithA: number[] = [];
+    const faithB: number[] = [];
+    const relA: number[] = [];
+    const relB: number[] = [];
+    const citA: number[] = [];
+    const citB: number[] = [];
+    let totalFacts = 0;
+    let hitsA = 0;
+    let hitsB = 0;
+
+    for (const item of doneItems) {
+      const run = item.run!;
+      totalCostUsd += run.metrics_a.cost_usd + run.metrics_b.cost_usd;
+      if (run.metrics_a.ttft_ms !== null && run.metrics_a.ttft_ms > 0) {
+        ttftA.push(run.metrics_a.ttft_ms);
+      }
+      if (run.metrics_b.ttft_ms !== null && run.metrics_b.ttft_ms > 0) {
+        ttftB.push(run.metrics_b.ttft_ms);
+      }
+      if (run.metrics_a.total_ms > 0) {
+        latencyA.push(run.metrics_a.total_ms);
+      }
+      if (run.metrics_b.total_ms > 0) {
+        latencyB.push(run.metrics_b.total_ms);
+      }
+      if (run.eval_result) {
+        if (run.eval_result.winner === "a") winsA += 1;
+        else if (run.eval_result.winner === "b") winsB += 1;
+        else ties += 1;
+
+        faithA.push(run.eval_result.side_a.faithfulness);
+        faithB.push(run.eval_result.side_b.faithfulness);
+        relA.push(run.eval_result.side_a.answer_relevancy);
+        relB.push(run.eval_result.side_b.answer_relevancy);
+        citA.push(run.eval_result.side_a.citation_accuracy);
+        citB.push(run.eval_result.side_b.citation_accuracy);
+      }
+      if (item.expectedFacts.length > 0) {
+        totalFacts += item.expectedFacts.length;
+        hitsA += countFactHits(run.response_a, item.expectedFacts);
+        hitsB += countFactHits(run.response_b, item.expectedFacts);
+      }
+    }
+
+    return {
+      winsA,
+      winsB,
+      ties,
+      judgedCount: winsA + winsB + ties,
+      totalCostUsd,
+      avgTtftA: mean(ttftA),
+      avgTtftB: mean(ttftB),
+      avgLatencyA: mean(latencyA),
+      avgLatencyB: mean(latencyB),
+      avgFaithA: mean(faithA),
+      avgFaithB: mean(faithB),
+      avgRelA: mean(relA),
+      avgRelB: mean(relB),
+      avgCitA: mean(citA),
+      avgCitB: mean(citB),
+      totalFacts,
+      factsPctA: totalFacts > 0 ? hitsA / totalFacts : null,
+      factsPctB: totalFacts > 0 ? hitsB / totalFacts : null,
+    };
+  }, [doneItems]);
+
+  if (doneItems.length === 0) {
+    return null;
+  }
+
+  const modeLabel =
+    mode === "model_comparison"
+      ? "Model A vs B"
+      : mode === "strategy_comparison"
+        ? "Strategy A vs B"
+        : "Pipeline Ablation";
+
+  function buildMarkdownReport(): string {
+    const lines = [
+      `### Batch Evaluation Scorecard — ${documentFilename} (${modeLabel})`,
+      `- **Side A:** ${sideALabel}`,
+      `- **Side B:** ${sideBLabel}`,
+      `- **Runs Completed:** ${doneItems.length} / ${items.length}`,
+      summary.judgedCount > 0
+        ? `- **Verdict:** Side A ${summary.winsA}W · Tie ${summary.ties} · Side B ${summary.winsB}W`
+        : "- **Verdict:** Judge disabled",
+      `- **Avg TTFT (A / B):** ${msLabel(summary.avgTtftA)} / ${msLabel(summary.avgTtftB)}`,
+      `- **Avg Latency (A / B):** ${msLabel(summary.avgLatencyA)} / ${msLabel(summary.avgLatencyB)}`,
+      ...(summary.judgedCount > 0
+        ? [
+            `- **Avg Faithfulness (A / B):** ${pctLabel(summary.avgFaithA)} / ${pctLabel(summary.avgFaithB)}`,
+            `- **Avg Relevancy (A / B):** ${pctLabel(summary.avgRelA)} / ${pctLabel(summary.avgRelB)}`,
+            `- **Avg Citation Accuracy (A / B):** ${pctLabel(summary.avgCitA)} / ${pctLabel(summary.avgCitB)}`,
+          ]
+        : []),
+      ...(summary.totalFacts > 0
+        ? [
+            `- **Expected Facts Coverage (A / B):** ${pctLabel(summary.factsPctA)} / ${pctLabel(summary.factsPctB)}`,
+          ]
+        : []),
+      `- **Total Spend:** $${summary.totalCostUsd.toFixed(4)}`,
+      "",
+      "| # | Query | Verdict | Latency A / B | Facts A / B |",
+      "| :--- | :--- | :--- | :--- | :--- |",
+      ...items.map((item, idx) => {
+        const run = item.run;
+        if (!run) {
+          return `| ${idx + 1} | ${item.query.replace(/\|/g, "\\|")} | ${item.status} | — | — |`;
+        }
+        const verdict = run.eval_result
+          ? run.eval_result.winner === "a"
+            ? "Side A"
+            : run.eval_result.winner === "b"
+              ? "Side B"
+              : "Tie"
+          : "No judge";
+        const factsCell =
+          item.expectedFacts.length > 0
+            ? `${countFactHits(run.response_a, item.expectedFacts)}/${item.expectedFacts.length} · ${countFactHits(run.response_b, item.expectedFacts)}/${item.expectedFacts.length}`
+            : "—";
+        return `| ${idx + 1} | ${item.query.replace(/\|/g, "\\|")} | ${verdict} | ${msLabel(run.metrics_a.total_ms)} / ${msLabel(run.metrics_b.total_ms)} | ${factsCell} |`;
+      }),
+    ];
+    return lines.join("\n");
+  }
+
+  async function handleCopyMarkdown() {
+    const ok = await copyText(buildMarkdownReport());
+    if (!ok) {
+      return;
+    }
+    setCopiedMd(true);
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = window.setTimeout(() => {
+      setCopiedMd(false);
+      copyTimerRef.current = null;
+    }, 1500);
+  }
+
+  function handleDownloadJson() {
+    const payload = {
+      document_filename: documentFilename,
+      mode,
+      side_a_label: sideALabel,
+      side_b_label: sideBLabel,
+      summary,
+      runs: doneItems.map((item) => ({
+        query: item.query,
+        expected_facts: item.expectedFacts,
+        run_id: item.run!.id,
+        winner: item.run!.eval_result?.winner ?? null,
+        metrics_a: item.run!.metrics_a,
+        metrics_b: item.run!.metrics_b,
+        eval_result: item.run!.eval_result,
+      })),
+    };
+    const slug = documentFilename.replace(/[^a-zA-Z0-9_-]+/g, "_").slice(0, 40) || "batch";
+    const blob = new Blob([`${JSON.stringify(payload, null, 2)}\n`], {
+      type: "application/json",
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `batch-scorecard-${slug}.json`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  }
+
+  return (
+    <div className="space-y-3 rounded-2xl border border-indigo-500/35 bg-slate-900/75 p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0 space-y-0.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <Award className="h-4 w-4 shrink-0 text-indigo-400" />
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-100">
+              Batch Summary Scorecard
+            </h3>
+            <span className="rounded-full border border-slate-700 bg-slate-950 px-2 py-0.5 font-mono text-[11px] text-slate-300">
+              {doneItems.length}/{items.length} · {batchStatus === "completed" ? "Complete" : batchStatus}
+            </span>
+            <span className="rounded-full border border-indigo-500/30 bg-indigo-500/10 px-2 py-0.5 text-[11px] text-indigo-200">
+              {modeLabel}
+            </span>
+          </div>
+          <p className="truncate text-[11px] text-slate-400">
+            <span className="text-cyan-300">A: {sideALabel}</span>
+            {" · "}
+            <span className="text-indigo-300">B: {sideBLabel}</span>
+          </p>
+        </div>
+
+        <div className="flex items-center gap-1.5 text-xs">
+          <button
+            type="button"
+            onClick={() => void handleCopyMarkdown()}
+            className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-slate-200 transition hover:border-cyan-500/45 hover:text-cyan-200"
+          >
+            {copiedMd ? (
+              <>
+                <Check className="h-3 w-3 text-emerald-400" />
+                <span className="text-emerald-300">Copied</span>
+              </>
+            ) : (
+              <>
+                <Copy className="h-3 w-3" />
+                <span>Copy MD</span>
+              </>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={handleDownloadJson}
+            className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-slate-200 transition hover:border-indigo-500/45 hover:text-indigo-200"
+          >
+            <Download className="h-3 w-3" />
+            <span>Export JSON</span>
+          </button>
+          <button
+            type="button"
+            onClick={onDismiss}
+            aria-label="Dismiss batch scorecard"
+            className="rounded-lg p-1 text-slate-400 transition hover:bg-slate-800 hover:text-slate-100"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <div className="rounded-xl border border-slate-800/80 bg-slate-950/60 p-2.5 text-xs">
+          <div className="text-[11px] text-slate-400">Verdict (A · Tie · B)</div>
+          <div className="mt-1 font-mono text-sm font-semibold text-slate-100">
+            {summary.judgedCount > 0
+              ? `${summary.winsA}W · ${summary.ties}T · ${summary.winsB}W`
+              : "No judge"}
+          </div>
+        </div>
+        <div className="rounded-xl border border-slate-800/80 bg-slate-950/60 p-2.5 text-xs">
+          <div className="text-[11px] text-slate-400">Avg Speed (A / B)</div>
+          <div className="mt-1 font-mono text-xs font-medium text-slate-200">
+            TTFT: {msLabel(summary.avgTtftA)} / {msLabel(summary.avgTtftB)}
+          </div>
+          <div className="font-mono text-[11px] text-slate-400">
+            Total: {msLabel(summary.avgLatencyA)} / {msLabel(summary.avgLatencyB)}
+          </div>
+        </div>
+        <div className="rounded-xl border border-slate-800/80 bg-slate-950/60 p-2.5 text-xs">
+          <div className="text-[11px] text-slate-400">Judge Mean (A / B)</div>
+          <div className="mt-1 font-mono text-xs font-medium text-slate-200">
+            Faith: {pctLabel(summary.avgFaithA)} / {pctLabel(summary.avgFaithB)}
+          </div>
+          <div className="font-mono text-[11px] text-slate-400">
+            Relev: {pctLabel(summary.avgRelA)} / {pctLabel(summary.avgRelB)} · Cit:{" "}
+            {pctLabel(summary.avgCitA)} / {pctLabel(summary.avgCitB)}
+          </div>
+        </div>
+        <div className="rounded-xl border border-slate-800/80 bg-slate-950/60 p-2.5 text-xs">
+          <div className="text-[11px] text-slate-400">Total Spend</div>
+          <div className="mt-1 font-mono text-sm font-semibold text-emerald-300">
+            ${summary.totalCostUsd.toFixed(4)}
+          </div>
+          {summary.totalFacts > 0 && (
+            <div className="font-mono text-[11px] text-cyan-200">
+              Facts: {pctLabel(summary.factsPctA)} / {pctLabel(summary.factsPctB)}
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="max-h-48 overflow-y-auto rounded-xl border border-slate-800/80 bg-slate-950/60">
+        <table className="w-full text-left text-xs">
+          <thead className="border-b border-slate-800/80 text-[11px] uppercase tracking-wider text-slate-500">
+            <tr>
+              <th className="px-2.5 py-1.5">#</th>
+              <th className="px-2.5 py-1.5">Query (click to inspect)</th>
+              <th className="px-2.5 py-1.5">Verdict</th>
+              <th className="px-2.5 py-1.5">Latency (A / B)</th>
+              {summary.totalFacts > 0 && <th className="px-2.5 py-1.5">Facts</th>}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-800/60">
+            {items.map((item, idx) => {
+              const run = item.run;
+              const isSelected = Boolean(run && selectedRunId === run.id);
+              const verdictText = run
+                ? run.eval_result
+                  ? run.eval_result.winner === "a"
+                    ? "Side A wins"
+                    : run.eval_result.winner === "b"
+                      ? "Side B wins"
+                      : "Tie"
+                  : "No judge"
+                : item.status;
+
+              const verdictClasses =
+                run?.eval_result?.winner === "a"
+                  ? "text-cyan-300"
+                  : run?.eval_result?.winner === "b"
+                    ? "text-indigo-300"
+                    : "text-slate-400";
+
+              return (
+                <tr
+                  key={item.id}
+                  onClick={() => {
+                    if (run) {
+                      onSelectRun(run.id);
+                    }
+                  }}
+                  className={`${
+                    run ? "cursor-pointer hover:bg-slate-900/90" : "opacity-60"
+                  } ${isSelected ? "bg-cyan-950/30" : ""}`}
+                >
+                  <td className="px-2.5 py-1.5 font-mono text-slate-500">{idx + 1}</td>
+                  <td className="max-w-xs truncate px-2.5 py-1.5 text-slate-200">{item.query}</td>
+                  <td className={`px-2.5 py-1.5 font-medium ${verdictClasses}`}>
+                    {verdictText}
+                  </td>
+                  <td className="px-2.5 py-1.5 font-mono text-slate-300">
+                    {run
+                      ? `${msLabel(run.metrics_a.total_ms)} / ${msLabel(run.metrics_b.total_ms)}`
+                      : "—"}
+                  </td>
+                  {summary.totalFacts > 0 && (
+                    <td className="px-2.5 py-1.5 font-mono text-slate-300">
+                      {run && item.expectedFacts.length > 0
+                        ? `${countFactHits(run.response_a, item.expectedFacts)}/${item.expectedFacts.length} · ${countFactHits(run.response_b, item.expectedFacts)}/${item.expectedFacts.length}`
+                        : "—"}
+                    </td>
+                  )}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}

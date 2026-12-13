@@ -14,6 +14,7 @@ import type {
   IndexJobStatus,
   ProfilerRecommendation,
 } from "../../api/types";
+import { ConfirmModal } from "../ui/ConfirmModal";
 import { Tooltip } from "../ui/Tooltip";
 import { DocumentSelector } from "./DocumentSelector";
 import { IndexList } from "./IndexList";
@@ -36,6 +37,16 @@ function formatStrategyLabel(strategy: ChunkingConfig["strategy"]): string {
   }
 }
 
+type PendingDeleteConfirm =
+  | { kind: "document"; documentId: string; filename: string; indexCount: number }
+  | {
+      kind: "index";
+      documentId: string;
+      indexId: string;
+      strategyLabel: string;
+      chunkCount: number;
+    };
+
 interface LeftPaneProps {
   selectedDocumentId: string | null;
   onSelectDocument: (documentId: string | null) => void;
@@ -57,6 +68,7 @@ export function LeftPane({
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deletingIndexId, setDeletingIndexId] = useState<string | null>(null);
   const [retryingIndexId, setRetryingIndexId] = useState<string | null>(null);
+  const [pendingConfirm, setPendingConfirm] = useState<PendingDeleteConfirm | null>(null);
   const [useAlternativeConfig, setUseAlternativeConfig] = useState(false);
   const [draggingFile, setDraggingFile] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -373,7 +385,7 @@ export function LeftPane({
         </div>
       )}
 
-      <div className="flex items-center justify-between border-b border-slate-800/80 px-4 py-3">
+      <div className="flex items-center justify-between border-b border-slate-800/80 px-3.5 py-2.5">
         <div className="flex items-center gap-2">
           <FileText className="h-4 w-4 shrink-0 text-cyan-400" />
           <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-200">
@@ -402,28 +414,26 @@ export function LeftPane({
             </button>
           </Tooltip>
           {onCollapse && (
-            <div className="lg:hidden">
-              <Tooltip
-                align="right"
-                position="bottom"
-                focusable={false}
-                content="Hide Documents panel"
+            <Tooltip
+              align="right"
+              position="bottom"
+              focusable={false}
+              content="Hide Documents panel"
+            >
+              <button
+                type="button"
+                onClick={onCollapse}
+                aria-label="Hide Documents panel"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-800 text-slate-400 transition hover:bg-slate-900 hover:text-slate-200"
               >
-                <button
-                  type="button"
-                  onClick={onCollapse}
-                  aria-label="Hide Documents panel"
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-800 text-slate-400 transition hover:bg-slate-900 hover:text-slate-200"
-                >
-                  <PanelLeftClose className="h-3.5 w-3.5" />
-                </button>
-              </Tooltip>
-            </div>
+                <PanelLeftClose className="h-3.5 w-3.5" />
+              </button>
+            </Tooltip>
           )}
         </div>
       </div>
 
-      <div className="flex-1 space-y-5 overflow-y-auto p-4">
+      <div className="flex-1 space-y-4 overflow-y-auto p-3.5">
         {error && (
           <div
             role="alert"
@@ -452,7 +462,18 @@ export function LeftPane({
             uploading={uploading}
             onTriggerUpload={() => fileInputRef.current?.click()}
             onSelect={onSelectDocument}
-            onDelete={(id) => void handleDelete(id)}
+            onDelete={(id) => {
+              const targetDoc = documents.find((doc) => doc.id === id);
+              if (!targetDoc) {
+                return;
+              }
+              setPendingConfirm({
+                kind: "document",
+                documentId: targetDoc.id,
+                filename: targetDoc.filename,
+                indexCount: targetDoc.indexes.length,
+              });
+            }}
             deletingId={deletingId}
           />
         )}
@@ -518,7 +539,19 @@ export function LeftPane({
               onIndexUpdated={upsertIndexOnDocument}
               onAddStrategy={(cfg) => handleAddStrategy(selectedDocument.id, cfg)}
               addingStrategy={addingStrategy}
-              onDeleteIndex={(indexId) => void handleDeleteIndex(selectedDocument.id, indexId)}
+              onDeleteIndex={(indexId) => {
+                const targetIdx = selectedDocument.indexes.find((idx) => idx.id === indexId);
+                if (!targetIdx) {
+                  return;
+                }
+                setPendingConfirm({
+                  kind: "index",
+                  documentId: selectedDocument.id,
+                  indexId: targetIdx.id,
+                  strategyLabel: targetIdx.strategy.replace("_", "-"),
+                  chunkCount: targetIdx.total_chunks,
+                });
+              }}
               deletingIndexId={deletingIndexId}
               onRetryIndex={(indexId) => void handleRetryIndex(indexId)}
               retryingIndexId={retryingIndexId}
@@ -527,6 +560,47 @@ export function LeftPane({
           </div>
         )}
       </div>
+
+      <ConfirmModal
+        open={pendingConfirm !== null}
+        title={
+          pendingConfirm?.kind === "document"
+            ? "Delete document?"
+            : "Delete chunking strategy?"
+        }
+        description={
+          pendingConfirm?.kind === "document"
+            ? `This permanently deletes the uploaded document, all ${pendingConfirm.indexCount} chunking ${
+                pendingConfirm.indexCount === 1 ? "strategy" : "strategies"
+              }, and its Arena history. This cannot be undone.`
+            : pendingConfirm?.kind === "index"
+              ? `This permanently deletes the ${pendingConfirm.strategyLabel} index and its ${pendingConfirm.chunkCount} embedded chunks. You will need to re-index to use it again.`
+              : ""
+        }
+        detail={
+          pendingConfirm?.kind === "document"
+            ? pendingConfirm.filename
+            : pendingConfirm?.kind === "index"
+              ? selectedDocument?.filename
+              : undefined
+        }
+        confirmLabel={
+          pendingConfirm?.kind === "document" ? "Delete Document" : "Delete Strategy"
+        }
+        confirming={deletingId !== null || deletingIndexId !== null}
+        onCancel={() => setPendingConfirm(null)}
+        onConfirm={async () => {
+          if (!pendingConfirm) {
+            return;
+          }
+          if (pendingConfirm.kind === "document") {
+            await handleDelete(pendingConfirm.documentId);
+          } else {
+            await handleDeleteIndex(pendingConfirm.documentId, pendingConfirm.indexId);
+          }
+          setPendingConfirm(null);
+        }}
+      />
     </aside>
   );
 }

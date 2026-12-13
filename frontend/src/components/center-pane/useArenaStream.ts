@@ -35,6 +35,26 @@ interface DoneEventPayload {
   langfuse_trace_url?: string | null;
 }
 
+export type ArenaStreamOutcome =
+  | { status: "completed"; run: ArenaRunRead }
+  | { status: "aborted" }
+  | {
+      status: "error";
+      message: string;
+      httpStatus?: number;
+      isGlobalSseError?: boolean;
+    };
+
+class SseHttpError extends Error {
+  readonly status: number;
+
+  constructor(status: number, detail: string) {
+    super(detail);
+    this.name = "SseHttpError";
+    this.status = status;
+  }
+}
+
 export interface RetryTarget {
   runId: string;
   side: ArenaSide;
@@ -128,7 +148,7 @@ async function consumeSsePost(
     } catch {
       // ignore non-JSON body
     }
-    throw new Error(detail);
+    throw new SseHttpError(response.status, detail);
   }
 
   if (!response.body) {
@@ -185,7 +205,7 @@ export function useArenaStream() {
     async (
       request: ArenaStreamRequest,
       options?: { onComplete?: (finalRun: ArenaRunRead) => void }
-    ) => {
+    ): Promise<ArenaStreamOutcome> => {
       abortControllerRef.current?.abort();
       const controller = new AbortController();
       abortControllerRef.current = controller;
@@ -193,7 +213,7 @@ export function useArenaStream() {
       const auth = loadStoredAuth();
       if (!auth) {
         triggerUnauthorized();
-        return;
+        return { status: "error", message: "Unauthorized", httpStatus: 401 };
       }
 
       setStreaming(true);
@@ -221,6 +241,8 @@ export function useArenaStream() {
         config_b: request.config_b ?? null,
         created_at: new Date().toISOString(),
       };
+      let globalSseError: string | null = null;
+      let streamCompleted = false;
       setActiveRun(workingRun);
 
       try {
@@ -278,6 +300,7 @@ export function useArenaStream() {
               case "error": {
                 const p = parsed as ErrorEventPayload;
                 if (p.side === "global") {
+                  globalSseError = p.message;
                   setStreamError(p.message);
                 } else if (p.side === "a") {
                   workingRun = {
@@ -317,8 +340,11 @@ export function useArenaStream() {
                   };
                   setActiveRun(workingRun);
                 }
+                streamCompleted = true;
                 setEvaluating(false);
-                options?.onComplete?.(workingRun);
+                if (globalSseError === null) {
+                  options?.onComplete?.(workingRun);
+                }
                 break;
               }
               default:
@@ -326,12 +352,30 @@ export function useArenaStream() {
             }
           }
         );
+        if (globalSseError !== null) {
+          setActiveRun(null);
+          return {
+            status: "error",
+            message: globalSseError,
+            isGlobalSseError: true,
+          };
+        }
+        if (!streamCompleted) {
+          return { status: "error", message: "Arena stream closed before completion." };
+        }
+        return { status: "completed", run: workingRun };
       } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") {
-          return;
+          return { status: "aborted" };
         }
-        setStreamError(err instanceof Error ? err.message : "Unexpected Arena streaming error.");
+        const message = err instanceof Error ? err.message : "Unexpected Arena streaming error.";
+        setStreamError(message);
         setActiveRun(null);
+        return {
+          status: "error",
+          message,
+          httpStatus: err instanceof SseHttpError ? err.status : undefined,
+        };
       } finally {
         if (abortControllerRef.current === controller) {
           abortControllerRef.current = null;

@@ -11,6 +11,7 @@ import {
 import { useId, useState, type SelectHTMLAttributes } from "react";
 import type {
   ArenaMode,
+  ChunkingConfig,
   ContextOrder,
   FtsMode,
   IndexJobStatus,
@@ -38,16 +39,36 @@ interface PipelineConfigDrawerProps {
   modelA: string;
   modelB: string;
   judgeModel: string;
+  runEval?: boolean;
   onModelAChange: (id: string) => void;
   onModelBChange: (id: string) => void;
   onJudgeModelChange: (id: string) => void;
+  onRunEvalChange?: (next: boolean) => void;
   disabled?: boolean;
   onClose: () => void;
 }
 
-function formatIndexOption(idx: IndexJobStatus): string {
+function formatCompactStrategyParams(config: ChunkingConfig): string {
+  const prefix = config.contextual_prefix ? " +prefix" : "";
+  switch (config.strategy) {
+    case "recursive":
+      return `${config.chunk_size}/${config.chunk_overlap}${prefix}`;
+    case "parent_child":
+      return `${config.parent_chunk_size}/${config.child_chunk_size}${prefix}`;
+    case "semantic":
+      return `t=${config.breakpoint_threshold}${config.max_chunk_size ? ` max=${config.max_chunk_size}` : ""}${prefix}`;
+    case "markdown":
+      return `max=${config.max_chunk_size}${prefix}`;
+  }
+}
+
+function formatIndexOption(idx: IndexJobStatus, showParams: boolean): string {
+  const name = idx.strategy.replace("_", "-");
   const providerTag = idx.config.embedding_provider === "openrouter" ? " · OpenRouter" : "";
-  return `${idx.strategy.replace("_", "-")}${providerTag} (#${idx.config_hash.slice(0, 6)} · ${idx.total_chunks} chunks)`;
+  if (showParams) {
+    return `${name}${providerTag} (${formatCompactStrategyParams(idx.config)} · ${idx.total_chunks} chunks)`;
+  }
+  return `${name}${providerTag} · ${idx.total_chunks} chunks`;
 }
 
 function StyledSelect({
@@ -171,7 +192,7 @@ function PipelineSettingsPanel({
   const inputCls = `h-8 w-full rounded-lg border border-slate-800 bg-slate-900 px-2.5 text-xs text-slate-100 placeholder:text-slate-600 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 ${focusCls}`;
 
   return (
-    <div className={`space-y-3 rounded-xl border bg-slate-950/70 p-3 ${borderCls}`}>
+    <div className={`space-y-2.5 rounded-xl border bg-slate-950/70 p-2.5 ${borderCls}`}>
       {sideLabel && (
         <div className="flex items-center justify-between gap-2 border-b border-slate-800/80 pb-2">
           <span
@@ -278,7 +299,7 @@ function PipelineSettingsPanel({
               align="right"
               position="top"
               focusable={false}
-              content="Whether FlashRank scores concise child snippets before hydration (recommended) or full parent passages."
+              content={`Whether FlashRank scores concise child snippets before hydration (recommended) or full parent passages.${!isParentChild ? " Requires a Parent-Child index." : ""}`}
             >
               <span className="cursor-help transition-colors hover:text-slate-200">
                 Rerank Target
@@ -298,7 +319,7 @@ function PipelineSettingsPanel({
           </label>
         </div>
 
-        <div className="space-y-1 pt-1">
+        <div className="pt-0.5">
           <div className="grid grid-cols-2 gap-2">
             <CheckboxRow
               label="FlashRank Rerank"
@@ -312,7 +333,7 @@ function PipelineSettingsPanel({
             />
             <CheckboxRow
               label="Parent Hydration"
-              tooltip="Expand matched child snippets to their full parent passage before sending to the AI."
+              tooltip={`Expand matched child snippets to their full parent passage before sending to the AI.${!isParentChild ? " Requires a Parent-Child index." : ""}`}
               tooltipAlign="right"
               value={config.hydrate_parents}
               ariaLabel="Toggle Parent Hydration"
@@ -321,11 +342,6 @@ function PipelineSettingsPanel({
               onChange={(next) => onChange({ ...config, hydrate_parents: next })}
             />
           </div>
-          {!isParentChild && (
-            <p className="text-[11px] text-slate-500">
-              Parent Hydration &amp; Rerank Target require a Parent-Child index.
-            </p>
-          )}
         </div>
       </div>
 
@@ -681,9 +697,11 @@ export function PipelineConfigDrawer({
   modelA,
   modelB,
   judgeModel,
+  runEval = true,
   onModelAChange,
   onModelBChange,
   onJudgeModelChange,
+  onRunEvalChange,
   disabled = false,
   onClose,
 }: PipelineConfigDrawerProps) {
@@ -691,6 +709,15 @@ export function PipelineConfigDrawer({
 
   const indexA = readyIndexes.find((idx) => idx.id === indexAId);
   const indexB = readyIndexes.find((idx) => idx.id === indexBId);
+  const strategyCounts = new Map<string, number>();
+  for (const idx of readyIndexes) {
+    strategyCounts.set(idx.strategy, (strategyCounts.get(idx.strategy) ?? 0) + 1);
+  }
+  const duplicateStrategies = new Set<string>(
+    Array.from(strategyCounts.entries())
+      .filter(([, count]) => count > 1)
+      .map(([strategy]) => strategy)
+  );
   const modelASpec = models.find((m) => m.id === modelA);
   const modelBSpec = models.find((m) => m.id === modelB);
   const modelASupportsTemp = modelASpec?.supports_temperature ?? true;
@@ -737,8 +764,8 @@ export function PipelineConfigDrawer({
   }
 
   return (
-    <div className="space-y-3 rounded-xl border border-slate-700/80 bg-slate-900/90 p-3 shadow-xl">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <div className="flex max-h-[calc(100vh-8.5rem)] flex-col rounded-xl border border-slate-700/80 bg-slate-900/95 shadow-xl">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-t-xl border-b border-slate-800/80 px-3 py-2">
         <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-200">
           <SlidersHorizontal className="h-3.5 w-3.5 text-cyan-400" />
           <span>{headerTitle}</span>
@@ -790,28 +817,128 @@ export function PipelineConfigDrawer({
         </div>
       </div>
 
-      {mode === "ablation" && (
-        <>
-          <div className="space-y-2 rounded-xl border border-slate-800/90 bg-slate-950/60 p-3">
-            <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              <Lock className="h-3 w-3 text-cyan-400" />
-              <span>Shared Baseline — held constant across Side A &amp; B</span>
+      <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto px-3 py-2.5">
+        {mode === "ablation" && (
+          <>
+            <div className="space-y-2 rounded-xl border border-slate-800/90 bg-slate-950/60 p-2.5">
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                <Lock className="h-3 w-3 text-cyan-400" />
+                <span>Shared Baseline — held constant across Side A &amp; B</span>
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div className="space-y-1 text-xs text-slate-400">
+                  <span className="block">Shared Model</span>
+                  <ModelSelect
+                    models={models}
+                    value={modelA}
+                    disabled={disabled}
+                    accent="cyan"
+                    size="sm"
+                    ariaLabel="Shared Model"
+                    onChange={onModelAChange}
+                  />
+                </div>
+
+                <label className="space-y-1 text-xs text-slate-400">
+                  <span className="block">Shared Chunking Index</span>
+                  <StyledSelect
+                    focusCls="focus:border-cyan-500"
+                    value={indexAId}
+                    disabled={disabled || readyIndexes.length === 0}
+                    aria-label="Shared Chunking Index"
+                    onChange={(event) => onIndexAChange(event.target.value)}
+                  >
+                    {readyIndexes.length === 0 ? (
+                      <option value="">No ready indexes</option>
+                    ) : (
+                      readyIndexes.map((idx) => (
+                        <option key={idx.id} value={idx.id}>
+                          {formatIndexOption(idx, duplicateStrategies.has(idx.strategy))}
+                        </option>
+                      ))
+                    )}
+                  </StyledSelect>
+                </label>
+              </div>
             </div>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              <div className="space-y-1 text-xs text-slate-400">
-                <span className="block">Shared Model</span>
-                <ModelSelect
-                  models={models}
-                  value={modelA}
-                  disabled={disabled}
-                  accent="cyan"
-                  size="sm"
-                  ariaLabel="Shared Model"
-                  onChange={onModelAChange}
-                />
+
+            <div className="grid grid-cols-1 gap-2.5 xl:grid-cols-2">
+              <PipelineSettingsPanel
+                sideLabel="Side A"
+                accent="cyan"
+                config={configA}
+                onChange={onChangeA}
+                isParentChild={sharedIsParentChild}
+                modelSupportsTemp={modelASupportsTemp}
+                tempHelperText={sharedTempHelperText}
+                disabled={disabled}
+                showAdvanced={showAdvanced}
+              />
+              <PipelineSettingsPanel
+                sideLabel="Side B"
+                accent="indigo"
+                config={configB}
+                onChange={onChangeB}
+                isParentChild={sharedIsParentChild}
+                modelSupportsTemp={modelASupportsTemp}
+                tempHelperText={sharedTempHelperText}
+                disabled={disabled}
+                showAdvanced={showAdvanced}
+              />
+            </div>
+          </>
+        )}
+
+        {mode === "model_comparison" && (
+          <>
+            <div className="grid grid-cols-1 gap-2.5 xl:grid-cols-2">
+              <div className="space-y-2 rounded-xl border border-cyan-500/25 bg-slate-950/70 p-2.5">
+                <div className="flex items-center justify-between gap-2 border-b border-slate-800/80 pb-1.5">
+                  <span className="rounded border border-cyan-500/35 bg-cyan-500/15 px-1.5 py-0.5 font-mono text-[11px] font-semibold uppercase text-cyan-200">
+                    Side A
+                  </span>
+                </div>
+                <div className="space-y-1 text-xs text-slate-400">
+                  <span className="block">Model A</span>
+                  <ModelSelect
+                    models={models}
+                    value={modelA}
+                    disabled={disabled}
+                    accent="cyan"
+                    size="sm"
+                    ariaLabel="Side A Model"
+                    onChange={onModelAChange}
+                  />
+                </div>
               </div>
 
-              <label className="space-y-1 text-xs text-slate-400">
+              <div className="space-y-2 rounded-xl border border-indigo-500/25 bg-slate-950/70 p-2.5">
+                <div className="flex items-center justify-between gap-2 border-b border-slate-800/80 pb-1.5">
+                  <span className="rounded border border-indigo-500/35 bg-indigo-500/15 px-1.5 py-0.5 font-mono text-[11px] font-semibold uppercase text-indigo-200">
+                    Side B
+                  </span>
+                </div>
+                <div className="space-y-1 text-xs text-slate-400">
+                  <span className="block">Model B</span>
+                  <ModelSelect
+                    models={models}
+                    value={modelB}
+                    disabled={disabled}
+                    accent="indigo"
+                    size="sm"
+                    ariaLabel="Side B Model"
+                    onChange={onModelBChange}
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-2 rounded-xl border border-slate-800/90 bg-slate-950/50 p-2.5">
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                <Lock className="h-3 w-3 text-cyan-400" />
+                <span>Shared Baseline &amp; Pipeline Settings</span>
+              </div>
+              <label className="block space-y-1 text-xs text-slate-400">
                 <span className="block">Shared Chunking Index</span>
                 <StyledSelect
                   focusCls="focus:border-cyan-500"
@@ -825,219 +952,121 @@ export function PipelineConfigDrawer({
                   ) : (
                     readyIndexes.map((idx) => (
                       <option key={idx.id} value={idx.id}>
-                        {formatIndexOption(idx)}
+                        {formatIndexOption(idx, duplicateStrategies.has(idx.strategy))}
                       </option>
                     ))
                   )}
                 </StyledSelect>
               </label>
+
+              <PipelineSettingsPanel
+                accent="cyan"
+                config={configA}
+                onChange={onChangeA}
+                isParentChild={sharedIsParentChild}
+                modelSupportsTemp={sharedTempSupported}
+                tempHelperText={sharedTempHelperText}
+                disabled={disabled}
+                showAdvanced={showAdvanced}
+              />
             </div>
-          </div>
+          </>
+        )}
 
-          <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
-            <PipelineSettingsPanel
-              sideLabel="Side A"
-              accent="cyan"
-              config={configA}
-              onChange={onChangeA}
-              isParentChild={sharedIsParentChild}
-              modelSupportsTemp={modelASupportsTemp}
-              tempHelperText={sharedTempHelperText}
-              disabled={disabled}
-              showAdvanced={showAdvanced}
-            />
-            <PipelineSettingsPanel
-              sideLabel="Side B"
-              accent="indigo"
-              config={configB}
-              onChange={onChangeB}
-              isParentChild={sharedIsParentChild}
-              modelSupportsTemp={modelASupportsTemp}
-              tempHelperText={sharedTempHelperText}
-              disabled={disabled}
-              showAdvanced={showAdvanced}
-            />
-          </div>
-        </>
-      )}
+        {mode === "strategy_comparison" && (
+          <>
+            <div className="grid grid-cols-1 gap-2.5 xl:grid-cols-2">
+              <div className="space-y-2 rounded-xl border border-cyan-500/25 bg-slate-950/70 p-2.5">
+                <div className="flex items-center justify-between gap-2 border-b border-slate-800/80 pb-1.5">
+                  <span className="rounded border border-cyan-500/35 bg-cyan-500/15 px-1.5 py-0.5 font-mono text-[11px] font-semibold uppercase text-cyan-200">
+                    Side A
+                  </span>
+                </div>
+                <label className="block space-y-1 text-xs text-slate-400">
+                  <span className="block">Chunking Index A</span>
+                  <StyledSelect
+                    focusCls="focus:border-cyan-500"
+                    value={indexAId}
+                    disabled={disabled || readyIndexes.length === 0}
+                    aria-label="Side A Chunking Index"
+                    onChange={(event) => onIndexAChange(event.target.value)}
+                  >
+                    {readyIndexes.length === 0 ? (
+                      <option value="">No ready indexes</option>
+                    ) : (
+                      readyIndexes.map((idx) => (
+                        <option key={idx.id} value={idx.id}>
+                          {formatIndexOption(idx, duplicateStrategies.has(idx.strategy))}
+                        </option>
+                      ))
+                    )}
+                  </StyledSelect>
+                </label>
+              </div>
 
-      {mode === "model_comparison" && (
-        <>
-          <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
-            <div className="space-y-2 rounded-xl border border-cyan-500/25 bg-slate-950/70 p-3">
-              <div className="flex items-center justify-between gap-2 border-b border-slate-800/80 pb-2">
-                <span className="rounded border border-cyan-500/35 bg-cyan-500/15 px-1.5 py-0.5 font-mono text-[11px] font-semibold uppercase text-cyan-200">
-                  Side A
-                </span>
+              <div className="space-y-2 rounded-xl border border-indigo-500/25 bg-slate-950/70 p-2.5">
+                <div className="flex items-center justify-between gap-2 border-b border-slate-800/80 pb-1.5">
+                  <span className="rounded border border-indigo-500/35 bg-indigo-500/15 px-1.5 py-0.5 font-mono text-[11px] font-semibold uppercase text-indigo-200">
+                    Side B
+                  </span>
+                </div>
+                <label className="block space-y-1 text-xs text-slate-400">
+                  <span className="block">Chunking Index B</span>
+                  <StyledSelect
+                    focusCls="focus:border-indigo-500"
+                    value={indexBId}
+                    disabled={disabled || readyIndexes.length === 0}
+                    aria-label="Side B Chunking Index"
+                    onChange={(event) => onIndexBChange(event.target.value)}
+                  >
+                    {readyIndexes.length === 0 ? (
+                      <option value="">No ready indexes</option>
+                    ) : (
+                      readyIndexes.map((idx) => (
+                        <option key={idx.id} value={idx.id}>
+                          {formatIndexOption(idx, duplicateStrategies.has(idx.strategy))}
+                        </option>
+                      ))
+                    )}
+                  </StyledSelect>
+                </label>
+              </div>
+            </div>
+
+            <div className="space-y-2 rounded-xl border border-slate-800/90 bg-slate-950/50 p-2.5">
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                <Lock className="h-3 w-3 text-cyan-400" />
+                <span>Shared Baseline &amp; Pipeline Settings</span>
               </div>
               <div className="space-y-1 text-xs text-slate-400">
-                <span className="block">Model A</span>
+                <span className="block">Shared Model</span>
                 <ModelSelect
                   models={models}
                   value={modelA}
                   disabled={disabled}
                   accent="cyan"
                   size="sm"
-                  ariaLabel="Side A Model"
+                  ariaLabel="Shared Model"
                   onChange={onModelAChange}
                 />
               </div>
-            </div>
 
-            <div className="space-y-2 rounded-xl border border-indigo-500/25 bg-slate-950/70 p-3">
-              <div className="flex items-center justify-between gap-2 border-b border-slate-800/80 pb-2">
-                <span className="rounded border border-indigo-500/35 bg-indigo-500/15 px-1.5 py-0.5 font-mono text-[11px] font-semibold uppercase text-indigo-200">
-                  Side B
-                </span>
-              </div>
-              <div className="space-y-1 text-xs text-slate-400">
-                <span className="block">Model B</span>
-                <ModelSelect
-                  models={models}
-                  value={modelB}
-                  disabled={disabled}
-                  accent="indigo"
-                  size="sm"
-                  ariaLabel="Side B Model"
-                  onChange={onModelBChange}
-                />
-              </div>
-            </div>
-          </div>
-
-          <div className="space-y-2 rounded-xl border border-slate-800/90 bg-slate-950/50 p-3">
-            <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              <Lock className="h-3 w-3 text-cyan-400" />
-              <span>Shared Baseline &amp; Pipeline Settings</span>
-            </div>
-            <label className="block space-y-1 text-xs text-slate-400">
-              <span className="block">Shared Chunking Index</span>
-              <StyledSelect
-                focusCls="focus:border-cyan-500"
-                value={indexAId}
-                disabled={disabled || readyIndexes.length === 0}
-                aria-label="Shared Chunking Index"
-                onChange={(event) => onIndexAChange(event.target.value)}
-              >
-                {readyIndexes.length === 0 ? (
-                  <option value="">No ready indexes</option>
-                ) : (
-                  readyIndexes.map((idx) => (
-                    <option key={idx.id} value={idx.id}>
-                      {formatIndexOption(idx)}
-                    </option>
-                  ))
-                )}
-              </StyledSelect>
-            </label>
-
-            <PipelineSettingsPanel
-              accent="cyan"
-              config={configA}
-              onChange={onChangeA}
-              isParentChild={sharedIsParentChild}
-              modelSupportsTemp={sharedTempSupported}
-              tempHelperText={sharedTempHelperText}
-              disabled={disabled}
-              showAdvanced={showAdvanced}
-            />
-          </div>
-        </>
-      )}
-
-      {mode === "strategy_comparison" && (
-        <>
-          <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
-            <div className="space-y-2 rounded-xl border border-cyan-500/25 bg-slate-950/70 p-3">
-              <div className="flex items-center justify-between gap-2 border-b border-slate-800/80 pb-2">
-                <span className="rounded border border-cyan-500/35 bg-cyan-500/15 px-1.5 py-0.5 font-mono text-[11px] font-semibold uppercase text-cyan-200">
-                  Side A
-                </span>
-              </div>
-              <label className="block space-y-1 text-xs text-slate-400">
-                <span className="block">Chunking Index A</span>
-                <StyledSelect
-                  focusCls="focus:border-cyan-500"
-                  value={indexAId}
-                  disabled={disabled || readyIndexes.length === 0}
-                  aria-label="Side A Chunking Index"
-                  onChange={(event) => onIndexAChange(event.target.value)}
-                >
-                  {readyIndexes.length === 0 ? (
-                    <option value="">No ready indexes</option>
-                  ) : (
-                    readyIndexes.map((idx) => (
-                      <option key={idx.id} value={idx.id}>
-                        {formatIndexOption(idx)}
-                      </option>
-                    ))
-                  )}
-                </StyledSelect>
-              </label>
-            </div>
-
-            <div className="space-y-2 rounded-xl border border-indigo-500/25 bg-slate-950/70 p-3">
-              <div className="flex items-center justify-between gap-2 border-b border-slate-800/80 pb-2">
-                <span className="rounded border border-indigo-500/35 bg-indigo-500/15 px-1.5 py-0.5 font-mono text-[11px] font-semibold uppercase text-indigo-200">
-                  Side B
-                </span>
-              </div>
-              <label className="block space-y-1 text-xs text-slate-400">
-                <span className="block">Chunking Index B</span>
-                <StyledSelect
-                  focusCls="focus:border-indigo-500"
-                  value={indexBId}
-                  disabled={disabled || readyIndexes.length === 0}
-                  aria-label="Side B Chunking Index"
-                  onChange={(event) => onIndexBChange(event.target.value)}
-                >
-                  {readyIndexes.length === 0 ? (
-                    <option value="">No ready indexes</option>
-                  ) : (
-                    readyIndexes.map((idx) => (
-                      <option key={idx.id} value={idx.id}>
-                        {formatIndexOption(idx)}
-                      </option>
-                    ))
-                  )}
-                </StyledSelect>
-              </label>
-            </div>
-          </div>
-
-          <div className="space-y-2 rounded-xl border border-slate-800/90 bg-slate-950/50 p-3">
-            <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              <Lock className="h-3 w-3 text-cyan-400" />
-              <span>Shared Baseline &amp; Pipeline Settings</span>
-            </div>
-            <div className="space-y-1 text-xs text-slate-400">
-              <span className="block">Shared Model</span>
-              <ModelSelect
-                models={models}
-                value={modelA}
-                disabled={disabled}
+              <PipelineSettingsPanel
                 accent="cyan"
-                size="sm"
-                ariaLabel="Shared Model"
-                onChange={onModelAChange}
+                config={configA}
+                onChange={onChangeA}
+                isParentChild={strategyIsParentChild}
+                modelSupportsTemp={modelASupportsTemp}
+                tempHelperText={sharedTempHelperText}
+                disabled={disabled}
+                showAdvanced={showAdvanced}
               />
             </div>
+          </>
+        )}
+      </div>
 
-            <PipelineSettingsPanel
-              accent="cyan"
-              config={configA}
-              onChange={onChangeA}
-              isParentChild={strategyIsParentChild}
-              modelSupportsTemp={modelASupportsTemp}
-              tempHelperText={sharedTempHelperText}
-              disabled={disabled}
-              showAdvanced={showAdvanced}
-            />
-          </div>
-        </>
-      )}
-
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-800/70 pt-2.5">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-b-xl border-t border-slate-800/80 bg-slate-900/95 px-3 py-2">
         <button
           type="button"
           onClick={() => setShowAdvanced((prev) => !prev)}
@@ -1049,7 +1078,35 @@ export function PipelineConfigDrawer({
           <span>{showAdvanced ? "Hide Advanced Search Tuning" : "Show Advanced Search Tuning"}</span>
         </button>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {onRunEvalChange && (
+            <Tooltip
+              align="right"
+              position="top"
+              focusable={false}
+              content="Toggle automatic LLM-as-a-Judge evaluation after streaming. Turn Off for latency-only runs at lower API RPM."
+            >
+              <button
+                type="button"
+                role="switch"
+                aria-checked={runEval}
+                disabled={disabled}
+                onClick={() => onRunEvalChange(!runEval)}
+                className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                  runEval
+                    ? "border-indigo-500/45 bg-indigo-500/15 text-indigo-200"
+                    : "border-slate-800 bg-slate-900 text-slate-400 hover:border-slate-700 hover:text-slate-200"
+                }`}
+              >
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    runEval ? "bg-indigo-400" : "bg-slate-600"
+                  }`}
+                />
+                <span>Run AI Judge: {runEval ? "On" : "Off"}</span>
+              </button>
+            </Tooltip>
+          )}
           <Tooltip
             align="right"
             position="top"
@@ -1065,7 +1122,7 @@ export function PipelineConfigDrawer({
             <ModelSelect
               models={models}
               value={judgeModel}
-              disabled={disabled}
+              disabled={disabled || !runEval}
               accent="slate"
               size="sm"
               dropdownPosition="top"

@@ -630,3 +630,38 @@ uv run pytest -v
 
 ### 6. Future Improvements
 - **Interactive Chunk Length Histogram in `ProfilerCard`:** Surface min/median/p95 chunk token distribution previews after indexing so users can visually compare capped vs. uncapped strategy variance before entering the Arena.
+
+
+---
+
+## Milestone 11: Synthetic Test Query Generator & Batch Evaluation Suite Runner
+
+### 1. Architectural Decisions & Trade-offs
+- **On-Demand Stratified Question Generator (`POST /api/v1/documents/{document_id}/suggest-questions`):** Implemented strict on-demand generation (never auto-triggered on upload or document switch) using a token-bounded 5-zone + hotspot sampler (`build_stratified_document_sample`, capped at 5,500 chars) and structured LLM output across 5 categories (`fact_lookup`, `multi_chunk_synthesis`, `tail_retrieval`, `comparison`, `abstention_probe`). Cached in Redis under `(document_id, sha256)` for 24h (`force_refresh` supported) with automatic Gemini -> OpenRouter fallback so suggestions remain available regardless of configured provider keys.
+- **Client-Orchestrated Sequential Batch Runner (`useArenaStream` + `BatchRunnerPanel`):** Orchestrated 1–10 sequential queries directly over `POST /api/v1/arena/stream` with configurable `0s / 3s / 6s` inter-query pacing and `Pause / Resume / Skip / Stop` controls. Avoids new database tables and reverse-proxy SSE timeouts while preserving per-side error isolation and standard persisted `ArenaRun` cards. Global HTTP 429, budget-cap, and network/SSE errors auto-pause the batch cleanly on the failing query so users can wait and resume without wasting remaining queries.
+- **Optional `run_eval` Toggle (`ArenaStreamRequest.run_eval`):** Added `run_eval: bool = True` across `ArenaStreamRequest`, `ArenaService`, `PipelineConfigDrawer`, and `BatchRunnerPanel` so latency-only benchmarks can skip `_evaluate_and_score` and the `llm_judge` Langfuse span completely to halve API RPM/cost.
+- **Session-Pinned `BatchScorecard` & Smart `.json` Import:** Accepts both `golden_dataset.json` arrays and single `ExportEvalModal` exports, auto-filters to the active document's `filename` when matches exist, computes zero-cost client-side `Expected Facts` hit-rate % when `expected_facts` are attached, allows row-click telemetry inspection, and exports Markdown / JSON benchmark reports.
+
+### 2. File Structure & Data Flow Walkthrough
+- **Backend Schemas, Services & Routes:** [schemas/query_generator.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/schemas/query_generator.py), [schemas/arena.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/schemas/arena.py), [services/query_generator.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/services/query_generator.py), [services/arena.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/services/arena.py), [api/v1/documents.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/api/v1/documents.py), and [main.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/main.py).
+- **Frontend UI & Streaming Orchestration:** [types.ts](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/api/types.ts), [client.ts](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/api/client.ts), [useArenaStream.ts](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/components/center-pane/useArenaStream.ts), [ArenaControls.tsx](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/components/center-pane/ArenaControls.tsx), [PipelineConfigDrawer.tsx](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/components/center-pane/PipelineConfigDrawer.tsx), [BatchRunnerPanel.tsx](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/components/center-pane/BatchRunnerPanel.tsx), [BatchScorecard.tsx](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/components/center-pane/BatchScorecard.tsx), and [CenterArenaPane.tsx](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/components/center-pane/CenterArenaPane.tsx).
+- **Tests & Docs:** [test_query_generator.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/tests/unit/test_query_generator.py), [test_arena.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/tests/unit/test_arena.py), and [PLAN.md](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/docs/PLAN.md).
+
+### 3. Applied Python & Frontend Patterns
+- **Typed `ArenaStreamOutcome` Return Union:** Replaced void SSE invocation with a discriminated outcome (`completed | aborted | error` with HTTP status and global-SSE error distinction) so batch orchestration reacts deterministically to rate-limit/budget errors vs. per-side model errors.
+- **Shared `buildArenaRequest` Builder & Pipeline Cache Compatibility:** Reused one payload builder between single-turn `submitQuery` and `executeBatchLoop`, and wrote Redis entries using pipeline `.set(..., ex=...)` so both `redis.asyncio.Redis` and offline `FakeRedis` behave identically.
+
+### 4. Verification Steps
+```bash
+cd frontend && npm run build
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy .
+uv run pytest -v
+```
+
+### 5. Agent's Critical Reflection & Trade-offs
+- **Client-Side Pinned Scorecard Lifecycle:** Keeping `BatchScorecard` in session React state prevents stale `localStorage` desynchronization if individual runs are deleted, at the trade-off that refreshing the browser clears the aggregated table while leaving every individual `ArenaRun` persisted in PostgreSQL.
+
+### 6. Future Improvements
+- **Auto-Populate Suggested `expected_facts`:** Optionally emit 1–2 concise anchor facts per generated answerable suggestion in `QueryGeneratorService` so `BatchScorecard` displays `Expected Facts` hit-rates even on AI-generated batches without importing a JSON file.

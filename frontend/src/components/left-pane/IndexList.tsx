@@ -239,36 +239,27 @@ export function IndexList({
                 className="rounded-xl border border-slate-800 bg-slate-900/60 p-3 text-sm"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
+                  <div className="flex min-w-0 items-center gap-2">
                     <Tooltip align="left" position="top" content={embTooltip}>
-                      <span className="inline-flex cursor-help items-center">
+                      <span className="inline-flex shrink-0 cursor-help items-center">
                         <ProviderIcon provider={embProvider} />
                       </span>
                     </Tooltip>
-                    <span className="font-semibold text-slate-100">
+                    <span className="truncate whitespace-nowrap font-semibold text-slate-100">
                       {idx.strategy.replace("_", "-")}
                     </span>
-                    <Tooltip
-                      align="left"
-                      position="top"
-                      content="Unique ID for these settings — helps tell setups apart and avoids indexing the same setup twice."
-                    >
-                      <span className="cursor-help font-mono text-[11px] text-slate-500 transition-colors hover:text-slate-300">
-                        #{idx.config_hash.slice(0, 8)}
-                      </span>
-                    </Tooltip>
                   </div>
 
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex shrink-0 items-center gap-1.5">
                     {idx.status === "ready" && (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-300">
-                        <CheckCircle2 className="h-3 w-3" />
+                      <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-300">
+                        <CheckCircle2 className="h-3 w-3 shrink-0" />
                         Ready ({idx.total_chunks})
                       </span>
                     )}
                     {isActiveJob && (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-cyan-500/15 px-2 py-0.5 text-[11px] font-medium text-cyan-300">
-                        <Loader2 className="h-3 w-3 animate-spin" />
+                      <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-cyan-500/15 px-2 py-0.5 text-[11px] font-medium text-cyan-300">
+                        <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
                         {idx.status === "pending"
                           ? "Queued"
                           : idx.total_chunks > 0
@@ -279,8 +270,8 @@ export function IndexList({
                       </span>
                     )}
                     {idx.status === "failed" && (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 px-2 py-0.5 text-[11px] font-medium text-rose-300">
-                        <AlertCircle className="h-3 w-3" />
+                      <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-rose-500/15 px-2 py-0.5 text-[11px] font-medium text-rose-300">
+                        <AlertCircle className="h-3 w-3 shrink-0" />
                         Failed
                       </span>
                     )}
@@ -320,7 +311,10 @@ export function IndexList({
                   </div>
                 </div>
 
-                <div className="mt-1 font-mono text-xs text-slate-400">
+                <div
+                  className="mt-1 font-mono text-[11px] text-slate-400"
+                  title={`Config ID: ${idx.config_hash.slice(0, 8)}`}
+                >
                   {describeConfig(idx.config)}
                 </div>
 

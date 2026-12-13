@@ -8,7 +8,7 @@ from uuid import uuid4
 import httpx
 import openai
 import pytest
-from pydantic import BaseModel, SecretStr
+from pydantic import BaseModel, SecretStr, ValidationError
 
 import chunk_me.observability.langfuse_client as langfuse_client_mod
 from chunk_me.core.config import Settings
@@ -21,6 +21,7 @@ from chunk_me.observability import (
 from chunk_me.schemas.retrieval import RetrievedChunk
 from chunk_me.services.evaluator import (
     ArenaEvaluator,
+    _SingleSideJudgeOutput,
     check_citations,
     sanitize_fallback_reason,
 )
@@ -912,7 +913,8 @@ async def test_openrouter_generate_structured_retries_without_response_format_on
     class _Completions404ThenOk:
         async def create(self, **kwargs: Any) -> Any:
             seen_calls.append(kwargs)
-            if kwargs.get("response_format") == {"type": "json_object"}:
+            response_format = kwargs.get("response_format")
+            if isinstance(response_format, dict) and response_format.get("type") == "json_schema":
                 req = httpx.Request("POST", "https://openrouter.ai/api/v1/chat/completions")
                 resp = httpx.Response(404, request=req)
                 raise openai.APIStatusError(
@@ -950,7 +952,11 @@ async def test_openrouter_generate_structured_retries_without_response_format_on
     )
     assert res.parsed.score == 0.88
     assert len(seen_calls) == 2
-    assert seen_calls[0]["response_format"] == {"type": "json_object"}
+    assert seen_calls[0]["response_format"]["type"] == "json_schema"
+    assert seen_calls[0]["response_format"]["json_schema"]["strict"] is True
+    assert (
+        seen_calls[0]["response_format"]["json_schema"]["schema"]["additionalProperties"] is False
+    )
     assert seen_calls[1]["response_format"] is openai.omit
 
     # Auth / billing errors (401 / 402) must NOT trigger a parameterless retry.
@@ -988,7 +994,8 @@ async def test_openrouter_generate_structured_retries_without_response_format_on
     class _CompletionsProvider403ThenOk:
         async def create(self, **kwargs: Any) -> Any:
             seen_403_calls.append(kwargs)
-            if kwargs.get("response_format") == {"type": "json_object"}:
+            response_format = kwargs.get("response_format")
+            if isinstance(response_format, dict) and response_format.get("type") == "json_schema":
                 req = httpx.Request("POST", "https://openrouter.ai/api/v1/chat/completions")
                 resp = httpx.Response(403, request=req)
                 raise openai.PermissionDeniedError(
@@ -1176,3 +1183,131 @@ async def test_evaluator_captures_sanitized_fallback_reason() -> None:
     )
     assert timeout_res.used_fallback is True
     assert timeout_res.fallback_reason == "TimeoutError: Judge timed out after 12s"
+
+
+async def test_openrouter_generate_structured_repairs_validation_failure_and_sums_tokens() -> None:
+    """OpenRouterProvider performs one validation-repair retry and aggregates token usage."""
+    seen_calls: list[dict[str, Any]] = []
+
+    class _CompletionsPartialThenComplete:
+        async def create(self, **kwargs: Any) -> Any:
+            seen_calls.append(kwargs)
+            if len(seen_calls) == 1:
+                return SimpleNamespace(
+                    choices=[
+                        SimpleNamespace(
+                            message=SimpleNamespace(
+                                content=(
+                                    '{"abstention": "none", "unsupported_claims": [], '
+                                    '"missing_details": [], '
+                                    '"notes": "Complete answer, citation was not requested."}'
+                                )
+                            )
+                        )
+                    ],
+                    usage=SimpleNamespace(prompt_tokens=110, completion_tokens=24),
+                )
+            return SimpleNamespace(
+                choices=[
+                    SimpleNamespace(
+                        message=SimpleNamespace(
+                            content=(
+                                '{"abstention": "none", "unsupported_claims": [], '
+                                '"missing_details": [], '
+                                '"notes": "Complete answer, citation was not requested.", '
+                                '"faithfulness": 0.96, "answer_relevancy": 0.94, '
+                                '"citation_accuracy": 1.0}'
+                            )
+                        )
+                    )
+                ],
+                usage=SimpleNamespace(prompt_tokens=145, completion_tokens=32),
+            )
+
+    settings = Settings(
+        app_env="test",
+        openrouter_api_key=SecretStr("or-test-key"),
+        jwt_secret_key=SecretStr("test-jwt-secret-key-at-least-32-bytes-long"),
+    )
+    provider = OpenRouterProvider(
+        settings,
+        openai_client=cast(
+            openai.AsyncOpenAI,
+            SimpleNamespace(chat=SimpleNamespace(completions=_CompletionsPartialThenComplete())),
+        ),
+        max_retries=1,
+    )
+    res = await provider.generate_structured(
+        prompt="Grade Side A",
+        system_prompt="Return JSON",
+        response_model=_SingleSideJudgeOutput,
+        model="anthropic/claude-haiku-5.5",
+    )
+
+    assert len(seen_calls) == 2
+    assert res.parsed.faithfulness == 0.96
+    assert res.parsed.answer_relevancy == 0.94
+    assert res.parsed.citation_accuracy == 1.0
+    assert res.input_tokens == 255
+    assert res.output_tokens == 56
+
+    repair_messages = seen_calls[1]["messages"]
+    assert len(repair_messages) == 4
+    assert repair_messages[2]["role"] == "assistant"
+    assert repair_messages[3]["role"] == "user"
+    assert "faithfulness" in repair_messages[3]["content"]
+
+    always_invalid_calls = 0
+
+    class _CompletionsAlwaysInvalid:
+        async def create(self, **_kwargs: Any) -> Any:
+            nonlocal always_invalid_calls
+            always_invalid_calls += 1
+            return SimpleNamespace(
+                choices=[
+                    SimpleNamespace(
+                        message=SimpleNamespace(
+                            content='{"abstention": "none", "notes": "Still missing scores"}'
+                        )
+                    )
+                ],
+                usage=SimpleNamespace(prompt_tokens=60, completion_tokens=12),
+            )
+
+    failing_provider = OpenRouterProvider(
+        settings,
+        openai_client=cast(
+            openai.AsyncOpenAI,
+            SimpleNamespace(chat=SimpleNamespace(completions=_CompletionsAlwaysInvalid())),
+        ),
+        max_retries=1,
+    )
+    with pytest.raises(
+        LLMProviderError,
+        match=r"^OpenRouter structured JSON validation failed:",
+    ):
+        await failing_provider.generate_structured(
+            prompt="Grade Side A",
+            system_prompt="Return JSON",
+            response_model=_SingleSideJudgeOutput,
+            model="anthropic/claude-haiku-5.5",
+        )
+    assert always_invalid_calls == 2
+
+
+def test_single_side_judge_output_flattens_nested_scores_dict() -> None:
+    """_SingleSideJudgeOutput unwraps a nested scores dict while rejecting absent scores."""
+    flattened = _SingleSideJudgeOutput.model_validate_json(
+        '{"abstention": "none", "unsupported_claims": [], "missing_details": [], '
+        '"notes": "Grounded.", "scores": {"faithfulness": 0.9, '
+        '"answer_relevancy": 0.85, "citation_accuracy": 1.0}}'
+    )
+    assert flattened.faithfulness == 0.9
+    assert flattened.answer_relevancy == 0.85
+    assert flattened.citation_accuracy == 1.0
+
+    with pytest.raises(ValidationError):
+        _SingleSideJudgeOutput.model_validate_json(
+            '{"abstention": "none", "unsupported_claims": [], "missing_details": [], '
+            '"notes": "No scores included."}'
+        )

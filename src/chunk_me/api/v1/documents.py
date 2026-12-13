@@ -4,7 +4,17 @@ from datetime import UTC, datetime, timedelta
 from typing import cast
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile, status
+from fastapi import (
+    APIRouter,
+    Body,
+    Depends,
+    File,
+    HTTPException,
+    Request,
+    Response,
+    UploadFile,
+    status,
+)
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -24,8 +34,13 @@ from chunk_me.schemas.profiler import (
     ProfilerStateResponse,
     UploadDocumentResponse,
 )
+from chunk_me.schemas.query_generator import (
+    SuggestQuestionsRequest,
+    SuggestQuestionsResponse,
+)
 from chunk_me.services.indexing import IndexingService
 from chunk_me.services.parser import DocumentParseError, DocumentParser
+from chunk_me.services.query_generator import QueryGenerationError, QueryGeneratorService
 
 router = APIRouter(prefix="/documents", tags=["documents"])
 
@@ -38,6 +53,11 @@ def get_profiler_agent(request: Request) -> ProfilerAgent:
 def get_indexing_service(request: Request) -> IndexingService:
     """Retrieve the ``IndexingService`` singleton from FastAPI application state."""
     return cast(IndexingService, request.app.state.indexing_service)
+
+
+def get_query_generator(request: Request) -> QueryGeneratorService:
+    """Retrieve the ``QueryGeneratorService`` singleton from FastAPI application state."""
+    return cast(QueryGeneratorService, request.app.state.query_generator)
 
 
 async def _load_accessible_document(
@@ -306,3 +326,35 @@ async def create_document_index(
         indexing_service.start_background_indexing_for_index(index_id=index_row.id)
 
     return IndexJobStatus.model_validate(index_row)
+
+
+@router.post("/{document_id}/suggest-questions", response_model=SuggestQuestionsResponse)
+async def suggest_document_questions(
+    document_id: UUID,
+    payload: SuggestQuestionsRequest = Body(default_factory=SuggestQuestionsRequest),
+    session: SessionClaims = Depends(get_current_session),
+    _rate_limit: None = Depends(require_session_rate_limit("suggest_questions", fail_closed=True)),
+    _budget: None = Depends(require_daily_budget),
+    db: AsyncSession = Depends(get_db_session),
+    query_generator: QueryGeneratorService = Depends(get_query_generator),
+) -> SuggestQuestionsResponse:
+    """Generate 5 stratified synthetic Arena benchmark questions on demand."""
+    doc = await _load_accessible_document(
+        db,
+        document_id=document_id,
+        session_id=session.session_id,
+    )
+    try:
+        return await query_generator.suggest_questions(
+            document_id=doc.id,
+            filename=doc.filename,
+            sha256=doc.sha256,
+            raw_text=doc.raw_text,
+            features=doc.features,
+            force_refresh=payload.force_refresh,
+        )
+    except QueryGenerationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
