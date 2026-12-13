@@ -1,16 +1,19 @@
-"""Offline DeepEval golden-dataset regression suite for the pre-seeded demo documents.
+"""Offline DeepEval golden-dataset regression suite for demo and user-uploaded documents.
 
 Skipped by default during ``uv run pytest``. Run explicitly with:
     uv run pytest --run-evals -m eval -v
+    uv run pytest --run-evals --eval-dataset path/to/exported_case.json -m eval -v
 """
 
 import asyncio
 import json
 import re
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import pytest
 from deepeval.metrics import (
@@ -26,9 +29,13 @@ from sqlalchemy.orm import selectinload
 
 from chunk_me.core.config import get_settings
 from chunk_me.core.database import create_db_engine, create_session_factory
-from chunk_me.db.models import Document
+from chunk_me.db.models import Document, DocumentIndex
 from chunk_me.services.arena import build_grounded_rag_prompt
-from chunk_me.services.embeddings import GeminiEmbeddingService
+from chunk_me.services.embeddings import (
+    EmbeddingProvider,
+    GeminiEmbeddingService,
+    OpenRouterEmbeddingService,
+)
 from chunk_me.services.llm.gemini import GeminiProvider
 from chunk_me.services.reranker import FlashRankReranker
 from chunk_me.services.retrieval import HybridRetrievalService
@@ -95,6 +102,71 @@ async def _call_with_quota_retry[T](
                 raise
             await asyncio.sleep(_extract_retry_delay_seconds(str(exc)))
     raise RuntimeError("Unreachable quota retry loop termination.")
+
+
+def _load_eval_cases(dataset_path: Path) -> list[dict[str, Any]]:
+    """Load golden eval cases from either a JSON array or a single exported case object."""
+    parsed: object = json.loads(dataset_path.read_text(encoding="utf-8"))
+    if isinstance(parsed, dict):
+        return [dict(parsed)]
+    if isinstance(parsed, list) and all(isinstance(item, dict) for item in parsed):
+        return [dict(item) for item in parsed]
+    raise ValueError(
+        f"Expected JSON array or single case object in {dataset_path}, got {type(parsed).__name__}."
+    )
+
+
+def _timestamp_sort_key(dt: datetime | None) -> float:
+    return dt.timestamp() if dt is not None else 0.0
+
+
+def _pick_ready_index(
+    doc: Document,
+    *,
+    preferred_index_id: object | None = None,
+) -> DocumentIndex | None:
+    ready_indexes = [idx for idx in doc.indexes if idx.status == "ready"]
+    if not ready_indexes:
+        return None
+    if preferred_index_id is not None and str(preferred_index_id).strip():
+        target_id = str(preferred_index_id).strip()
+        for idx in ready_indexes:
+            if str(idx.id) == target_id:
+                return idx
+    ready_indexes.sort(key=lambda idx: _timestamp_sort_key(idx.created_at), reverse=True)
+    return ready_indexes[0]
+
+
+def _resolve_case_document_and_index(
+    docs: Sequence[Document],
+    case: Mapping[str, Any],
+) -> tuple[Document, DocumentIndex] | None:
+    """Resolve a demo or user-uploaded document + ready index for an eval case."""
+    ready_docs = [doc for doc in docs if any(idx.status == "ready" for idx in doc.indexes)]
+    preferred_index_id = case.get("index_id")
+
+    raw_doc_id = case.get("document_id")
+    if raw_doc_id is not None and str(raw_doc_id).strip():
+        target_doc_id = str(raw_doc_id).strip()
+        for doc in ready_docs:
+            if str(doc.id) == target_doc_id:
+                picked = _pick_ready_index(doc, preferred_index_id=preferred_index_id)
+                if picked is not None:
+                    return doc, picked
+
+    filename = str(case.get("filename", ""))
+    matches = [doc for doc in ready_docs if doc.filename == filename]
+    if not matches:
+        return None
+    matches.sort(
+        key=lambda doc: (bool(doc.is_demo), _timestamp_sort_key(doc.created_at)),
+        reverse=True,
+    )
+    chosen_doc = matches[0]
+    chosen_index = _pick_ready_index(chosen_doc, preferred_index_id=preferred_index_id)
+    if chosen_index is None:
+        return None
+    return chosen_doc, chosen_index
 
 
 def _select_cases(dataset: list[dict[str, Any]], limit: int) -> list[dict[str, Any]]:
@@ -197,7 +269,9 @@ async def test_golden_rag_pipeline_meets_deepeval_thresholds(
     if settings.gemini_api_key is None or not settings.gemini_api_key.get_secret_value().strip():
         pytest.skip("GEMINI_API_KEY is required for --run-evals golden evaluation.")
 
-    dataset: list[dict[str, Any]] = json.loads(_DATASET_PATH.read_text(encoding="utf-8"))
+    raw_dataset_path = str(pytestconfig.getoption("--eval-dataset") or "").strip()
+    dataset_path = Path(raw_dataset_path) if raw_dataset_path else _DATASET_PATH
+    dataset = _load_eval_cases(dataset_path)
     eval_limit = int(pytestconfig.getoption("--eval-limit"))
     eval_rpm = float(pytestconfig.getoption("--eval-rpm"))
     cases = _select_cases(dataset, eval_limit)
@@ -206,6 +280,15 @@ async def test_golden_rag_pipeline_meets_deepeval_thresholds(
     engine = create_db_engine(settings)
     session_factory = create_session_factory(engine)
     embedding_provider = GeminiEmbeddingService(settings)
+    openrouter_embedder: OpenRouterEmbeddingService | None = None
+    embedding_providers: dict[str, EmbeddingProvider] = {"gemini": embedding_provider}
+    if (
+        settings.openrouter_api_key is not None
+        and settings.openrouter_api_key.get_secret_value().strip()
+    ):
+        openrouter_embedder = OpenRouterEmbeddingService(settings)
+        embedding_providers["openrouter"] = openrouter_embedder
+
     reranker = FlashRankReranker(
         model_name=settings.flashrank_model_name,
         cache_dir=settings.flashrank_cache_dir,
@@ -213,6 +296,7 @@ async def test_golden_rag_pipeline_meets_deepeval_thresholds(
     )
     retrieval = HybridRetrievalService(
         embedding_provider=embedding_provider,
+        embedding_providers=embedding_providers,
         reranker=reranker,
         candidate_multiplier=settings.retrieval_candidate_multiplier,
         min_candidates=settings.retrieval_min_candidates,
@@ -232,27 +316,31 @@ async def test_golden_rag_pipeline_meets_deepeval_thresholds(
 
     try:
         async with session_factory() as session:
-            demo_docs = list(
+            all_docs = list(
                 await session.scalars(
                     select(Document)
                     .options(selectinload(Document.indexes))
-                    .where(Document.is_demo.is_(True))
+                    .order_by(Document.is_demo.desc(), Document.created_at.desc())
                 )
             )
-            docs_by_name = {doc.filename: doc for doc in demo_docs}
-            if not docs_by_name:
-                pytest.skip("No pre-seeded demo documents found; run scripts/seed_demo.py first.")
+            if not all_docs:
+                pytest.skip(
+                    "No documents found in PostgreSQL; run scripts/seed_demo.py or upload & index "
+                    "a document first."
+                )
 
             for case in cases:
-                doc = docs_by_name.get(str(case["filename"]))
-                assert doc is not None, f"Missing demo document {case['filename']}"
-                ready_indexes = [idx for idx in doc.indexes if idx.status == "ready"]
-                assert ready_indexes, f"Demo document {doc.filename} has no ready index."
+                resolved = _resolve_case_document_and_index(all_docs, case)
+                assert resolved is not None, (
+                    f"Missing indexed document '{case['filename']}' "
+                    "(upload & index it in ChunkMe or run scripts/seed_demo.py)."
+                )
+                doc, target_index = resolved
 
                 retrieval_res = await retrieval.retrieve(
                     session,
                     document_id=doc.id,
-                    index_id=ready_indexes[0].id,
+                    index_id=target_index.id,
                     query=str(case["query"]),
                     top_k=5,
                     use_reranker=True,
@@ -304,4 +392,139 @@ async def test_golden_rag_pipeline_meets_deepeval_thresholds(
                     f"{ctx_precision.reason}"
                 )
     finally:
+        if openrouter_embedder is not None:
+            await openrouter_embedder.aclose()
         await engine.dispose()
+
+
+def test_load_eval_cases_accepts_list_and_single_exported_object(tmp_path: Path) -> None:
+    """_load_eval_cases supports golden arrays and single ExportEvalModal JSON files."""
+    single_file = tmp_path / "exported_case.json"
+    single_case = {
+        "id": "pico_pio_sm",
+        "filename": "pico-sdk.pdf",
+        "query": "How do PIO state machines work?",
+        "expected_output": "PIO runs deterministic state machines.",
+        "expected_facts": ["state machines"],
+    }
+    single_file.write_text(json.dumps(single_case), encoding="utf-8")
+    loaded_single = _load_eval_cases(single_file)
+    assert loaded_single == [single_case]
+
+    array_file = tmp_path / "golden_dataset.json"
+    array_file.write_text(json.dumps([single_case]), encoding="utf-8")
+    loaded_array = _load_eval_cases(array_file)
+    assert loaded_array == [single_case]
+
+    bad_file = tmp_path / "invalid.json"
+    bad_file.write_text('"not-a-case"', encoding="utf-8")
+    with pytest.raises(ValueError, match="Expected JSON array or single case object"):
+        _load_eval_cases(bad_file)
+
+
+def test_resolve_case_document_and_index_supports_uploaded_and_demo_docs() -> None:
+    """Resolver finds user uploads, skips non-ready indexes, and prefers demo docs on ties."""
+
+    def _make_index(
+        *,
+        status: str,
+        created_at: datetime,
+        strategy: str = "recursive",
+    ) -> DocumentIndex:
+        return DocumentIndex(
+            id=uuid4(),
+            document_id=uuid4(),
+            config_hash=uuid4().hex,
+            strategy=strategy,
+            config={},
+            status=status,
+            total_chunks=10,
+            embedded_chunks=10 if status == "ready" else 0,
+            created_at=created_at,
+        )
+
+    def _make_doc(
+        *,
+        filename: str,
+        is_demo: bool,
+        created_at: datetime,
+        indexes: list[DocumentIndex],
+    ) -> Document:
+        return Document(
+            id=uuid4(),
+            session_id=None if is_demo else "sess-1",
+            is_demo=is_demo,
+            filename=filename,
+            content_type="application/pdf",
+            byte_size=128,
+            sha256="a" * 64,
+            raw_text="Sample text",
+            page_map=[],
+            created_at=created_at,
+            indexes=indexes,
+        )
+
+    t1 = datetime(2026, 12, 10, 10, 0, tzinfo=UTC)
+    t2 = datetime(2026, 12, 11, 10, 0, tzinfo=UTC)
+    t3 = datetime(2026, 12, 12, 10, 0, tzinfo=UTC)
+
+    failed_upload = _make_doc(
+        filename="user-manual.pdf",
+        is_demo=False,
+        created_at=t3,
+        indexes=[_make_index(status="failed", created_at=t3)],
+    )
+    older_ready_upload = _make_doc(
+        filename="user-manual.pdf",
+        is_demo=False,
+        created_at=t1,
+        indexes=[_make_index(status="ready", created_at=t1, strategy="recursive")],
+    )
+    newer_ready_idx_old = _make_index(status="ready", created_at=t1, strategy="recursive")
+    newer_ready_idx_new = _make_index(status="ready", created_at=t2, strategy="parent_child")
+    newer_ready_upload = _make_doc(
+        filename="user-manual.pdf",
+        is_demo=False,
+        created_at=t2,
+        indexes=[newer_ready_idx_old, newer_ready_idx_new],
+    )
+
+    resolved_upload = _resolve_case_document_and_index(
+        [failed_upload, older_ready_upload, newer_ready_upload],
+        {"filename": "user-manual.pdf"},
+    )
+    assert resolved_upload == (newer_ready_upload, newer_ready_idx_new)
+
+    # Explicit document_id + index_id targets the requested upload and index.
+    resolved_explicit = _resolve_case_document_and_index(
+        [failed_upload, older_ready_upload, newer_ready_upload],
+        {
+            "filename": "user-manual.pdf",
+            "document_id": str(newer_ready_upload.id),
+            "index_id": str(newer_ready_idx_old.id),
+        },
+    )
+    assert resolved_explicit == (newer_ready_upload, newer_ready_idx_old)
+
+    # When both demo and user-uploaded doc share a filename, demo doc is preferred.
+    demo_idx = _make_index(status="ready", created_at=t1, strategy="markdown")
+    demo_doc = _make_doc(
+        filename="shared.md",
+        is_demo=True,
+        created_at=t1,
+        indexes=[demo_idx],
+    )
+    user_shared = _make_doc(
+        filename="shared.md",
+        is_demo=False,
+        created_at=t3,
+        indexes=[_make_index(status="ready", created_at=t3)],
+    )
+    assert _resolve_case_document_and_index(
+        [user_shared, demo_doc],
+        {"filename": "shared.md"},
+    ) == (demo_doc, demo_idx)
+
+    assert (
+        _resolve_case_document_and_index([failed_upload], {"filename": "user-manual.pdf"}) is None
+    )

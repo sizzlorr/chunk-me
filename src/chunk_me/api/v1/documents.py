@@ -185,7 +185,11 @@ async def upload_document(
         sha256=parsed.sha256,
         raw_text=parsed.raw_text,
         page_map=[span.model_dump(mode="json") for span in parsed.page_map],
-        expires_at=datetime.now(tz=UTC) + timedelta(hours=settings.session_document_ttl_hours),
+        expires_at=(
+            None
+            if session.role == "admin"
+            else datetime.now(tz=UTC) + timedelta(hours=settings.session_document_ttl_hours)
+        ),
     )
     db.add(doc)
     await db.flush()

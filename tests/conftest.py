@@ -38,6 +38,16 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         default=14.0,
         help="Maximum requests per minute for Gemini calls during --run-evals.",
     )
+    parser.addoption(
+        "--eval-dataset",
+        action="store",
+        type=str,
+        default="",
+        help=(
+            "Path to a golden eval JSON file (array of cases or single exported case object). "
+            "Defaults to tests/evals/golden_dataset.json."
+        ),
+    )
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:

@@ -238,18 +238,17 @@ export function ChunksInspector({ run, highlightedCitation }: ChunksInspectorPro
 
           {nearMissChunks.length > 0 && (
             <div className="mt-4 space-y-2.5">
-              <div className="flex items-center gap-2 text-[11px] font-medium uppercase tracking-wider text-slate-500">
-                <div className="h-px flex-1 border-t border-dashed border-slate-700/80" />
+              <div className="flex min-w-0 items-center gap-2 text-[10px] font-medium uppercase tracking-wide text-slate-500">
                 <Tooltip
                   align="center"
                   position="top"
+                  className="min-w-0"
                   content="Runner-up passages ranked right below the Top-K cutoff. These were excluded from the LLM prompt and citation audit."
                 >
-                  <span className="cursor-help whitespace-nowrap hover:text-slate-300">
+                  <span className="block cursor-help text-center leading-snug hover:text-slate-300">
                     Top-K Cutoff (excluded from LLM prompt)
                   </span>
                 </Tooltip>
-                <div className="h-px flex-1 border-t border-dashed border-slate-700/80" />
               </div>
 
               <ul className="space-y-2">

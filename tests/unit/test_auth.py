@@ -35,7 +35,28 @@ async def test_login_with_admin_passcode_assigns_admin_role(async_client: AsyncC
         json={"passcode": "test-admin-passcode"},
     )
     assert login_resp.status_code == 200
-    assert login_resp.json()["role"] == "admin"
+    first_admin = login_resp.json()
+    assert first_admin["role"] == "admin"
+    assert first_admin["session_id"] == "admin"
+
+    second_admin_resp = await async_client.post(
+        "/api/v1/auth/login",
+        json={"passcode": "test-admin-passcode"},
+    )
+    assert second_admin_resp.status_code == 200
+    assert second_admin_resp.json()["session_id"] == "admin"
+
+    demo_one = await async_client.post(
+        "/api/v1/auth/login",
+        json={"passcode": "test-demo-passcode"},
+    )
+    demo_two = await async_client.post(
+        "/api/v1/auth/login",
+        json={"passcode": "test-demo-passcode"},
+    )
+    assert demo_one.status_code == 200
+    assert demo_two.status_code == 200
+    assert demo_one.json()["session_id"] != demo_two.json()["session_id"]
 
 
 async def test_login_rejects_wrong_passcode(async_client: AsyncClient) -> None:

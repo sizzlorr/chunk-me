@@ -14,6 +14,7 @@ from chunk_me.core.config import Settings
 from chunk_me.schemas.auth import SessionClaims, SessionRole
 
 _bearer_scheme = HTTPBearer(auto_error=False)
+ADMIN_SESSION_ID = "admin"
 
 
 def get_app_settings(request: Request) -> Settings:
@@ -45,7 +46,7 @@ def create_access_token(
     now = datetime.now(tz=UTC)
     iat = int(now.timestamp())
     exp = int((now + timedelta(hours=settings.jwt_ttl_hours)).timestamp())
-    resolved_session_id = session_id or str(uuid4())
+    resolved_session_id = session_id or (ADMIN_SESSION_ID if role == "admin" else str(uuid4()))
 
     claims = SessionClaims(
         sub=f"session:{resolved_session_id}",

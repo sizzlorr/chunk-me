@@ -250,6 +250,7 @@ async def test_documents_upload_approve_and_manual_index_flow(
 
         # Approve resumes graph and returns pending DocumentIndex
         doc_obj = fake_db.docs[doc_id]
+        assert doc_obj.expires_at is not None
         fake_db.next_scalar_queue.append(doc_obj)
         cfg = RecursiveConfig(chunk_size=256, chunk_overlap=32)
         app_resp = await async_client.post(
@@ -569,5 +570,38 @@ async def test_get_document_profiler_state_and_retry_failed_index(
             headers=headers,
         )
         assert retry_404.status_code == 404
+    finally:
+        test_app.dependency_overrides.clear()
+
+
+async def test_admin_upload_sets_no_expiration(
+    test_app: FastAPI,
+    async_client: AsyncClient,
+    test_settings: Settings,
+) -> None:
+    """Admin-uploaded documents keep ``expires_at=None`` and bind to the stable admin session."""
+    fake_db = _FakeAsyncSession()
+    profiler = _StubProfilerAgent(fake_db)
+
+    async def _override_db() -> AsyncIterator[AsyncSession]:
+        yield fake_db  # type: ignore[misc]
+
+    test_app.dependency_overrides[get_db_session] = _override_db
+    test_app.dependency_overrides[get_profiler_agent] = lambda: profiler
+    admin_token, claims = create_access_token(test_settings, role="admin")
+    headers = {"Authorization": f"Bearer {admin_token}"}
+
+    try:
+        resp = await async_client.post(
+            "/api/v1/documents/upload",
+            headers=headers,
+            files={"file": ("admin-spec.md", b"# Admin Spec\nPermanent doc.", "text/markdown")},
+        )
+        assert resp.status_code == 201
+        doc_id = UUID(resp.json()["document"]["id"])
+        doc_obj = fake_db.docs[doc_id]
+        assert claims.session_id == "admin"
+        assert doc_obj.session_id == "admin"
+        assert doc_obj.expires_at is None
     finally:
         test_app.dependency_overrides.clear()
