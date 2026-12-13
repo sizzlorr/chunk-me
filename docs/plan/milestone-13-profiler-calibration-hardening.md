@@ -1,4 +1,4 @@
-← [Master Plan](../PLAN.md) · [Prev: M12](milestone-12-chunk-highlighting.md)
+← [Master Plan](../PLAN.md) · [Prev: M12](milestone-12-chunk-highlighting.md) · [Next: M14](milestone-14-spatial-pdf-tables.md)
 
 # Milestone 13: Profiler Agent Audit, Calibration & Risk-Aware HITL Hardening
 

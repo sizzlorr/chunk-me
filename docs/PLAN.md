@@ -1,4 +1,4 @@
-# IMPLEMENTATION PLAN: ChunkMe — Master Index & Architecture (Milestones 1–13)
+# IMPLEMENTATION PLAN: ChunkMe — Master Index & Architecture (Milestones 1–15)
 
 This document is the master index and cross-cutting architecture reference for **ChunkMe**, aligned with [SPEC.md](SPEC.md) and [AGENTS.md](../AGENTS.md). Detailed per-milestone blueprints live under [docs/plan/](plan/).
 
@@ -28,7 +28,7 @@ chunk_me/
 │   ├── DEV_LOG.md
 │   ├── ENGINEERING_CHALLENGES.md
 │   ├── PLAN.md                   # Master index & cross-cutting contracts (this file)
-│   └── plan/                     # Per-milestone blueprints (milestone-01..13)
+│   └── plan/                     # Per-milestone blueprints (milestone-01..15)
 ├── scripts/
 │   └── seed_demo.py              # Pre-seeded read-only demo docs (M4+)
 ├── src/
@@ -52,11 +52,12 @@ chunk_me/
 ```
 
 ### 0.2 Core PostgreSQL Schema Summary
-Introduced cleanly via Alembic in Milestone 2 (extended with `arena_runs` in Milestone 5, and `documents.custom_instructions` in Milestone 9; Milestones 8, 10, 11, 12, and 13 require zero new database tables):
+Introduced cleanly via Alembic in Milestone 2 (extended with `arena_runs` in Milestone 5, `documents.custom_instructions` in Milestone 9, `documents.cleaned_raw_text` / `cleaned_page_map` in Milestone 14, and `document_figures` in Milestone 15; Milestones 8, 10, 11, 12, and 13 require zero new database tables):
 
 | Table | Purpose | Key Columns & Indexes |
 | :--- | :--- | :--- |
-| `documents` | Normalized extracted text & structural metadata for uploaded or seeded files | `id (UUID PK)`, `session_id (str nullable, indexed)`, `is_demo (bool)`, `filename`, `content_type`, `byte_size`, `sha256`, `raw_text (TEXT)`, `page_map (JSONB)`, `features (JSONB)`, `profiler_thread_id (str nullable)`, `custom_instructions (TEXT nullable, M9)`, `expires_at (timestamptz nullable)`, `created_at` |
+| `documents` | Normalized extracted text & structural metadata for uploaded or seeded files | `id (UUID PK)`, `session_id (str nullable, indexed)`, `is_demo (bool)`, `filename`, `content_type`, `byte_size`, `sha256`, `raw_text (TEXT)`, `cleaned_raw_text (TEXT nullable, M14)`, `page_map (JSONB)`, `cleaned_page_map (JSONB nullable, M14)`, `features (JSONB)`, `profiler_thread_id (str nullable)`, `custom_instructions (TEXT nullable, M9)`, `expires_at (timestamptz nullable)`, `created_at` |
+| `document_figures` | Extracted PDF figure thumbnails & cached Vision descriptions (M15) | `id (UUID PK)`, `document_id (FK -> documents CASCADE, indexed)`, `figure_id (str(32))`, `page_number (int)`, `source_type (raster\|vector)`, `image_sha256 (str(64), indexed)`, `media_type`, `image_bytes (BYTEA)`, `width`, `height`, `nearby_caption (TEXT nullable)`, `vision_description (TEXT nullable)`, `vision_model (str nullable)`, `created_at` |
 | `document_indexes` | One indexed strategy configuration per `(document_id, config_hash)` | `id (UUID PK)`, `document_id (FK -> documents CASCADE)`, `config_hash (str(64))`, `strategy (str)`, `config (JSONB)`, `status (pending\|running\|ready\|failed)`, `total_chunks`, `embedded_chunks`, `error_message`, `created_at`, **UNIQUE `(document_id, config_hash)`** |
 | `chunks` | Text chunks, parent-child links, 768-dim embeddings, and full-text search vector | `id (UUID PK)`, `index_id (FK -> document_indexes CASCADE)`, `document_id (FK -> documents CASCADE)`, `parent_chunk_id (UUID self-FK nullable)`, `chunk_level (standard\|parent\|child)`, `chunk_index (int)`, `content (TEXT)`, `token_count (int)`, `page_number (int nullable)`, `section_path (str nullable)`, `metadata_json (JSONB)`, `embedding (vector(768) nullable)`, `tsv (TSVECTOR GENERATED ALWAYS AS (to_tsvector('english', content)) STORED)` |
 | `arena_runs` | Persisted single-turn Arena evaluations, retrieval telemetry, metrics, and judge verdicts | `id (UUID PK)`, `session_id (str nullable)`, `document_id (FK)`, `mode (model_comparison\|strategy_comparison)`, `query (TEXT)`, `index_a_id`, `index_b_id (nullable)`, `model_a`, `model_b`, `retrieval_a (JSONB)`, `retrieval_b (JSONB nullable)`, `response_a (TEXT)`, `response_b (TEXT)`, `metrics_a (JSONB)`, `metrics_b (JSONB)`, `eval_result (JSONB nullable)`, `langfuse_trace_id (str nullable)`, `created_at` |
@@ -103,3 +104,5 @@ Introduced cleanly via Alembic in Milestone 2 (extended with `arena_runs` in Mil
 | **Milestone 11** | Done | Synthetic Test Query Generator & Batch Evaluation Suite Runner | [milestone-11-query-gen-batch-runner.md](plan/milestone-11-query-gen-batch-runner.md) |
 | **Milestone 12** | Planned | Client-Side Chunk Highlighting in ChunksInspector | [milestone-12-chunk-highlighting.md](plan/milestone-12-chunk-highlighting.md) |
 | **Milestone 13** | Done | Profiler Agent Audit, Calibration & Risk-Aware HITL Hardening | [milestone-13-profiler-calibration-hardening.md](plan/milestone-13-profiler-calibration-hardening.md) |
+| **Milestone 14** | Planned | Spatial PDF Cleanup (10-Page DBSCAN) & Key-Value Table Compression | [milestone-14-spatial-pdf-tables.md](plan/milestone-14-spatial-pdf-tables.md) |
+| **Milestone 15** | Planned | PDF Figure Extraction & Cached Multimodal Vision Indexing | [milestone-15-figure-vision-indexing.md](plan/milestone-15-figure-vision-indexing.md) |
