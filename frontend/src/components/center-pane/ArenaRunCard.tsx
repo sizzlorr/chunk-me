@@ -185,24 +185,17 @@ export function ArenaRunCard({
         <p className="min-w-0 flex-1 text-base font-semibold text-slate-100">{run.query}</p>
         <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 text-xs">
           {selected && (
-            <Tooltip
-              align="right"
-              position="bottom"
-              focusable={false}
-              content="View scores, speed, and source passages for this run."
+            <button
+              type="button"
+              onClick={(event) => {
+                event.stopPropagation();
+                onOpenTelemetry?.();
+              }}
+              className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-cyan-500/40 bg-cyan-500/15 px-2 py-0.5 font-medium text-cyan-200 transition hover:border-cyan-400/70 hover:bg-cyan-500/25"
             >
-              <button
-                type="button"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onOpenTelemetry?.();
-                }}
-                className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-cyan-500/40 bg-cyan-500/15 px-2 py-0.5 font-medium text-cyan-200 transition hover:border-cyan-400/70 hover:bg-cyan-500/25"
-              >
-                <Activity className="h-3 w-3" />
-                <span>Inspecting</span>
-              </button>
-            </Tooltip>
+              <Activity className="h-3 w-3" />
+              <span>Inspecting</span>
+            </button>
           )}
           {evaluating && !run.eval_result ? (
             <span className="inline-flex items-center gap-1 rounded-full border border-indigo-500/40 bg-indigo-500/15 px-2 py-0.5 font-medium text-indigo-200">
@@ -236,25 +229,13 @@ export function ArenaRunCard({
             </Tooltip>
           ) : null}
 
-          <Tooltip
-            align="right"
-            position="bottom"
-            content={
-              run.mode === "model_comparison"
-                ? "Model A vs B — both AI models answered using the exact same passages."
-                : run.mode === "strategy_comparison"
-                  ? "Strategy A vs B — the same AI model answered using passages from two different splitting setups."
-                  : "Pipeline Ablation — Side A and Side B tested different retrieval, prompt, or generation settings."
-            }
-          >
-            <span className="cursor-help rounded-full border border-slate-700 bg-slate-900 px-2 py-0.5 font-medium text-slate-300">
-              {run.mode === "model_comparison"
-                ? "Model A vs B"
-                : run.mode === "strategy_comparison"
-                  ? "Strategy A vs B"
-                  : "Pipeline Ablation"}
-            </span>
-          </Tooltip>
+          <span className="rounded-full border border-slate-700 bg-slate-900 px-2 py-0.5 font-medium text-slate-300">
+            {run.mode === "model_comparison"
+              ? "Model A vs B"
+              : run.mode === "strategy_comparison"
+                ? "Strategy A vs B"
+                : "Pipeline Ablation"}
+          </span>
           <span className="font-mono text-slate-500">
             {new Date(run.created_at).toLocaleTimeString([], {
               hour: "2-digit",

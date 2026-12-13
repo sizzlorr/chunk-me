@@ -321,15 +321,7 @@ export function IndexList({
                 </div>
 
                 <div className="mt-1 font-mono text-xs text-slate-400">
-                  <Tooltip
-                    align="left"
-                    position="top"
-                    content="The settings used to split this document into searchable passages."
-                  >
-                    <span className="cursor-help transition-colors hover:text-slate-200">
-                      {describeConfig(idx.config)}
-                    </span>
-                  </Tooltip>
+                  {describeConfig(idx.config)}
                 </div>
 
                 {(idx.status === "pending" || idx.status === "running") && (

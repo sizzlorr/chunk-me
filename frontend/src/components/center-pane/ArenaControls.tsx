@@ -245,124 +245,94 @@ export function ArenaControls({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-xs">
-            <Tooltip
-              align="right"
-              position="bottom"
-              focusable={false}
-              content="Open retrieval, prompt, and generation controls for Side A and Side B."
+            <button
+              type="button"
+              aria-expanded={drawerOpen}
+              onClick={() => setDrawerOpen((prev) => !prev)}
+              className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 font-medium transition ${
+                drawerOpen
+                  ? "border-cyan-500/50 bg-cyan-500/15 text-cyan-200"
+                  : "border-slate-800 bg-slate-900/80 text-slate-200 hover:border-slate-700 hover:bg-slate-900"
+              }`}
             >
-              <button
-                type="button"
-                aria-expanded={drawerOpen}
-                onClick={() => setDrawerOpen((prev) => !prev)}
-                className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 font-medium transition ${
-                  drawerOpen
-                    ? "border-cyan-500/50 bg-cyan-500/15 text-cyan-200"
-                    : "border-slate-800 bg-slate-900/80 text-slate-200 hover:border-slate-700 hover:bg-slate-900"
+              <SlidersHorizontal className="h-3.5 w-3.5 text-cyan-400" />
+              <span>Configure A / B</span>
+              {activePills.length > 0 && (
+                <span className="rounded-full bg-cyan-500/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-cyan-200">
+                  {activePills.length}
+                </span>
+              )}
+              <ChevronDown
+                className={`h-3.5 w-3.5 text-slate-400 transition-transform ${
+                  drawerOpen ? "rotate-180" : ""
                 }`}
-              >
-                <SlidersHorizontal className="h-3.5 w-3.5 text-cyan-400" />
-                <span>Configure A / B</span>
-                {activePills.length > 0 && (
-                  <span className="rounded-full bg-cyan-500/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-cyan-200">
-                    {activePills.length}
-                  </span>
-                )}
-                <ChevronDown
-                  className={`h-3.5 w-3.5 text-slate-400 transition-transform ${
-                    drawerOpen ? "rotate-180" : ""
-                  }`}
-                />
-              </button>
-            </Tooltip>
+              />
+            </button>
 
             {runCount > 0 && (
-              <Tooltip
-                align="right"
-                position="bottom"
-                focusable={false}
-                content="Delete all saved Arena comparison runs for this document in your current session."
+              <button
+                type="button"
+                disabled={disabled || clearingHistory}
+                onClick={onClearHistory}
+                aria-label="Clear Arena history"
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900/70 px-2.5 text-xs text-slate-300 transition hover:border-rose-500/40 hover:bg-rose-950/50 hover:text-rose-200 disabled:cursor-not-allowed disabled:opacity-45"
               >
-                <button
-                  type="button"
-                  disabled={disabled || clearingHistory}
-                  onClick={onClearHistory}
-                  aria-label="Clear Arena history"
-                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900/70 px-2.5 text-xs text-slate-300 transition hover:border-rose-500/40 hover:bg-rose-950/50 hover:text-rose-200 disabled:cursor-not-allowed disabled:opacity-45"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">
-                    {clearingHistory ? "Clearing..." : "Clear"}
-                  </span>
-                </button>
-              </Tooltip>
+                <Trash2 className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">
+                  {clearingHistory ? "Clearing..." : "Clear"}
+                </span>
+              </button>
             )}
           </div>
         </div>
 
         {/* Row 2: Compact Side A & Side B Summary Cards */}
         <div className="grid grid-cols-1 gap-2 xl:grid-cols-2">
-          <Tooltip
-            align="left"
-            position="bottom"
-            focusable={false}
-            className="w-full"
-            content="Click to configure Side A model, strategy, and pipeline settings."
+          <button
+            type="button"
+            disabled={disabled}
+            aria-expanded={drawerOpen}
+            onClick={() => setDrawerOpen((prev) => !prev)}
+            className="flex w-full items-center gap-2 rounded-xl border border-cyan-500/25 bg-slate-900/60 px-2.5 py-2 text-left transition hover:border-cyan-500/45 hover:bg-slate-900/90 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            <button
-              type="button"
-              disabled={disabled}
-              aria-expanded={drawerOpen}
-              onClick={() => setDrawerOpen((prev) => !prev)}
-              className="flex w-full items-center gap-2 rounded-xl border border-cyan-500/25 bg-slate-900/60 px-2.5 py-2 text-left transition hover:border-cyan-500/45 hover:bg-slate-900/90 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <span className="shrink-0 rounded border border-cyan-500/35 bg-cyan-500/15 px-1.5 py-0.5 font-mono text-[11px] font-semibold uppercase text-cyan-200">
-                Side A
+            <span className="shrink-0 rounded border border-cyan-500/35 bg-cyan-500/15 px-1.5 py-0.5 font-mono text-[11px] font-semibold uppercase text-cyan-200">
+              Side A
+            </span>
+            <span className="flex min-w-0 flex-1 items-center gap-1.5">
+              <ProviderIcon provider={modelADisplay.provider} />
+              <span className="truncate text-xs font-medium text-slate-100">
+                {modelADisplay.label}
               </span>
-              <span className="flex min-w-0 flex-1 items-center gap-1.5">
-                <ProviderIcon provider={modelADisplay.provider} />
-                <span className="truncate text-xs font-medium text-slate-100">
-                  {modelADisplay.label}
-                </span>
+            </span>
+            {indexA && (
+              <span className="shrink-0 rounded-md border border-slate-800 bg-slate-950 px-2 py-0.5 font-mono text-[11px] text-slate-300">
+                {indexA.strategy.replace("_", "-")}
               </span>
-              {indexA && (
-                <span className="shrink-0 rounded-md border border-slate-800 bg-slate-950 px-2 py-0.5 font-mono text-[11px] text-slate-300">
-                  {indexA.strategy.replace("_", "-")}
-                </span>
-              )}
-            </button>
-          </Tooltip>
+            )}
+          </button>
 
-          <Tooltip
-            align="right"
-            position="bottom"
-            focusable={false}
-            className="w-full"
-            content="Click to configure Side B model, strategy, and pipeline settings."
+          <button
+            type="button"
+            disabled={disabled}
+            aria-expanded={drawerOpen}
+            onClick={() => setDrawerOpen((prev) => !prev)}
+            className="flex w-full items-center gap-2 rounded-xl border border-indigo-500/25 bg-slate-900/60 px-2.5 py-2 text-left transition hover:border-indigo-500/45 hover:bg-slate-900/90 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            <button
-              type="button"
-              disabled={disabled}
-              aria-expanded={drawerOpen}
-              onClick={() => setDrawerOpen((prev) => !prev)}
-              className="flex w-full items-center gap-2 rounded-xl border border-indigo-500/25 bg-slate-900/60 px-2.5 py-2 text-left transition hover:border-indigo-500/45 hover:bg-slate-900/90 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <span className="shrink-0 rounded border border-indigo-500/35 bg-indigo-500/15 px-1.5 py-0.5 font-mono text-[11px] font-semibold uppercase text-indigo-200">
-                Side B
+            <span className="shrink-0 rounded border border-indigo-500/35 bg-indigo-500/15 px-1.5 py-0.5 font-mono text-[11px] font-semibold uppercase text-indigo-200">
+              Side B
+            </span>
+            <span className="flex min-w-0 flex-1 items-center gap-1.5">
+              <ProviderIcon provider={modelBDisplay.provider} />
+              <span className="truncate text-xs font-medium text-slate-100">
+                {modelBDisplay.label}
               </span>
-              <span className="flex min-w-0 flex-1 items-center gap-1.5">
-                <ProviderIcon provider={modelBDisplay.provider} />
-                <span className="truncate text-xs font-medium text-slate-100">
-                  {modelBDisplay.label}
-                </span>
+            </span>
+            {indexB && (
+              <span className="shrink-0 rounded-md border border-slate-800 bg-slate-950 px-2 py-0.5 font-mono text-[11px] text-slate-300">
+                {indexB.strategy.replace("_", "-")}
               </span>
-              {indexB && (
-                <span className="shrink-0 rounded-md border border-slate-800 bg-slate-950 px-2 py-0.5 font-mono text-[11px] text-slate-300">
-                  {indexB.strategy.replace("_", "-")}
-                </span>
-              )}
-            </button>
-          </Tooltip>
+            )}
+          </button>
         </div>
 
         {/* Row 3: Active Diff / Customization Pills (shown when drawer is collapsed) */}

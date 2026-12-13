@@ -364,16 +364,10 @@ export function StreamColumn({
               Failed
             </span>
             {metrics.total_ms > 0 && (
-              <Tooltip
-                align="left"
-                position="top"
-                content="How long it waited before the request failed."
-              >
-                <span className="inline-flex cursor-help items-center gap-1 text-slate-400 transition-colors hover:text-slate-200">
-                  <Clock className="h-3.5 w-3.5 text-rose-400/80" />
-                  {formatDurationMs(metrics.total_ms)}
-                </span>
-              </Tooltip>
+              <span className="inline-flex items-center gap-1 text-slate-400">
+                <Clock className="h-3.5 w-3.5 text-rose-400/80" />
+                {formatDurationMs(metrics.total_ms)}
+              </span>
             )}
           </>
         ) : (
@@ -389,16 +383,10 @@ export function StreamColumn({
               </span>
             </Tooltip>
 
-            <Tooltip
-              align="center"
-              position="top"
-              content="Total time from asking your question until the full answer finishes."
-            >
-              <span className="inline-flex cursor-help items-center gap-1 transition-colors hover:text-slate-200">
-                <Clock className="h-3.5 w-3.5 text-cyan-400" />
-                {metrics.total_ms > 0 ? formatDurationMs(metrics.total_ms) : "—"}
-              </span>
-            </Tooltip>
+            <span className="inline-flex items-center gap-1">
+              <Clock className="h-3.5 w-3.5 text-cyan-400" />
+              {metrics.total_ms > 0 ? formatDurationMs(metrics.total_ms) : "—"}
+            </span>
 
             <Tooltip
               align="center"
@@ -413,16 +401,10 @@ export function StreamColumn({
               </span>
             </Tooltip>
 
-            <Tooltip
-              align="right"
-              position="top"
-              content="Estimated cost in USD for this answer, based on how much text was read and written."
-            >
-              <span className="inline-flex cursor-help items-center gap-1 text-emerald-300 transition-colors hover:text-emerald-200">
-                <Coins className="h-3.5 w-3.5" />
-                {formatCost(metrics.cost_usd)}
-              </span>
-            </Tooltip>
+            <span className="inline-flex items-center gap-1 text-emerald-300">
+              <Coins className="h-3.5 w-3.5" />
+              {formatCost(metrics.cost_usd)}
+            </span>
 
             {isTruncated && (
               <Tooltip

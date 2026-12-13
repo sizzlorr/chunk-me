@@ -106,15 +106,9 @@ function RetrievalWaterfallRow({
     <div className="space-y-1.5">
       <div className="flex items-center justify-between gap-2 text-xs">
         <span className={`truncate font-medium ${headingAccent}`}>{heading}</span>
-        <Tooltip
-          align="right"
-          position="bottom"
-          content="Total time spent finding and ranking the most relevant passages from your document."
-        >
-          <span className="shrink-0 cursor-help font-mono tabular-nums text-cyan-300 transition-colors hover:text-cyan-200">
-            {formatDurationMs(telemetry.total_ms)}
-          </span>
-        </Tooltip>
+        <span className="shrink-0 font-mono tabular-nums text-cyan-300">
+          {formatDurationMs(telemetry.total_ms)}
+        </span>
       </div>
 
       <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800/90">
@@ -226,17 +220,9 @@ function HeadToHeadLatencyRow({
             {label}
           </span>
         </Tooltip>
-        <Tooltip
-          align="right"
-          position="top"
-          content="Shorter time is faster. The bar compares how long each side took, with the faster side highlighted."
-        >
-          <span
-            className={`cursor-help rounded border px-1.5 py-0.5 font-mono text-[11px] font-semibold ${badge.classes}`}
-          >
-            {badge.text}
-          </span>
-        </Tooltip>
+        <span className={`rounded border px-1.5 py-0.5 font-mono text-[11px] font-semibold ${badge.classes}`}>
+          {badge.text}
+        </span>
       </div>
 
       <div className="flex items-center justify-between font-mono text-xs tabular-nums">
@@ -308,16 +294,7 @@ export function LatencyBreakdown({ run }: LatencyBreakdownProps) {
         className="flex w-full items-center gap-1.5 text-left text-xs font-semibold uppercase tracking-wider text-slate-300 transition hover:text-white"
       >
         <Gauge className="h-3.5 w-3.5 shrink-0 text-cyan-400" />
-        <Tooltip
-          align="left"
-          position="bottom"
-          focusable={false}
-          content="Visual breakdown of how long it took to search your document and generate each answer."
-        >
-          <span className="cursor-help transition-colors hover:text-white">
-            Latency Waterfall
-          </span>
-        </Tooltip>
+        <span>Latency Waterfall</span>
         <ChevronDown
           className={`ml-auto h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform duration-200 ${
             expanded ? "rotate-180" : ""
@@ -366,15 +343,9 @@ export function LatencyBreakdown({ run }: LatencyBreakdownProps) {
       )}
 
       <div className="space-y-2.5 rounded-lg border border-slate-800/80 bg-slate-950/60 p-2.5">
-        <Tooltip
-          align="left"
-          position="top"
-          content="Side-by-side speed comparison of how quickly each AI wrote its answer."
-        >
-          <div className="cursor-help text-xs font-medium text-slate-300 transition-colors hover:text-white">
-            Generation Timing
-          </div>
-        </Tooltip>
+        <div className="text-xs font-medium text-slate-300">
+          Generation Timing
+        </div>
 
         <HeadToHeadLatencyRow
           label="TTFT"

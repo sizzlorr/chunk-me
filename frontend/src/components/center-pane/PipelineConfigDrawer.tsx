@@ -799,16 +799,7 @@ export function PipelineConfigDrawer({
             </div>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <div className="space-y-1 text-xs text-slate-400">
-                <Tooltip
-                  align="left"
-                  position="top"
-                  focusable={false}
-                  content="Single LLM model shared by both Side A and Side B during Pipeline Ablation."
-                >
-                  <span className="cursor-help transition-colors hover:text-slate-200">
-                    Shared Model
-                  </span>
-                </Tooltip>
+                <span className="block">Shared Model</span>
                 <ModelSelect
                   models={models}
                   value={modelA}
@@ -821,16 +812,7 @@ export function PipelineConfigDrawer({
               </div>
 
               <label className="space-y-1 text-xs text-slate-400">
-                <Tooltip
-                  align="right"
-                  position="top"
-                  focusable={false}
-                  content="Single chunking index shared by both Side A and Side B during Pipeline Ablation."
-                >
-                  <span className="cursor-help transition-colors hover:text-slate-200">
-                    Shared Chunking Index
-                  </span>
-                </Tooltip>
+                <span className="block">Shared Chunking Index</span>
                 <StyledSelect
                   focusCls="focus:border-cyan-500"
                   value={indexAId}
@@ -889,16 +871,7 @@ export function PipelineConfigDrawer({
                 </span>
               </div>
               <div className="space-y-1 text-xs text-slate-400">
-                <Tooltip
-                  align="left"
-                  position="top"
-                  focusable={false}
-                  content="LLM model used to generate Side A's answer."
-                >
-                  <span className="cursor-help transition-colors hover:text-slate-200">
-                    Model A
-                  </span>
-                </Tooltip>
+                <span className="block">Model A</span>
                 <ModelSelect
                   models={models}
                   value={modelA}
@@ -918,16 +891,7 @@ export function PipelineConfigDrawer({
                 </span>
               </div>
               <div className="space-y-1 text-xs text-slate-400">
-                <Tooltip
-                  align="right"
-                  position="top"
-                  focusable={false}
-                  content="LLM model used to generate Side B's answer."
-                >
-                  <span className="cursor-help transition-colors hover:text-slate-200">
-                    Model B
-                  </span>
-                </Tooltip>
+                <span className="block">Model B</span>
                 <ModelSelect
                   models={models}
                   value={modelB}
@@ -947,16 +911,7 @@ export function PipelineConfigDrawer({
               <span>Shared Baseline &amp; Pipeline Settings</span>
             </div>
             <label className="block space-y-1 text-xs text-slate-400">
-              <Tooltip
-                align="left"
-                position="top"
-                focusable={false}
-                content="Single chunking index shared by both models."
-              >
-                <span className="cursor-help transition-colors hover:text-slate-200">
-                  Shared Chunking Index
-                </span>
-              </Tooltip>
+              <span className="block">Shared Chunking Index</span>
               <StyledSelect
                 focusCls="focus:border-cyan-500"
                 value={indexAId}
@@ -1000,16 +955,7 @@ export function PipelineConfigDrawer({
                 </span>
               </div>
               <label className="block space-y-1 text-xs text-slate-400">
-                <Tooltip
-                  align="left"
-                  position="top"
-                  focusable={false}
-                  content="Chunking strategy index searched for Side A."
-                >
-                  <span className="cursor-help transition-colors hover:text-slate-200">
-                    Chunking Index A
-                  </span>
-                </Tooltip>
+                <span className="block">Chunking Index A</span>
                 <StyledSelect
                   focusCls="focus:border-cyan-500"
                   value={indexAId}
@@ -1037,16 +983,7 @@ export function PipelineConfigDrawer({
                 </span>
               </div>
               <label className="block space-y-1 text-xs text-slate-400">
-                <Tooltip
-                  align="right"
-                  position="top"
-                  focusable={false}
-                  content="Chunking strategy index searched for Side B."
-                >
-                  <span className="cursor-help transition-colors hover:text-slate-200">
-                    Chunking Index B
-                  </span>
-                </Tooltip>
+                <span className="block">Chunking Index B</span>
                 <StyledSelect
                   focusCls="focus:border-indigo-500"
                   value={indexBId}
@@ -1074,16 +1011,7 @@ export function PipelineConfigDrawer({
               <span>Shared Baseline &amp; Pipeline Settings</span>
             </div>
             <div className="space-y-1 text-xs text-slate-400">
-              <Tooltip
-                align="left"
-                position="top"
-                focusable={false}
-                content="Single LLM model shared across both chunking strategies."
-              >
-                <span className="cursor-help transition-colors hover:text-slate-200">
-                  Shared Model
-                </span>
-              </Tooltip>
+              <span className="block">Shared Model</span>
               <ModelSelect
                 models={models}
                 value={modelA}

@@ -80,17 +80,11 @@ function ScoreMetricRow({
             {label}
           </span>
         </Tooltip>
-        <Tooltip
-          align="right"
-          position="top"
-          content="How far ahead the leading side is. The bar below compares both scores side-by-side."
+        <span
+          className={`rounded border px-1.5 py-0.5 font-mono text-[11px] font-semibold ${deltaBadge.classes}`}
         >
-          <span
-            className={`cursor-help rounded border px-1.5 py-0.5 font-mono text-[11px] font-semibold ${deltaBadge.classes}`}
-          >
-            {deltaBadge.text}
-          </span>
-        </Tooltip>
+          {deltaBadge.text}
+        </span>
       </div>
 
       <div className="space-y-1">
@@ -358,15 +352,7 @@ export function EvalVerdictCard({
             </Tooltip>
           )}
         </div>
-        <Tooltip
-          align="right"
-          position="top"
-          content="Total time the AI judge took to grade both answers."
-        >
-          <span className="cursor-help transition-colors hover:text-slate-300">
-            {formatDurationMs(evalResult.eval_ms)}
-          </span>
-        </Tooltip>
+        <span>{formatDurationMs(evalResult.eval_ms)}</span>
       </div>
         </div>
       )}

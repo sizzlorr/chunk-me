@@ -50,70 +50,59 @@ export function ProfilerCard({ features, recommendation }: ProfilerCardProps) {
   const p95Tokens = features.paragraph_token_p95 ?? 0;
   const maxCodeTokens = features.max_code_block_tokens ?? 0;
   const lateCodePct = Math.round((features.late_code_ratio ?? 0) * 100);
-  const tokensTooltipParts = [
-    "Approximate length in tokens (roughly 3–4 characters each). Helps pick the right passage size.",
-  ];
+  const tokensExtras: string[] = [];
   if (p95Tokens > 0) {
-    tokensTooltipParts.push(`P95 paragraph: ${Math.round(p95Tokens)} tok.`);
+    tokensExtras.push(`P95 paragraph: ${Math.round(p95Tokens)} tok.`);
   }
   if (features.has_mixed_code_and_prose) {
-    tokensTooltipParts.push("Mixed prose & code detected.");
+    tokensExtras.push("Mixed prose & code detected.");
   }
 
-  const codeTooltipParts = [
-    "Share of the document that is code. Code-heavy files usually work better with bounded chunks so listings stay intact.",
-  ];
+  const codeExtras: string[] = [];
   if (maxCodeTokens > 0) {
-    codeTooltipParts.push(`Longest listing: ${maxCodeTokens} tok.`);
+    codeExtras.push(`Longest listing: ${maxCodeTokens} tok.`);
   }
   if (lateCodePct > 0) {
-    codeTooltipParts.push(`Second-half code share: ${lateCodePct}%.`);
+    codeExtras.push(`Second-half code share: ${lateCodePct}%.`);
   }
 
   const stats: Array<{
     label: string;
     value: string;
     align: "left" | "center" | "right";
-    tooltip: string;
+    tooltip?: string;
   }> = [
     {
       label: "Format",
       value: features.detected_format.toUpperCase(),
       align: "left",
-      tooltip:
-        "File type detected automatically so the app can read your document accurately.",
     },
     {
       label: "Tokens",
       value: features.token_count.toLocaleString(),
       align: "center",
-      tooltip: tokensTooltipParts.join(" "),
+      tooltip: tokensExtras.length > 0 ? tokensExtras.join(" ") : undefined,
     },
     {
       label: "Pages",
       value: String(features.page_count),
       align: "right",
-      tooltip:
-        "Number of pages in the file (Markdown and text files count as 1 page).",
     },
     {
       label: "Headers",
       value: String(features.header_count),
       align: "left",
-      tooltip: `${features.header_count} section headings found. Lots of headings usually mean splitting by heading works well.`,
     },
     {
       label: "Code",
       value: `${Math.round(features.code_ratio * 100)}%`,
       align: "center",
-      tooltip: codeTooltipParts.join(" "),
+      tooltip: codeExtras.length > 0 ? codeExtras.join(" ") : undefined,
     },
     {
       label: "Tables",
       value: `${features.table_line_count} lines`,
       align: "right",
-      tooltip:
-        "Table lines found in the file. Helps avoid cutting a table in half when splitting the document.",
     },
   ];
 
@@ -164,22 +153,36 @@ export function ProfilerCard({ features, recommendation }: ProfilerCardProps) {
       </div>
 
       <div className="grid grid-cols-3 gap-1.5">
-        {stats.map((stat) => (
-          <Tooltip
-            key={stat.label}
-            align={stat.align}
-            position="top"
-            className="w-full"
-            content={stat.tooltip}
-          >
-            <div className="w-full min-w-0 cursor-help rounded-lg border border-slate-800/80 bg-slate-950/60 px-2.5 py-1.5 transition-colors hover:border-slate-700">
+        {stats.map((stat) => {
+          const tile = (
+            <div
+              className={`w-full min-w-0 rounded-lg border border-slate-800/80 bg-slate-950/60 px-2.5 py-1.5 transition-colors hover:border-slate-700 ${
+                stat.tooltip ? "cursor-help" : ""
+              }`}
+            >
               <div className="text-xs text-slate-400">{stat.label}</div>
               <div className="truncate font-mono text-xs font-medium text-slate-200">
                 {stat.value}
               </div>
             </div>
-          </Tooltip>
-        ))}
+          );
+
+          if (!stat.tooltip) {
+            return <div key={stat.label}>{tile}</div>;
+          }
+
+          return (
+            <Tooltip
+              key={stat.label}
+              align={stat.align}
+              position="top"
+              className="w-full"
+              content={stat.tooltip}
+            >
+              {tile}
+            </Tooltip>
+          );
+        })}
       </div>
 
       {recommendation && (

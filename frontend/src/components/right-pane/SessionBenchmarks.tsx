@@ -67,15 +67,9 @@ function LeaderboardSection({
                     Avg TTFT: {row.avg_ttft_ms !== null ? formatDurationMs(row.avg_ttft_ms) : "—"}
                   </span>
                 </Tooltip>
-                <Tooltip
-                  align="right"
-                  position="top"
-                  content="Average time to finish writing a complete answer."
-                >
-                  <span className="cursor-help hover:text-slate-200">
-                    Avg Total: {formatDurationMs(row.avg_total_ms)}
-                  </span>
-                </Tooltip>
+                <span>
+                  Avg Total: {formatDurationMs(row.avg_total_ms)}
+                </span>
                 <Tooltip
                   align="left"
                   position="top"
@@ -95,15 +89,9 @@ function LeaderboardSection({
                   </span>
                 </Tooltip>
               </div>
-              <Tooltip
-                align="left"
-                position="top"
-                content="Total estimated spend (USD) across all trials in this leaderboard."
-              >
-                <span className="cursor-help font-mono text-xs text-emerald-300 hover:text-emerald-200">
-                  Total Spend: ${row.total_cost_usd.toFixed(4)}
-                </span>
-              </Tooltip>
+              <span className="font-mono text-xs text-emerald-300">
+                Total Spend: ${row.total_cost_usd.toFixed(4)}
+              </span>
             </li>
           );
         })}
@@ -197,45 +185,24 @@ export function SessionBenchmarks({ documentId, refreshKey }: SessionBenchmarksP
           <span>Session Overview</span>
         </div>
         <div className="grid grid-cols-3 gap-2 text-xs">
-          <Tooltip
-            align="left"
-            position="bottom"
-            className="w-full"
-            content="Total persisted Arena comparisons for this document in your current session."
-          >
-            <div className="w-full cursor-help rounded-lg border border-slate-800/80 bg-slate-950/60 p-2 transition-colors hover:border-slate-700">
-              <div className="text-[11px] text-slate-400">Total Runs</div>
-              <div className="mt-0.5 font-mono text-sm font-semibold text-slate-100">
-                {benchmarks.total_runs}
-              </div>
+          <div className="w-full rounded-lg border border-slate-800/80 bg-slate-950/60 p-2">
+            <div className="text-[11px] text-slate-400">Total Runs</div>
+            <div className="mt-0.5 font-mono text-sm font-semibold text-slate-100">
+              {benchmarks.total_runs}
             </div>
-          </Tooltip>
-          <Tooltip
-            align="center"
-            position="bottom"
-            className="w-full"
-            content="Comparisons graded by the AI judge."
-          >
-            <div className="w-full cursor-help rounded-lg border border-slate-800/80 bg-slate-950/60 p-2 transition-colors hover:border-slate-700">
-              <div className="text-[11px] text-slate-400">Judged</div>
-              <div className="mt-0.5 font-mono text-sm font-semibold text-indigo-200">
-                {benchmarks.judged_runs}
-              </div>
+          </div>
+          <div className="w-full rounded-lg border border-slate-800/80 bg-slate-950/60 p-2">
+            <div className="text-[11px] text-slate-400">Judged</div>
+            <div className="mt-0.5 font-mono text-sm font-semibold text-indigo-200">
+              {benchmarks.judged_runs}
             </div>
-          </Tooltip>
-          <Tooltip
-            align="right"
-            position="bottom"
-            className="w-full"
-            content="Total estimated LLM spend across all persisted runs for this document."
-          >
-            <div className="w-full cursor-help rounded-lg border border-slate-800/80 bg-slate-950/60 p-2 transition-colors hover:border-slate-700">
-              <div className="text-[11px] text-slate-400">Spend</div>
-              <div className="mt-0.5 font-mono text-sm font-semibold text-emerald-300">
-                ${benchmarks.total_cost_usd.toFixed(4)}
-              </div>
+          </div>
+          <div className="w-full rounded-lg border border-slate-800/80 bg-slate-950/60 p-2">
+            <div className="text-[11px] text-slate-400">Spend</div>
+            <div className="mt-0.5 font-mono text-sm font-semibold text-emerald-300">
+              ${benchmarks.total_cost_usd.toFixed(4)}
             </div>
-          </Tooltip>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-slate-400">
