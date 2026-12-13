@@ -70,6 +70,8 @@ export interface IndexJobStatus {
   created_at: string;
 }
 
+export type ConfidenceTier = "high" | "medium" | "low";
+
 export interface DocumentFeatures {
   char_count: number;
   word_count: number;
@@ -87,6 +89,11 @@ export interface DocumentFeatures {
   list_item_count: number;
   bold_subheading_count?: number;
   max_section_tokens?: number;
+  max_code_block_tokens?: number;
+  paragraph_token_p95?: number;
+  late_code_ratio?: number;
+  has_mixed_code_and_prose?: boolean;
+  sample_zones?: string[];
   detected_format: "pdf" | "markdown" | "text";
   sample_excerpts: string[];
 }
@@ -95,6 +102,10 @@ export interface ProfilerRecommendation {
   recommended_config: ChunkingConfig;
   reasoning: string;
   confidence: number;
+  confidence_tier?: ConfidenceTier;
+  calibration_factors?: string[];
+  risk_warnings?: string[];
+  alternative_config?: ChunkingConfig | null;
   used_fallback: boolean;
 }
 

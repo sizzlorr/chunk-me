@@ -593,3 +593,40 @@ uv run pytest -v
 
 ### 6. Future Improvements
 - **Milestone 12 (Chunk Highlighting in `ChunksInspector`):** Add inline matched-child spans, citation-grounding sentence highlights, and query keyword highlights across both `top_k` and `near_miss_chunks`.
+
+
+---
+
+## Milestone 13: Profiler Agent Audit, Calibration & Risk-Aware HITL Hardening
+
+### 1. Architectural Decisions & Trade-offs
+- **Stratified 5-Zone Sampling & Multi-Signal Unfenced Code Detector:** Replaced the coarse 3-slice excerpt sampler with 5 stratified bands (`10%`, `30%`, `50%`, `70%`, `90%`) plus the densest detected `code_hotspot` / `table_hotspot` slice (`sample_zones` paired with `sample_excerpts`), so late-chapter code listings (`sh1106.py`, `neopixel_ring.py`) are always visible without duplicating `raw_text` in JSONB. Added a multi-signal contiguous-run detector (`>= 2` consecutive lines matching strong Python/C/PIO syntax or 4+ space indented code punctuation) while explicitly ignoring Markdown lists, blockquotes, and tables.
+- **Transparent Strategy Guardrails + 1-Click Alternative (`alternative_config`):** Fixed `_ProfilerLLMOutput` and `_llm_output_to_recommendation()` to forward `SemanticConfig.max_chunk_size` (via Gemini-JSON-Schema-safe non-nullable `semantic_max_chunk_size`), `ParentChildConfig.parent_overlap`, and `contextual_prefix` across all four chunking variants. Rather than silently overriding the LLM's strategy choice, `calibrate_recommendation()` keeps the chosen strategy transparent, caps `SemanticConfig.max_chunk_size` (`800–1024` tokens) when code blocks, dense tables, or `>= 3000` tokens are detected, populates `alternative_config` (`Parent-Child` or `Recursive` with `contextual_prefix=True`), and emits quota/latency warnings (suggesting OpenRouter embeddings if Gemini free-tier HTTP 429 occurs).
+- **Deterministic Confidence Calibration & Langfuse Cost Accuracy:** Enforced rubric-based ceilings (`High`: `0.80–0.88`, `Medium`: `0.65–0.79`, `Low`: `0.45–0.64`) backed by `calibration_factors` in both heuristic and LLM paths, and updated `profiler_llm` Langfuse generation spans to record resolved `model=result.model`, total token counts, and `cost_details`.
+- **Zero-Migration Compatibility:** All new fields on `DocumentFeatures` and `ProfilerRecommendation` carry backward-compatible defaults so existing PostgreSQL JSONB rows and LangGraph checkpoints deserialize cleanly.
+
+### 2. File Structure & Data Flow Walkthrough
+- **Schemas:** [profiler.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/schemas/profiler.py) (`ConfidenceTier`, technical variance fields, `calibration_factors`, `risk_warnings`, `alternative_config`).
+- **Analyzer & Agent:** [analyzer.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/services/analyzer.py) (`_is_unfenced_code_line`, `_extract_stratified_samples`, `calibrate_recommendation`, rebalanced `recommend_heuristic`) and [profiler.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/agents/profiler.py) (`_PROFILER_SYSTEM_PROMPT`, `_ProfilerLLMOutput`, `_llm_output_to_recommendation`, `profiler_llm` span telemetry).
+- **Frontend HITL UI:** [types.ts](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/api/types.ts), [ProfilerCard.tsx](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/components/left-pane/ProfilerCard.tsx) (color-coded `Tier (%)` badge, tooltip breakdown, 3x2 tooltip enrichment, `Risk & Trade-offs` box), and [LeftPane.tsx](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/components/left-pane/LeftPane.tsx) (1-click `"Switch to <Alt Strategy>"` toggle in Human-in-the-Loop Approval).
+- **Tests & Docs:** [test_analyzer.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/tests/unit/test_analyzer.py), [test_profiler_agent.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/tests/unit/test_profiler_agent.py), and [PLAN.md](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/docs/PLAN.md).
+
+### 3. Applied Python & Frontend Patterns
+- **Single Shared Post-Processing Calibrator:** Extracted `calibrate_recommendation()` so both heuristic fallback and LLM structured output pass through identical parameter caps, confidence ceilings, factor attribution, and risk warning generation without duplicate logic.
+- **Gemini-Safe Flat Structured Output:** Used non-nullable `int` (`semantic_max_chunk_size: int = 1024`, `0` = uncapped) and `bool` fields on `_ProfilerLLMOutput` to stay 100% compatible with `google-genai` JSON Schema mode.
+
+### 4. Verification Steps
+```bash
+cd frontend && npm run build
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy .
+uv run pytest -v
+```
+- **Manual Arena Benchmark (`RP-008355-DS-1-raspberry-pi-pico-python-sdk.pdf`):** Upload the 54-page MicroPython SDK PDF, approve Side B using the calibrated recommendation (e.g., `Parent-Child` with `parent_overlap=120, contextual_prefix=True`), add Side A (`Semantic Breakpoints`, `breakpoint=0.8`, `min_size=100`, `max_size=No cap`), and compare across `neopixel_ring.py` / `sh1106.py` code listings, pinout/register tables, and callouts in **Strategy A vs B** mode.
+
+### 5. Agent's Critical Reflection & Trade-offs
+- **Regex Heuristic vs. AST Parsing:** Multi-signal line classification avoids pulling language parsers/tree-sitter into the `$0/mo` Docker image and requires `>= 2` contiguous code lines to minimize false positives on prose, though exotic DSL snippets lacking standard syntax markers may still count as prose.
+
+### 6. Future Improvements
+- **Interactive Chunk Length Histogram in `ProfilerCard`:** Surface min/median/p95 chunk token distribution previews after indexing so users can visually compare capped vs. uncapped strategy variance before entering the Arena.

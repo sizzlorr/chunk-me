@@ -23,6 +23,19 @@ import { StrategyForm, type EmbeddingProviderAvailability } from "./StrategyForm
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 const ALLOWED_EXTENSIONS = [".pdf", ".md", ".txt"];
 
+function formatStrategyLabel(strategy: ChunkingConfig["strategy"]): string {
+  switch (strategy) {
+    case "parent_child":
+      return "Parent-Child";
+    case "semantic":
+      return "Semantic";
+    case "recursive":
+      return "Recursive";
+    case "markdown":
+      return "Markdown";
+  }
+}
+
 interface LeftPaneProps {
   selectedDocumentId: string | null;
   onSelectDocument: (documentId: string | null) => void;
@@ -44,6 +57,7 @@ export function LeftPane({
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deletingIndexId, setDeletingIndexId] = useState<string | null>(null);
   const [retryingIndexId, setRetryingIndexId] = useState<string | null>(null);
+  const [useAlternativeConfig, setUseAlternativeConfig] = useState(false);
   const [draggingFile, setDraggingFile] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [recommendationsByDoc, setRecommendationsByDoc] = useState<
@@ -239,6 +253,7 @@ export function LeftPane({
     try {
       const createdIndex = await apiClient.approveDocumentIndex(documentId, config);
       upsertIndexOnDocument(createdIndex);
+      setUseAlternativeConfig(false);
     } catch (err) {
       setError(err instanceof ApiError ? err.detail : "Failed to approve Profiler config.");
     } finally {
@@ -306,6 +321,10 @@ export function LeftPane({
   const hasSelectedRecommendation = selectedDocId
     ? Boolean(recommendationsByDoc[selectedDocId])
     : false;
+
+  useEffect(() => {
+    setUseAlternativeConfig(false);
+  }, [selectedDocId]);
 
   useEffect(() => {
     if (!selectedDocId || !selectedThreadId || hasSelectedRecommendation) {
@@ -449,8 +468,26 @@ export function LeftPane({
 
             {selectedDocument.profiler_thread_id && (
               <div className="space-y-2.5 rounded-xl border border-amber-500/40 bg-amber-950/20 p-3">
-                <div className="text-sm font-semibold text-amber-200">
-                  Human-in-the-Loop Approval
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-sm font-semibold text-amber-200">
+                    Human-in-the-Loop Approval
+                  </div>
+                  {activeRecommendation?.alternative_config && (
+                    <button
+                      type="button"
+                      disabled={approving}
+                      onClick={() => setUseAlternativeConfig((prev) => !prev)}
+                      className={`rounded-lg border px-2 py-1 text-[11px] font-medium transition disabled:opacity-50 ${
+                        useAlternativeConfig
+                          ? "border-cyan-400/50 bg-cyan-500/20 text-cyan-200 hover:bg-cyan-500/30"
+                          : "border-amber-400/40 bg-amber-500/15 text-amber-100 hover:border-amber-300/60 hover:bg-amber-500/25"
+                      }`}
+                    >
+                      {useAlternativeConfig
+                        ? `Back to ${formatStrategyLabel(activeRecommendation.recommended_config.strategy)}`
+                        : `Switch to ${formatStrategyLabel(activeRecommendation.alternative_config.strategy)}`}
+                    </button>
+                  )}
                 </div>
                 <p className="text-xs leading-relaxed text-amber-100/80">
                   Review or customize the Profiler Agent&apos;s chunking and embedding settings
@@ -459,7 +496,9 @@ export function LeftPane({
                 <StrategyForm
                   key={`${selectedDocument.id}-${activeRecommendation ? "hydrated" : "fallback"}`}
                   initialConfig={
-                    activeRecommendation?.recommended_config ?? {
+                    (useAlternativeConfig && activeRecommendation?.alternative_config
+                      ? activeRecommendation.alternative_config
+                      : activeRecommendation?.recommended_config) ?? {
                       strategy: "recursive",
                       chunk_size: 512,
                       chunk_overlap: 64,

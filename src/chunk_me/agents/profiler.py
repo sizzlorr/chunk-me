@@ -21,28 +21,36 @@ from chunk_me.schemas.chunking import (
     RecursiveConfig,
     SemanticConfig,
 )
-from chunk_me.schemas.profiler import DocumentFeatures, ProfilerRecommendation
-from chunk_me.services.analyzer import DocumentStructureAnalyzer
+from chunk_me.schemas.profiler import ConfidenceTier, DocumentFeatures, ProfilerRecommendation
+from chunk_me.services.analyzer import DocumentStructureAnalyzer, calibrate_recommendation
 from chunk_me.services.indexing import IndexingService
 from chunk_me.services.llm.base import LLMProvider, LLMProviderError, MissingLLMApiKeyError
+from chunk_me.services.llm.catalog import calculate_cost_usd
 
 _VALID_ATX_HEADERS = frozenset({"#", "##", "###", "####", "#####", "######"})
 
 _PROFILER_SYSTEM_PROMPT = (
-    "You are an expert RAG ingestion architect. Given structural document metrics and short "
-    "representative excerpts, recommend the optimal chunking strategy from: "
-    "'recursive', 'parent_child', 'semantic', or 'markdown'. "
-    "Guidelines: when detected_format == 'pdf', remember ATX headers are layout-inferred by "
-    "pymupdf4llm and frequently miss bold sub-headers (bold_subheading_count) or merge multiple "
-    "entries into oversized sections (max_section_tokens). Prefer 'semantic' for PDFs with "
-    "bold_subheading_count >= 3 or multi-entry/topic-shifted layouts (such as resumes, specs, "
-    "or reports with skewed max_section_tokens > 800), and for narrative or multi-topic docs "
-    "lacking clear headings. Prefer 'parent_child' for dense multi-page narrative prose PDFs "
-    "where precise child matching benefits from wider parent context. Reserve 'markdown' "
-    "primarily for native 'markdown' documents or PDFs with balanced, fine-grained ATX "
-    "hierarchies (bold_subheading_count < 3 and max_section_tokens <= 800). Choose 'recursive' "
-    "for general short or uniform text. Keep reasoning concise (1-3 sentences) referencing the "
-    "observed metrics."
+    "You are an expert RAG ingestion architect. Given structural document metrics, "
+    "stratified 5-zone excerpts (including late-section code/table hotspots), recommend the "
+    "optimal chunking strategy from: 'recursive', 'parent_child', 'semantic', or 'markdown'. "
+    "Guidelines:\n"
+    "1. Large mixed technical PDFs (page_count >= 8 or token_count >= 6000 with "
+    "has_mixed_code_and_prose, code_ratio >= 0.08, table_ratio >= 0.05, or "
+    "max_code_block_tokens >= 200): prefer 'parent_child' (with parent_overlap=96..160 and "
+    "contextual_prefix=True) or 'recursive' (contextual_prefix=True). Do NOT blindly choose "
+    "'semantic' just because bold_subheading_count >= 3 or max_section_tokens > 800, since "
+    "Semantic Breakpoints runs a slower 2-pass sentence embedding pipeline.\n"
+    "2. Semantic bounds: if you choose 'semantic' on any document with code blocks, dense tables, "
+    "or token_count >= 3000, set semantic_max_chunk_size between 800 and 1024 (NEVER 0/uncapped). "
+    "Only use semantic_max_chunk_size=0 on short, clean prose documents (< 3000 tokens).\n"
+    "3. Multi-section docs: set contextual_prefix=True when page_count >= 4 or header_count >= 3.\n"
+    "4. Native Markdown or balanced short PDFs without bold subheading skew: use 'markdown'. Short "
+    "uniform docs: use 'recursive'.\n"
+    "5. Calibrate confidence strictly: 0.80-0.88 ONLY for clean, uniform, single-format docs; "
+    "0.65-0.79 for multi-page technical PDFs with mixed code/tables/late-section skew; "
+    "0.45-0.64 for highly heterogeneous or ambiguous layouts. Include concise risk_warnings "
+    "when chunk variance, late-section code, or 2-pass quota limits apply. Keep reasoning "
+    "concise (1-3 sentences) citing observed metrics."
 )
 
 
@@ -66,42 +74,63 @@ class _ProfilerLLMOutput(BaseModel):
 
     strategy: Literal["recursive", "parent_child", "semantic", "markdown"]
     reasoning: str = Field(min_length=1)
-    confidence: float = Field(default=0.8, ge=0.0, le=1.0)
+    confidence: float = Field(default=0.75, ge=0.0, le=1.0)
     chunk_size: int = 512
     chunk_overlap: int = 64
     parent_chunk_size: int = 1200
+    parent_overlap: int = 0
     child_chunk_size: int = 256
     child_overlap: int = 32
     breakpoint_threshold: float = 0.75
     min_chunk_size: int = 128
+    semantic_max_chunk_size: int = 1024
     headers_to_split_on: list[str] = Field(default_factory=lambda: ["#", "##", "###"])
     max_chunk_size: int = 800
     strip_headers: bool = False
+    contextual_prefix: bool = False
+    risk_warnings: list[str] = Field(default_factory=list)
 
 
-def _llm_output_to_recommendation(output: _ProfilerLLMOutput) -> ProfilerRecommendation:
-    """Convert flat LLM output into a strictly validated ``ChunkingConfig`` union."""
+def _llm_output_to_recommendation(
+    output: _ProfilerLLMOutput,
+    features: DocumentFeatures | None = None,
+) -> ProfilerRecommendation:
+    """Convert flat LLM output into a validated, calibrated ``ChunkingConfig`` recommendation."""
     config: ChunkingConfig
     match output.strategy:
         case "recursive":
             chunk_size = max(32, min(8192, output.chunk_size))
             chunk_overlap = max(0, min(chunk_size - 1, output.chunk_overlap))
-            config = RecursiveConfig(chunk_size=chunk_size, chunk_overlap=chunk_overlap)
+            config = RecursiveConfig(
+                chunk_size=chunk_size,
+                chunk_overlap=chunk_overlap,
+                contextual_prefix=output.contextual_prefix,
+            )
         case "parent_child":
             parent_size = max(64, min(16384, output.parent_chunk_size))
+            parent_overlap = max(0, min(parent_size - 1, output.parent_overlap))
             child_size = max(32, min(parent_size - 1, output.child_chunk_size))
             child_overlap = max(0, min(child_size - 1, output.child_overlap))
             config = ParentChildConfig(
                 parent_chunk_size=parent_size,
+                parent_overlap=parent_overlap,
                 child_chunk_size=child_size,
                 child_overlap=child_overlap,
+                contextual_prefix=output.contextual_prefix,
             )
         case "semantic":
             threshold = round(max(0.1, min(0.99, output.breakpoint_threshold)), 2)
             min_size = max(16, min(4096, output.min_chunk_size))
+            semantic_max_size: int | None = (
+                None
+                if output.semantic_max_chunk_size <= 0
+                else max(max(64, min_size), min(8192, output.semantic_max_chunk_size))
+            )
             config = SemanticConfig(
                 breakpoint_threshold=threshold,
                 min_chunk_size=min_size,
+                max_chunk_size=semantic_max_size,
+                contextual_prefix=output.contextual_prefix,
             )
         case "markdown":
             filtered_headers = [
@@ -114,14 +143,25 @@ def _llm_output_to_recommendation(output: _ProfilerLLMOutput) -> ProfilerRecomme
                 headers_to_split_on=filtered_headers,
                 max_chunk_size=max_size,
                 strip_headers=output.strip_headers,
+                contextual_prefix=output.contextual_prefix,
             )
 
-    return ProfilerRecommendation(
+    raw_conf = float(max(0.0, min(1.0, output.confidence)))
+    raw_tier: ConfidenceTier = (
+        "high" if raw_conf >= 0.80 else ("medium" if raw_conf >= 0.65 else "low")
+    )
+    cleaned_warnings = [w.strip() for w in output.risk_warnings if w.strip()]
+    rec = ProfilerRecommendation(
         recommended_config=config,
         reasoning=output.reasoning.strip(),
-        confidence=float(max(0.0, min(1.0, output.confidence))),
+        confidence=raw_conf,
+        confidence_tier=raw_tier,
+        risk_warnings=cleaned_warnings,
         used_fallback=False,
     )
+    if features is not None:
+        return calibrate_recommendation(rec, features)
+    return rec
 
 
 class ProfilerAgent:
@@ -204,7 +244,7 @@ class ProfilerAgent:
                 )
                 gen_span = trace.start_generation(
                     "profiler_llm",
-                    model="gemini-profiler",
+                    model="",
                     input_data={"filename": state["filename"]},
                 )
                 try:
@@ -214,12 +254,25 @@ class ProfilerAgent:
                         response_model=_ProfilerLLMOutput,
                         temperature=0.0,
                     )
-                    recommendation = _llm_output_to_recommendation(result.parsed)
+                    recommendation = _llm_output_to_recommendation(
+                        result.parsed,
+                        features=features,
+                    )
+                    total_tokens = result.input_tokens + result.output_tokens
                     gen_span.update(
+                        model=result.model,
                         output=recommendation.model_dump(mode="json"),
                         usage_details={
                             "input": result.input_tokens,
                             "output": result.output_tokens,
+                            "total": total_tokens,
+                        },
+                        cost_details={
+                            "total": calculate_cost_usd(
+                                result.model,
+                                input_tokens=result.input_tokens,
+                                output_tokens=result.output_tokens,
+                            )
                         },
                     )
                 except (LLMProviderError, MissingLLMApiKeyError, ValueError) as exc:

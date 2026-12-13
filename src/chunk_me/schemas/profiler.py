@@ -8,6 +8,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from chunk_me.schemas.chunking import ChunkingConfig
 from chunk_me.schemas.documents import DocumentSummary
 
+ConfidenceTier = Literal["high", "medium", "low"]
+
 
 class DocumentFeatures(BaseModel):
     """Lightweight structural profile extracted without sending full text to an LLM."""
@@ -31,6 +33,11 @@ class DocumentFeatures(BaseModel):
     bold_subheading_count: int = Field(default=0, ge=0)
     max_section_tokens: int = Field(default=0, ge=0)
     detected_format: Literal["pdf", "markdown", "text"]
+    max_code_block_tokens: int = Field(default=0, ge=0)
+    paragraph_token_p95: float = Field(default=0.0, ge=0.0)
+    late_code_ratio: float = Field(default=0.0, ge=0.0, le=1.0)
+    has_mixed_code_and_prose: bool = False
+    sample_zones: list[str] = Field(default_factory=list)
     sample_excerpts: list[str] = Field(default_factory=list)
 
 
@@ -42,6 +49,10 @@ class ProfilerRecommendation(BaseModel):
     recommended_config: ChunkingConfig
     reasoning: str = Field(min_length=1)
     confidence: float = Field(ge=0.0, le=1.0)
+    confidence_tier: ConfidenceTier = "medium"
+    calibration_factors: list[str] = Field(default_factory=list)
+    risk_warnings: list[str] = Field(default_factory=list)
+    alternative_config: ChunkingConfig | None = None
     used_fallback: bool = False
 
 

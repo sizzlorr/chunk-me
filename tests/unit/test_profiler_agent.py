@@ -8,9 +8,19 @@ from uuid import UUID, uuid4
 from langgraph.checkpoint.memory import MemorySaver
 from pydantic import BaseModel
 
-from chunk_me.agents.profiler import ProfilerAgent
+from chunk_me.agents.profiler import (
+    ProfilerAgent,
+    _llm_output_to_recommendation,
+    _ProfilerLLMOutput,
+)
 from chunk_me.db.models import DocumentIndex
-from chunk_me.schemas.chunking import ChunkingConfig, ParentChildConfig, RecursiveConfig
+from chunk_me.schemas.chunking import (
+    ChunkingConfig,
+    ParentChildConfig,
+    RecursiveConfig,
+    SemanticConfig,
+)
+from chunk_me.schemas.profiler import DocumentFeatures, ProfilerRecommendation
 from chunk_me.services.llm.base import LLMResult, MissingLLMApiKeyError
 
 
@@ -181,3 +191,211 @@ async def test_profiler_agent_get_pending_profile_hydrates_paused_state() -> Non
     restored_features, restored_rec = restored
     assert restored_features == expected_features
     assert restored_rec == expected_rec
+
+
+def test_llm_output_forwards_parameters_and_caps_uncapped_semantic_on_code_pdf() -> None:
+    """_llm_output_to_recommendation forwards bounds and hardens uncapped Semantic + confidence."""
+    direct_pc = _llm_output_to_recommendation(
+        _ProfilerLLMOutput(
+            strategy="parent_child",
+            reasoning="Technical prose and code benefit from overlapping parents.",
+            confidence=0.84,
+            parent_chunk_size=1200,
+            parent_overlap=140,
+            child_chunk_size=256,
+            child_overlap=32,
+            contextual_prefix=True,
+        )
+    )
+    assert isinstance(direct_pc.recommended_config, ParentChildConfig)
+    assert direct_pc.recommended_config.parent_overlap == 140
+    assert direct_pc.recommended_config.contextual_prefix is True
+
+    # Simulate LLM picking uncapped Semantic at 0.95 confidence on a 54-page code PDF.
+    pico_features = DocumentFeatures(
+        char_count=90_000,
+        word_count=14_000,
+        token_count=18_500,
+        page_count=54,
+        paragraph_count=200,
+        avg_paragraph_tokens=85.0,
+        paragraph_token_p95=280.0,
+        header_count=20,
+        header_density_per_1k_tokens=1.1,
+        max_header_depth=3,
+        code_block_count=12,
+        code_ratio=0.22,
+        late_code_ratio=0.35,
+        max_code_block_tokens=680,
+        has_mixed_code_and_prose=True,
+        table_line_count=40,
+        table_ratio=0.04,
+        list_item_count=50,
+        bold_subheading_count=10,
+        max_section_tokens=2400,
+        detected_format="pdf",
+        sample_zones=["10%", "30%", "50%", "70%", "90%", "code_hotspot"],
+        sample_excerpts=["Intro", "Code"],
+    )
+    raw_semantic = _ProfilerLLMOutput(
+        strategy="semantic",
+        reasoning="Detected bold sub-headings.",
+        confidence=0.95,
+        breakpoint_threshold=0.8,
+        min_chunk_size=100,
+        semantic_max_chunk_size=0,  # uncapped
+        contextual_prefix=True,
+    )
+    hardened = _llm_output_to_recommendation(raw_semantic, features=pico_features)
+
+    # Strategy stays transparent ("semantic"), while max_chunk_size, confidence & warnings clamp.
+    assert isinstance(hardened.recommended_config, SemanticConfig)
+    assert hardened.recommended_config.max_chunk_size is not None
+    assert 800 <= hardened.recommended_config.max_chunk_size <= 1024
+    assert hardened.recommended_config.contextual_prefix is True
+    assert hardened.confidence_tier == "medium"
+    assert hardened.confidence <= 0.79
+    assert any("Capped Semantic max_chunk_size" in w for w in hardened.risk_warnings)
+    assert any("2-pass" in w or "OpenRouter" in w for w in hardened.risk_warnings)
+    assert hardened.calibration_factors
+    assert isinstance(hardened.alternative_config, ParentChildConfig)
+    assert hardened.alternative_config.contextual_prefix is True
+
+
+async def test_profiler_agent_logs_actual_langfuse_model_usage_and_cost() -> None:
+    """profiler_llm generation span records resolved model, total tokens, and USD cost."""
+
+    class _SpyGenSpan:
+        def __init__(self, *, name: str, model: str) -> None:
+            self.name = name
+            self.start_model = model
+            self.updates: list[dict[str, Any]] = []
+            self.ended = False
+
+        def update(self, **kwargs: Any) -> None:
+            self.updates.append(kwargs)
+
+        def end(self) -> None:
+            self.ended = True
+
+    class _SpyTrace:
+        def __init__(self) -> None:
+            self.generations: list[_SpyGenSpan] = []
+
+        def start_generation(self, name: str, *, model: str, **_kwargs: Any) -> _SpyGenSpan:
+            span = _SpyGenSpan(name=name, model=model)
+            self.generations.append(span)
+            return span
+
+        def update(self, **_kwargs: Any) -> None:
+            return None
+
+        def end(self) -> None:
+            return None
+
+    class _SpyObs:
+        def __init__(self) -> None:
+            self.traces: list[tuple[str, _SpyTrace]] = []
+
+        def start_trace(self, *, name: str, **_kwargs: Any) -> _SpyTrace:
+            tr = _SpyTrace()
+            self.traces.append((name, tr))
+            return tr
+
+    class _CountingLLM(_StubLLMProvider):
+        async def generate_structured[T: BaseModel](
+            self,
+            *,
+            prompt: str,
+            system_prompt: str,
+            response_model: type[T],
+            model: str | None = None,
+            temperature: float = 0.0,
+        ) -> LLMResult[T]:
+            res = await super().generate_structured(
+                prompt=prompt,
+                system_prompt=system_prompt,
+                response_model=response_model,
+                model=model,
+                temperature=temperature,
+            )
+            return LLMResult(
+                parsed=res.parsed,
+                raw_text=res.raw_text,
+                model="gemini-3.5-flash-lite",
+                input_tokens=420,
+                output_tokens=110,
+            )
+
+    obs = _SpyObs()
+    agent = ProfilerAgent(
+        session_factory=_fake_session_factory(),
+        indexing_service=_StubIndexingService(),  # type: ignore[arg-type]
+        llm_provider=_CountingLLM(),
+        checkpointer=MemorySaver(),
+        observability=obs,  # type: ignore[arg-type]
+    )
+    await agent.start_profile(
+        document_id=uuid4(),
+        filename="manual.pdf",
+        content_type="application/pdf",
+        page_count=6,
+        raw_text="# Manual\nClean technical specification text.\n\nDetails follow.",
+    )
+
+    rec_trace = next(tr for name, tr in obs.traces if name == "profiler_recommend_config")
+    assert len(rec_trace.generations) == 1
+    gen = rec_trace.generations[0]
+    assert gen.name == "profiler_llm"
+    assert gen.start_model == ""
+    assert gen.ended is True
+    assert gen.updates[-1]["model"] == "gemini-3.5-flash-lite"
+    assert gen.updates[-1]["usage_details"] == {"input": 420, "output": 110, "total": 530}
+    assert gen.updates[-1]["cost_details"]["total"] > 0.0
+
+
+def test_profiler_schemas_deserialize_legacy_m4_payloads() -> None:
+    """Legacy M4 DocumentFeatures & ProfilerRecommendation JSON payloads load with M13 defaults."""
+    legacy_features = DocumentFeatures.model_validate(
+        {
+            "char_count": 1200,
+            "word_count": 200,
+            "token_count": 300,
+            "page_count": 2,
+            "paragraph_count": 4,
+            "avg_paragraph_tokens": 75.0,
+            "header_count": 2,
+            "header_density_per_1k_tokens": 6.67,
+            "max_header_depth": 2,
+            "code_block_count": 0,
+            "code_ratio": 0.0,
+            "table_line_count": 0,
+            "table_ratio": 0.0,
+            "list_item_count": 3,
+            "detected_format": "pdf",
+            "sample_excerpts": ["Intro snippet"],
+        }
+    )
+    assert legacy_features.max_code_block_tokens == 0
+    assert legacy_features.paragraph_token_p95 == 0.0
+    assert legacy_features.late_code_ratio == 0.0
+    assert legacy_features.has_mixed_code_and_prose is False
+    assert legacy_features.sample_zones == []
+
+    legacy_rec = ProfilerRecommendation.model_validate(
+        {
+            "recommended_config": {
+                "strategy": "semantic",
+                "breakpoint_threshold": 0.8,
+                "min_chunk_size": 100,
+                "max_chunk_size": None,
+            },
+            "reasoning": "Legacy semantic recommendation.",
+            "confidence": 0.95,
+            "used_fallback": False,
+        }
+    )
+    assert legacy_rec.confidence_tier == "medium"
+    assert legacy_rec.calibration_factors == []
+    assert legacy_rec.risk_warnings == []
+    assert legacy_rec.alternative_config is None

@@ -152,3 +152,121 @@ def test_analyzer_detects_pdf_bold_subheadings_and_recommends_semantic() -> None
         analyzer.recommend_heuristic(balanced_pdf_features).recommended_config,
         MarkdownConfig,
     )
+
+
+def test_analyzer_samples_five_zones_and_detects_unfenced_pdf_code() -> None:
+    """Analyzer samples 5 zones + hotspot and detects unfenced Python/PIO listings cleanly."""
+    analyzer = DocumentStructureAnalyzer()
+
+    early_prose = "\n\n".join(
+        [
+            "## Chapter 1: Getting Started\n"
+            "The Raspberry Pi Pico runs MicroPython on dual Cortex-M0+ cores with RP2040 GPIO.",
+            "- Bullet list item one should never count as code()",
+            "> Blockquote callout with 0xFF register mention should never count as code.",
+            "| Pin | Function | Voltage |\n| :--- | :--- | :--- |\n| GP0 | UART0 TX | 3.3V |",
+        ]
+        * 3
+    )
+    mid_prose = "\n\n".join(
+        [
+            "### Pin Configuration Details\n"
+            "Configure pull-ups carefully and review datasheet limits before connecting SPI LCDs."
+        ]
+        * 4
+    )
+    late_code = (
+        "### Appendix A: neopixel_ring.py and PIO State Machine\n"
+        "@rp2.asm_pio(sideset_init=rp2.PIO.OUT_LOW, out_shiftdir=rp2.PIO.SHIFT_LEFT)\n"
+        "def ws2812():\n"
+        "    pull()\n"
+        "    out(x, 32)\n"
+        "    jmp(not_x, 'do_zero')\n"
+        "    wrap_target()\n"
+        "    nop()\n"
+        "    wrap()\n\n"
+        "### Appendix B: sh1106.py Driver\n"
+        "class SH1106_I2C:\n"
+        "    def __init__(self, width, height, i2c, addr=0x3C):\n"
+        "        self.width = width\n"
+        "        self.height = height\n"
+        "        self.i2c = i2c\n"
+        "        self.addr = addr\n"
+        "    def write_cmd(self, cmd):\n"
+        "        buf = bytearray([0x80, cmd])\n"
+        "        self.i2c.writeto(self.addr, buf)\n"
+    )
+    full_doc = f"{early_prose}\n\n{mid_prose}\n\n{late_code}\n\nClosing notes."
+
+    features = analyzer.analyze(
+        raw_text=full_doc,
+        filename="RP-008355-DS-1-raspberry-pi-pico-python-sdk.pdf",
+        content_type="application/pdf",
+        page_count=54,
+    )
+
+    assert {"10%", "50%", "90%", "code_hotspot"}.issubset(set(features.sample_zones))
+    assert len(features.sample_excerpts) == len(features.sample_zones)
+    assert features.code_block_count >= 2
+    assert features.max_code_block_tokens > 0
+    assert features.late_code_ratio > features.code_ratio
+    assert features.paragraph_token_p95 >= features.avg_paragraph_tokens
+    assert features.has_mixed_code_and_prose is True
+
+    # Pure lists/blockquotes/tables alone must NOT trigger unfenced code detection.
+    non_code = (
+        "# Hardware Notes\n"
+        "- Install `uf2` firmware()\n"
+        "* Check `pin = 15` on board\n"
+        "> Ensure GND = 0V before power-on;\n\n"
+        "| Register | Hex |\n| :--- | :--- |\n| CTRL | 0x04 |\n"
+    )
+    non_code_features = analyzer.analyze(
+        raw_text=non_code,
+        filename="notes.md",
+        content_type="text/markdown",
+        page_count=1,
+    )
+    assert non_code_features.code_block_count == 0
+    assert non_code_features.code_ratio == 0.0
+
+
+def test_analyzer_heuristic_rebalances_large_technical_pdf_and_calibrates_confidence() -> None:
+    """54-page code-heavy technical PDF routes to Parent-Child with contextual_prefix & warnings."""
+    analyzer = DocumentStructureAnalyzer()
+    tech_pdf = DocumentFeatures(
+        char_count=90_000,
+        word_count=14_000,
+        token_count=18_500,
+        page_count=54,
+        paragraph_count=220,
+        avg_paragraph_tokens=80.0,
+        paragraph_token_p95=190.0,
+        header_count=28,
+        header_density_per_1k_tokens=1.5,
+        max_header_depth=3,
+        code_block_count=14,
+        code_ratio=0.18,
+        late_code_ratio=0.20,
+        max_code_block_tokens=620,
+        has_mixed_code_and_prose=True,
+        table_line_count=45,
+        table_ratio=0.04,
+        list_item_count=60,
+        bold_subheading_count=12,
+        max_section_tokens=2400,
+        detected_format="pdf",
+        sample_zones=["10%", "30%", "50%", "70%", "90%", "code_hotspot"],
+        sample_excerpts=["Chapter 1", "Mid", "Code"],
+    )
+
+    rec = analyzer.recommend_heuristic(tech_pdf)
+    assert isinstance(rec.recommended_config, ParentChildConfig)
+    assert rec.recommended_config.parent_overlap > 0
+    assert rec.recommended_config.contextual_prefix is True
+    assert rec.confidence_tier == "medium"
+    assert rec.confidence <= 0.79
+    assert rec.calibration_factors
+    assert any("OpenRouter" in warning for warning in rec.risk_warnings)
+    assert isinstance(rec.alternative_config, RecursiveConfig)
+    assert rec.alternative_config.contextual_prefix is True
