@@ -866,6 +866,7 @@ def test_span_handle_forwards_completion_start_time_and_otel_service_name(
 
     monkeypatch.setattr(langfuse_client_mod, "Langfuse", _FakeLangfuse)
 
+    monkeypatch.delenv("OTEL_SERVICE_NAME", raising=False)
     default_settings = Settings(
         app_env="test",
         app_version="0.1.0",
@@ -884,6 +885,8 @@ def test_span_handle_forwards_completion_start_time_and_otel_service_name(
     custom_settings = Settings(
         app_env="production",
         app_version="0.2.0",
+        database_url=SecretStr("postgresql+asyncpg://user:pass@localhost:5432/chunkme"),
+        redis_url=SecretStr("redis://localhost:6379/0"),
         langfuse_public_key="pk-test",
         langfuse_secret_key=SecretStr("sk-test"),
         otel_service_name="custom-chunkme-svc",
