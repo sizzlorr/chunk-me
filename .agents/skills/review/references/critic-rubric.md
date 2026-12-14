@@ -53,6 +53,7 @@ api/v1/ (HTTP, SSE, DI, request/response mapping)
 
 ## 3. `chunk_me` Guardrail Violations (Automatic `HIGH` or `CRITICAL`)
 
+- Forcing any new ingestion, chunking, retrieval, prompting, or multimodal feature on unconditionally instead of keeping clean default baseline behavior intact and exposing the feature as an explicit, `config_hash`/run-scoped configurable option (violates **Baseline-First & Opt-In Configurability**).
 - Adding banned dependencies (`litellm`, `torch`, `sentence-transformers`, Cohere, S3/MinIO).
 - Blocking I/O or CPU-bound work (`pymupdf`, `flashrank`, sync file/network calls) inside `async def` without `asyncio.to_thread`.
 - Unbounded concurrent LLM/embedding fan-out without `asyncio.Semaphore`.

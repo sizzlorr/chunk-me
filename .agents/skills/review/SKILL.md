@@ -32,7 +32,7 @@ Adversarial dual-agent review workflow for `chunk_me`. Runs a Spec & Code Review
 Define two read-only subagent types via `define_subagent` (both with `EnableWriteTools: false` and `EnableSubagentTools: false`):
 
 1. **`spec-code-reviewer`**
-   - **Focus:** Functional correctness, spec & plan completeness, edge cases, bug hunting, test quality, and `AGENTS.md` invariants (async discipline with `asyncio.to_thread` / `asyncio.Semaphore`, Bearer JWT iframe-safe auth, `is_demo=True` OR `session_id` isolation, read-only demo protection, per-side SSE `error` isolation in `asyncio.TaskGroup`, `frontend/src/api/types.ts` parity, `fetch()` + `ReadableStream` SSE).
+   - **Focus:** Functional correctness, spec & plan completeness, edge cases, bug hunting, test quality, and `AGENTS.md` invariants (baseline-first & opt-in configurability so default settings stay clean and features are toggleable, async discipline with `asyncio.to_thread` / `asyncio.Semaphore`, Bearer JWT iframe-safe auth, `is_demo=True` OR `session_id` isolation, read-only demo protection, per-side SSE `error` isolation in `asyncio.TaskGroup`, `frontend/src/api/types.ts` parity, `fetch()` + `ReadableStream` SSE).
 2. **`architecture-critic`**
    - **Focus:** Strict SOLID principles (SRP, OCP, LSP, ISP, DIP) and `chunk_me` architectural layering (`api/v1` -> `services`/`agents` -> `db`/`schemas`/`core`, plus `observability`), checking [references/critic-rubric.md](./references/critic-rubric.md).
 

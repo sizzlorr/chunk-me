@@ -28,6 +28,7 @@ Concise statement of the problem being solved and the user/system outcome.
 2. **FR-2:** ...
 
 ## 4. Non-Functional & `AGENTS.md` Invariants
+- **Baseline-First & Configurability:** (Confirm default baseline path remains untouched/clean and list the explicit opt-in config parameter(s) / `config_hash` impact for this feature)
 - **Async / Concurrency:** (e.g., `asyncio.to_thread` for CPU/blocking I/O, `asyncio.Semaphore` bounds, timeouts/retries)
 - **Auth & Isolation:** (Bearer JWT, `is_demo=True` OR `session_id` scoping, read-only demo protection)
 - **Observability:** (Langfuse trace/span hooks with typed no-op fallback)

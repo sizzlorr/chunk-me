@@ -2,6 +2,7 @@
 
 ## 1. Workflow & Scope Control
 - **Source of Truth:** Always read [docs/SPEC.md](docs/SPEC.md) and [docs/PLAN.md](docs/PLAN.md) before starting a milestone so implementation matches the locked-in architecture and contracts.
+- **Product Invariant — Baseline-First & Opt-In Configurability:** Every uploaded or demo document must always remain testable on clean default (baseline) settings with zero hidden pipeline magic. All RAG/ingestion/retrieval enhancements (e.g., PDF spatial cleanup, table compression, contextual prefixes, reranking, parent-child hydration, custom instructions, figure vision indexing) must be explicitly configurable/toggleable (opt-in or parameter-controlled, included in canonical `config_hash` / run parameters) and never silently forced on across all runs.
 - **Incremental Delivery:** Implement strictly ONE milestone per turn. After finishing a milestone, stop, summarize the changes, and wait for explicit developer approval before proceeding.
 - **No Cargo-Cult or Legacy APIs:** Strictly use modern Python 3.12+ idioms (Pydantic v2 `model_validator` / Discriminated Unions, SQLAlchemy 2.0 `select()`, LangGraph `StateGraph` with `interrupt()`, `uv`). Never generate deprecated v1/legacy wrappers or role-playing preambles.
 - **Verify Against Installed Packages:** Before writing library integrations, inspect `pyproject.toml` or installed package signatures rather than guessing APIs from memory.

@@ -87,6 +87,7 @@ Inside `<worktree>`, create:
 - `docs/features/<id>-<slug>/plan.md`
 
 Use the structures in [references/templates.md](./references/templates.md). Ensure both documents explicitly honor `AGENTS.md` invariants:
+- **Baseline-First & Opt-In Configurability:** Every document must remain testable on clean default (baseline) settings; any new ingestion, chunking, retrieval, prompting, or multimodal feature must be explicitly configurable/toggleable (reflected in `config_hash` or per-run settings) rather than silently forced on.
 - **Stack guardrails:** `LLMProvider` (`google-genai` + `openai.AsyncOpenAI`), `gemini-embedding-001` at 768 dims, local ONNX `flashrank` via `asyncio.to_thread`; never add `litellm`, `torch`, `sentence-transformers`, or Cohere.
 - **Async & resilience:** Offload blocking/CPU work via `asyncio.to_thread`; bound concurrent LLM/embedding calls with `asyncio.Semaphore`; configure timeouts and `tenacity` retries; instrument with Langfuse tracing helpers.
 - **DB & migrations:** SQLAlchemy 2.0 async (`select()`, `AsyncSession`), Alembic migrations for any schema changes, `pydantic-settings` (never `os.environ` in app logic).

@@ -8,6 +8,10 @@
 
 **ChunkMe** is a full-stack AI Engineering workbench designed to make Retrieval-Augmented Generation transparent, measurable, and empirically comparable. Instead of treating chunking, retrieval, reranking, and generation as opaque black boxes, ChunkMe lets developers inspect document anatomy, test contrasting indexing strategies on the same corpus, compare models and retrieval pipelines concurrently in real time, and verify answer quality with live and offline evaluations.
 
+### Core Product Principle: Baseline-First & Configurable Features
+- **Clean Default Baseline Always Available:** Any file can always be ingested, indexed, retrieved, and evaluated on clean default settings without hidden pre-processing or forced pipeline transformations.
+- **All Enhancements Are Strictly Configurable (Opt-In / Toggleable):** Every ingestion, chunking, retrieval, prompting, or multimodal feature (e.g., PDF cleanup, table compression, contextual prefixes, FlashRank reranking, Parent-Child hydration, custom instructions, figure vision indexing) must be exposed as an explicit configuration parameter (reflected in `config_hash` or per-run Arena settings) so users can isolate and empirically A/B-test its impact against the baseline.
+
 ### Engineering & Co-Development Standards
 - **Incremental Milestone Delivery:** Built strictly **one milestone at a time**. Every completed milestone passes full linting (`ruff`), strict static type checking (`mypy --strict`, `tsc -b`), automated tests (`pytest`), frontend bundling (`vite build`), and a structured [DEV_LOG.md](DEV_LOG.md) review before moving on.
 - **Zero Legacy or Cargo-Cult Wrappers:** Modern Python 3.12+ idioms (Pydantic v2 Discriminated Unions & `model_validator`, SQLAlchemy 2.0 `select()`, LangGraph `StateGraph` + `interrupt()`, `uv`) and strict TypeScript (`strict: true`, schema parity in [frontend/src/api/types.ts](../frontend/src/api/types.ts)).
