@@ -11,10 +11,10 @@ if [ "${AUTO_SEED_DEMO:-false}" = "true" ]; then
     python scripts/seed_demo.py
 fi
 
-echo "[entrypoint] Starting ChunkMe on ${HOST:-0.0.0.0}:${PORT:-7860}..."
+echo "[entrypoint] Starting ChunkMe on ${HOST:-0.0.0.0}:${PORT:-8080}..."
 exec uvicorn chunk_me.main:create_app \
     --factory \
     --host "${HOST:-0.0.0.0}" \
-    --port "${PORT:-7860}" \
+    --port "${PORT:-8080}" \
     --proxy-headers \
     --forwarded-allow-ips="${FORWARDED_ALLOW_IPS:-127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}"

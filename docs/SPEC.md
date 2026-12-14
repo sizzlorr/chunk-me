@@ -30,14 +30,14 @@
 | **Agents & Workflows** | LangGraph `StateGraph` (`extract_features -> recommend_config -> interrupt(approval) -> enqueue_indexing_job`) persisted via `AsyncPostgresSaver` (`psycopg` checkpoint pool with Neon pre-ping & keepalives) |
 | **Observability & Evals** | Langfuse Cloud default (`--profile observability` local self-hosted option in `docker-compose.yml`) with typed no-op fallback; decoupled single-side live `LLM-as-a-Judge` + programmatic `[n]` citation audit; offline `DeepEval` golden suite (`--dev` only, `@pytest.mark.eval`) |
 | **Frontend (`frontend/`)** | Vite + React 19 + TypeScript (`strict: true`) + Tailwind CSS v4 + Lucide Icons + `react-markdown` / `remark-gfm`; native `fetch()` + `ReadableStream` SSE client with `AbortController` |
-| **Deployment (`$0/mo`)** | Single multi-stage `Dockerfile` serving built React SPA + FastAPI + pre-baked FlashRank ONNX weights on `${PORT:-7860}`, targeting Hugging Face Spaces / Render + Neon Postgres + Upstash Redis ([DEPLOYMENT.md](DEPLOYMENT.md)) |
+| **Deployment (`$0/mo`)** | Single multi-stage `Dockerfile` serving built React SPA + FastAPI + pre-baked FlashRank ONNX weights on `${PORT:-8080}`, targeting **Google Cloud Run** (1 GiB RAM, scale-to-zero) or Render + Neon Postgres + Upstash Redis ([DEPLOYMENT.md](DEPLOYMENT.md)) |
 
 ---
 
 ## 3. Core Product Capabilities
 
 ### 3.1 Access Control, Demo Seed & Session Isolation
-- **Passcode-Gated Bearer JWT Auth:** Separate `demo` and `admin` roles issued by `POST /api/v1/auth/login` with signed `Authorization: Bearer <token>` headers (no cookies, iframe-safe for Hugging Face Spaces).
+- **Passcode-Gated Bearer JWT Auth:** Separate `demo` and `admin` roles issued by `POST /api/v1/auth/login` with signed `Authorization: Bearer <token>` headers (no cookies, optional iframe compatibility via `ALLOW_IFRAME_EMBEDDING`).
 - **Isolated Workspaces & Auto-Cleanup:** Queries scope strictly to `is_demo=True OR session_id == current_session.session_id`. Pre-seeded read-only demo documents are ready immediately; non-demo guest uploads expire cleanly on a 24h TTL while admin uploads persist.
 
 ### 3.2 Calibrated LangGraph Profiler Agent (HITL)

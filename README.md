@@ -1,13 +1,3 @@
----
-title: ChunkMe Workbench
-emoji: 🧩
-colorFrom: cyan
-colorTo: indigo
-sdk: docker
-app_port: 7860
-pinned: false
----
-
 <div align="center">
 
 # ChunkMe — Adaptive RAG & Model Arena Workbench
@@ -21,7 +11,7 @@ pinned: false
 [![LangGraph](https://img.shields.io/badge/LangGraph-HITL_Profiler-1C3C3C?style=flat-square)](src/chunk_me/agents/profiler.py)
 [![FlashRank ONNX](https://img.shields.io/badge/FlashRank-Local_ONNX_Reranker-FF6F00?style=flat-square)](src/chunk_me/services/reranker.py)
 [![Langfuse](https://img.shields.io/badge/Langfuse-Tracing_%26_Scores-000000?style=flat-square)](src/chunk_me/observability/langfuse_client.py)
-[![Deploy $0/mo](https://img.shields.io/badge/Docker-%240%2Fmo_HF_Spaces_%2F_Render-099CEC?style=flat-square&logo=docker&logoColor=white)](Dockerfile)
+[![Deploy $0/mo](https://img.shields.io/badge/Docker-Cloud_Run_%2F_Render-099CEC?style=flat-square&logo=docker&logoColor=white)](Dockerfile)
 
 </div>
 
@@ -65,7 +55,7 @@ ChunkMe is an end-to-end **AI Engineering Workbench** built for engineers who wa
 
 ### 6. End-to-End Langfuse Telemetry & `$0/mo` Serverless Architecture
 - **Hierarchical Langfuse Traces:** Every Arena run logs `arena_run` → `retrieval_*` (with funnel counts & near-miss rank shifts) → `generation_a` / `generation_b` (with native `completionStartTime` TTFT) → `llm_judge` (`GENERATION` observation rolling up judge tokens/USD cost + native numeric `scores[]`). Degrades gracefully to typed no-ops when Langfuse keys are unset.
-- **Iframe-Safe `$0/mo` Deployment:** Single multi-stage Docker container (FastAPI + built React 19 SPA + pre-baked FlashRank ONNX weights), Bearer JWT auth (no cookies — Hugging Face Spaces iframe friendly), read-only seeded demos, 24h guest TTL vs persistent admin uploads, Redis sliding-window rate limits, and a daily global USD spend circuit breaker.
+- **Serverless `$0/mo` Deployment:** Single multi-stage Docker container (FastAPI + built React 19 SPA + pre-baked FlashRank ONNX weights) tuned for **Google Cloud Run** (`8080`, scale-to-zero) and **Render**, with Bearer JWT auth (optional iframe embedding), read-only seeded demos, 24h guest TTL vs persistent admin uploads, Redis sliding-window rate limits, and a daily global USD spend circuit breaker.
 
 ---
 
@@ -157,10 +147,10 @@ cd frontend && npm run build              # TypeScript typecheck + Vite producti
 
 ```bash
 docker build -t chunk-me:prod .
-docker run --rm -p 7860:7860 --env-file .env.prod chunk-me:prod
+docker run --rm -p 8080:8080 --env-file .env.prod chunk-me:prod
 ```
 
-The production image builds the Vite bundle, pre-downloads FlashRank ONNX weights so cold starts need zero runtime downloads, and serves both the API and SPA via FastAPI on `${PORT:-7860}`. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for **Neon + Upstash + Hugging Face Spaces / Render** setup.
+The production image builds the Vite bundle, pre-downloads FlashRank ONNX weights so cold starts need zero runtime downloads, and serves both the API and SPA via FastAPI on `${PORT:-8080}`. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for **Google Cloud Run + Neon + Upstash** (and Render fallback) setup.
 
 ---
 
@@ -177,7 +167,7 @@ The production image builds the Vite bundle, pre-downloads FlashRank ONNX weight
 
 - [**docs/SPEC.md**](docs/SPEC.md) — System specification, locked-in stack guardrails, and architectural invariants
 - [**docs/PLAN.md**](docs/PLAN.md) — Master milestone index, PostgreSQL schema summary, and technical gotchas
-- [**docs/DEPLOYMENT.md**](docs/DEPLOYMENT.md) — `$0/mo` serverless deployment guide (Neon Postgres, Upstash Redis, HF Spaces, Render)
+- [**docs/DEPLOYMENT.md**](docs/DEPLOYMENT.md) — Production deployment guide (Google Cloud Run, Neon Postgres, Upstash Redis, Render)
 - [**docs/DEV_LOG.md**](docs/DEV_LOG.md) — Per-milestone engineering decisions, trade-offs, and verification logs
 - [**docs/ENGINEERING_CHALLENGES.md**](docs/ENGINEERING_CHALLENGES.md) — Real-world RAG failure modes & production post-mortems
 - [**AGENTS.md**](AGENTS.md) — Engineering standards, strict typing rules, and Definition of Done

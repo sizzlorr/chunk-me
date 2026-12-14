@@ -1,16 +1,16 @@
-# ChunkMe Production Deployment Guide ($0/mo Stack)
+# ChunkMe Production Deployment Guide (Google Cloud Run + Serverless Stack)
 
-ChunkMe is packaged as a single non-root container (`Dockerfile`) serving both the **FastAPI** backend and the compiled **React 19 + Vite** SPA, with **FlashRank ONNX** (`ms-marco-MiniLM-L-12-v2`) and `tiktoken` (`cl100k_base`) weights pre-baked into the image.
+ChunkMe is packaged as a single non-root container (`Dockerfile`) serving both the **FastAPI** backend and the compiled **React 19 + Vite** SPA on port `8080`, with **FlashRank ONNX** (`ms-marco-MiniLM-L-12-v2`) and `tiktoken` (`cl100k_base`) weights pre-baked into the image so cold starts need zero runtime model downloads.
 
-## Free-Tier Topology
+## Production Topology
 
 ```mermaid
 flowchart LR
-    User["Browser / HF Spaces Iframe"] -->|"HTTPS + Bearer JWT"| Container["ChunkMe Container (Port 7860, UID 1000)"]
-    Container -->|"asyncpg / psycopg + SSL"| Neon["Neon Postgres (pgvector + LangGraph Checkpoints)"]
-    Container -->|"rediss:// TLS"| Upstash["Upstash Redis (Embedding Cache + Rate Limits + Budget Cap)"]
-    Container -->|"google-genai / OpenRouter"| LLMs["Gemini & OpenRouter APIs"]
-    Container -.->|"OTel Async Spans (Optional)"| Langfuse["Langfuse Cloud"]
+    User["Browser"] -->|"HTTPS (Workbench + Public /results)"| CloudRun["Google Cloud Run (Port 8080, 1 GiB RAM, Scale-to-Zero)"]
+    CloudRun -->|"asyncpg / psycopg + SSL"| Neon["Neon Postgres (pgvector + LangGraph Checkpoints)"]
+    CloudRun -->|"rediss:// TLS"| Upstash["Upstash Redis (Embedding Cache + Rate Limits + Budget Cap)"]
+    CloudRun -->|"google-genai / OpenRouter"| LLMs["Gemini & OpenRouter APIs"]
+    CloudRun -.->|"OTel Async Spans (Optional)"| Langfuse["Langfuse Cloud"]
 ```
 
 ---
@@ -33,7 +33,7 @@ flowchart LR
    REDIS_URL=rediss://default:<password>@<endpoint>.upstash.io:6379
    ```
    Upstash stores:
-   - Gemini embedding cache (`emb:v1:...`)
+   - Embedding vector cache (`emb:v1:...`)
    - Sliding-window rate limit sorted sets (`rl:...`)
    - Daily global USD budget circuit-breaker (`budget:daily:YYYY-MM-DD`)
 
@@ -53,37 +53,70 @@ When `APP_ENV=production`, ChunkMe refuses to start unless these are explicitly 
 - `GEMINI_API_KEY`
 
 Optional:
-- `ADMIN_PASSCODE` (elevated session role)
-- `OPENROUTER_API_KEY` (enables Claude, GPT-4o Mini, Llama 3.3, DeepSeek models in Arena)
+- `ADMIN_PASSCODE` (elevated session role — persistent uploads without 24h TTL)
+- `OPENROUTER_API_KEY` (enables Claude, GPT-4o Mini, Llama 3.3, DeepSeek models & OpenRouter embeddings)
+- `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`
 
 ---
 
-## 3. Option A: Deploy on Hugging Face Spaces (16GB RAM Docker Space)
+## 3. Option A (Recommended): Deploy on Google Cloud Run (Free Tier Eligible)
 
-Hugging Face Spaces renders apps inside a cross-origin `<iframe>`. ChunkMe uses **Bearer JWT auth** (`Authorization: Bearer <token>`) and omits `X-Frame-Options: DENY` when `ALLOW_IFRAME_EMBEDDING=true`, so authentication and SSE streaming work reliably inside the Space iframe.
+Google Cloud Run gives `1 GiB+` RAM (comfortable headroom for PyMuPDF + FlashRank ONNX), scale-to-zero (`--min-instances=0`), and generous monthly free-tier compute/requests in Tier-1 US regions (`us-central1`, `us-east1`, `us-west1`).
 
-1. Create a new Space choosing **Docker** SDK (blank template).
-2. Set your HF Space `README.md` YAML frontmatter:
-   ```yaml
-   ---
-   title: ChunkMe Workbench
-   emoji: 🧩
-   colorFrom: cyan
-   colorTo: indigo
-   sdk: docker
-   app_port: 7860
-   ---
-   ```
-3. Push this repository (`Dockerfile`, `scripts/`, `alembic/`, `src/`, `frontend/`, `pyproject.toml`, `uv.lock`).
-4. Under **Settings -> Variables and secrets**:
-   - **Secrets:** `DATABASE_URL`, `REDIS_URL`, `DEMO_PASSCODE`, `JWT_SECRET_KEY`, `GEMINI_API_KEY`, and optionally `OPENROUTER_API_KEY`, `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`.
-   - **Variables:**
-     - `APP_ENV=production`
-     - `SERVE_STATIC=true`
-     - `ALLOW_IFRAME_EMBEDDING=true`
-     - `AUTO_SEED_DEMO=true` (seeds the 3 read-only demo docs idempotently on boot)
-     - `DAILY_BUDGET_USD_CAP=5.0`
-5. Note: `CORS_ORIGINS` is optional when `SERVE_STATIC=true` because frontend assets and `/api/v1/*` are served from the same origin. Add your `https://<space>.hf.space` URL if calling from external origins.
+### 3.1 Enable Required GCP APIs
+```bash
+gcloud auth login
+gcloud config set project YOUR_GCP_PROJECT_ID
+
+gcloud services enable \
+  run.googleapis.com \
+  cloudbuild.googleapis.com \
+  artifactregistry.googleapis.com \
+  secretmanager.googleapis.com
+```
+
+### 3.2 Store Secrets in Secret Manager
+Create each secret once (or update with `gcloud secrets versions add`):
+```bash
+printf '%s' 'postgresql+asyncpg://USER:PASS@HOST/DB?sslmode=require' | gcloud secrets create chunkme-database-url --data-file=-
+printf '%s' 'rediss://default:PASS@HOST.upstash.io:6379' | gcloud secrets create chunkme-redis-url --data-file=-
+printf '%s' 'your-strong-demo-passcode' | gcloud secrets create chunkme-demo-passcode --data-file=-
+printf '%s' 'your-strong-admin-passcode' | gcloud secrets create chunkme-admin-passcode --data-file=-
+printf '%s' "$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))')" | gcloud secrets create chunkme-jwt-secret --data-file=-
+printf '%s' 'AIza...' | gcloud secrets create chunkme-gemini-key --data-file=-
+printf '%s' 'sk-or-v1-...' | gcloud secrets create chunkme-openrouter-key --data-file=-
+```
+
+> Ensure the Cloud Run runtime service account (`<PROJECT_NUMBER>-compute@developer.gserviceaccount.com` by default) has `roles/secretmanager.secretAccessor` on those secrets.
+
+### 3.3 Deploy Directly from Source
+Make sure `frontend/public/data/results.json` is present before deploying so `/results` and `/data/results.json` are bundled into `/app/frontend/dist`:
+
+```bash
+gcloud run deploy chunk-me \
+  --source . \
+  --region us-central1 \
+  --allow-unauthenticated \
+  --port 8080 \
+  --memory 1Gi \
+  --cpu 1 \
+  --min-instances 0 \
+  --max-instances 1 \
+  --timeout 300 \
+  --set-env-vars "APP_ENV=production,SERVE_STATIC=true,ALLOW_IFRAME_EMBEDDING=false,RUN_MIGRATIONS=true,AUTO_SEED_DEMO=true,DAILY_BUDGET_USD_CAP=5.0,OTEL_SERVICE_NAME=chunk-me-api,LANGFUSE_HOST=https://cloud.langfuse.com" \
+  --set-secrets "DATABASE_URL=chunkme-database-url:latest,REDIS_URL=chunkme-redis-url:latest,DEMO_PASSCODE=chunkme-demo-passcode:latest,ADMIN_PASSCODE=chunkme-admin-passcode:latest,JWT_SECRET_KEY=chunkme-jwt-secret:latest,GEMINI_API_KEY=chunkme-gemini-key:latest,OPENROUTER_API_KEY=chunkme-openrouter-key:latest"
+```
+
+- **Why `--max-instances 1`?** Background indexing (`IndexingService`) runs in-process via `asyncio.create_task`, while the UI polls `GET /api/v1/indexes/{id}` every 2 seconds. Keeping `max-instances=1` avoids status drift across instances on the free tier.
+- **Faster Cold Starts After First Boot:** Once your initial deploy finishes Alembic migrations and seeds the 3 demo documents into Neon Postgres, you can switch `AUTO_SEED_DEMO=false` (and `RUN_MIGRATIONS=false` between schema changes) to shave seconds off scale-to-zero cold starts:
+  ```bash
+  gcloud run services update chunk-me --region us-central1 \
+    --update-env-vars "RUN_MIGRATIONS=false,AUTO_SEED_DEMO=false"
+  ```
+- **Verify Live URLs:**
+  - `https://<your-service>.run.app/results` — public interactive benchmark report (no passcode needed)
+  - `https://<your-service>.run.app/` — full ChunkMe Workbench (Passcode Gate)
+  - `https://<your-service>.run.app/api/v1/health` — JSON health check
 
 ---
 
@@ -91,7 +124,8 @@ Hugging Face Spaces renders apps inside a cross-origin `<iframe>`. ChunkMe uses 
 
 1. Connect the repository in Render via **New -> Blueprint** using [render.yaml](../render.yaml).
 2. Fill in the prompted `sync: false` environment secrets (`DATABASE_URL`, `REDIS_URL`, `DEMO_PASSCODE`, `JWT_SECRET_KEY`, `GEMINI_API_KEY`, etc.).
-3. Render sets `PORT` dynamically; `scripts/entrypoint.sh` binds Uvicorn to `${PORT:-7860}` automatically and checks `/api/v1/health`.
+3. Render sets `PORT` dynamically; `scripts/entrypoint.sh` binds Uvicorn to `${PORT:-8080}` automatically and checks `/api/v1/health`.
+4. Note: Render Free Tier provides 512 MB RAM; if memory gets tight with large PDFs, set `FLASHRANK_PREWARM=false` so ONNX weights load lazily on first rerank.
 
 ---
 
@@ -102,13 +136,13 @@ Hugging Face Spaces renders apps inside a cross-origin `<iframe>`. ChunkMe uses 
 docker build -t chunk-me:prod .
 
 # Run locally against your configured Neon/Upstash or Docker Postgres/Redis env
-docker run --rm -p 7860:7860 --env-file .env.prod chunk-me:prod
+docker run --rm -p 8080:8080 --env-file .env.prod chunk-me:prod
 ```
 
-Then open `http://localhost:7860/` and verify:
-- `GET /api/v1/health` returns `{"status": "ok", ...}`
-- Passcode login returns a Bearer JWT and loads the 3 demo documents
-- Uploading a file, approving a chunking strategy, and streaming an Arena comparison work end-to-end.
+Then open:
+- `http://localhost:8080/results` — verify the public interactive benchmark report loads cleanly without auth
+- `http://localhost:8080/` — verify passcode login loads the 3 demo documents, Profiler HITL approval, and Arena SSE streaming
+- `GET http://localhost:8080/api/v1/health` — returns `{"status": "ok", ...}`
 
 ---
 
@@ -118,6 +152,3 @@ Then open `http://localhost:7860/` and verify:
 | :--- | :--- | :--- |
 | **Daily AI Spend Cap** | `DailyBudgetTracker` (`budget:daily:YYYY-MM-DD` in Redis) blocks new uploads/indexing/Arena runs with `HTTP 503` + `Retry-After` | `$5.00 / UTC day` (`DAILY_BUDGET_USD_CAP`) |
 | **Per-Session & IP Rate Limits** | Redis Lua sliding-window limiter (`SlidingWindowRateLimiter`) returning `HTTP 429` | `30 req / 60s` |
-| **Session Upload TTL Cleanup** | `SessionCleanupWorker` purges expired non-demo docs (`ON DELETE CASCADE` to indexes, chunks, Arena runs) | Every `900s` (`SESSION_DOCUMENT_TTL_HOURS=24`) |
-| **Non-Root Container** | Runs strictly as `UID 1000` (`appuser`) | Always active in `Dockerfile` |
-| **Iframe-Safe Security Headers** | Sets `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`; omits `X-Frame-Options: DENY` when `ALLOW_IFRAME_EMBEDDING=true` | `ALLOW_IFRAME_EMBEDDING=true` |
