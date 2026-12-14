@@ -44,16 +44,17 @@ def get_reranker(request: Request) -> Reranker | None:
 
 
 def get_retrieval_service(
+    request: Request,
     settings: Settings = Depends(get_app_settings),
-    embedding_provider: EmbeddingProvider = Depends(get_embedding_provider),
-    embedding_providers: Mapping[str, EmbeddingProvider] | None = Depends(get_embedding_providers),
-    reranker: Reranker | None = Depends(get_reranker),
 ) -> HybridRetrievalService:
-    """Construct ``HybridRetrievalService`` wired with app-state dependencies."""
+    """Return the app-state ``HybridRetrievalService`` or construct a fallback instance."""
+    existing = getattr(request.app.state, "retrieval_service", None)
+    if isinstance(existing, HybridRetrievalService):
+        return existing
     return HybridRetrievalService(
-        embedding_provider=embedding_provider,
-        embedding_providers=embedding_providers,
-        reranker=reranker,
+        embedding_provider=get_embedding_provider(request),
+        embedding_providers=get_embedding_providers(request),
+        reranker=get_reranker(request),
         candidate_multiplier=settings.retrieval_candidate_multiplier,
         min_candidates=settings.retrieval_min_candidates,
         rerank_pool_multiplier=settings.retrieval_rerank_pool_multiplier,

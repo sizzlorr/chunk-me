@@ -12,7 +12,10 @@ import type {
   ModelCatalogItem,
   SidePipelineConfig,
 } from "../../api/types";
-import { describeActiveCustomizations } from "../../utils/pipelineConfig";
+import {
+  describeActiveCustomizations,
+  formatChunkingAdvancedTags,
+} from "../../utils/pipelineConfig";
 import { Tooltip } from "../ui/Tooltip";
 import { ProviderIcon, resolveModelDisplay } from "./ModelSelect";
 import { PipelineConfigDrawer } from "./PipelineConfigDrawer";
@@ -64,17 +67,22 @@ interface ArenaControlsProps {
 
 function formatSameStrategyTag(idx: IndexJobStatus): string {
   const cfg = idx.config;
-  const prefix = cfg.contextual_prefix ? " +prefix" : "";
+  const suffix = [
+    ...formatChunkingAdvancedTags(cfg),
+    ...(cfg.contextual_prefix ? ["+prefix"] : []),
+  ]
+    .map((tag) => ` ${tag}`)
+    .join("");
   const provider = cfg.embedding_provider === "openrouter" ? " · OpenRouter" : "";
   switch (cfg.strategy) {
     case "recursive":
-      return `${cfg.chunk_size}/${cfg.chunk_overlap}${prefix}${provider}`;
+      return `${cfg.chunk_size}/${cfg.chunk_overlap}${suffix}${provider}`;
     case "parent_child":
-      return `${cfg.parent_chunk_size}/${cfg.child_chunk_size}${prefix}${provider}`;
+      return `${cfg.parent_chunk_size}/${cfg.child_chunk_size}${suffix}${provider}`;
     case "semantic":
-      return `t=${cfg.breakpoint_threshold}${cfg.max_chunk_size ? ` max=${cfg.max_chunk_size}` : ""}${prefix}${provider}`;
+      return `t=${cfg.breakpoint_threshold}${cfg.max_chunk_size ? ` max=${cfg.max_chunk_size}` : ""}${suffix}${provider}`;
     case "markdown":
-      return `max=${cfg.max_chunk_size}${prefix}${provider}`;
+      return `max=${cfg.max_chunk_size}${suffix}${provider}`;
   }
 }
 

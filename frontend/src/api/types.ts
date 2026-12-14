@@ -221,6 +221,15 @@ export interface ArenaStreamRequest {
   config_b?: SidePipelineConfig | null;
 }
 
+export interface ArenaRetrySideRequest {
+  side: ArenaSide;
+  model?: string | null;
+  temperature?: number | null;
+  judge_model?: string | null;
+  run_eval?: boolean | null;
+  config?: SidePipelineConfig | null;
+}
+
 export interface RetrievedChunk {
   chunk_id: string;
   source_chunk_id: string;

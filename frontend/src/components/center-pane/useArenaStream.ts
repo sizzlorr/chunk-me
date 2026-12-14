@@ -2,6 +2,7 @@ import { useCallback, useRef, useState } from "react";
 import { loadStoredAuth, triggerUnauthorized } from "../../api/client";
 import type {
   ArenaEvalResult,
+  ArenaRetrySideRequest,
   ArenaRunRead,
   ArenaSide,
   ArenaStreamRequest,
@@ -423,17 +424,19 @@ export function useArenaStream() {
       setRetryingTarget({ runId, side });
       setStreamError(null);
 
+      const retryPayload: ArenaRetrySideRequest = {
+        side,
+        ...(judgeModel ? { judge_model: judgeModel } : {}),
+        ...(overrideModel ? { model: overrideModel } : {}),
+        ...(config ? { config } : {}),
+        ...(temperature !== null && temperature !== undefined ? { temperature } : {}),
+        ...(runEval !== undefined ? { run_eval: runEval } : {}),
+      };
+
       try {
         await consumeSsePost(
           `/api/v1/arena/runs/${encodeURIComponent(runId)}/retry-side`,
-          {
-            side,
-            ...(judgeModel ? { judge_model: judgeModel } : {}),
-            ...(overrideModel ? { model: overrideModel } : {}),
-            ...(config ? { config } : {}),
-            ...(temperature !== null && temperature !== undefined ? { temperature } : {}),
-            ...(runEval !== undefined ? { run_eval: runEval } : {}),
-          },
+          retryPayload,
           auth.token,
           controller.signal,
           (eventName, rawJson) => {

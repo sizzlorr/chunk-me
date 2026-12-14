@@ -108,9 +108,11 @@ class MarkdownConfig(BaseModel):
 
     @model_validator(mode="after")
     def validate_overlap_lt_max_size(self) -> "MarkdownConfig":
-        """Ensure optional sub-split overlap is strictly smaller than max_chunk_size."""
+        """Ensure optional sub-split overlap < max_chunk_size and normalize strip_headers."""
         if self.chunk_overlap is not None and self.chunk_overlap >= self.max_chunk_size:
             raise ValueError("chunk_overlap must be strictly less than max_chunk_size")
+        if self.strip_headers:
+            self.repeat_section_header = False
         return self
 
     @field_validator("headers_to_split_on")
@@ -148,7 +150,7 @@ def compute_config_hash(config: ChunkingConfig) -> str:
     if payload.get("embedding_provider") == "gemini":
         payload.pop("embedding_provider", None)
     if payload.get("strategy") == "markdown":
-        if payload.get("repeat_section_header") is False:
+        if payload.get("repeat_section_header") is False or payload.get("strip_headers") is True:
             payload.pop("repeat_section_header", None)
         if payload.get("chunk_overlap") is None:
             payload.pop("chunk_overlap", None)

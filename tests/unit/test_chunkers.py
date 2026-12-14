@@ -384,6 +384,26 @@ async def test_parent_child_parent_overlap_and_semantic_max_chunk_size() -> None
         d.start_char >= prev.end_char for prev, d in itertools.pairwise(sem_no_overlap_drafts)
     )
 
+    # Single coalesced window still respects max_chunk_size and chunk_overlap
+    single_window_text = " ".join(f"Postgres query {i} runs fast." for i in range(30))
+    sem_single_window = SemanticChunker(
+        SemanticConfig(
+            breakpoint_threshold=0.75,
+            min_chunk_size=16,
+            max_chunk_size=64,
+            probe_window_threshold=1,
+            probe_window_tokens=512,
+            chunk_overlap=0,
+        ),
+        embedding_provider=_FakeEmbeddingProvider(),
+    )
+    single_window_drafts = await sem_single_window.chunk(single_window_text)
+    assert len(single_window_drafts) >= 2
+    assert all(d.token_count <= 64 for d in single_window_drafts)
+    assert all(
+        d.start_char >= prev.end_char for prev, d in itertools.pairwise(single_window_drafts)
+    )
+
 
 async def test_indexing_contextual_prefix_enriches_chunks_before_embedding() -> None:
     """IndexingService prepends document and section prefix when contextual_prefix=True."""

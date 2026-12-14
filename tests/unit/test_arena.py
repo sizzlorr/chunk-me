@@ -2292,3 +2292,48 @@ async def test_arena_forwards_rerank_pool_size_and_retry_side_run_eval_parity() 
     assert "eval_result" in [name for name, _ in frames_explicit_eval]
     assert run_explicit_eval.eval_result is not None
     assert judge_stub.calls == 4
+
+    # 6. Retry preserves stored retrieval fields and applies request.temperature over request.config
+    run_preserve = _make_stored_run(eval_result=None, error_b=None)
+    run_preserve.config_b = SidePipelineConfig(
+        retrieval_mode="sparse_only",
+        top_k=9,
+        use_reranker=False,
+        fts_mode="strict_only",
+        rerank_pool_size=45,
+        temperature=0.2,
+        strict_citations=True,
+    ).model_dump(mode="json")
+    _ = [
+        f
+        async for f in _make_retry_service(run_preserve).stream_retry_side(
+            run_id=run_preserve.id,
+            request=ArenaRetrySideRequest(
+                side="b",
+                run_eval=False,
+                temperature=0.9,
+                config=SidePipelineConfig(
+                    retrieval_mode="dense_only",
+                    top_k=3,
+                    use_reranker=True,
+                    fts_mode="always_or",
+                    rerank_pool_size=10,
+                    temperature=0.4,
+                    max_tokens=1024,
+                    strict_citations=False,
+                    include_metadata_headers=False,
+                ),
+            ),
+            session_id="sess-retry",
+        )
+    ]
+    assert run_preserve.config_b is not None
+    assert run_preserve.config_b["retrieval_mode"] == "sparse_only"
+    assert run_preserve.config_b["top_k"] == 9
+    assert run_preserve.config_b["use_reranker"] is False
+    assert run_preserve.config_b["fts_mode"] == "strict_only"
+    assert run_preserve.config_b["rerank_pool_size"] == 45
+    assert run_preserve.config_b["temperature"] == 0.9
+    assert run_preserve.config_b["max_tokens"] == 1024
+    assert run_preserve.config_b["strict_citations"] is False
+    assert run_preserve.config_b["include_metadata_headers"] is False

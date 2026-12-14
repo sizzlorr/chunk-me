@@ -510,13 +510,11 @@ export function LeftPane({
                       type="button"
                       disabled={approving}
                       onClick={() => {
-                        setUseCleanBaseline((prev) => {
-                          const next = !prev;
-                          if (next) {
-                            setUseAlternativeConfig(false);
-                          }
-                          return next;
-                        });
+                        const next = !useCleanBaseline;
+                        setUseCleanBaseline(next);
+                        if (next) {
+                          setUseAlternativeConfig(false);
+                        }
                       }}
                       className={`rounded-lg border px-2 py-1 text-[11px] font-medium transition disabled:opacity-50 ${
                         useCleanBaseline

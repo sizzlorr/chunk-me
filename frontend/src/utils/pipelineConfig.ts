@@ -1,10 +1,48 @@
 import type {
   ArenaMode,
+  ChunkingConfig,
   ContextOrder,
   FtsMode,
   RetrievalMode,
   SidePipelineConfig,
 } from "../api/types";
+
+const DEFAULT_RECURSIVE_SEPARATORS_JSON = JSON.stringify(["\n\n", "\n", ". ", " ", ""]);
+
+export function formatChunkingAdvancedTags(config: ChunkingConfig): string[] {
+  const tags: string[] = [];
+  switch (config.strategy) {
+    case "recursive":
+      if (JSON.stringify(config.separators) !== DEFAULT_RECURSIVE_SEPARATORS_JSON) {
+        tags.push("custom-seps");
+      }
+      break;
+    case "parent_child":
+      break;
+    case "semantic":
+      if (config.probe_window_threshold !== null && config.probe_window_threshold !== undefined) {
+        tags.push(`probe=${config.probe_window_threshold}`);
+      }
+      if (config.probe_window_tokens !== null && config.probe_window_tokens !== undefined) {
+        tags.push(`ptok=${config.probe_window_tokens}`);
+      }
+      if (config.chunk_overlap !== null && config.chunk_overlap !== undefined) {
+        tags.push(`ovlp=${config.chunk_overlap}`);
+      }
+      break;
+    case "markdown":
+      if (config.strip_headers) {
+        tags.push("strip-hdr");
+      } else if (config.repeat_section_header) {
+        tags.push("+repeat-hdr");
+      }
+      if (config.chunk_overlap !== null && config.chunk_overlap !== undefined) {
+        tags.push(`ovlp=${config.chunk_overlap}`);
+      }
+      break;
+  }
+  return tags;
+}
 
 export const DEFAULT_SIDE_PIPELINE_CONFIG: SidePipelineConfig = {
   retrieval_mode: "hybrid_rrf",

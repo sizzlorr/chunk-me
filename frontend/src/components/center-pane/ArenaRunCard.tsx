@@ -34,7 +34,9 @@ function formatRetrievalTooltip(snapshot: RetrievalSnapshot): string {
   const modeLabel = formatRetrievalModeShort(telemetry.retrieval_mode ?? "hybrid_rrf");
   const rerankPart = telemetry.reranker_enabled
     ? ` + ${formatDurationMs(telemetry.rerank_ms)} reranking`
-    : " · reranking off";
+    : telemetry.rerank_timed_out
+      ? ` + ${formatDurationMs(telemetry.rerank_ms)} rerank timed out`
+      : " · reranking off";
   const tokensPart =
     telemetry.context_tokens && telemetry.context_tokens > 0
       ? ` · ${telemetry.context_tokens} context tokens`

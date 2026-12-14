@@ -102,8 +102,8 @@ function validateConfig(config: ChunkingConfig): string | null {
       if (config.breakpoint_threshold < 0.1 || config.breakpoint_threshold > 0.99) {
         return "breakpoint_threshold must be between 0.10 and 0.99.";
       }
-      if (config.min_chunk_size < 16) {
-        return "min_chunk_size must be at least 16 tokens.";
+      if (config.min_chunk_size < 16 || config.min_chunk_size > 4096) {
+        return "min_chunk_size must be between 16 and 4096 tokens.";
       }
       if (
         config.max_chunk_size !== null &&
@@ -132,11 +132,12 @@ function validateConfig(config: ChunkingConfig): string | null {
         config.chunk_overlap !== null &&
         config.chunk_overlap !== undefined &&
         (config.chunk_overlap < 0 ||
+          config.chunk_overlap > 4096 ||
           (config.max_chunk_size !== null &&
             config.max_chunk_size !== undefined &&
             config.chunk_overlap >= config.max_chunk_size))
       ) {
-        return "chunk_overlap must be >= 0 and strictly less than max_chunk_size.";
+        return "chunk_overlap must be between 0 and 4096 and strictly less than max_chunk_size.";
       }
       return null;
     case "markdown":
@@ -149,9 +150,11 @@ function validateConfig(config: ChunkingConfig): string | null {
       if (
         config.chunk_overlap !== null &&
         config.chunk_overlap !== undefined &&
-        (config.chunk_overlap < 0 || config.chunk_overlap >= config.max_chunk_size)
+        (config.chunk_overlap < 0 ||
+          config.chunk_overlap > 4096 ||
+          config.chunk_overlap >= config.max_chunk_size)
       ) {
-        return "chunk_overlap must be >= 0 and strictly less than max_chunk_size.";
+        return "chunk_overlap must be between 0 and 4096 and strictly less than max_chunk_size.";
       }
       return null;
   }
@@ -473,9 +476,11 @@ export function StrategyForm({
               value={config.max_chunk_size ?? ""}
               onChange={(event) => {
                 const raw = event.target.value.trim();
+                const nextMax = raw === "" ? null : Number(raw) || 0;
                 setConfig({
                   ...config,
-                  max_chunk_size: raw === "" ? null : Number(raw) || 0,
+                  max_chunk_size: nextMax,
+                  ...(nextMax === null ? { chunk_overlap: null } : {}),
                 });
               }}
               className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-sm text-slate-100 placeholder:text-slate-600"
@@ -551,7 +556,14 @@ export function StrategyForm({
               <input
                 type="checkbox"
                 checked={config.strip_headers}
-                onChange={(event) => setConfig({ ...config, strip_headers: event.target.checked })}
+                onChange={(event) => {
+                  const checked = event.target.checked;
+                  setConfig({
+                    ...config,
+                    strip_headers: checked,
+                    ...(checked ? { repeat_section_header: false } : {}),
+                  });
+                }}
                 className="rounded border-slate-600 bg-slate-900 text-cyan-500"
               />
               <Tooltip
@@ -780,7 +792,8 @@ export function StrategyForm({
                   type="number"
                   min={0}
                   max={4096}
-                  placeholder="Auto"
+                  placeholder={config.max_chunk_size == null ? "Needs Max" : "Auto"}
+                  disabled={config.max_chunk_size == null}
                   value={config.chunk_overlap ?? ""}
                   onChange={(event) => {
                     const raw = event.target.value.trim();
@@ -789,7 +802,7 @@ export function StrategyForm({
                       chunk_overlap: raw === "" ? null : Number(raw),
                     });
                   }}
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-100 placeholder:text-slate-600"
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-100 placeholder:text-slate-600 disabled:cursor-not-allowed disabled:opacity-50"
                 />
               </label>
             </div>

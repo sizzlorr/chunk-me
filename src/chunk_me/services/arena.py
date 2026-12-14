@@ -796,15 +796,24 @@ class ArenaService:
                 else SidePipelineConfig()
             )
             base_cfg = stored_cfg_b if request.side == "b" else stored_cfg_a
+            side_cfg = base_cfg
             if request.config is not None:
-                side_cfg = request.config
-                config_override: dict[str, object] | None = side_cfg.model_dump(mode="json")
-            elif request.temperature is not None:
-                side_cfg = base_cfg.model_copy(update={"temperature": request.temperature})
-                config_override = side_cfg.model_dump(mode="json")
-            else:
-                side_cfg = base_cfg
-                config_override = None
+                # Retry reuses stored chunks; only prompt/generation fields apply.
+                side_cfg = side_cfg.model_copy(
+                    update={
+                        "temperature": request.config.temperature,
+                        "max_tokens": request.config.max_tokens,
+                        "strict_citations": request.config.strict_citations,
+                        "include_metadata_headers": request.config.include_metadata_headers,
+                    }
+                )
+            if request.temperature is not None:
+                side_cfg = side_cfg.model_copy(update={"temperature": request.temperature})
+            config_override: dict[str, object] | None = (
+                side_cfg.model_dump(mode="json")
+                if (request.config is not None or request.temperature is not None)
+                else None
+            )
 
             cfg_a = side_cfg if request.side == "a" else stored_cfg_a
             cfg_b = side_cfg if request.side == "b" else stored_cfg_b

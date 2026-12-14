@@ -23,6 +23,7 @@ import type {
 import {
   createCleanBaselineSideConfig,
   createSideConfig,
+  formatChunkingAdvancedTags,
 } from "../../utils/pipelineConfig";
 import { Tooltip } from "../ui/Tooltip";
 import { ModelSelect } from "./ModelSelect";
@@ -52,16 +53,21 @@ interface PipelineConfigDrawerProps {
 }
 
 function formatCompactStrategyParams(config: ChunkingConfig): string {
-  const prefix = config.contextual_prefix ? " +prefix" : "";
+  const suffix = [
+    ...formatChunkingAdvancedTags(config),
+    ...(config.contextual_prefix ? ["+prefix"] : []),
+  ]
+    .map((tag) => ` ${tag}`)
+    .join("");
   switch (config.strategy) {
     case "recursive":
-      return `${config.chunk_size}/${config.chunk_overlap}${prefix}`;
+      return `${config.chunk_size}/${config.chunk_overlap}${suffix}`;
     case "parent_child":
-      return `${config.parent_chunk_size}/${config.child_chunk_size}${prefix}`;
+      return `${config.parent_chunk_size}/${config.child_chunk_size}${suffix}`;
     case "semantic":
-      return `t=${config.breakpoint_threshold}${config.max_chunk_size ? ` max=${config.max_chunk_size}` : ""}${prefix}`;
+      return `t=${config.breakpoint_threshold}${config.max_chunk_size ? ` max=${config.max_chunk_size}` : ""}${suffix}`;
     case "markdown":
-      return `max=${config.max_chunk_size}${prefix}`;
+      return `max=${config.max_chunk_size}${suffix}`;
   }
 }
 

@@ -167,6 +167,11 @@ def test_markdown_and_semantic_advanced_options_validation_and_backward_compatib
     with pytest.raises(ValidationError):
         MarkdownConfig(max_chunk_size=128, chunk_overlap=128)
 
+    md_stripped_repeat = MarkdownConfig(strip_headers=True, repeat_section_header=True)
+    md_stripped_plain = MarkdownConfig(strip_headers=True, repeat_section_header=False)
+    assert md_stripped_repeat.repeat_section_header is False
+    assert compute_config_hash(md_stripped_repeat) == compute_config_hash(md_stripped_plain)
+
     sem_default = SemanticConfig()
     legacy_sem_payload = {
         "strategy": "semantic",

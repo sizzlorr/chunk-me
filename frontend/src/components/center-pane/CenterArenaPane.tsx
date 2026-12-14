@@ -1012,15 +1012,16 @@ export function CenterArenaPane({
     const storedSideConfig =
       side === "a" ? targetRun?.config_a : (targetRun?.config_b ?? targetRun?.config_a);
     const activeSideConfig = side === "a" ? configA : mode === "ablation" ? configB : configA;
-    const effectiveRetryConfig: SidePipelineConfig = storedSideConfig
-      ? {
-          ...storedSideConfig,
-          temperature: activeSideConfig.temperature,
-          max_tokens: activeSideConfig.max_tokens,
-          strict_citations: activeSideConfig.strict_citations,
-          include_metadata_headers: activeSideConfig.include_metadata_headers,
-        }
-      : { ...activeSideConfig };
+    const baseRetryConfig = storedSideConfig
+      ? createSideConfig(storedSideConfig)
+      : createSideConfig();
+    const effectiveRetryConfig: SidePipelineConfig = {
+      ...baseRetryConfig,
+      temperature: activeSideConfig.temperature,
+      max_tokens: activeSideConfig.max_tokens,
+      strict_citations: activeSideConfig.strict_citations,
+      include_metadata_headers: activeSideConfig.include_metadata_headers,
+    };
 
     setRuns((prev) =>
       prev.map((run) => {
@@ -1033,7 +1034,7 @@ export function CenterArenaPane({
             ...run,
             model_a: nextModel,
             config_a: effectiveRetryConfig,
-            ...(runEval ? {} : { eval_result: null }),
+            eval_result: null,
             response_a: "",
             metrics_a: {
               ...run.metrics_a,
@@ -1052,7 +1053,7 @@ export function CenterArenaPane({
           ...run,
           model_b: nextModel,
           config_b: effectiveRetryConfig,
-          ...(runEval ? {} : { eval_result: null }),
+          eval_result: null,
           response_b: "",
           metrics_b: {
             ...run.metrics_b,
