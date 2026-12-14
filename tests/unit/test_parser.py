@@ -8,6 +8,8 @@ import pytest
 from chunk_me.services.parser import (
     DocumentParser,
     FileTooLargeError,
+    PdfParseTimeoutError,
+    PdfTooManyPagesError,
     ScannedPdfNotSupportedError,
     UnparseableDocumentError,
     UnsupportedFileTypeError,
@@ -103,3 +105,27 @@ async def test_parse_rejects_corrupt_empty_oversized_and_unsupported_files() -> 
     with pytest.raises(UnparseableDocumentError) as corrupt_pdf:
         await parser.parse(filename="broken.pdf", content=b"%PDF-corrupt")
     assert corrupt_pdf.value.status_code == 422
+
+
+async def test_parse_pdf_rejects_excessive_page_count_and_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PDFs exceeding max_pages raise 422 and slow extractions raise 504."""
+    pdf_bytes = _build_digital_pdf(["Page 1", "Page 2", "Page 3"])
+
+    capped_parser = DocumentParser(max_pages=2)
+    with pytest.raises(PdfTooManyPagesError) as pages_err:
+        await capped_parser.parse(filename="long.pdf", content=pdf_bytes)
+    assert pages_err.value.status_code == 422
+
+    async def _slow_to_thread(*_args: Any, **_kwargs: Any) -> Any:
+        import asyncio
+
+        await asyncio.sleep(0.2)
+        return "text", [], 1
+
+    monkeypatch.setattr("chunk_me.services.parser.asyncio.to_thread", _slow_to_thread)
+    timeout_parser = DocumentParser(parse_timeout_seconds=0.02)
+    with pytest.raises(PdfParseTimeoutError) as timeout_err:
+        await timeout_parser.parse(filename="slow.pdf", content=pdf_bytes)
+    assert timeout_err.value.status_code == 504

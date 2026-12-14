@@ -1,19 +1,27 @@
 """FastAPI application factory, async lifespan, middleware, and CLI entrypoint."""
 
+import asyncio
+import contextlib
 import html
 import json
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import cast
 from uuid import uuid4
 
 import structlog
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+from psycopg import AsyncConnection
+from psycopg.rows import DictRow
+from psycopg_pool import AsyncConnectionPool
+from starlette.middleware.gzip import GZipMiddleware
+from starlette.types import Scope
 
 from chunk_me.agents.profiler import ProfilerAgent
 from chunk_me.api.v1.router import api_v1_router
@@ -39,6 +47,70 @@ from chunk_me.services.reranker import FlashRankReranker
 from chunk_me.services.retrieval import HybridRetrievalService
 
 
+class _LazyCheckpointerInitializer:
+    """Defer LangGraph Postgres pool opening & DDL setup until the first Profiler call."""
+
+    def __init__(
+        self,
+        pool: AsyncConnectionPool[AsyncConnection[DictRow]],
+        checkpointer: AsyncPostgresSaver,
+    ) -> None:
+        self._pool = pool
+        self._checkpointer = checkpointer
+        self._lock = asyncio.Lock()
+        self._opened = False
+        self._ready = False
+
+    def _is_ready(self) -> bool:
+        return self._ready
+
+    async def ensure_ready(self) -> None:
+        """Open the checkpoint pool and verify LangGraph tables once on demand."""
+        if self._is_ready():
+            return
+        async with self._lock:
+            if self._is_ready():
+                return
+            if not self._opened:
+                await self._pool.open()
+                self._opened = True
+            await self._checkpointer.setup()
+            self._ready = True
+
+    async def aclose(self) -> None:
+        """Close the checkpoint pool only if it was opened."""
+        async with self._lock:
+            if not self._opened:
+                return
+            await self._pool.close()
+            self._opened = False
+            self._ready = False
+
+
+class _ImmutableAssetsStaticFiles(StaticFiles):
+    """Serve Vite content-hashed assets under ``/assets`` with long-lived caching."""
+
+    async def get_response(self, path: str, scope: Scope) -> Response:
+        response = await super().get_response(path, scope)
+        if response.status_code == 200 and "cache-control" not in response.headers:
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        return response
+
+
+async def _run_startup_task(
+    name: str,
+    coro: Awaitable[object],
+    logger: structlog.stdlib.BoundLogger,
+) -> None:
+    """Execute a non-blocking startup warmup/maintenance task with warning logging."""
+    try:
+        await coro
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        logger.warning(name, error=str(exc))
+
+
 @asynccontextmanager
 async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Initialize and cleanly dispose async DB, Redis, and LangGraph pools."""
@@ -51,6 +123,7 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     budget_tracker = DailyBudgetTracker(
         redis_client,
         daily_cap_usd=settings.daily_budget_usd_cap,
+        fail_closed=settings.app_env == "production",
     )
     embedding_provider = GeminiEmbeddingService(
         settings,
@@ -74,11 +147,6 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     llm_provider = GeminiProvider(settings)
     openrouter_provider = OpenRouterProvider(settings)
     observability = ObservabilityClient.from_settings(settings)
-    if observability.enabled and settings.app_env != "test":
-        try:
-            await observability.warmup_project_id()
-        except Exception as exc:
-            logger.warning("langfuse_project_warmup_failed", error=str(exc))
     evaluator = ArenaEvaluator(
         llm_provider=llm_provider,
         providers={"gemini": llm_provider, "openrouter": openrouter_provider},
@@ -110,9 +178,8 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     )
 
     checkpoint_pool = create_checkpoint_pool(settings)
-    await checkpoint_pool.open()
     checkpointer = AsyncPostgresSaver(checkpoint_pool)
-    await checkpointer.setup()
+    checkpointer_initializer = _LazyCheckpointerInitializer(checkpoint_pool, checkpointer)
 
     profiler_agent = ProfilerAgent(
         session_factory=db_session_factory,
@@ -120,6 +187,8 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         llm_provider=llm_provider,
         checkpointer=checkpointer,
         observability=observability,
+        budget_tracker=budget_tracker,
+        ensure_ready=checkpointer_initializer.ensure_ready,
     )
     query_generator = QueryGeneratorService(
         settings=settings,
@@ -127,18 +196,43 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         openrouter_provider=openrouter_provider,
         redis_client=redis_client,
         observability=observability,
+        budget_tracker=budget_tracker,
     )
 
-    if settings.flashrank_prewarm and settings.app_env != "test":
-        try:
-            await reranker.warmup()
-        except Exception as exc:
-            logger.warning("flashrank_prewarm_failed", error=str(exc))
-
-    try:
-        await recover_stale_indexes(db_session_factory, older_than_seconds=0)
-    except Exception as exc:
-        logger.warning("startup_stale_index_recovery_failed", error=str(exc))
+    startup_tasks: list[asyncio.Task[None]] = []
+    if settings.app_env != "test":
+        if observability.enabled:
+            startup_tasks.append(
+                asyncio.create_task(
+                    _run_startup_task(
+                        "langfuse_project_warmup_failed",
+                        observability.warmup_project_id(),
+                        logger,
+                    ),
+                    name="startup-langfuse-warmup",
+                )
+            )
+        if settings.flashrank_prewarm:
+            startup_tasks.append(
+                asyncio.create_task(
+                    _run_startup_task(
+                        "flashrank_prewarm_failed",
+                        reranker.warmup(),
+                        logger,
+                    ),
+                    name="startup-flashrank-prewarm",
+                )
+            )
+        startup_tasks.append(
+            asyncio.create_task(
+                _run_startup_task(
+                    "startup_stale_index_recovery_failed",
+                    recover_stale_indexes(db_session_factory, older_than_seconds=0),
+                    logger,
+                ),
+                name="startup-stale-index-recovery",
+            )
+        )
 
     cleanup_worker: SessionCleanupWorker | None = None
     if settings.session_cleanup_enabled:
@@ -166,6 +260,7 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.arena_service = arena_service
     app.state.checkpoint_pool = checkpoint_pool
     app.state.checkpointer = checkpointer
+    app.state.checkpointer_initializer = checkpointer_initializer
     app.state.profiler_agent = profiler_agent
     app.state.query_generator = query_generator
 
@@ -179,12 +274,18 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
+        for task in startup_tasks:
+            if not task.done():
+                task.cancel()
+        for task in startup_tasks:
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
         if cleanup_worker is not None:
             await cleanup_worker.stop()
         observability.shutdown()
         await openrouter_embedding_provider.aclose()
         await openrouter_provider.aclose()
-        await checkpoint_pool.close()
+        await checkpointer_initializer.aclose()
         await redis_client.aclose()
         await db_engine.dispose()
         logger.info("chunkme_shutdown")
@@ -216,6 +317,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "X-RateLimit-Degraded",
         ],
     )
+    application.add_middleware(GZipMiddleware, minimum_size=500, compresslevel=6)
 
     @application.middleware("http")
     async def request_context_and_security_headers(
@@ -230,6 +332,32 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             path=request.url.path,
         )
         try:
+            if request.method == "POST" and request.url.path == "/api/v1/documents/upload":
+                raw_content_length = request.headers.get("content-length")
+                if raw_content_length is not None:
+                    try:
+                        content_length = int(raw_content_length)
+                    except ValueError:
+                        content_length = -1
+                    active_settings = cast(Settings, request.app.state.settings)
+                    if content_length > active_settings.max_upload_bytes + 1_048_576:
+                        early_response = JSONResponse(
+                            status_code=413,
+                            content={
+                                "detail": (
+                                    "Request body exceeds maximum allowed limit "
+                                    f"({active_settings.max_upload_bytes} bytes)."
+                                )
+                            },
+                        )
+                        early_response.headers["X-Request-ID"] = request_id
+                        early_response.headers["X-Content-Type-Options"] = "nosniff"
+                        early_response.headers["Referrer-Policy"] = (
+                            "strict-origin-when-cross-origin"
+                        )
+                        if not resolved_settings.allow_iframe_embedding:
+                            early_response.headers["X-Frame-Options"] = "DENY"
+                        return early_response
             response = await call_next(request)
             response.headers["X-Request-ID"] = request_id
             response.headers["X-Content-Type-Options"] = "nosniff"
@@ -313,30 +441,33 @@ def _render_seo_meta_block(path: str, origin: str) -> str:
     esc_alt = html.escape(image_alt, quote=True)
     json_ld = json.dumps(ld_payload, indent=2).replace("</", "<\\/")
 
-    return "\n    ".join(
-        [
-            _SEO_META_START,
-            f"<title>{esc_title}</title>",
-            f'<meta name="description" content="{esc_desc}" />',
-            f'<link rel="canonical" href="{esc_url}" />',
-            f'<meta property="og:type" content="{og_type}" />',
-            '<meta property="og:site_name" content="ChunkMe" />',
-            f'<meta property="og:title" content="{esc_title}" />',
-            f'<meta property="og:description" content="{esc_desc}" />',
-            f'<meta property="og:url" content="{esc_url}" />',
-            f'<meta property="og:image" content="{esc_img}" />',
-            '<meta property="og:image:width" content="1200" />',
-            '<meta property="og:image:height" content="630" />',
-            f'<meta property="og:image:alt" content="{esc_alt}" />',
-            '<meta name="twitter:card" content="summary_large_image" />',
-            f'<meta name="twitter:title" content="{esc_title}" />',
-            f'<meta name="twitter:description" content="{esc_desc}" />',
-            f'<meta name="twitter:image" content="{esc_img}" />',
-            f'<meta name="twitter:image:alt" content="{esc_alt}" />',
-            f'<script type="application/ld+json">\n{json_ld}\n    </script>',
-            _SEO_META_END,
-        ]
-    )
+    tags = [
+        _SEO_META_START,
+        f"<title>{esc_title}</title>",
+        f'<meta name="description" content="{esc_desc}" />',
+        f'<link rel="canonical" href="{esc_url}" />',
+        f'<meta property="og:type" content="{og_type}" />',
+        '<meta property="og:site_name" content="ChunkMe" />',
+        f'<meta property="og:title" content="{esc_title}" />',
+        f'<meta property="og:description" content="{esc_desc}" />',
+        f'<meta property="og:url" content="{esc_url}" />',
+        f'<meta property="og:image" content="{esc_img}" />',
+        '<meta property="og:image:width" content="1200" />',
+        '<meta property="og:image:height" content="630" />',
+        f'<meta property="og:image:alt" content="{esc_alt}" />',
+        '<meta name="twitter:card" content="summary_large_image" />',
+        f'<meta name="twitter:title" content="{esc_title}" />',
+        f'<meta name="twitter:description" content="{esc_desc}" />',
+        f'<meta name="twitter:image" content="{esc_img}" />',
+        f'<meta name="twitter:image:alt" content="{esc_alt}" />',
+        f'<script type="application/ld+json">\n{json_ld}\n    </script>',
+    ]
+    if clean_path == "/results":
+        tags.append(
+            '<link rel="preload" href="/data/results.json" as="fetch" crossorigin="anonymous" />'
+        )
+    tags.append(_SEO_META_END)
+    return "\n    ".join(tags)
 
 
 def _inject_route_seo(index_template: str, path: str, origin: str) -> str | None:
@@ -369,7 +500,11 @@ def _mount_static_spa(application: FastAPI, settings: Settings) -> None:
 
     assets_dir = static_root / "assets"
     if assets_dir.is_dir():
-        application.mount("/assets", StaticFiles(directory=str(assets_dir)), name="spa-assets")
+        application.mount(
+            "/assets",
+            _ImmutableAssetsStaticFiles(directory=str(assets_dir)),
+            name="spa-assets",
+        )
 
     @application.get("/robots.txt", include_in_schema=False)
     async def robots_txt(request: Request) -> PlainTextResponse:
@@ -408,7 +543,7 @@ def _mount_static_spa(application: FastAPI, settings: Settings) -> None:
         if full_path:
             candidate = (static_root / full_path).resolve()
             if candidate.is_relative_to(static_root) and candidate.is_file():
-                return FileResponse(candidate)
+                return FileResponse(candidate, headers={"Cache-Control": "public, max-age=300"})
 
         rendered = _inject_route_seo(index_template, full_path, _resolve_public_origin(request))
         if rendered is not None:

@@ -101,10 +101,10 @@ async def test_ip_rate_limit_ignores_spoofed_xff_from_untrusted_peer(
     app.state.redis_client = cast(Redis, fake_redis)
     app.state.db_engine = fake_db_engine
 
-    # Route /api/v1/auth/login enforces limit=15 per 60s per client IP.
+    # Route /api/v1/auth/login enforces limit=6 per 60s per client IP.
     transport = ASGITransport(app=app, client=("203.0.113.50", 4321))
     async with AsyncClient(transport=transport, base_url="http://testserver") as client:
-        for idx in range(15):
+        for idx in range(6):
             resp = await client.post(
                 "/api/v1/auth/login",
                 json={"passcode": "test-demo-passcode"},
@@ -183,3 +183,78 @@ def test_in_memory_rate_limiter_evicts_oldest_key_at_max_keys() -> None:
     assert limiter.check("k2", limit=5, window_seconds=60).allowed is True
     assert limiter.check("k3", limit=5, window_seconds=60).allowed is True
     assert list(limiter._windows.keys()) == ["k2", "k3"]
+
+
+async def test_auth_login_fails_closed_on_redis_outage(
+    test_settings: Settings,
+    fake_redis: FakeRedis,
+    fake_db_engine: FakeAsyncEngine,
+) -> None:
+    app = create_app(test_settings)
+    app.state.redis_client = cast(Redis, fake_redis)
+    app.state.db_engine = fake_db_engine
+    fake_redis.healthy = False
+
+    async with AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://testserver",
+    ) as client:
+        resp = await client.post(
+            "/api/v1/auth/login",
+            json={"passcode": "test-demo-passcode"},
+        )
+        assert resp.status_code == 503
+        assert resp.headers["Retry-After"] == "5"
+
+
+async def test_secondary_ip_rate_limit_blocks_fresh_session_rotation_on_upload(
+    test_settings: Settings,
+    fake_redis: FakeRedis,
+    fake_db_engine: FakeAsyncEngine,
+) -> None:
+    app = create_app(test_settings)
+    app.state.redis_client = cast(Redis, fake_redis)
+    app.state.db_engine = fake_db_engine
+
+    from chunk_me.api.v1.documents import get_profiler_agent
+    from chunk_me.core.database import get_db_session
+    from tests.unit.test_documents_api import _FakeAsyncSession, _StubProfilerAgent
+
+    fake_db = _FakeAsyncSession()
+    profiler = _StubProfilerAgent(fake_db)
+
+    async def _override_db() -> object:
+        yield fake_db
+
+    app.dependency_overrides[get_db_session] = _override_db
+    app.dependency_overrides[get_profiler_agent] = lambda: profiler
+
+    transport = ASGITransport(app=app, client=("203.0.113.88", 9001))
+    try:
+        async with AsyncClient(transport=transport, base_url="http://testserver") as client:
+            for idx in range(10):
+                token, _ = create_access_token(
+                    test_settings,
+                    role="demo",
+                    session_id=f"rotated-sess-{idx}",
+                )
+                resp = await client.post(
+                    "/api/v1/documents/upload",
+                    headers={"Authorization": f"Bearer {token}"},
+                    files={"file": (f"note-{idx}.md", b"# Note\nBody", "text/markdown")},
+                )
+                assert resp.status_code == 201
+
+            fresh_token, _ = create_access_token(
+                test_settings,
+                role="demo",
+                session_id="rotated-sess-11",
+            )
+            blocked = await client.post(
+                "/api/v1/documents/upload",
+                headers={"Authorization": f"Bearer {fresh_token}"},
+                files={"file": ("note-11.md", b"# Note\nBody", "text/markdown")},
+            )
+            assert blocked.status_code == 429
+    finally:
+        app.dependency_overrides.clear()

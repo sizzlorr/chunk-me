@@ -108,7 +108,7 @@ export function ResultsReportPage({ onOpenWorkbench }: ResultsReportPageProps) {
     setLoading(true);
     setError(null);
     try {
-      const response = await fetch("/data/results.json", { cache: "no-cache" });
+      const response = await fetch("/data/results.json");
       if (!response.ok) {
         throw new Error(`HTTP ${response.status} loading default benchmark results.`);
       }

@@ -58,6 +58,9 @@ class Settings(BaseSettings):
 
     # Ingestion & Embeddings (Milestone 2)
     max_upload_bytes: int = Field(default=10 * 1024 * 1024, ge=1024)
+    max_pdf_pages: int = Field(default=250, ge=1, le=5000)
+    pdf_parse_timeout_seconds: float = Field(default=45.0, gt=0.0)
+    max_demo_session_documents: int = Field(default=5, ge=1, le=100)
     embedding_model: str = "gemini-embedding-001"
     openrouter_embedding_model: str = "openai/text-embedding-3-small"
     embedding_dimensions: int = Field(default=768, ge=128, le=3072)

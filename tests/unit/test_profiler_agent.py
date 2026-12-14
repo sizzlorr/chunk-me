@@ -2,7 +2,7 @@
 
 import asyncio
 from contextlib import asynccontextmanager
-from typing import Any
+from typing import Any, cast
 from uuid import UUID, uuid4
 
 from langgraph.checkpoint.memory import MemorySaver
@@ -14,6 +14,7 @@ from chunk_me.agents.profiler import (
     _ProfilerLLMOutput,
 )
 from chunk_me.db.models import DocumentIndex
+from chunk_me.main import _LazyCheckpointerInitializer
 from chunk_me.schemas.chunking import (
     ChunkingConfig,
     ParentChildConfig,
@@ -399,3 +400,88 @@ def test_profiler_schemas_deserialize_legacy_m4_payloads() -> None:
     assert legacy_rec.calibration_factors == []
     assert legacy_rec.risk_warnings == []
     assert legacy_rec.alternative_config is None
+
+
+async def test_profiler_agent_invokes_ensure_ready_before_checkpoint_ops() -> None:
+    """ProfilerAgent calls ensure_ready before start_profile, get_pending_profile, and resume."""
+    ready_calls = 0
+
+    async def _ensure_ready() -> None:
+        nonlocal ready_calls
+        ready_calls += 1
+
+    agent = ProfilerAgent(
+        session_factory=_fake_session_factory(),
+        indexing_service=_StubIndexingService(),  # type: ignore[arg-type]
+        llm_provider=_StubLLMProvider(),
+        checkpointer=MemorySaver(),
+        ensure_ready=_ensure_ready,
+    )
+
+    thread_id, _, rec = await agent.start_profile(
+        document_id=uuid4(),
+        filename="notes.md",
+        content_type="text/markdown",
+        page_count=1,
+        raw_text="# Intro\n\nShort clean document.",
+    )
+    assert ready_calls == 1
+
+    pending = await agent.get_pending_profile(thread_id=thread_id)
+    assert pending is not None
+    assert ready_calls == 2
+
+    await agent.approve_and_enqueue(
+        thread_id=thread_id,
+        approved_config=rec.recommended_config,
+    )
+    assert ready_calls == 3
+
+
+async def test_lazy_checkpointer_initializer_opens_once_and_skips_unopened_close() -> None:
+    """_LazyCheckpointerInitializer deduplicates concurrent open/setup and guards aclose."""
+
+    class _SpyPool:
+        def __init__(self) -> None:
+            self.open_calls = 0
+            self.close_calls = 0
+
+        async def open(self) -> None:
+            self.open_calls += 1
+            await asyncio.sleep(0.01)
+
+        async def close(self) -> None:
+            self.close_calls += 1
+
+    class _SpyCheckpointer:
+        def __init__(self) -> None:
+            self.setup_calls = 0
+
+        async def setup(self) -> None:
+            self.setup_calls += 1
+            await asyncio.sleep(0.01)
+
+    unopened_pool = _SpyPool()
+    unopened_init = _LazyCheckpointerInitializer(
+        cast(Any, unopened_pool),
+        cast(Any, _SpyCheckpointer()),
+    )
+    await unopened_init.aclose()
+    assert unopened_pool.open_calls == 0
+    assert unopened_pool.close_calls == 0
+
+    pool = _SpyPool()
+    checkpointer = _SpyCheckpointer()
+    initializer = _LazyCheckpointerInitializer(cast(Any, pool), cast(Any, checkpointer))
+
+    await asyncio.gather(
+        initializer.ensure_ready(),
+        initializer.ensure_ready(),
+        initializer.ensure_ready(),
+    )
+    assert pool.open_calls == 1
+    assert checkpointer.setup_calls == 1
+
+    await initializer.aclose()
+    await initializer.aclose()
+    assert pool.close_calls == 1

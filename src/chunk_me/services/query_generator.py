@@ -10,6 +10,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field
 from redis.asyncio import Redis
 
+from chunk_me.core.budget import DailyBudgetTracker
 from chunk_me.core.config import Settings
 from chunk_me.core.logging import get_logger
 from chunk_me.observability import ObservabilityClient
@@ -179,12 +180,14 @@ class QueryGeneratorService:
         openrouter_provider: LLMProvider | None = None,
         redis_client: Redis | None = None,
         observability: ObservabilityClient | None = None,
+        budget_tracker: DailyBudgetTracker | None = None,
     ) -> None:
         self._settings = settings
         self._gemini_provider = gemini_provider
         self._openrouter_provider = openrouter_provider
         self._redis = redis_client
         self._observability = observability or ObservabilityClient.noop()
+        self._budget_tracker = budget_tracker
         self._logger = get_logger(__name__)
 
     @staticmethod
@@ -307,6 +310,13 @@ class QueryGeneratorService:
                     if not questions:
                         raise ValueError("LLM returned zero valid suggested questions.")
                     total_tokens = result.input_tokens + result.output_tokens
+                    cost_usd = calculate_cost_usd(
+                        result.model,
+                        input_tokens=result.input_tokens,
+                        output_tokens=result.output_tokens,
+                    )
+                    if self._budget_tracker is not None and cost_usd > 0.0:
+                        await self._budget_tracker.record_spend(cost_usd)
                     gen_span.update(
                         model=result.model,
                         output={"questions": [q.model_dump(mode="json") for q in questions]},
@@ -315,13 +325,7 @@ class QueryGeneratorService:
                             "output": result.output_tokens,
                             "total": total_tokens,
                         },
-                        cost_details={
-                            "total": calculate_cost_usd(
-                                result.model,
-                                input_tokens=result.input_tokens,
-                                output_tokens=result.output_tokens,
-                            )
-                        },
+                        cost_details={"total": cost_usd},
                     )
                     response = SuggestQuestionsResponse(
                         document_id=document_id,

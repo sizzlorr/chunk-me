@@ -18,7 +18,9 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 @router.post(
     "/login",
     response_model=TokenResponse,
-    dependencies=[Depends(require_ip_rate_limit("auth_login", limit=15, window_seconds=60))],
+    dependencies=[
+        Depends(require_ip_rate_limit("auth_login", limit=6, window_seconds=60, fail_closed=True))
+    ],
 )
 async def login(
     payload: LoginRequest,

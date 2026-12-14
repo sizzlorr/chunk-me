@@ -108,11 +108,12 @@ gcloud run deploy chunk-me \
 ```
 
 - **Why `--max-instances 1`?** Background indexing (`IndexingService`) runs in-process via `asyncio.create_task`, while the UI polls `GET /api/v1/indexes/{id}` every 2 seconds. Keeping `max-instances=1` avoids status drift across instances on the free tier.
-- **Faster Cold Starts After First Boot:** Once your initial deploy finishes Alembic migrations and seeds the 3 demo documents into Neon Postgres, you can switch `AUTO_SEED_DEMO=false` (and `RUN_MIGRATIONS=false` between schema changes) to shave seconds off scale-to-zero cold starts:
+- **Faster Cold Starts After First Boot:** Once your initial deploy finishes Alembic migrations and seeds the 3 demo documents into Neon Postgres, switch `AUTO_SEED_DEMO=false`, `RUN_MIGRATIONS=false` (between schema changes), and `FLASHRANK_PREWARM=false` (so FlashRank ONNX weights load lazily on first retrieval rather than blocking cold starts) to shave seconds off scale-to-zero boot times:
   ```bash
   gcloud run services update chunk-me --region us-central1 \
-    --update-env-vars "RUN_MIGRATIONS=false,AUTO_SEED_DEMO=false"
+    --update-env-vars "RUN_MIGRATIONS=false,AUTO_SEED_DEMO=false,FLASHRANK_PREWARM=false"
   ```
+- **Optional Zero-Cost Keep-Warm Ping:** If you want `/results` to stay warm without paying for `--min-instances 1`, point Cloud Scheduler or an uptime monitor (every ~10 min) at **`GET /robots.txt`** instead of `/api/v1/health`. `/robots.txt` responds from memory without waking Neon Postgres or hitting Upstash Redis.
 - **Verify Live URLs:**
   - `https://<your-service>.run.app/results` — public interactive benchmark report (no passcode needed)
   - `https://<your-service>.run.app/` — full ChunkMe Workbench (Passcode Gate)

@@ -8,6 +8,7 @@ from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chunk_me.core.config import Settings
+from chunk_me.core.security import create_access_token
 from chunk_me.main import create_app
 from tests.conftest import FakeAsyncEngine, FakeRedis
 
@@ -57,10 +58,12 @@ async def test_static_spa_serving_and_api_priority(
         asset_resp = await client.get("/assets/app-123.js")
         assert asset_resp.status_code == 200
         assert "console.log('chunkme')" in asset_resp.text
+        assert asset_resp.headers.get("Cache-Control") == "public, max-age=31536000, immutable"
 
         favicon_resp = await client.get("/favicon.svg")
         assert favicon_resp.status_code == 200
         assert "<svg></svg>" in favicon_resp.text
+        assert favicon_resp.headers.get("Cache-Control") == "public, max-age=300"
 
         fallback_resp = await client.get("/arena/trial-42")
         assert fallback_resp.status_code == 200
@@ -146,6 +149,7 @@ async def test_seo_meta_injection_robots_and_sitemap(
             in home_resp.text
         )
         assert '<link rel="canonical" href="https://chunkme.example.com/" />' in home_resp.text
+        assert "/data/results.json" not in home_resp.text
 
         results_resp = await client.get("/results", headers=headers)
         assert results_resp.status_code == 200
@@ -165,3 +169,69 @@ async def test_seo_meta_injection_robots_and_sitemap(
             '<link rel="canonical" href="https://chunkme.example.com/results" />'
             in results_resp.text
         )
+        assert (
+            '<link rel="preload" href="/data/results.json" as="fetch" crossorigin="anonymous" />'
+            in results_resp.text
+        )
+
+
+async def test_gzip_compresses_static_assets_but_skips_sse(
+    tmp_path: Path,
+    test_settings: Settings,
+    fake_redis: FakeRedis,
+    fake_db_engine: FakeAsyncEngine,
+) -> None:
+    dist_dir = _build_static_dist(tmp_path)
+    (dist_dir / "assets" / "large-bundle.js").write_text(
+        "console.log('chunkme-payload');\n" * 120,
+        encoding="utf-8",
+    )
+    data_dir = dist_dir / "data"
+    data_dir.mkdir(parents=True)
+    (data_dir / "results.json").write_text(
+        '{"runs": [' + ",".join(['{"id": 1, "label": "baseline"}'] * 40) + "]}",
+        encoding="utf-8",
+    )
+
+    spa_settings = test_settings.model_copy(
+        update={
+            "serve_static": True,
+            "static_dir": str(dist_dir),
+            "allow_iframe_embedding": True,
+        }
+    )
+    app = create_app(spa_settings)
+    app.state.redis_client = cast(Redis, fake_redis)
+    app.state.db_engine = cast(AsyncEngine, fake_db_engine)
+    token, _ = create_access_token(spa_settings, role="demo")
+
+    async with AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://testserver",
+    ) as client:
+        js_resp = await client.get(
+            "/assets/large-bundle.js",
+            headers={"Accept-Encoding": "gzip"},
+        )
+        assert js_resp.status_code == 200
+        assert js_resp.headers.get("content-encoding") == "gzip"
+        assert js_resp.headers.get("Cache-Control") == "public, max-age=31536000, immutable"
+
+        json_resp = await client.get(
+            "/data/results.json",
+            headers={"Accept-Encoding": "gzip"},
+        )
+        assert json_resp.status_code == 200
+        assert json_resp.headers.get("content-encoding") == "gzip"
+        assert json_resp.headers.get("Cache-Control") == "public, max-age=300"
+
+        sse_resp = await client.get(
+            "/api/v1/sse/demo?chunks=2&delay_ms=0",
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Accept-Encoding": "gzip",
+            },
+        )
+        assert sse_resp.status_code == 200
+        assert sse_resp.headers["content-type"].startswith("text/event-stream")
+        assert "content-encoding" not in sse_resp.headers

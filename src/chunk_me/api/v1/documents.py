@@ -15,7 +15,7 @@ from fastapi import (
     UploadFile,
     status,
 )
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -23,7 +23,7 @@ from chunk_me.agents.profiler import ProfilerAgent
 from chunk_me.core.budget import require_daily_budget
 from chunk_me.core.config import Settings
 from chunk_me.core.database import get_db_session
-from chunk_me.core.rate_limit import require_session_rate_limit
+from chunk_me.core.rate_limit import require_ip_rate_limit, require_session_rate_limit
 from chunk_me.core.security import get_app_settings, get_current_session
 from chunk_me.db.models import Document, DocumentIndex
 from chunk_me.schemas.auth import SessionClaims
@@ -58,6 +58,31 @@ def get_indexing_service(request: Request) -> IndexingService:
 def get_query_generator(request: Request) -> QueryGeneratorService:
     """Retrieve the ``QueryGeneratorService`` singleton from FastAPI application state."""
     return cast(QueryGeneratorService, request.app.state.query_generator)
+
+
+_MULTIPART_OVERHEAD_BYTES = 1_048_576
+_UPLOAD_READ_CHUNK_BYTES = 65_536
+
+
+async def _read_upload_bounded(
+    file: UploadFile,
+    *,
+    max_bytes: int,
+    chunk_size: int = _UPLOAD_READ_CHUNK_BYTES,
+) -> bytes:
+    """Read an ``UploadFile`` in bounded chunks, aborting immediately above ``max_bytes``."""
+    buffer = bytearray()
+    while True:
+        chunk = await file.read(chunk_size)
+        if not chunk:
+            break
+        buffer.extend(chunk)
+        if len(buffer) > max_bytes:
+            raise HTTPException(
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                detail=f"File size exceeds maximum allowed limit ({max_bytes} bytes).",
+            )
+    return bytes(buffer)
 
 
 async def _load_accessible_document(
@@ -176,17 +201,55 @@ async def delete_document(
     status_code=status.HTTP_201_CREATED,
 )
 async def upload_document(
+    request: Request,
     file: UploadFile = File(...),
     session: SessionClaims = Depends(get_current_session),
     _rate_limit: None = Depends(require_session_rate_limit("upload", fail_closed=True)),
+    _ip_rate_limit: None = Depends(
+        require_ip_rate_limit("upload", limit=10, window_seconds=60, fail_closed=True)
+    ),
     _budget: None = Depends(require_daily_budget),
     settings: Settings = Depends(get_app_settings),
     db: AsyncSession = Depends(get_db_session),
     profiler_agent: ProfilerAgent = Depends(get_profiler_agent),
 ) -> UploadDocumentResponse:
     """Parse an uploaded document and pause at the LangGraph Profiler HITL approval gate."""
-    raw_bytes = await file.read()
-    parser = DocumentParser(max_bytes=settings.max_upload_bytes)
+    raw_content_length = request.headers.get("content-length")
+    if raw_content_length is not None:
+        try:
+            content_length = int(raw_content_length)
+        except ValueError:
+            content_length = -1
+        if content_length > settings.max_upload_bytes + _MULTIPART_OVERHEAD_BYTES:
+            raise HTTPException(
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                detail=(
+                    "Request body exceeds maximum allowed limit "
+                    f"({settings.max_upload_bytes} bytes)."
+                ),
+            )
+
+    if session.role != "admin":
+        count_stmt = select(func.count(Document.id)).where(
+            Document.is_demo.is_(False),
+            Document.session_id == session.session_id,
+        )
+        existing_docs = int((await db.scalar(count_stmt)) or 0)
+        if existing_docs >= settings.max_demo_session_documents:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=(
+                    f"Demo session upload limit reached ({settings.max_demo_session_documents} "
+                    "documents). Delete an existing document before uploading another."
+                ),
+            )
+
+    raw_bytes = await _read_upload_bounded(file, max_bytes=settings.max_upload_bytes)
+    parser = DocumentParser(
+        max_bytes=settings.max_upload_bytes,
+        max_pages=settings.max_pdf_pages,
+        parse_timeout_seconds=settings.pdf_parse_timeout_seconds,
+    )
     try:
         parsed = await parser.parse(
             filename=file.filename or "upload.txt",
@@ -252,6 +315,9 @@ async def approve_document_index(
     payload: ApproveIndexRequest,
     session: SessionClaims = Depends(get_current_session),
     _rate_limit: None = Depends(require_session_rate_limit("index", fail_closed=True)),
+    _ip_rate_limit: None = Depends(
+        require_ip_rate_limit("index", limit=15, window_seconds=60, fail_closed=True)
+    ),
     _budget: None = Depends(require_daily_budget),
     db: AsyncSession = Depends(get_db_session),
     profiler_agent: ProfilerAgent = Depends(get_profiler_agent),
@@ -300,6 +366,9 @@ async def create_document_index(
     payload: CreateIndexRequest,
     session: SessionClaims = Depends(get_current_session),
     _rate_limit: None = Depends(require_session_rate_limit("index", fail_closed=True)),
+    _ip_rate_limit: None = Depends(
+        require_ip_rate_limit("index", limit=15, window_seconds=60, fail_closed=True)
+    ),
     _budget: None = Depends(require_daily_budget),
     db: AsyncSession = Depends(get_db_session),
     indexing_service: IndexingService = Depends(get_indexing_service),
@@ -334,6 +403,9 @@ async def suggest_document_questions(
     payload: SuggestQuestionsRequest = Body(default_factory=SuggestQuestionsRequest),
     session: SessionClaims = Depends(get_current_session),
     _rate_limit: None = Depends(require_session_rate_limit("suggest_questions", fail_closed=True)),
+    _ip_rate_limit: None = Depends(
+        require_ip_rate_limit("suggest_questions", limit=10, window_seconds=60, fail_closed=True)
+    ),
     _budget: None = Depends(require_daily_budget),
     db: AsyncSession = Depends(get_db_session),
     query_generator: QueryGeneratorService = Depends(get_query_generator),

@@ -605,3 +605,84 @@ async def test_admin_upload_sets_no_expiration(
         assert doc_obj.expires_at is None
     finally:
         test_app.dependency_overrides.clear()
+
+
+async def test_upload_bounded_size_and_demo_document_cap(
+    test_app: FastAPI,
+    async_client: AsyncClient,
+    test_settings: Settings,
+) -> None:
+    """Oversized uploads fail with 413 and demo sessions cap active uploads at 5 docs."""
+    from chunk_me.core.security import get_app_settings
+
+    fake_db = _FakeAsyncSession()
+    profiler = _StubProfilerAgent(fake_db)
+    constrained_settings = test_settings.model_copy(
+        update={
+            "max_upload_bytes": 1024,
+            "max_demo_session_documents": 2,
+        }
+    )
+
+    async def _override_db() -> AsyncIterator[AsyncSession]:
+        yield fake_db  # type: ignore[misc]
+
+    previous_settings = test_app.state.settings
+    test_app.state.settings = constrained_settings
+    test_app.dependency_overrides[get_db_session] = _override_db
+    test_app.dependency_overrides[get_profiler_agent] = lambda: profiler
+    test_app.dependency_overrides[get_app_settings] = lambda: constrained_settings
+
+    demo_token, _ = create_access_token(
+        constrained_settings,
+        role="demo",
+        session_id="sess-capped",
+    )
+    demo_headers = {"Authorization": f"Bearer {demo_token}"}
+
+    try:
+        # 1. Streaming upload above max_upload_bytes fails with 413
+        too_big = await async_client.post(
+            "/api/v1/documents/upload",
+            headers=demo_headers,
+            files={"file": ("huge.md", b"x" * 2048, "text/markdown")},
+        )
+        assert too_big.status_code == 413
+
+        # 2. Declared Content-Length above max_upload_bytes + multipart overhead fails early (413)
+        early_413 = await async_client.post(
+            "/api/v1/documents/upload",
+            headers={**demo_headers, "Content-Length": str(2_000_000)},
+            content=b"small-body",
+        )
+        assert early_413.status_code == 413
+
+        # 3. Demo session hits 429 once existing document count >= max_demo_session_documents
+        fake_db.next_scalar_queue.append(0)
+        first = await async_client.post(
+            "/api/v1/documents/upload",
+            headers=demo_headers,
+            files={"file": ("one.md", b"# One\nDoc", "text/markdown")},
+        )
+        assert first.status_code == 201
+
+        fake_db.next_scalar_queue.append(2)
+        capped = await async_client.post(
+            "/api/v1/documents/upload",
+            headers=demo_headers,
+            files={"file": ("two.md", b"# Two\nDoc", "text/markdown")},
+        )
+        assert capped.status_code == 429
+        assert "limit reached" in capped.json()["detail"].lower()
+
+        # 4. Admin uploads bypass the demo session document cap
+        admin_token, _ = create_access_token(constrained_settings, role="admin")
+        admin_resp = await async_client.post(
+            "/api/v1/documents/upload",
+            headers={"Authorization": f"Bearer {admin_token}"},
+            files={"file": ("admin.md", b"# Admin\nDoc", "text/markdown")},
+        )
+        assert admin_resp.status_code == 201
+    finally:
+        test_app.state.settings = previous_settings
+        test_app.dependency_overrides.clear()

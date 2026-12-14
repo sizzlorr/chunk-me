@@ -69,12 +69,35 @@ class ScannedPdfNotSupportedError(DocumentParseError):
         )
 
 
+class PdfTooManyPagesError(DocumentParseError):
+    """Raised when a PDF exceeds the maximum allowed page count."""
+
+    def __init__(self, *, page_count: int, max_pages: int) -> None:
+        super().__init__(
+            status_code=422,
+            detail=(
+                f"PDF has {page_count} pages, exceeding the maximum allowed limit "
+                f"of {max_pages} pages."
+            ),
+        )
+
+
+class PdfParseTimeoutError(DocumentParseError):
+    """Raised when PDF text extraction exceeds the configured time budget."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            status_code=504,
+            detail="PDF parsing timed out before completion.",
+        )
+
+
 def _normalize_text(text: str) -> str:
     """Normalize line endings and strip null bytes while preserving document structure."""
     return text.replace("\x00", "").replace("\r\n", "\n").replace("\r", "\n").strip()
 
 
-def _parse_pdf_sync(content: bytes) -> tuple[str, list[PageSpan], int]:
+def _parse_pdf_sync(content: bytes, *, max_pages: int = 250) -> tuple[str, list[PageSpan], int]:
     """Extract normalized per-page Markdown and character offsets from a PDF payload."""
     try:
         doc: Any = cast(Any, pymupdf).open(stream=content, filetype="pdf")
@@ -85,6 +108,8 @@ def _parse_pdf_sync(content: bytes) -> tuple[str, list[PageSpan], int]:
         page_count = int(doc.page_count)
         if page_count <= 0:
             raise UnparseableDocumentError("PDF document contains no pages.")
+        if page_count > max_pages:
+            raise PdfTooManyPagesError(page_count=page_count, max_pages=max_pages)
 
         raw_chunks: list[dict[str, Any]] = pymupdf4llm.to_markdown(
             doc,
@@ -144,8 +169,15 @@ def _parse_pdf_sync(content: bytes) -> tuple[str, list[PageSpan], int]:
 class DocumentParser:
     """Validates and extracts normalized text & page spans from PDF, Markdown, and TXT files."""
 
-    def __init__(self, max_bytes: int = 10 * 1024 * 1024) -> None:
+    def __init__(
+        self,
+        max_bytes: int = 10 * 1024 * 1024,
+        max_pages: int = 250,
+        parse_timeout_seconds: float = 45.0,
+    ) -> None:
         self._max_bytes = max_bytes
+        self._max_pages = max_pages
+        self._parse_timeout_seconds = parse_timeout_seconds
 
     async def parse(
         self,
@@ -178,7 +210,15 @@ class DocumentParser:
         )
 
         if extension == ".pdf":
-            raw_text, page_map, page_count = await asyncio.to_thread(_parse_pdf_sync, content)
+            try:
+                async with asyncio.timeout(self._parse_timeout_seconds):
+                    raw_text, page_map, page_count = await asyncio.to_thread(
+                        _parse_pdf_sync,
+                        content,
+                        max_pages=self._max_pages,
+                    )
+            except TimeoutError as exc:
+                raise PdfParseTimeoutError() from exc
         else:
             try:
                 decoded = content.decode("utf-8-sig")

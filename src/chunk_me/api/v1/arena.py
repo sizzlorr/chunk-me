@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from chunk_me.core.budget import require_daily_budget
 from chunk_me.core.config import Settings
 from chunk_me.core.database import get_db_session
-from chunk_me.core.rate_limit import require_session_rate_limit
+from chunk_me.core.rate_limit import require_ip_rate_limit, require_session_rate_limit
 from chunk_me.core.security import get_app_settings, get_current_session
 from chunk_me.db.models import ArenaRun, Document
 from chunk_me.observability import ObservabilityClient, build_langfuse_trace_url
@@ -353,6 +353,7 @@ async def stream_arena_comparison(
     payload: ArenaStreamRequest,
     session: SessionClaims = Depends(get_current_session),
     _rate_limit: None = Depends(require_session_rate_limit("arena", fail_closed=True)),
+    _ip_rate_limit: None = Depends(require_ip_rate_limit("arena", fail_closed=True)),
     _budget: None = Depends(require_daily_budget),
     db: AsyncSession = Depends(get_db_session),
     arena_service: ArenaService = Depends(get_arena_service),
@@ -392,6 +393,7 @@ async def retry_arena_run_side(
     payload: ArenaRetrySideRequest,
     session: SessionClaims = Depends(get_current_session),
     _rate_limit: None = Depends(require_session_rate_limit("arena", fail_closed=True)),
+    _ip_rate_limit: None = Depends(require_ip_rate_limit("arena", fail_closed=True)),
     _budget: None = Depends(require_daily_budget),
     db: AsyncSession = Depends(get_db_session),
     arena_service: ArenaService = Depends(get_arena_service),

@@ -1,6 +1,7 @@
 """LangGraph Ingestion Profiler Agent with Human-in-the-Loop ``interrupt()``."""
 
 import json
+from collections.abc import Awaitable, Callable
 from typing import Any, Literal, TypedDict, cast
 from uuid import UUID, uuid4
 
@@ -11,6 +12,7 @@ from langgraph.types import Command, interrupt
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from chunk_me.core.budget import DailyBudgetTracker
 from chunk_me.core.logging import get_logger
 from chunk_me.observability import ObservabilityClient
 from chunk_me.schemas.chunking import (
@@ -176,12 +178,16 @@ class ProfilerAgent:
         checkpointer: BaseCheckpointSaver[Any],
         analyzer: DocumentStructureAnalyzer | None = None,
         observability: ObservabilityClient | None = None,
+        budget_tracker: DailyBudgetTracker | None = None,
+        ensure_ready: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
         self._session_factory = session_factory
         self._indexing_service = indexing_service
         self._llm_provider = llm_provider
         self._analyzer = analyzer or DocumentStructureAnalyzer()
         self._observability = observability or ObservabilityClient.noop()
+        self._budget_tracker = budget_tracker
+        self._ensure_ready = ensure_ready
         self._logger = get_logger(__name__)
         self._graph = self._build_graph(checkpointer)
 
@@ -259,6 +265,13 @@ class ProfilerAgent:
                         features=features,
                     )
                     total_tokens = result.input_tokens + result.output_tokens
+                    cost_usd = calculate_cost_usd(
+                        result.model,
+                        input_tokens=result.input_tokens,
+                        output_tokens=result.output_tokens,
+                    )
+                    if self._budget_tracker is not None and cost_usd > 0.0:
+                        await self._budget_tracker.record_spend(cost_usd)
                     gen_span.update(
                         model=result.model,
                         output=recommendation.model_dump(mode="json"),
@@ -267,13 +280,7 @@ class ProfilerAgent:
                             "output": result.output_tokens,
                             "total": total_tokens,
                         },
-                        cost_details={
-                            "total": calculate_cost_usd(
-                                result.model,
-                                input_tokens=result.input_tokens,
-                                output_tokens=result.output_tokens,
-                            )
-                        },
+                        cost_details={"total": cost_usd},
                     )
                 except (LLMProviderError, MissingLLMApiKeyError, ValueError) as exc:
                     gen_span.update(level="WARNING", status_message=str(exc))
@@ -347,6 +354,8 @@ class ProfilerAgent:
         thread_id: str | None = None,
     ) -> tuple[str, DocumentFeatures, ProfilerRecommendation]:
         """Run structural analysis and AI recommendation, pausing at HITL ``interrupt()``."""
+        if self._ensure_ready is not None:
+            await self._ensure_ready()
         resolved_thread_id = thread_id or str(uuid4())
         initial_state: ProfilerState = {
             "document_id": str(document_id),
@@ -375,6 +384,8 @@ class ProfilerAgent:
         thread_id: str,
     ) -> tuple[DocumentFeatures, ProfilerRecommendation] | None:
         """Read pending ``(features, recommendation)`` from the LangGraph checkpoint."""
+        if self._ensure_ready is not None:
+            await self._ensure_ready()
         snapshot = await self._graph.aget_state(
             config={"configurable": {"thread_id": thread_id}},
         )
@@ -394,6 +405,8 @@ class ProfilerAgent:
         approved_config: ChunkingConfig,
     ) -> UUID:
         """Resume a paused Profiler thread with human-approved config and enqueue indexing."""
+        if self._ensure_ready is not None:
+            await self._ensure_ready()
         result = cast(
             dict[str, Any],
             await self._graph.ainvoke(

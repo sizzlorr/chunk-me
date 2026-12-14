@@ -7,9 +7,10 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from chunk_me.core.budget import require_daily_budget
 from chunk_me.core.config import Settings
 from chunk_me.core.database import get_db_session
-from chunk_me.core.rate_limit import require_session_rate_limit
+from chunk_me.core.rate_limit import require_ip_rate_limit, require_session_rate_limit
 from chunk_me.core.security import get_app_settings, get_current_session
 from chunk_me.schemas.auth import SessionClaims
 from chunk_me.schemas.retrieval import RetrieveRequest, RetrieveResponse
@@ -64,7 +65,9 @@ async def retrieve_document_chunks(
     document_id: UUID,
     payload: RetrieveRequest,
     session: SessionClaims = Depends(get_current_session),
-    _rate_limit: None = Depends(require_session_rate_limit("retrieve")),
+    _rate_limit: None = Depends(require_session_rate_limit("retrieve", fail_closed=True)),
+    _ip_rate_limit: None = Depends(require_ip_rate_limit("retrieve", fail_closed=True)),
+    _budget: None = Depends(require_daily_budget),
     db: AsyncSession = Depends(get_db_session),
     retrieval_service: HybridRetrievalService = Depends(get_retrieval_service),
 ) -> RetrieveResponse:

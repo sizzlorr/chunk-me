@@ -60,6 +60,7 @@ class BudgetStatus:
     cap_usd: float
     remaining_usd: float
     date_utc: str
+    unavailable: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,6 +73,7 @@ class BudgetReservation:
     spent_usd: float
     cap_usd: float
     date_utc: str
+    unavailable: bool = False
 
 
 def _seconds_until_utc_midnight(now: datetime | None = None) -> int:
@@ -89,9 +91,16 @@ def _seconds_until_utc_midnight(now: datetime | None = None) -> int:
 class DailyBudgetTracker:
     """Tracks and enforces a daily global USD spend ceiling in Redis."""
 
-    def __init__(self, redis_client: Redis | None, *, daily_cap_usd: float) -> None:
+    def __init__(
+        self,
+        redis_client: Redis | None,
+        *,
+        daily_cap_usd: float,
+        fail_closed: bool = False,
+    ) -> None:
         self._redis = redis_client
         self._daily_cap_usd = daily_cap_usd
+        self._fail_closed = fail_closed
         self._logger = get_logger(__name__)
 
     def key_for_date(self, date_utc: str | None = None) -> str:
@@ -119,6 +128,15 @@ class DailyBudgetTracker:
             raw = await raw_call if inspect.isawaitable(raw_call) else raw_call
         except Exception as exc:
             self._logger.warning("budget_check_redis_failed", error=str(exc))
+            if self._fail_closed:
+                return BudgetStatus(
+                    allowed=False,
+                    spent_usd=0.0,
+                    cap_usd=self._daily_cap_usd,
+                    remaining_usd=0.0,
+                    date_utc=date_utc,
+                    unavailable=True,
+                )
             return BudgetStatus(
                 allowed=True,
                 spent_usd=0.0,
@@ -210,6 +228,16 @@ class DailyBudgetTracker:
             )
         except Exception as exc:
             self._logger.warning("budget_reserve_redis_failed", error=str(exc))
+            if self._fail_closed:
+                return BudgetReservation(
+                    allowed=False,
+                    key=key,
+                    reserved_usd=0.0,
+                    spent_usd=0.0,
+                    cap_usd=self._daily_cap_usd,
+                    date_utc=date_utc,
+                    unavailable=True,
+                )
             return BudgetReservation(
                 allowed=True,
                 key=key,
@@ -258,10 +286,20 @@ async def require_daily_budget(
     """FastAPI dependency rejecting new LLM/embedding operations once daily USD cap hits."""
     tracker = getattr(request.app.state, "budget_tracker", None)
     if not isinstance(tracker, DailyBudgetTracker):
-        tracker = DailyBudgetTracker(redis_client, daily_cap_usd=settings.daily_budget_usd_cap)
+        tracker = DailyBudgetTracker(
+            redis_client,
+            daily_cap_usd=settings.daily_budget_usd_cap,
+            fail_closed=settings.app_env == "production",
+        )
 
     status_result = await tracker.get_status()
     if not status_result.allowed:
+        if status_result.unavailable:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Daily AI budget service temporarily unavailable. Please retry shortly.",
+                headers={"Retry-After": "5"},
+            )
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=(

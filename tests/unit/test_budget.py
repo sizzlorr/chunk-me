@@ -263,3 +263,193 @@ async def test_arena_and_embeddings_reserve_and_release_budget_on_failure(
         frame async for frame in arena.stream_run(req, session_id="sess-budget-arena-2")
     ]
     assert any("Daily global AI budget cap reached" in f for f in frames_blocked)
+
+
+async def test_daily_budget_fail_closed_in_production_and_protects_retrieve(
+    test_app: FastAPI,
+    async_client: AsyncClient,
+    test_settings: Settings,
+    fake_redis: FakeRedis,
+) -> None:
+    """Production budget tracker fails closed on Redis errors and retrieve checks budget."""
+    from chunk_me.api.v1.retrieval import get_retrieval_service
+    from chunk_me.core.security import get_app_settings
+
+    # 1. Fail-closed tracker blocks when Redis is unavailable.
+    fake_redis.healthy = False
+    strict_tracker = DailyBudgetTracker(
+        cast(Redis, fake_redis),
+        daily_cap_usd=1.0,
+        fail_closed=True,
+    )
+    status_outage = await strict_tracker.get_status()
+    assert status_outage.allowed is False
+    assert status_outage.unavailable is True
+
+    reserve_outage = await strict_tracker.reserve(0.01)
+    assert reserve_outage.allowed is False
+    assert reserve_outage.unavailable is True
+
+    # 2. Production require_daily_budget returns 503 when Redis is down.
+    from fastapi import HTTPException
+    from starlette.requests import Request
+
+    from chunk_me.core.budget import require_daily_budget
+
+    prod_settings = test_settings.model_copy(
+        update={
+            "app_env": "production",
+            "gemini_api_key": test_settings.jwt_secret_key,
+        }
+    )
+    test_app.state.budget_tracker = strict_tracker
+    req_scope = {"type": "http", "method": "POST", "path": "/", "headers": [], "app": test_app}
+    with pytest.raises(HTTPException) as exc_info:
+        await require_daily_budget(
+            Request(req_scope),
+            redis_client=cast(Redis, fake_redis),
+            settings=prod_settings,
+        )
+    assert exc_info.value.status_code == 503
+    assert "unavailable" in str(exc_info.value.detail).lower()
+
+    test_app.dependency_overrides[get_app_settings] = lambda: prod_settings
+
+    async def _fake_db() -> AsyncIterator[object]:
+        yield object()
+
+    test_app.dependency_overrides[get_db_session] = _fake_db
+    test_app.dependency_overrides[get_retrieval_service] = lambda: object()
+
+    token, _ = create_access_token(prod_settings, role="demo", session_id="sess-prod-budget")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    try:
+        # Test retrieve budget cap directly with healthy Redis and exhausted budget:
+        fake_redis.healthy = True
+        capped_tracker = DailyBudgetTracker(
+            cast(Redis, fake_redis),
+            daily_cap_usd=0.05,
+            fail_closed=True,
+        )
+        await capped_tracker.record_spend(0.05)
+        test_app.state.budget_tracker = capped_tracker
+
+        retrieve_resp = await async_client.post(
+            f"/api/v1/documents/{uuid4()}/retrieve",
+            headers=headers,
+            json={"query": "test budget", "index_id": str(uuid4())},
+        )
+        assert retrieve_resp.status_code == 503
+        assert "budget cap" in retrieve_resp.json()["detail"].lower()
+    finally:
+        test_app.dependency_overrides.clear()
+
+
+async def test_profiler_and_query_generator_record_llm_spend(
+    fake_redis: FakeRedis,
+    test_settings: Settings,
+) -> None:
+    """ProfilerAgent and QueryGeneratorService record LLM spend in DailyBudgetTracker."""
+    from langgraph.checkpoint.memory import MemorySaver
+    from pydantic import BaseModel
+
+    from chunk_me.agents.profiler import ProfilerAgent
+    from chunk_me.services.llm.base import LLMResult
+    from chunk_me.services.query_generator import QueryGeneratorService
+
+    tracker = DailyBudgetTracker(cast(Redis, fake_redis), daily_cap_usd=5.0)
+    date_key = tracker.key_for_date()
+
+    class _MeteredProfilerLLM:
+        async def generate_structured[T: BaseModel](
+            self,
+            *,
+            prompt: str,
+            system_prompt: str,
+            response_model: type[T],
+            model: str | None = None,
+            temperature: float = 0.0,
+        ) -> LLMResult[T]:
+            _ = (prompt, system_prompt, model, temperature)
+            parsed = response_model.model_validate(
+                {
+                    "strategy": "recursive",
+                    "reasoning": "Metered test.",
+                    "confidence": 0.85,
+                    "chunk_size": 512,
+                    "chunk_overlap": 64,
+                }
+            )
+            return LLMResult(
+                parsed=parsed,
+                raw_text="{}",
+                model="gemini-3.5-flash-lite",
+                input_tokens=100_000,
+                output_tokens=50_000,
+            )
+
+    @asynccontextmanager
+    async def _fake_session_factory() -> AsyncIterator[object]:
+        yield object()
+
+    profiler = ProfilerAgent(
+        session_factory=_fake_session_factory,  # type: ignore[arg-type]
+        indexing_service=cast(Any, object()),
+        llm_provider=_MeteredProfilerLLM(),
+        checkpointer=MemorySaver(),
+        budget_tracker=tracker,
+    )
+    await profiler.start_profile(
+        document_id=uuid4(),
+        filename="guide.md",
+        content_type="text/markdown",
+        page_count=1,
+        raw_text="# Guide\n\nSome content.",
+    )
+    spend_after_profiler = float(fake_redis.kv[date_key])
+    assert spend_after_profiler > 0.0
+
+    class _MeteredQueryLLM:
+        async def generate_structured[T: BaseModel](
+            self,
+            *,
+            prompt: str,
+            system_prompt: str,
+            response_model: type[T],
+            model: str | None = None,
+            temperature: float = 0.0,
+        ) -> LLMResult[T]:
+            _ = (prompt, system_prompt, model, temperature)
+            parsed = response_model.model_validate(
+                {
+                    "questions": [
+                        {
+                            "question": "What is the main topic covered in the guide?",
+                            "category": "fact_lookup",
+                            "rationale": "Checks basic retrieval.",
+                        }
+                    ]
+                }
+            )
+            return LLMResult(
+                parsed=parsed,
+                raw_text="{}",
+                model="gemini-3.5-flash-lite",
+                input_tokens=100_000,
+                output_tokens=50_000,
+            )
+
+    qgen = QueryGeneratorService(
+        settings=test_settings,
+        gemini_provider=_MeteredQueryLLM(),
+        redis_client=cast(Redis, fake_redis),
+        budget_tracker=tracker,
+    )
+    await qgen.suggest_questions(
+        document_id=uuid4(),
+        filename="guide.md",
+        sha256="a" * 64,
+        raw_text="# Guide\n\nSome content.",
+    )
+    assert float(fake_redis.kv[date_key]) > spend_after_profiler

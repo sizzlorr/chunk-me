@@ -10,7 +10,7 @@ from sqlalchemy.orm import selectinload
 
 from chunk_me.core.budget import require_daily_budget
 from chunk_me.core.database import get_db_session
-from chunk_me.core.rate_limit import require_session_rate_limit
+from chunk_me.core.rate_limit import require_ip_rate_limit, require_session_rate_limit
 from chunk_me.core.security import get_current_session
 from chunk_me.db.models import Document, DocumentIndex
 from chunk_me.schemas.auth import SessionClaims
@@ -91,6 +91,9 @@ async def retry_failed_index(
     index_id: UUID,
     session: SessionClaims = Depends(get_current_session),
     _rate_limit: None = Depends(require_session_rate_limit("index", fail_closed=True)),
+    _ip_rate_limit: None = Depends(
+        require_ip_rate_limit("index", limit=15, window_seconds=60, fail_closed=True)
+    ),
     _budget: None = Depends(require_daily_budget),
     db: AsyncSession = Depends(get_db_session),
     indexing_service: IndexingService = Depends(get_indexing_service),
