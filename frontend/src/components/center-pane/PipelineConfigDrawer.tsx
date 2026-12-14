@@ -20,7 +20,10 @@ import type {
   RetrievalMode,
   SidePipelineConfig,
 } from "../../api/types";
-import { createSideConfig } from "../../utils/pipelineConfig";
+import {
+  createCleanBaselineSideConfig,
+  createSideConfig,
+} from "../../utils/pipelineConfig";
 import { Tooltip } from "../ui/Tooltip";
 import { ModelSelect } from "./ModelSelect";
 
@@ -240,19 +243,19 @@ function PipelineSettingsPanel({
               align="right"
               position="top"
               focusable={false}
-              content="Maximum number of top passages shared with the AI model (1–20)."
+              content="Maximum number of top passages shared with the AI model (1–25)."
             >
               <span className="cursor-help transition-colors hover:text-slate-200">Top-K</span>
             </Tooltip>
             <input
               type="number"
               min={1}
-              max={20}
+              max={25}
               disabled={disabled}
               value={config.top_k}
               onChange={(event) => {
                 const n = Number(event.target.value);
-                onChange({ ...config, top_k: Number.isFinite(n) ? Math.max(1, Math.min(20, n)) : 5 });
+                onChange({ ...config, top_k: Number.isFinite(n) ? Math.max(1, Math.min(25, n)) : 5 });
               }}
               className={inputCls}
             />
@@ -559,7 +562,7 @@ function PipelineSettingsPanel({
             )}
           </div>
 
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-3 gap-2">
             <label className="space-y-1 text-xs text-slate-400">
               <Tooltip
                 align="left"
@@ -598,7 +601,7 @@ function PipelineSettingsPanel({
 
             <label className="space-y-1 text-xs text-slate-400">
               <Tooltip
-                align="right"
+                align="center"
                 position="top"
                 focusable={false}
                 content="Minimum number of first-stage candidates fetched per search leg (default 30)."
@@ -631,6 +634,42 @@ function PipelineSettingsPanel({
                 className={inputCls}
               />
             </label>
+
+            <label className="space-y-1 text-xs text-slate-400">
+              <Tooltip
+                align="right"
+                position="top"
+                focusable={false}
+                content="Exact candidate pool cap sent to FlashRank (1–200). Leave blank for Auto (max(3×K, 20))."
+              >
+                <span className="cursor-help transition-colors hover:text-slate-200">
+                  Rerank Pool
+                </span>
+              </Tooltip>
+              <input
+                type="number"
+                min={1}
+                max={200}
+                placeholder="Auto (3×K, ≥20)"
+                disabled={disabled || !config.use_reranker}
+                value={config.rerank_pool_size ?? ""}
+                onChange={(event) => {
+                  const raw = event.target.value.trim();
+                  if (raw === "") {
+                    onChange({ ...config, rerank_pool_size: null });
+                  } else {
+                    const n = Number(raw);
+                    onChange({
+                      ...config,
+                      rerank_pool_size: Number.isFinite(n)
+                        ? Math.max(1, Math.min(200, n))
+                        : null,
+                    });
+                  }
+                }}
+                className={inputCls}
+              />
+            </label>
           </div>
 
           <div className="space-y-1">
@@ -640,7 +679,7 @@ function PipelineSettingsPanel({
                   align="left"
                   position="top"
                   focusable={false}
-                  content="Whether keyword search requires all query words first (with OR fallback) or always matches any word."
+                  content="Strict Only requires all query words (pure PostgreSQL FTS baseline); Strict + OR Fallback widens empty hits; Always OR matches any word."
                 >
                   <span className="cursor-help transition-colors hover:text-slate-200">
                     Keyword Mode
@@ -655,6 +694,7 @@ function PipelineSettingsPanel({
                   }
                 >
                   <option value="strict_with_or_fallback">Strict + OR Fallback</option>
+                  <option value="strict_only">Strict Only</option>
                   <option value="always_or">Always OR</option>
                 </StyledSelect>
               </label>
@@ -792,6 +832,26 @@ export function PipelineConfigDrawer({
             <ArrowLeftRight className="h-3 w-3" />
             <span>Swap A ↔ B</span>
           </button>
+          <Tooltip
+            align="right"
+            position="top"
+            focusable={false}
+            content="Disable FlashRank reranking, Parent Hydration, Metadata Headers, and OR keyword fallback to benchmark a clean baseline."
+          >
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={() => {
+                onChangeA(createCleanBaselineSideConfig());
+                if (mode === "ablation") {
+                  onChangeB(createCleanBaselineSideConfig());
+                }
+              }}
+              className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-2 py-1 text-xs font-medium text-emerald-200 transition hover:border-emerald-400/60 hover:bg-emerald-500/20 disabled:opacity-50"
+            >
+              <span>Clean Baseline</span>
+            </button>
+          </Tooltip>
           <button
             type="button"
             disabled={disabled}

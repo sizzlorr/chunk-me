@@ -34,6 +34,9 @@ export interface SemanticConfig {
   breakpoint_threshold: number;
   min_chunk_size: number;
   max_chunk_size?: number | null;
+  probe_window_threshold?: number | null;
+  probe_window_tokens?: number | null;
+  chunk_overlap?: number | null;
   contextual_prefix?: boolean;
   embedding_provider?: EmbeddingProvider;
 }
@@ -42,7 +45,9 @@ export interface MarkdownConfig {
   strategy: "markdown";
   headers_to_split_on: string[];
   max_chunk_size: number;
+  chunk_overlap?: number | null;
   strip_headers: boolean;
+  repeat_section_header?: boolean;
   contextual_prefix?: boolean;
   embedding_provider?: EmbeddingProvider;
 }
@@ -160,7 +165,7 @@ export interface ProfilerStateResponse {
 export type ArenaMode = "model_comparison" | "strategy_comparison" | "ablation";
 export type ArenaSide = "a" | "b";
 export type RetrievalMode = "hybrid_rrf" | "dense_only" | "sparse_only";
-export type FtsMode = "strict_with_or_fallback" | "always_or";
+export type FtsMode = "strict_only" | "strict_with_or_fallback" | "always_or";
 export type RerankTarget = "child" | "parent";
 export type ContextOrder = "relevance" | "document_order" | "lost_in_middle";
 export type EvalRubric = "standard" | "no_citations";
@@ -190,6 +195,7 @@ export interface SidePipelineConfig {
   fts_length_norm: boolean;
   candidate_multiplier: number | null;
   min_candidates: number | null;
+  rerank_pool_size: number | null;
   strict_citations: boolean;
   context_order: ContextOrder;
   include_metadata_headers: boolean;
@@ -244,6 +250,10 @@ export interface RetrievalTelemetry {
   fused_candidates: number;
   hydrated_candidates: number;
   reranker_enabled: boolean;
+  rerank_candidates?: number;
+  reranker_model?: string | null;
+  reranker_max_length?: number | null;
+  rerank_timed_out?: boolean;
   strategy: string;
   retrieval_mode?: RetrievalMode;
   hydration_enabled?: boolean;

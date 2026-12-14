@@ -25,7 +25,10 @@ import type {
   SidePipelineConfig,
   SuggestQuestionsResponse,
 } from "../../api/types";
-import { createSideConfig } from "../../utils/pipelineConfig";
+import {
+  createCleanBaselineSideConfig,
+  createSideConfig,
+} from "../../utils/pipelineConfig";
 import { ConfirmModal } from "../ui/ConfirmModal";
 import { ArenaControls, type ExperimentPresetId } from "./ArenaControls";
 import { ArenaRunCard, type RetryModelOverride } from "./ArenaRunCard";
@@ -557,6 +560,12 @@ export function CenterArenaPane({
         setConfigB(createSideConfig());
         break;
       }
+      case "clean_baseline": {
+        const baseline = createCleanBaselineSideConfig();
+        setConfigA(baseline);
+        setConfigB(baseline);
+        break;
+      }
       case "hybrid_vs_dense": {
         setMode("ablation");
         setIndexAId(primaryIdx);
@@ -999,6 +1008,20 @@ export function CenterArenaPane({
       return;
     }
 
+    const targetRun = runs.find((run) => run.id === runId);
+    const storedSideConfig =
+      side === "a" ? targetRun?.config_a : (targetRun?.config_b ?? targetRun?.config_a);
+    const activeSideConfig = side === "a" ? configA : mode === "ablation" ? configB : configA;
+    const effectiveRetryConfig: SidePipelineConfig = storedSideConfig
+      ? {
+          ...storedSideConfig,
+          temperature: activeSideConfig.temperature,
+          max_tokens: activeSideConfig.max_tokens,
+          strict_citations: activeSideConfig.strict_citations,
+          include_metadata_headers: activeSideConfig.include_metadata_headers,
+        }
+      : { ...activeSideConfig };
+
     setRuns((prev) =>
       prev.map((run) => {
         if (run.id !== runId) {
@@ -1009,6 +1032,8 @@ export function CenterArenaPane({
           return {
             ...run,
             model_a: nextModel,
+            config_a: effectiveRetryConfig,
+            ...(runEval ? {} : { eval_result: null }),
             response_a: "",
             metrics_a: {
               ...run.metrics_a,
@@ -1026,6 +1051,8 @@ export function CenterArenaPane({
         return {
           ...run,
           model_b: nextModel,
+          config_b: effectiveRetryConfig,
+          ...(runEval ? {} : { eval_result: null }),
           response_b: "",
           metrics_b: {
             ...run.metrics_b,
@@ -1087,8 +1114,13 @@ export function CenterArenaPane({
           );
         },
       },
-      judgeModel || null,
-      overrideModel ?? null
+      {
+        judgeModel: judgeModel || null,
+        overrideModel: overrideModel ?? null,
+        config: effectiveRetryConfig,
+        temperature: effectiveRetryConfig.temperature,
+        runEval,
+      }
     );
   }
 

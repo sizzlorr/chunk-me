@@ -219,3 +219,21 @@ def test_trusted_proxy_cidrs_parsing_and_validation(monkeypatch: pytest.MonkeyPa
     monkeypatch.setenv("TRUSTED_PROXY_CIDRS", "127.0.0.1/32,not-a-cidr")
     with pytest.raises(ValidationError):
         Settings()
+
+
+def test_retrieval_settings_cleanup_and_rerank_pool_defaults() -> None:
+    """Dead retrieval settings are removed and rerank pool defaults/bounds validate cleanly."""
+    settings = Settings()
+    assert not hasattr(settings, "retrieval_default_top_k")
+    assert not hasattr(settings, "retrieval_rrf_k")
+    assert settings.retrieval_rerank_pool_multiplier == 3
+    assert settings.retrieval_min_rerank_pool == 20
+
+    custom = Settings(retrieval_rerank_pool_multiplier=5, retrieval_min_rerank_pool=40)
+    assert custom.retrieval_rerank_pool_multiplier == 5
+    assert custom.retrieval_min_rerank_pool == 40
+
+    with pytest.raises(ValidationError):
+        Settings(retrieval_rerank_pool_multiplier=0)
+    with pytest.raises(ValidationError):
+        Settings(retrieval_min_rerank_pool=250)

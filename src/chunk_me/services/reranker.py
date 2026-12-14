@@ -57,6 +57,16 @@ class FlashRankReranker:
         self._ranker: Any | None = ranker
         self._lock = threading.Lock()
 
+    @property
+    def model_name(self) -> str:
+        """Configured FlashRank ONNX model identifier."""
+        return self._model_name
+
+    @property
+    def max_length(self) -> int:
+        """Configured maximum token length per query-passage pair."""
+        return self._max_length
+
     def _get_ranker_sync(self) -> Any:
         if self._ranker is None:
             with self._lock:

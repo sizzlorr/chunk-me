@@ -197,6 +197,7 @@ class ArenaService:
                 fts_length_norm=side_config.fts_length_norm,
                 candidate_multiplier=side_config.candidate_multiplier,
                 min_candidates=side_config.min_candidates,
+                rerank_pool_size=side_config.rerank_pool_size,
                 max_context_tokens=side_config.max_context_tokens,
                 session_id=session_id,
             )
@@ -807,6 +808,17 @@ class ArenaService:
 
             cfg_a = side_cfg if request.side == "a" else stored_cfg_a
             cfg_b = side_cfg if request.side == "b" else stored_cfg_b
+            orig_metrics_a = SideMetrics.model_validate(run.metrics_a)
+            orig_metrics_b = SideMetrics.model_validate(run.metrics_b)
+            should_run_eval = (
+                request.run_eval
+                if request.run_eval is not None
+                else (
+                    run.eval_result is not None
+                    or orig_metrics_a.error is not None
+                    or orig_metrics_b.error is not None
+                )
+            )
 
         trace = self._observability.start_trace(
             name="arena_retry_side",
@@ -829,7 +841,7 @@ class ArenaService:
                     trace=trace,
                 )
                 eval_result: ArenaEvalResult | None = None
-                if self._evaluator is not None:
+                if should_run_eval and self._evaluator is not None:
                     refreshed = await self._update_run_side(
                         run_id=run_id,
                         session_id=session_id,
@@ -875,6 +887,7 @@ class ArenaService:
                         response_text=full_text,
                         metrics=metrics,
                         side_config=config_override,
+                        clear_eval_result=(request.run_eval is False),
                     )
                 await queue.put(("done", {"run_id": str(run_id), "side": request.side}))
             finally:
@@ -906,6 +919,7 @@ class ArenaService:
         metrics: SideMetrics,
         side_config: dict[str, object] | None = None,
         return_run: bool = False,
+        clear_eval_result: bool = False,
     ) -> ArenaRun | None:
         try:
             async with self._session_factory() as session:
@@ -926,6 +940,8 @@ class ArenaService:
                     run.metrics_b = metrics.model_dump(mode="json")
                     if side_config is not None:
                         run.config_b = side_config
+                if clear_eval_result:
+                    run.eval_result = None
                 await session.commit()
                 return run if return_run else None
         except Exception as exc:

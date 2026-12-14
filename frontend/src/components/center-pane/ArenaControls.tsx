@@ -20,6 +20,7 @@ import { PipelineConfigDrawer } from "./PipelineConfigDrawer";
 export type ExperimentPresetId =
   | "models"
   | "strategies"
+  | "clean_baseline"
   | "hybrid_vs_dense"
   | "rerank_on_vs_off"
   | "hydration_on_vs_off"
@@ -177,6 +178,12 @@ export function ArenaControls({
         ? "Compare two different ways of splitting your document using the same AI model."
         : "Add and finish indexing at least 2 strategies on this document to unlock this preset.",
       presetDisabled: !canCompareStrategies,
+    },
+    {
+      id: "clean_baseline",
+      label: "Clean Baseline",
+      tooltip:
+        "Disable FlashRank reranking, Parent Hydration, Metadata Headers, and OR keyword fallback to benchmark a clean baseline.",
     },
     {
       id: "hybrid_vs_dense",

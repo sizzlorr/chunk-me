@@ -56,6 +56,8 @@ def get_retrieval_service(
         reranker=reranker,
         candidate_multiplier=settings.retrieval_candidate_multiplier,
         min_candidates=settings.retrieval_min_candidates,
+        rerank_pool_multiplier=settings.retrieval_rerank_pool_multiplier,
+        min_rerank_pool=settings.retrieval_min_rerank_pool,
         rerank_timeout_seconds=settings.flashrank_timeout_seconds,
     )
 
@@ -90,6 +92,7 @@ async def retrieve_document_chunks(
             fts_length_norm=payload.fts_length_norm,
             candidate_multiplier=payload.candidate_multiplier,
             min_candidates=payload.min_candidates,
+            rerank_pool_size=payload.rerank_pool_size,
             max_context_tokens=payload.max_context_tokens,
             session_id=session.session_id,
         )

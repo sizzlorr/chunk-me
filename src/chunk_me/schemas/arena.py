@@ -43,7 +43,7 @@ class SidePipelineConfig(BaseModel):
 
     retrieval_mode: RetrievalMode = "hybrid_rrf"
     use_reranker: bool = True
-    top_k: int = Field(default=5, ge=1, le=20)
+    top_k: int = Field(default=5, ge=1, le=25)
     max_context_tokens: int | None = Field(default=None, ge=64, le=128_000)
     hydrate_parents: bool = True
     rerank_target: RerankTarget = "child"
@@ -54,6 +54,7 @@ class SidePipelineConfig(BaseModel):
     fts_length_norm: bool = False
     candidate_multiplier: int | None = Field(default=None, ge=1, le=20)
     min_candidates: int | None = Field(default=None, ge=5, le=200)
+    rerank_pool_size: int | None = Field(default=None, ge=1, le=200)
 
     strict_citations: bool = True
     context_order: ContextOrder = "relevance"
@@ -78,6 +79,7 @@ class SidePipelineConfig(BaseModel):
             self.fts_length_norm,
             self.candidate_multiplier,
             self.min_candidates,
+            self.rerank_pool_size,
             self.context_order,
         )
 
@@ -94,7 +96,7 @@ class ArenaStreamRequest(BaseModel):
     index_b_id: UUID | None = None
     model_a: str = Field(min_length=1, max_length=128)
     model_b: str | None = Field(default=None, max_length=128)
-    top_k: int = Field(default=5, ge=1, le=20)
+    top_k: int = Field(default=5, ge=1, le=25)
     use_reranker: bool = True
     rrf_k: int = Field(default=60, ge=1, le=1000)
     temperature: float = Field(default=0.2, ge=0.0, le=1.5)
@@ -136,7 +138,11 @@ class ArenaStreamRequest(BaseModel):
                     f"model_comparison requires a valid allowlisted model_b (got {self.model_b!r})."
                 )
             self.index_b_id = None
-            if (
+            if self.config_a is not None and self.config_b is None:
+                self.config_b = self.config_a.model_copy(deep=True)
+            elif self.config_b is not None and self.config_a is None:
+                self.config_a = self.config_b.model_copy(deep=True)
+            elif (
                 self.config_a is not None
                 and self.config_b is not None
                 and self.config_a != self.config_b
@@ -156,7 +162,11 @@ class ArenaStreamRequest(BaseModel):
                     "strategy_comparison requires a single shared model "
                     "(model_b must match model_a)."
                 )
-            if (
+            if self.config_a is not None and self.config_b is None:
+                self.config_b = self.config_a.model_copy(deep=True)
+            elif self.config_b is not None and self.config_a is None:
+                self.config_a = self.config_b.model_copy(deep=True)
+            elif (
                 self.config_a is not None
                 and self.config_b is not None
                 and self.config_a != self.config_b
@@ -217,6 +227,7 @@ class ArenaRetrySideRequest(BaseModel):
     model: str | None = Field(default=None, max_length=128)
     temperature: float | None = Field(default=None, ge=0.0, le=1.5)
     judge_model: str | None = Field(default=None, max_length=128)
+    run_eval: bool | None = None
     config: SidePipelineConfig | None = None
 
     @model_validator(mode="after")

@@ -39,9 +39,10 @@ def _group_sentences_into_windows(
     text: str,
     *,
     target_tokens: int,
+    threshold: int = _LARGE_DOC_SENTENCE_THRESHOLD,
 ) -> list[tuple[str, int, int]]:
     """Coalesce adjacent sentences into bounded probe windows for large documents."""
-    if len(sentences) <= _LARGE_DOC_SENTENCE_THRESHOLD:
+    if threshold == 0 or len(sentences) <= threshold:
         return list(sentences)
 
     windows: list[tuple[str, int, int]] = []
@@ -91,8 +92,22 @@ class SemanticChunker:
         if not raw_sentences:
             return []
 
-        probe_target = max(48, min(96, self._config.min_chunk_size // 2))
-        sentences = _group_sentences_into_windows(raw_sentences, text, target_tokens=probe_target)
+        probe_threshold = (
+            _LARGE_DOC_SENTENCE_THRESHOLD
+            if self._config.probe_window_threshold is None
+            else self._config.probe_window_threshold
+        )
+        probe_target = (
+            self._config.probe_window_tokens
+            if self._config.probe_window_tokens is not None
+            else max(48, min(96, self._config.min_chunk_size // 2))
+        )
+        sentences = _group_sentences_into_windows(
+            raw_sentences,
+            text,
+            target_tokens=probe_target,
+            threshold=probe_threshold,
+        )
         if len(sentences) == 1:
             sent_text, start, end = sentences[0]
             return [
@@ -161,10 +176,15 @@ class SemanticChunker:
             adj_end = end - trailing
             token_count = count_tokens(stripped)
             if max_size is not None and token_count > max_size:
+                fallback_overlap = (
+                    self._config.chunk_overlap
+                    if self._config.chunk_overlap is not None
+                    else min(64, max_size // 8)
+                )
                 sub_spans = split_text_recursive_with_offsets(
                     stripped,
                     chunk_size=max_size,
-                    chunk_overlap=min(64, max_size // 8),
+                    chunk_overlap=min(fallback_overlap, max(0, max_size - 1)),
                     separators=DEFAULT_SEPARATORS,
                     base_offset=adj_start,
                 )

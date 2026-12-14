@@ -29,7 +29,12 @@ from chunk_me.schemas.arena import (
     RetrievalSnapshot,
     SidePipelineConfig,
 )
-from chunk_me.schemas.retrieval import RetrievalTelemetry, RetrievedChunk, RetrieveResponse
+from chunk_me.schemas.retrieval import (
+    RetrievalTelemetry,
+    RetrievedChunk,
+    RetrieveRequest,
+    RetrieveResponse,
+)
 from chunk_me.services.arena import (
     ArenaRunNotFoundError,
     ArenaService,
@@ -2009,3 +2014,281 @@ async def test_arena_run_eval_false_skips_judge_and_langfuse_span() -> None:
     assert judge_stub.calls == 0
     assert len(saved_runs) == 1
     assert saved_runs[0].eval_result is None
+
+
+def test_arena_single_side_config_mirroring_and_aligned_top_k_bounds() -> None:
+    """Single-side config mirrors across shared-pipeline modes and top_k max=25 aligns."""
+    doc_id = uuid4()
+    idx_a = uuid4()
+    idx_b = uuid4()
+
+    custom_cfg = SidePipelineConfig(top_k=25, rerank_pool_size=35, fts_mode="strict_only")
+    assert custom_cfg.top_k == 25
+    assert custom_cfg.rerank_pool_size == 35
+    assert SidePipelineConfig(rerank_pool_size=12).retrieval_key() != custom_cfg.retrieval_key()
+
+    req_model_a_only = ArenaStreamRequest(
+        document_id=doc_id,
+        mode="model_comparison",
+        query="Explain RRF",
+        index_a_id=idx_a,
+        model_a="gemini-3.5-flash-lite",
+        model_b="openai/gpt-4o-mini",
+        top_k=25,
+        config_a=custom_cfg,
+    )
+    assert req_model_a_only.resolved_configs() == (custom_cfg, custom_cfg)
+
+    req_strat_b_only = ArenaStreamRequest(
+        document_id=doc_id,
+        mode="strategy_comparison",
+        query="Explain RRF",
+        index_a_id=idx_a,
+        index_b_id=idx_b,
+        model_a="gemini-3.5-flash-lite",
+        config_b=custom_cfg,
+    )
+    assert req_strat_b_only.resolved_configs() == (custom_cfg, custom_cfg)
+
+    req_retrieve = RetrieveRequest(
+        query="Explain RRF", index_id=idx_a, top_k=25, rerank_pool_size=40
+    )
+    assert req_retrieve.top_k == 25
+    assert req_retrieve.rerank_pool_size == 40
+
+    with pytest.raises(ValidationError):
+        SidePipelineConfig(top_k=26)
+    with pytest.raises(ValidationError):
+        RetrieveRequest(query="Explain RRF", index_id=idx_a, top_k=26)
+    with pytest.raises(ValidationError):
+        ArenaStreamRequest(
+            document_id=doc_id,
+            mode="ablation",
+            query="Explain RRF",
+            index_a_id=idx_a,
+            model_a="gemini-3.5-flash-lite",
+            top_k=26,
+        )
+
+
+async def test_arena_forwards_rerank_pool_size_and_retry_side_run_eval_parity() -> None:
+    """Arena forwards rerank_pool_size and stream_retry_side honors run_eval parity."""
+    from pydantic import BaseModel
+
+    from chunk_me.services.evaluator import ArenaEvaluator
+    from chunk_me.services.llm.base import LLMResult
+
+    doc_id = uuid4()
+    idx_a = uuid4()
+    seen_rerank_pool_sizes: list[int | None] = []
+
+    class _PoolSpyRetrieval:
+        async def ensure_index_ready(self, *_args: Any, **_kwargs: Any) -> None:
+            return None
+
+        async def retrieve(self, *_args: Any, **kwargs: Any) -> RetrieveResponse:
+            raw_pool = kwargs.get("rerank_pool_size")
+            seen_rerank_pool_sizes.append(raw_pool if isinstance(raw_pool, int) else None)
+            return _sample_retrieval_response(doc_id, idx_a, "recursive")
+
+    class _StreamingProvider:
+        async def stream(self, **_kwargs: Any) -> AsyncIterator[LLMStreamEvent]:
+            yield LLMStreamEvent(delta="Retry answer [1].")
+            yield LLMStreamEvent(
+                is_final=True, input_tokens=20, output_tokens=5, finish_reason="stop"
+            )
+
+    class _CountingJudge:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def generate_structured[T: BaseModel](
+            self,
+            *,
+            prompt: str,
+            system_prompt: str,
+            response_model: type[T],
+            model: str | None = None,
+            temperature: float = 0.0,
+        ) -> LLMResult[T]:
+            _ = (prompt, system_prompt, model, temperature)
+            self.calls += 1
+            parsed = response_model.model_validate(
+                {
+                    "abstention": "none",
+                    "unsupported_claims": [],
+                    "missing_details": [],
+                    "notes": "Grounded",
+                    "faithfulness": 0.95,
+                    "answer_relevancy": 0.92,
+                    "citation_accuracy": 1.0,
+                }
+            )
+            return LLMResult(
+                parsed=parsed,
+                raw_text="{}",
+                model="gemini-3.5-flash-lite",
+                input_tokens=10,
+                output_tokens=10,
+            )
+
+    saved_runs: list[ArenaRun] = []
+    judge_stub = _CountingJudge()
+    service = ArenaService(
+        session_factory=_make_recording_session_factory(saved_runs),
+        retrieval_service=_PoolSpyRetrieval(),  # type: ignore[arg-type]
+        providers={"gemini": _StreamingProvider()},
+        evaluator=ArenaEvaluator(llm_provider=judge_stub),
+    )
+
+    # 1. Verify rerank_pool_size forwards to HybridRetrievalService.retrieve()
+    req = ArenaStreamRequest(
+        document_id=doc_id,
+        mode="ablation",
+        query="What is RRF?",
+        index_a_id=idx_a,
+        index_b_id=idx_a,
+        model_a="gemini-3.5-flash-lite",
+        config_a=SidePipelineConfig(rerank_pool_size=42),
+        config_b=SidePipelineConfig(rerank_pool_size=15),
+        run_eval=False,
+    )
+    _ = [frame async for frame in service.stream_run(req, session_id="sess-pool")]
+    assert seen_rerank_pool_sizes == [42, 15]
+    assert judge_stub.calls == 0
+
+    def _make_stored_run(
+        *,
+        eval_result: dict[str, Any] | None,
+        error_b: str | None = None,
+    ) -> ArenaRun:
+        return ArenaRun(
+            id=uuid4(),
+            session_id="sess-retry",
+            document_id=doc_id,
+            mode="model_comparison",
+            query="What is RRF?",
+            index_a_id=idx_a,
+            index_b_id=None,
+            model_a="gemini-3.5-flash-lite",
+            model_b="gemini-3.5-flash-lite",
+            retrieval_a=_sample_retrieval_response(doc_id, idx_a, "recursive").model_dump(
+                mode="json", exclude={"document_id", "index_id", "query"}
+            ),
+            retrieval_b=None,
+            response_a="Side A [1].",
+            response_b="" if error_b else "Side B [1].",
+            metrics_a={
+                "side": "a",
+                "model": "gemini-3.5-flash-lite",
+                "ttft_ms": 20.0,
+                "total_ms": 50.0,
+                "input_tokens": 20,
+                "output_tokens": 5,
+                "cost_usd": 0.0,
+                "error": None,
+            },
+            metrics_b={
+                "side": "b",
+                "model": "gemini-3.5-flash-lite",
+                "ttft_ms": None if error_b else 20.0,
+                "total_ms": 50.0,
+                "input_tokens": 0 if error_b else 20,
+                "output_tokens": 0 if error_b else 5,
+                "cost_usd": 0.0,
+                "error": error_b,
+            },
+            eval_result=eval_result,
+            created_at=datetime.now(tz=UTC),
+        )
+
+    def _make_retry_service(run_row: ArenaRun) -> ArenaService:
+        class _RunSession:
+            async def scalar(self, _stmt: Any) -> ArenaRun:
+                return run_row
+
+            async def commit(self) -> None:
+                return None
+
+        @asynccontextmanager
+        async def _ctx() -> AsyncIterator[Any]:
+            yield _RunSession()
+
+        return ArenaService(
+            session_factory=_ctx,  # type: ignore[arg-type]
+            retrieval_service=_PoolSpyRetrieval(),  # type: ignore[arg-type]
+            providers={"gemini": _StreamingProvider()},
+            evaluator=ArenaEvaluator(llm_provider=judge_stub),
+        )
+
+    # 2. run_eval=False skips judge and clears stale eval_result
+    stale_eval = {"winner": "a", "reasoning": "old"}
+    run_clear = _make_stored_run(eval_result=stale_eval)
+    frames_no_eval = _parse_sse_frames(
+        "".join(
+            [
+                f
+                async for f in _make_retry_service(run_clear).stream_retry_side(
+                    run_id=run_clear.id,
+                    request=ArenaRetrySideRequest(side="b", run_eval=False),
+                    session_id="sess-retry",
+                )
+            ]
+        )
+    )
+    assert "eval_result" not in [name for name, _ in frames_no_eval]
+    assert run_clear.eval_result is None
+    assert judge_stub.calls == 0
+
+    # 3. Omitted run_eval skips judge when original run succeeded without eval
+    run_unjudged_ok = _make_stored_run(eval_result=None, error_b=None)
+    frames_omitted_skip = _parse_sse_frames(
+        "".join(
+            [
+                f
+                async for f in _make_retry_service(run_unjudged_ok).stream_retry_side(
+                    run_id=run_unjudged_ok.id,
+                    request=ArenaRetrySideRequest(side="b"),
+                    session_id="sess-retry",
+                )
+            ]
+        )
+    )
+    assert "eval_result" not in [name for name, _ in frames_omitted_skip]
+    assert judge_stub.calls == 0
+
+    # 4. Omitted run_eval runs judge when recovering a failed side
+    run_failed_b = _make_stored_run(eval_result=None, error_b="429 rate limit")
+    frames_recover_eval = _parse_sse_frames(
+        "".join(
+            [
+                f
+                async for f in _make_retry_service(run_failed_b).stream_retry_side(
+                    run_id=run_failed_b.id,
+                    request=ArenaRetrySideRequest(side="b"),
+                    session_id="sess-retry",
+                )
+            ]
+        )
+    )
+    assert "eval_result" in [name for name, _ in frames_recover_eval]
+    assert run_failed_b.eval_result is not None
+    assert judge_stub.calls == 2
+
+    # 5. Explicit run_eval=True runs judge even on previously unjudged healthy run
+    run_explicit_eval = _make_stored_run(eval_result=None, error_b=None)
+    frames_explicit_eval = _parse_sse_frames(
+        "".join(
+            [
+                f
+                async for f in _make_retry_service(run_explicit_eval).stream_retry_side(
+                    run_id=run_explicit_eval.id,
+                    request=ArenaRetrySideRequest(side="b", run_eval=True),
+                    session_id="sess-retry",
+                )
+            ]
+        )
+    )
+    assert "eval_result" in [name for name, _ in frames_explicit_eval]
+    assert run_explicit_eval.eval_result is not None
+    assert judge_stub.calls == 4

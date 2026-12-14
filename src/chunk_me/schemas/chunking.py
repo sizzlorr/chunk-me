@@ -72,14 +72,23 @@ class SemanticConfig(BaseModel):
     breakpoint_threshold: float = Field(default=0.75, ge=0.1, le=0.99)
     min_chunk_size: int = Field(default=128, ge=16, le=4096)
     max_chunk_size: int | None = Field(default=None, ge=64, le=8192)
+    probe_window_threshold: int | None = Field(default=None, ge=0, le=10_000)
+    probe_window_tokens: int | None = Field(default=None, ge=16, le=512)
+    chunk_overlap: int | None = Field(default=None, ge=0, le=4096)
     contextual_prefix: bool = False
     embedding_provider: EmbeddingProviderName = "gemini"
 
     @model_validator(mode="after")
     def validate_size_bounds(self) -> "SemanticConfig":
-        """Ensure min_chunk_size does not exceed optional max_chunk_size."""
+        """Ensure min_chunk_size and chunk_overlap stay within optional max_chunk_size."""
         if self.max_chunk_size is not None and self.min_chunk_size > self.max_chunk_size:
             raise ValueError("min_chunk_size must be less than or equal to max_chunk_size")
+        if (
+            self.max_chunk_size is not None
+            and self.chunk_overlap is not None
+            and self.chunk_overlap >= self.max_chunk_size
+        ):
+            raise ValueError("chunk_overlap must be strictly less than max_chunk_size")
         return self
 
 
@@ -91,9 +100,18 @@ class MarkdownConfig(BaseModel):
     strategy: Literal["markdown"] = "markdown"
     headers_to_split_on: list[str] = Field(default_factory=lambda: ["#", "##", "###"])
     max_chunk_size: int = Field(default=800, ge=64, le=8192)
+    chunk_overlap: int | None = Field(default=None, ge=0, le=4096)
     strip_headers: bool = False
+    repeat_section_header: bool = False
     contextual_prefix: bool = False
     embedding_provider: EmbeddingProviderName = "gemini"
+
+    @model_validator(mode="after")
+    def validate_overlap_lt_max_size(self) -> "MarkdownConfig":
+        """Ensure optional sub-split overlap is strictly smaller than max_chunk_size."""
+        if self.chunk_overlap is not None and self.chunk_overlap >= self.max_chunk_size:
+            raise ValueError("chunk_overlap must be strictly less than max_chunk_size")
+        return self
 
     @field_validator("headers_to_split_on")
     @classmethod
@@ -126,9 +144,21 @@ ChunkingConfigAdapter: TypeAdapter[ChunkingConfig] = TypeAdapter(ChunkingConfig)
 def compute_config_hash(config: ChunkingConfig) -> str:
     """Return a deterministic SHA-256 hex digest for any ``ChunkingConfig`` variant."""
     payload = config.model_dump(mode="json")
-    # Omit default "gemini" so existing pre-M8+ indexes keep identical canonical hashes.
+    # Omit default "gemini" and default-off optional fields to keep canonical hashes stable.
     if payload.get("embedding_provider") == "gemini":
         payload.pop("embedding_provider", None)
+    if payload.get("strategy") == "markdown":
+        if payload.get("repeat_section_header") is False:
+            payload.pop("repeat_section_header", None)
+        if payload.get("chunk_overlap") is None:
+            payload.pop("chunk_overlap", None)
+    elif payload.get("strategy") == "semantic":
+        if payload.get("probe_window_threshold") is None:
+            payload.pop("probe_window_threshold", None)
+        if payload.get("probe_window_tokens") is None:
+            payload.pop("probe_window_tokens", None)
+        if payload.get("chunk_overlap") is None:
+            payload.pop("chunk_overlap", None)
     canonical_json = json.dumps(
         payload,
         sort_keys=True,
