@@ -59,10 +59,12 @@ Follow [references/e2e-smoke.md](./references/e2e-smoke.md):
 2. **If Postgres or Redis is unreachable:**
    - Do **not** fail silently or hang. Record Playwright E2E as `SKIPPED (Postgres/Redis not running locally)` and add `"Start Postgres/Redis and re-run local E2E smoke test"` to the Remaining Action Items in Step 7.
 3. **If reachable:**
+   - Pick a free localhost port in `8010..8099` (never collide with or kill pre-existing user servers on `:8000` or `:5173`).
    - Run `uv run alembic upgrade head`.
-   - Launch FastAPI (`uvicorn` on `:8000`) and Vite (`npm run dev` on `:5173`) as daemon background tasks (`IsDaemon: true`).
-   - Wait for `/api/v1/health` and Vite `/` readiness, then execute the Playwright MCP smoke checks (`/api/v1/health`, `/results`, passcode login -> Workbench, zero console/page errors, and feature-specific UI/API flow).
-   - **Mandatory cleanup:** Always terminate both daemon tasks (`manage_task` `kill`) and call `browser_close` in all paths (pass or fail).
+   - Launch **one** FastAPI daemon serving the built SPA from `frontend/dist` (`SERVE_STATIC=true STATIC_DIR=frontend/dist FLASHRANK_PREWARM=false uv run uvicorn chunk_me.main:app --host 127.0.0.1 --port <PORT>`, `IsDaemon: true`).
+   - Run bounded `curl --max-time 5` HTTP/API pre-flight checks (`/api/v1/health`, `/results`, `/data/results.json`, `/`, plus auth + `/api/v1/documents`) before opening the browser.
+   - Run bounded Playwright navigation (`waitUntil: "domcontentloaded"`, `timeout: 15000` via `browser_run_code_unsafe`, avoiding bare `browser_navigate`) for `/results`, passcode login -> Workbench, feature-specific UI checks, and zero console/page errors. If Playwright MCP is locked/unresponsive, record HTTP/API smoke as `PASSED` and browser E2E as `SKIPPED (Playwright MCP unavailable/locked: <error>)` and continue.
+   - **Mandatory cleanup:** Always terminate the started FastAPI daemon (`manage_task` `kill`) and call `browser_close` (best-effort) in all paths (pass or fail).
 
 ---
 

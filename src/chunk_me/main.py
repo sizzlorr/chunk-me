@@ -165,6 +165,8 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         reranker=reranker,
         candidate_multiplier=settings.retrieval_candidate_multiplier,
         min_candidates=settings.retrieval_min_candidates,
+        rerank_pool_multiplier=settings.retrieval_rerank_pool_multiplier,
+        min_rerank_pool=settings.retrieval_min_rerank_pool,
         rerank_timeout_seconds=settings.flashrank_timeout_seconds,
     )
     arena_service = ArenaService(

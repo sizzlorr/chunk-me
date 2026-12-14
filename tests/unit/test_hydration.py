@@ -303,12 +303,14 @@ async def test_retrieval_modes_child_rerank_and_token_budget_with_fake_session()
     class _FakeSession:
         def __init__(self) -> None:
             self.executed_sql: list[str] = []
+            self.executed_params: list[dict[str, Any]] = []
 
         async def scalar(self, _stmt: Any) -> DocumentIndex:
             return index_row
 
-        async def execute(self, stmt: Any, _params: Any = None) -> _FakeExecResult:
+        async def execute(self, stmt: Any, params: Any = None) -> _FakeExecResult:
             self.executed_sql.append(str(stmt))
+            self.executed_params.append(dict(params or {}))
             return _FakeExecResult()
 
         async def scalars(self, _stmt: Any) -> list[Chunk]:
@@ -360,3 +362,31 @@ async def test_retrieval_modes_child_rerank_and_token_budget_with_fake_session()
     assert res_dense.telemetry.hydration_enabled is False
     assert [c.chunk_id for c in res_dense.chunks] == [child2_id, child1_id]
     assert all(c.chunk_level == "child" for c in res_dense.chunks)
+
+    # 3. fts_mode="strict_only" disables relaxed OR fallback params
+    await service.retrieve(
+        session,  # type: ignore[arg-type]
+        document_id=doc_id,
+        index_id=index_id,
+        query="exact query terms",
+        top_k=5,
+        retrieval_mode="sparse_only",
+        fts_mode="strict_only",
+    )
+    last_params = session.executed_params[-1]
+    assert last_params["always_or"] is False
+    assert last_params["allow_or_fallback"] is False
+    assert last_params["relaxed_query_text"] == ""
+
+    # 4. Non-parent_child index reports hydration_enabled=False even when hydrate_parents=True
+    index_row.strategy = "recursive"
+    res_non_pc = await service.retrieve(
+        session,  # type: ignore[arg-type]
+        document_id=doc_id,
+        index_id=index_id,
+        query="exact query terms",
+        top_k=5,
+        retrieval_mode="sparse_only",
+        hydrate_parents=True,
+    )
+    assert res_non_pc.telemetry.hydration_enabled is False

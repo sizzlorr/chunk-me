@@ -39,9 +39,10 @@ def _group_sentences_into_windows(
     text: str,
     *,
     target_tokens: int,
+    threshold: int = _LARGE_DOC_SENTENCE_THRESHOLD,
 ) -> list[tuple[str, int, int]]:
     """Coalesce adjacent sentences into bounded probe windows for large documents."""
-    if len(sentences) <= _LARGE_DOC_SENTENCE_THRESHOLD:
+    if threshold == 0 or len(sentences) <= threshold:
         return list(sentences)
 
     windows: list[tuple[str, int, int]] = []
@@ -91,62 +92,65 @@ class SemanticChunker:
         if not raw_sentences:
             return []
 
-        probe_target = max(48, min(96, self._config.min_chunk_size // 2))
-        sentences = _group_sentences_into_windows(raw_sentences, text, target_tokens=probe_target)
-        if len(sentences) == 1:
-            sent_text, start, end = sentences[0]
-            return [
-                ChunkDraft(
-                    chunk_index=0,
-                    content=sent_text,
-                    token_count=count_tokens(sent_text),
-                    chunk_level="standard",
-                    page_number=resolve_page_number(start, page_map),
-                    start_char=start,
-                    end_char=end,
-                )
-            ]
-
-        vectors = await self._embedding_provider.embed_texts(
-            [sent for sent, _, _ in sentences],
-            task_type="SEMANTIC_SIMILARITY",
+        probe_threshold = (
+            _LARGE_DOC_SENTENCE_THRESHOLD
+            if self._config.probe_window_threshold is None
+            else self._config.probe_window_threshold
         )
-        distances = _compute_adjacent_cosine_distances(vectors)
+        probe_target = (
+            self._config.probe_window_tokens
+            if self._config.probe_window_tokens is not None
+            else max(48, min(96, self._config.min_chunk_size // 2))
+        )
+        sentences = _group_sentences_into_windows(
+            raw_sentences,
+            text,
+            target_tokens=probe_target,
+            threshold=probe_threshold,
+        )
+        if len(sentences) == 1:
+            merged_groups: list[tuple[int, int]] = [(sentences[0][1], sentences[0][2])]
+        else:
+            vectors = await self._embedding_provider.embed_texts(
+                [sent for sent, _, _ in sentences],
+                task_type="SEMANTIC_SIMILARITY",
+            )
+            distances = _compute_adjacent_cosine_distances(vectors)
 
-        split_indices: set[int] = set()
-        if float(np.ptp(distances)) > 1e-9:
-            threshold = float(np.quantile(distances, self._config.breakpoint_threshold))
-            for idx, dist in enumerate(distances):
-                if float(dist) > threshold:
-                    split_indices.add(idx)
+            split_indices: set[int] = set()
+            if float(np.ptp(distances)) > 1e-9:
+                threshold = float(np.quantile(distances, self._config.breakpoint_threshold))
+                for idx, dist in enumerate(distances):
+                    if float(dist) > threshold:
+                        split_indices.add(idx)
 
-        # Group sentence spans between semantic breakpoints.
-        raw_groups: list[tuple[int, int]] = []
-        group_start = sentences[0][1]
-        for idx, (_, _, sent_end) in enumerate(sentences):
-            if idx in split_indices:
-                raw_groups.append((group_start, sent_end))
-                group_start = sentences[idx + 1][1]
-        raw_groups.append((group_start, sentences[-1][2]))
+            # Group sentence spans between semantic breakpoints.
+            raw_groups: list[tuple[int, int]] = []
+            group_start = sentences[0][1]
+            for idx, (_, _, sent_end) in enumerate(sentences):
+                if idx in split_indices:
+                    raw_groups.append((group_start, sent_end))
+                    group_start = sentences[idx + 1][1]
+            raw_groups.append((group_start, sentences[-1][2]))
 
-        # Merge undersized groups forward (or into the preceding group at tail).
-        merged_groups: list[tuple[int, int]] = []
-        pending_start: int | None = None
-        for g_start, g_end in raw_groups:
-            cur_start = pending_start if pending_start is not None else g_start
-            cur_text = text[cur_start:g_end].strip()
-            if count_tokens(cur_text) < self._config.min_chunk_size:
-                pending_start = cur_start
-                continue
-            merged_groups.append((cur_start, g_end))
-            pending_start = None
+            # Merge undersized groups forward (or into the preceding group at tail).
+            merged_groups = []
+            pending_start: int | None = None
+            for g_start, g_end in raw_groups:
+                cur_start = pending_start if pending_start is not None else g_start
+                cur_text = text[cur_start:g_end].strip()
+                if count_tokens(cur_text) < self._config.min_chunk_size:
+                    pending_start = cur_start
+                    continue
+                merged_groups.append((cur_start, g_end))
+                pending_start = None
 
-        if pending_start is not None:
-            if merged_groups:
-                prev_start, _ = merged_groups[-1]
-                merged_groups[-1] = (prev_start, raw_groups[-1][1])
-            else:
-                merged_groups.append((pending_start, raw_groups[-1][1]))
+            if pending_start is not None:
+                if merged_groups:
+                    prev_start, _ = merged_groups[-1]
+                    merged_groups[-1] = (prev_start, raw_groups[-1][1])
+                else:
+                    merged_groups.append((pending_start, raw_groups[-1][1]))
 
         drafts: list[ChunkDraft] = []
         max_size = self._config.max_chunk_size
@@ -161,10 +165,15 @@ class SemanticChunker:
             adj_end = end - trailing
             token_count = count_tokens(stripped)
             if max_size is not None and token_count > max_size:
+                fallback_overlap = (
+                    self._config.chunk_overlap
+                    if self._config.chunk_overlap is not None
+                    else min(64, max_size // 8)
+                )
                 sub_spans = split_text_recursive_with_offsets(
                     stripped,
                     chunk_size=max_size,
-                    chunk_overlap=min(64, max_size // 8),
+                    chunk_overlap=min(fallback_overlap, max(0, max_size - 1)),
                     separators=DEFAULT_SEPARATORS,
                     base_offset=adj_start,
                 )

@@ -24,6 +24,15 @@ import { StrategyForm, type EmbeddingProviderAvailability } from "./StrategyForm
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 const ALLOWED_EXTENSIONS = [".pdf", ".md", ".txt"];
 
+const CLEAN_BASELINE_CHUNKING_CONFIG: ChunkingConfig = {
+  strategy: "recursive",
+  chunk_size: 512,
+  chunk_overlap: 64,
+  separators: ["\n\n", "\n", ". ", " ", ""],
+  contextual_prefix: false,
+  embedding_provider: "gemini",
+};
+
 function formatStrategyLabel(strategy: ChunkingConfig["strategy"]): string {
   switch (strategy) {
     case "parent_child":
@@ -70,6 +79,7 @@ export function LeftPane({
   const [retryingIndexId, setRetryingIndexId] = useState<string | null>(null);
   const [pendingConfirm, setPendingConfirm] = useState<PendingDeleteConfirm | null>(null);
   const [useAlternativeConfig, setUseAlternativeConfig] = useState(false);
+  const [useCleanBaseline, setUseCleanBaseline] = useState(false);
   const [draggingFile, setDraggingFile] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [recommendationsByDoc, setRecommendationsByDoc] = useState<
@@ -266,6 +276,7 @@ export function LeftPane({
       const createdIndex = await apiClient.approveDocumentIndex(documentId, config);
       upsertIndexOnDocument(createdIndex);
       setUseAlternativeConfig(false);
+      setUseCleanBaseline(false);
     } catch (err) {
       setError(err instanceof ApiError ? err.detail : "Failed to approve Profiler config.");
     } finally {
@@ -336,6 +347,7 @@ export function LeftPane({
 
   useEffect(() => {
     setUseAlternativeConfig(false);
+    setUseCleanBaseline(false);
   }, [selectedDocId]);
 
   useEffect(() => {
@@ -493,38 +505,59 @@ export function LeftPane({
                   <div className="text-sm font-semibold text-amber-200">
                     Human-in-the-Loop Approval
                   </div>
-                  {activeRecommendation?.alternative_config && (
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
                       disabled={approving}
-                      onClick={() => setUseAlternativeConfig((prev) => !prev)}
+                      onClick={() => {
+                        const next = !useCleanBaseline;
+                        setUseCleanBaseline(next);
+                        if (next) {
+                          setUseAlternativeConfig(false);
+                        }
+                      }}
                       className={`rounded-lg border px-2 py-1 text-[11px] font-medium transition disabled:opacity-50 ${
-                        useAlternativeConfig
-                          ? "border-cyan-400/50 bg-cyan-500/20 text-cyan-200 hover:bg-cyan-500/30"
-                          : "border-amber-400/40 bg-amber-500/15 text-amber-100 hover:border-amber-300/60 hover:bg-amber-500/25"
+                        useCleanBaseline
+                          ? "border-emerald-400/50 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30"
+                          : "border-slate-700 bg-slate-900/80 text-slate-300 hover:border-slate-500 hover:text-white"
                       }`}
                     >
-                      {useAlternativeConfig
-                        ? `Back to ${formatStrategyLabel(activeRecommendation.recommended_config.strategy)}`
-                        : `Switch to ${formatStrategyLabel(activeRecommendation.alternative_config.strategy)}`}
+                      {useCleanBaseline ? "Profiler Config" : "Clean Baseline"}
                     </button>
-                  )}
+                    {activeRecommendation?.alternative_config && (
+                      <button
+                        type="button"
+                        disabled={approving}
+                        onClick={() => {
+                          setUseCleanBaseline(false);
+                          setUseAlternativeConfig((prev) => !prev);
+                        }}
+                        className={`rounded-lg border px-2 py-1 text-[11px] font-medium transition disabled:opacity-50 ${
+                          useAlternativeConfig
+                            ? "border-cyan-400/50 bg-cyan-500/20 text-cyan-200 hover:bg-cyan-500/30"
+                            : "border-amber-400/40 bg-amber-500/15 text-amber-100 hover:border-amber-300/60 hover:bg-amber-500/25"
+                        }`}
+                      >
+                        {useAlternativeConfig
+                          ? `Back to ${formatStrategyLabel(activeRecommendation.recommended_config.strategy)}`
+                          : `Switch to ${formatStrategyLabel(activeRecommendation.alternative_config.strategy)}`}
+                      </button>
+                    )}
+                  </div>
                 </div>
                 <p className="text-xs leading-relaxed text-amber-100/80">
                   Review or customize the Profiler Agent&apos;s chunking and embedding settings
                   before starting background indexing.
                 </p>
                 <StrategyForm
-                  key={`${selectedDocument.id}-${activeRecommendation ? "hydrated" : "fallback"}`}
+                  key={`${selectedDocument.id}-${activeRecommendation ? "hydrated" : "fallback"}-${useCleanBaseline ? "baseline" : "rec"}`}
                   initialConfig={
-                    (useAlternativeConfig && activeRecommendation?.alternative_config
-                      ? activeRecommendation.alternative_config
-                      : activeRecommendation?.recommended_config) ?? {
-                      strategy: "recursive",
-                      chunk_size: 512,
-                      chunk_overlap: 64,
-                      separators: ["\n\n", "\n", ". ", " ", ""],
-                    }
+                    useCleanBaseline
+                      ? CLEAN_BASELINE_CHUNKING_CONFIG
+                      : ((useAlternativeConfig && activeRecommendation?.alternative_config
+                          ? activeRecommendation.alternative_config
+                          : activeRecommendation?.recommended_config) ??
+                        CLEAN_BASELINE_CHUNKING_CONFIG)
                   }
                   submitLabel="Approve & Index"
                   submitting={approving}

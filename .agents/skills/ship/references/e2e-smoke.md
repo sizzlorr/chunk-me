@@ -6,63 +6,107 @@ Run this procedure during `ship` Step 3 inside the feature worktree.
 
 ## 1. Prerequisite Check (Postgres & Redis)
 
-Probe TCP connectivity for local Postgres and Redis (default `127.0.0.1:5432` and `127.0.0.1:6379`, or the host/port configured in `.env`):
+Probe TCP connectivity for the configured Postgres and Redis targets (resolved via `get_settings()`, falling back to `127.0.0.1:5432` and `127.0.0.1:6379`). If the sandbox blocks `uv` or localhost/network sockets, retry this single probe command with `BypassSandbox: true`:
 
 ```bash
 uv run python -c "
 import socket
-for name, port in [('postgres', 5432), ('redis', 6379)]:
-    with socket.socket() as s:
-        s.settimeout(0.5)
+from urllib.parse import urlparse
+from chunk_me.core.config import get_settings
+
+s = get_settings()
+db = urlparse(s.database_url.get_secret_value())
+rd = urlparse(s.redis_url.get_secret_value())
+targets = [
+    ('postgres', db.hostname or '127.0.0.1', db.port or 5432),
+    ('redis', rd.hostname or '127.0.0.1', rd.port or 6379),
+]
+for name, host, port in targets:
+    with socket.socket() as sock:
+        sock.settimeout(2.0)
         try:
-            s.connect(('127.0.0.1', port))
-            print(f'{name}: reachable')
+            sock.connect((host, port))
+            print(f'{name}: reachable ({host}:{port})')
         except OSError as exc:
-            raise SystemExit(f'{name}:{port} unreachable: {exc}')
+            raise SystemExit(f'{name}:{host}:{port} unreachable: {exc}')
 "
 ```
 
-If either service is unreachable, **skip** the live Playwright E2E suite cleanly and record `"Start local Postgres + Redis (docker compose up -d) and re-run E2E smoke test"` in the Remaining Action Items.
+If either service is unreachable, **skip** the live E2E suite cleanly, record `SKIPPED (Postgres/Redis not running locally)`, add `"Start local Postgres + Redis (docker compose up -d) and re-run E2E smoke test"` to the Remaining Action Items in Step 7, and continue `ship` Steps 4–7.
 
 ---
 
-## 2. Database Migration & Daemon Startup
+## 2. Dynamic Free Port & Single-Server Static SPA Startup
 
-1. Apply migrations in the worktree:
+Do **not** assume ports `8000` or `5173` are free (developer dev servers may already bind them), and do **not** start the Vite dev server (Step 2 already ran `cd frontend && npm run build`, and Vite HMR WebSockets / hardcoded `localhost:8000` proxy cause port/hang conflicts).
+
+1. Pick an unbound localhost port starting from `8010` (`8010..8099`):
+   ```bash
+   uv run python -c "
+   import socket
+   for port in range(8010, 8100):
+       with socket.socket() as s:
+           try:
+               s.bind(('127.0.0.1', port))
+               print(port)
+               break
+           except OSError:
+               continue
+   else:
+       raise SystemExit('No free port in 8010..8099')
+   "
+   ```
+2. Apply migrations in the worktree:
    ```bash
    uv run alembic upgrade head
    ```
-2. Start **FastAPI** as a daemon (`IsDaemon: true`, `WaitMsBeforeAsync: 1000`):
+3. Start **one** FastAPI daemon serving the freshly built SPA directly (`IsDaemon: true`, `WaitMsBeforeAsync: 1000`):
    ```bash
-   uv run uvicorn chunk_me.main:app --host 127.0.0.1 --port 8000
-   ```
-3. Start **Vite frontend** as a daemon (`IsDaemon: true`, `WaitMsBeforeAsync: 1000`):
-   ```bash
-   cd frontend && npm run dev -- --host 127.0.0.1 --port 5173
-   ```
-4. Poll HTTP readiness (up to ~15s) before opening the browser:
-   ```bash
-   curl -fsS http://127.0.0.1:8000/api/v1/health
-   curl -fsS http://127.0.0.1:5173/ >/dev/null
+   SERVE_STATIC=true STATIC_DIR=frontend/dist FLASHRANK_PREWARM=false uv run uvicorn chunk_me.main:app --host 127.0.0.1 --port <PORT>
    ```
 
 ---
 
-## 3. Playwright MCP Verification Checklist
+## 3. Mandatory Bounded HTTP + API Pre-flight (Before Playwright MCP)
 
-Use the Playwright MCP tools (`browser_navigate`, `browser_snapshot`, `browser_fill_form`, `browser_click`, `browser_console_messages`, `browser_network_requests`, `browser_close`):
+Run bounded `curl --max-time 5 -fsS` checks against the running server before touching Playwright MCP:
 
-1. **Public Results Route:** Navigate to `http://127.0.0.1:5173/results` (or verify route loads without auth error).
-2. **Passcode Gate -> Workbench:** Navigate to `http://127.0.0.1:5173/`, enter the configured local `DEMO_PASSCODE` (from `.env`, default `chunkme-demo` in `.env.example`), submit, and verify the Workbench UI renders.
-3. **Feature Smoke Check:** Exercise the primary UI/API surface introduced or modified by the current feature (using `browser_snapshot` + `browser_click` / `browser_network_requests` to verify expected status codes `2xx`).
-4. **Console & Network Cleanliness:** Call `browser_console_messages` and verify zero uncaught `error` logs or unexpected `5xx` responses.
+1. Health & static routes:
+   ```bash
+   curl --max-time 5 -fsS http://127.0.0.1:<PORT>/api/v1/health
+   curl --max-time 5 -fsS http://127.0.0.1:<PORT>/results >/dev/null
+   curl --max-time 5 -fsS http://127.0.0.1:<PORT>/data/results.json >/dev/null
+   curl --max-time 5 -fsS http://127.0.0.1:<PORT>/ >/dev/null
+   ```
+   Verify `/api/v1/health` returns HTTP 200 with `"status":"ok"`.
+2. Live auth + documents API check (reading local `DEMO_PASSCODE` from `.env` without printing it):
+   - `POST http://127.0.0.1:<PORT>/api/v1/auth/login` with `{"passcode": "<DEMO_PASSCODE>"}` -> HTTP 200 with Bearer `access_token`.
+   - `GET http://127.0.0.1:<PORT>/api/v1/documents` with `Authorization: Bearer <token>` -> HTTP 200.
+
+If any pre-flight check fails or times out, stop immediately, kill the FastAPI daemon, and report the exact failure — do **not** invoke Playwright against an unhealthy server.
 
 ---
 
-## 4. Mandatory Teardown
+## 4. Hang-Proof Playwright MCP Verification Checklist
 
-Always execute cleanup even if a Playwright step fails:
+**Never call bare `browser_navigate` for initial navigation**, because Playwright MCP's `browser_navigate` has no `timeout` or `waitUntil` option and can hang indefinitely on `load` or a locked Chromium user-data profile.
 
-1. Call `browser_close` to close the Playwright browser session.
-2. Call `manage_task` (`Action: "kill"`) on both the FastAPI and Vite daemon task IDs.
-3. Confirm ports `8000` and `5173` are no longer bound.
+Instead, use `browser_run_code_unsafe` with explicit hard timeouts (`{ waitUntil: "domcontentloaded", timeout: 15000 }`):
+
+1. Attach `page.on("pageerror", ...)` and `page.on("console", ...)` error collectors (filtering console `type() === "error"`).
+2. **Public Results Route:** Navigate to `http://127.0.0.1:<PORT>/results` with `{ waitUntil: "domcontentloaded", timeout: 15000 }`, wait for the benchmark heading / dataset load (`timeout: 15000`), and verify zero console/page errors.
+3. **Passcode Gate -> Workbench:** Navigate to `http://127.0.0.1:<PORT>/` with `{ waitUntil: "domcontentloaded", timeout: 15000 }`, enter `DEMO_PASSCODE` into the passcode gate, submit, and wait for the Workbench UI to render (`timeout: 15000`).
+4. **Feature Smoke Check:** Exercise the primary UI/API surface introduced or modified by the current feature and verify zero uncaught `error` console logs, zero `pageerror` events, and zero unexpected `5xx` responses.
+
+**Graceful Fallback if Playwright MCP Is Locked/Unavailable:**
+If Playwright MCP fails to launch/connect (for example, Chromium user-data profile locked by a stalled browser process) or throws a transport error, do **not** hang or retry in a loop. Record the live HTTP/API smoke check as `PASSED`, record Playwright browser E2E as `SKIPPED (Playwright MCP unavailable/locked: <exact error>)`, add remediation (e.g., closing stalled Playwright Chromium processes or clearing its profile lock) to Remaining Action Items, run Mandatory Teardown below, and continue `ship` Steps 4–7.
+
+---
+
+## 5. Mandatory Teardown
+
+Always execute cleanup even if a Playwright or pre-flight step fails:
+
+1. Call `browser_close` (best-effort; ignore errors if the browser never opened).
+2. Call `manage_task` (`Action: "kill"`) on the started FastAPI daemon task ID.
+3. Confirm `<PORT>` is no longer bound (never kill pre-existing user servers on `:8000` or `:5173`).

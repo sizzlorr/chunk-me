@@ -6,7 +6,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 RetrievalMode = Literal["hybrid_rrf", "dense_only", "sparse_only"]
-FtsMode = Literal["strict_with_or_fallback", "always_or"]
+FtsMode = Literal["strict_only", "strict_with_or_fallback", "always_or"]
 RerankTarget = Literal["child", "parent"]
 
 
@@ -29,6 +29,7 @@ class RetrieveRequest(BaseModel):
     fts_length_norm: bool = False
     candidate_multiplier: int | None = Field(default=None, ge=1, le=20)
     min_candidates: int | None = Field(default=None, ge=5, le=200)
+    rerank_pool_size: int | None = Field(default=None, ge=1, le=200)
     max_context_tokens: int | None = Field(default=None, ge=64, le=128_000)
 
     @field_validator("query")
@@ -78,6 +79,10 @@ class RetrievalTelemetry(BaseModel):
     fused_candidates: int
     hydrated_candidates: int
     reranker_enabled: bool
+    rerank_candidates: int = 0
+    reranker_model: str | None = None
+    reranker_max_length: int | None = None
+    rerank_timed_out: bool = False
     strategy: str
     retrieval_mode: RetrievalMode = "hybrid_rrf"
     hydration_enabled: bool = True

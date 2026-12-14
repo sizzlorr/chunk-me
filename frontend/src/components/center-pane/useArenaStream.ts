@@ -2,11 +2,13 @@ import { useCallback, useRef, useState } from "react";
 import { loadStoredAuth, triggerUnauthorized } from "../../api/client";
 import type {
   ArenaEvalResult,
+  ArenaRetrySideRequest,
   ArenaRunRead,
   ArenaSide,
   ArenaStreamRequest,
   RetrievalSnapshot,
   SideMetrics,
+  SidePipelineConfig,
 } from "../../api/types";
 
 interface RunStartedPayload {
@@ -58,6 +60,14 @@ class SseHttpError extends Error {
 export interface RetryTarget {
   runId: string;
   side: ArenaSide;
+}
+
+export interface RetryOptions {
+  judgeModel?: string | null;
+  overrideModel?: string | null;
+  config?: SidePipelineConfig | null;
+  temperature?: number | null;
+  runEval?: boolean;
 }
 
 export interface RetryCallbacks {
@@ -392,8 +402,7 @@ export function useArenaStream() {
       runId: string,
       side: ArenaSide,
       callbacks: RetryCallbacks,
-      judgeModel?: string | null,
-      overrideModel?: string | null
+      options?: RetryOptions
     ) => {
       abortControllerRef.current?.abort();
       const controller = new AbortController();
@@ -405,18 +414,29 @@ export function useArenaStream() {
         return;
       }
 
+      const judgeModel = options?.judgeModel;
+      const overrideModel = options?.overrideModel;
+      const config = options?.config;
+      const temperature = options?.temperature;
+      const runEval = options?.runEval;
+
       setStreaming(true);
       setRetryingTarget({ runId, side });
       setStreamError(null);
 
+      const retryPayload: ArenaRetrySideRequest = {
+        side,
+        ...(judgeModel ? { judge_model: judgeModel } : {}),
+        ...(overrideModel ? { model: overrideModel } : {}),
+        ...(config ? { config } : {}),
+        ...(temperature !== null && temperature !== undefined ? { temperature } : {}),
+        ...(runEval !== undefined ? { run_eval: runEval } : {}),
+      };
+
       try {
         await consumeSsePost(
           `/api/v1/arena/runs/${encodeURIComponent(runId)}/retry-side`,
-          {
-            side,
-            ...(judgeModel ? { judge_model: judgeModel } : {}),
-            ...(overrideModel ? { model: overrideModel } : {}),
-          },
+          retryPayload,
           auth.token,
           controller.signal,
           (eventName, rawJson) => {
@@ -429,7 +449,9 @@ export function useArenaStream() {
               }
               case "metrics": {
                 callbacks.onMetrics(parsed as SideMetrics);
-                setEvaluating(true);
+                if (runEval !== false) {
+                  setEvaluating(true);
+                }
                 break;
               }
               case "eval_result": {

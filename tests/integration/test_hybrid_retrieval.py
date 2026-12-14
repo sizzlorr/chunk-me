@@ -529,6 +529,21 @@ async def test_hybrid_rrf_uses_relaxed_or_sparse_fallback_on_verbose_query(
         assert len(response.chunks) == 1
         assert response.chunks[0].sparse_score is not None
         assert response.chunks[0].sparse_score > 0.0
+
+        async with pg_session_factory() as session:
+            strict_only_response = await service.retrieve(
+                session,
+                document_id=doc_id,
+                index_id=index_id,
+                query="How does pgvector cosine similarity work alongside nonexistenttokenxyz?",
+                top_k=5,
+                use_reranker=False,
+                retrieval_mode="sparse_only",
+                fts_mode="strict_only",
+                session_id="relaxed-or-session",
+            )
+        assert strict_only_response.telemetry.sparse_candidates == 0
+        assert strict_only_response.chunks == []
     finally:
         async with pg_session_factory() as session:
             row = await session.get(Document, doc_id)
