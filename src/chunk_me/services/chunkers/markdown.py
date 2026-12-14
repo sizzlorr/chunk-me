@@ -97,7 +97,11 @@ class MarkdownHeaderChunker:
             sections.append((current_section_path, section_start, offset))
 
         drafts: list[ChunkDraft] = []
-        base_overlap = min(64, self._config.max_chunk_size // 8)
+        base_overlap = (
+            self._config.chunk_overlap
+            if self._config.chunk_overlap is not None
+            else min(64, self._config.max_chunk_size // 8)
+        )
         for section_path, s_start, s_end in sections:
             raw_section = text[s_start:s_end]
             stripped_section = raw_section.strip()
@@ -123,7 +127,13 @@ class MarkdownHeaderChunker:
                 )
             else:
                 prefix = (
-                    f"[{section_path}]\n" if section_path and not self._config.strip_headers else ""
+                    f"[{section_path}]\n"
+                    if (
+                        self._config.repeat_section_header
+                        and section_path
+                        and not self._config.strip_headers
+                    )
+                    else ""
                 )
                 prefix_tokens = count_tokens(prefix) if prefix else 0
                 if prefix_tokens >= self._config.max_chunk_size // 2:

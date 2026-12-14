@@ -75,10 +75,10 @@ class Settings(BaseSettings):
     flashrank_max_length: int = Field(default=512, ge=64, le=2048)
     flashrank_timeout_seconds: float = Field(default=8.0, gt=0.0)
     flashrank_prewarm: bool = True
-    retrieval_default_top_k: int = Field(default=5, ge=1, le=50)
-    retrieval_rrf_k: int = Field(default=60, ge=1, le=1000)
     retrieval_candidate_multiplier: int = Field(default=4, ge=1, le=20)
     retrieval_min_candidates: int = Field(default=30, ge=5, le=200)
+    retrieval_rerank_pool_multiplier: int = Field(default=3, ge=1, le=20)
+    retrieval_min_rerank_pool: int = Field(default=20, ge=1, le=200)
 
     # LangGraph Profiler Agent & Session Lifecycle (Milestone 4)
     profiler_model: str = "gemini-3.5-flash-lite"

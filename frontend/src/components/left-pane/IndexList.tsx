@@ -8,6 +8,7 @@ import type {
   IndexJobStatus,
 } from "../../api/types";
 import { ProviderIcon } from "../center-pane/ModelSelect";
+import { formatChunkingAdvancedTags } from "../../utils/pipelineConfig";
 import { Tooltip } from "../ui/Tooltip";
 import { StrategyForm, type EmbeddingProviderAvailability } from "./StrategyForm";
 
@@ -31,20 +32,25 @@ const DEFAULT_SECOND_STRATEGY: ChunkingConfig = {
 };
 
 function describeConfig(config: ChunkingConfig): string {
-  const prefixTag = config.contextual_prefix ? " · +prefix" : "";
+  const extraTags = [
+    ...formatChunkingAdvancedTags(config),
+    ...(config.contextual_prefix ? ["+prefix"] : []),
+  ]
+    .map((tag) => ` · ${tag}`)
+    .join("");
   switch (config.strategy) {
     case "recursive":
-      return `size=${config.chunk_size}, overlap=${config.chunk_overlap}${prefixTag}`;
+      return `size=${config.chunk_size}, overlap=${config.chunk_overlap}${extraTags}`;
     case "parent_child": {
       const pOverlap = config.parent_overlap ? `, p_overlap=${config.parent_overlap}` : "";
-      return `parent=${config.parent_chunk_size}${pOverlap}, child=${config.child_chunk_size}${prefixTag}`;
+      return `parent=${config.parent_chunk_size}${pOverlap}, child=${config.child_chunk_size}${extraTags}`;
     }
     case "semantic": {
       const maxCap = config.max_chunk_size ? `, max=${config.max_chunk_size}` : "";
-      return `threshold=${config.breakpoint_threshold}, min=${config.min_chunk_size}${maxCap}${prefixTag}`;
+      return `threshold=${config.breakpoint_threshold}, min=${config.min_chunk_size}${maxCap}${extraTags}`;
     }
     case "markdown":
-      return `${config.headers_to_split_on.join(" ")} · max=${config.max_chunk_size}${prefixTag}`;
+      return `${config.headers_to_split_on.join(" ")} · max=${config.max_chunk_size}${extraTags}`;
   }
 }
 

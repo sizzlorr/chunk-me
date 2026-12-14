@@ -105,6 +105,16 @@ class HydratedCandidate:
     raw_rank: int
 
 
+@dataclass(frozen=True, slots=True)
+class _RerankOutcome:
+    """Internal reranking result with pool size and timeout observability."""
+
+    chunks: list[RetrievedChunk]
+    applied: bool
+    candidates_scored: int
+    timed_out: bool
+
+
 def hydrate_parent_child_candidates(
     candidates: Sequence[FusedCandidate],
     parents_by_id: Mapping[UUID, ParentChunkData],
@@ -255,7 +265,13 @@ relaxed_sparse AS (
     FROM chunks
     WHERE index_id = :index_id
       AND embedding IS NOT NULL
-      AND (CAST(:always_or AS boolean) OR NOT EXISTS (SELECT 1 FROM strict_sparse))
+      AND (
+          CAST(:always_or AS boolean)
+          OR (
+              CAST(:allow_or_fallback AS boolean)
+              AND NOT EXISTS (SELECT 1 FROM strict_sparse)
+          )
+      )
       AND CAST(:relaxed_query_text AS text) <> ''
       AND tsv @@ websearch_to_tsquery('english', :relaxed_query_text)
     ORDER BY ts_rank_cd(
@@ -346,7 +362,13 @@ relaxed_sparse AS (
     FROM chunks
     WHERE index_id = :index_id
       AND embedding IS NOT NULL
-      AND (CAST(:always_or AS boolean) OR NOT EXISTS (SELECT 1 FROM strict_sparse))
+      AND (
+          CAST(:always_or AS boolean)
+          OR (
+              CAST(:allow_or_fallback AS boolean)
+              AND NOT EXISTS (SELECT 1 FROM strict_sparse)
+          )
+      )
       AND CAST(:relaxed_query_text AS text) <> ''
       AND tsv @@ websearch_to_tsquery('english', :relaxed_query_text)
     ORDER BY ts_rank_cd(
@@ -438,6 +460,7 @@ class HybridRetrievalService:
         fts_length_norm: bool = False,
         candidate_multiplier: int | None = None,
         min_candidates: int | None = None,
+        rerank_pool_size: int | None = None,
         max_context_tokens: int | None = None,
         near_miss_k: int = 3,
         session_id: str | None = None,
@@ -497,22 +520,25 @@ class HybridRetrievalService:
         reranker_active = bool(use_reranker and self._reranker is not None)
         rerank_started = time.perf_counter()
         if reranker_active and hydrate_parents and parents_by_id and rerank_target == "child":
-            ranked_chunks, reranker_applied = await self._apply_child_rerank_then_hydrate(
+            rerank_outcome = await self._apply_child_rerank_then_hydrate(
                 query=query,
                 fused_candidates=fused_candidates,
                 parents_by_id=parents_by_id,
                 pre_rerank_hydrated=hydrated,
                 top_k=top_k,
                 return_k=fetch_k,
+                rerank_pool_size=rerank_pool_size,
             )
         else:
-            ranked_chunks, reranker_applied = await self._apply_reranking(
+            rerank_outcome = await self._apply_reranking(
                 query=query,
                 hydrated=hydrated,
                 top_k=top_k,
                 return_k=fetch_k,
                 use_reranker=reranker_active,
+                rerank_pool_size=rerank_pool_size,
             )
+        ranked_chunks = rerank_outcome.chunks
         rerank_ms = (
             (time.perf_counter() - rerank_started) * 1000.0 if reranker_active and hydrated else 0.0
         )
@@ -536,6 +562,12 @@ class HybridRetrievalService:
         dense_count = sum(1 for item in fused_candidates if item.dense_score is not None)
         sparse_count = sum(1 for item in fused_candidates if item.sparse_score is not None)
         context_tokens = sum(chunk.token_count for chunk in final_chunks)
+        reranker_model, reranker_max_length = (
+            self._get_reranker_metadata()
+            if reranker_active and rerank_outcome.candidates_scored > 0
+            else (None, None)
+        )
+        hydration_enabled = bool(hydrate_parents and index_row.strategy == "parent_child")
 
         telemetry = RetrievalTelemetry(
             embed_ms=round(embed_ms, 2),
@@ -546,10 +578,14 @@ class HybridRetrievalService:
             sparse_candidates=sparse_count,
             fused_candidates=len(fused_candidates),
             hydrated_candidates=len(hydrated),
-            reranker_enabled=reranker_applied,
+            reranker_enabled=rerank_outcome.applied,
+            rerank_candidates=rerank_outcome.candidates_scored,
+            reranker_model=reranker_model,
+            reranker_max_length=reranker_max_length,
+            rerank_timed_out=rerank_outcome.timed_out,
             strategy=index_row.strategy,
             retrieval_mode=retrieval_mode,
-            hydration_enabled=hydrate_parents,
+            hydration_enabled=hydration_enabled,
             context_tokens=context_tokens,
         )
         return RetrieveResponse(
@@ -634,6 +670,8 @@ class HybridRetrievalService:
         embedding_dimensions: int | None = None,
     ) -> list[FusedCandidate]:
         always_or = fts_mode == "always_or"
+        allow_or_fallback = fts_mode != "strict_only"
+        relaxed_query_text = "" if fts_mode == "strict_only" else build_relaxed_or_query(query_text)
         ts_norm = 1 if fts_length_norm else 0
         vector_dims = embedding_dimensions or self._embedding_provider.dimensions
 
@@ -654,11 +692,12 @@ class HybridRetrievalService:
             params = {
                 "index_id": index_id,
                 "query_text": query_text,
-                "relaxed_query_text": build_relaxed_or_query(query_text),
+                "relaxed_query_text": relaxed_query_text,
                 "candidate_k": candidate_k,
                 "rrf_k": rrf_k,
                 "sparse_weight": sparse_weight,
                 "always_or": always_or,
+                "allow_or_fallback": allow_or_fallback,
                 "ts_norm": ts_norm,
             }
         else:
@@ -669,13 +708,14 @@ class HybridRetrievalService:
             params = {
                 "index_id": index_id,
                 "query_text": query_text,
-                "relaxed_query_text": build_relaxed_or_query(query_text),
+                "relaxed_query_text": relaxed_query_text,
                 "query_vec": query_vec,
                 "candidate_k": candidate_k,
                 "rrf_k": rrf_k,
                 "dense_weight": dense_weight,
                 "sparse_weight": sparse_weight,
                 "always_or": always_or,
+                "allow_or_fallback": allow_or_fallback,
                 "ts_norm": ts_norm,
             }
 
@@ -767,6 +807,29 @@ class HybridRetrievalService:
                 break
         return budgeted
 
+    def _resolve_rerank_pool_size(
+        self,
+        *,
+        top_k: int,
+        rerank_pool_size: int | None,
+    ) -> int:
+        if rerank_pool_size is not None:
+            return max(1, rerank_pool_size)
+        return max(top_k * self._rerank_pool_multiplier, self._min_rerank_pool)
+
+    def _get_reranker_metadata(self) -> tuple[str | None, int | None]:
+        if self._reranker is None:
+            return None, None
+        raw_model = getattr(self._reranker, "model_name", None)
+        raw_max_len = getattr(self._reranker, "max_length", None)
+        model_name = raw_model if isinstance(raw_model, str) else None
+        max_length = (
+            raw_max_len
+            if isinstance(raw_max_len, int) and not isinstance(raw_max_len, bool)
+            else None
+        )
+        return model_name, max_length
+
     async def _apply_child_rerank_then_hydrate(
         self,
         *,
@@ -776,12 +839,21 @@ class HybridRetrievalService:
         pre_rerank_hydrated: Sequence[HydratedCandidate],
         top_k: int,
         return_k: int | None = None,
-    ) -> tuple[list[RetrievedChunk], bool]:
+        rerank_pool_size: int | None = None,
+    ) -> _RerankOutcome:
         limit = return_k if return_k is not None else top_k
         if not fused_candidates or self._reranker is None:
-            return self._rrf_fallback(pre_rerank_hydrated, limit), False
+            return _RerankOutcome(
+                chunks=self._rrf_fallback(pre_rerank_hydrated, limit),
+                applied=False,
+                candidates_scored=0,
+                timed_out=False,
+            )
 
-        pool_size = max(top_k * self._rerank_pool_multiplier, self._min_rerank_pool)
+        pool_size = self._resolve_rerank_pool_size(
+            top_k=top_k,
+            rerank_pool_size=rerank_pool_size,
+        )
         child_pool = list(fused_candidates[:pool_size])
         try:
             async with asyncio.timeout(self._rerank_timeout_seconds):
@@ -799,7 +871,12 @@ class HybridRetrievalService:
                 timeout_seconds=self._rerank_timeout_seconds,
                 pool_size=len(child_pool),
             )
-            return self._rrf_fallback(pre_rerank_hydrated, limit), False
+            return _RerankOutcome(
+                chunks=self._rrf_fallback(pre_rerank_hydrated, limit),
+                applied=False,
+                candidates_scored=len(child_pool),
+                timed_out=True,
+            )
 
         raw_rank_by_chunk_id = {item.chunk_id: item.raw_rank for item in pre_rerank_hydrated}
         by_child_id = {str(item.chunk_id): item for item in child_pool}
@@ -874,7 +951,12 @@ class HybridRetrievalService:
             if len(results) >= limit:
                 break
 
-        return results, True
+        return _RerankOutcome(
+            chunks=results,
+            applied=True,
+            candidates_scored=len(child_pool),
+            timed_out=False,
+        )
 
     async def _apply_reranking(
         self,
@@ -884,15 +966,29 @@ class HybridRetrievalService:
         top_k: int,
         use_reranker: bool,
         return_k: int | None = None,
-    ) -> tuple[list[RetrievedChunk], bool]:
+        rerank_pool_size: int | None = None,
+    ) -> _RerankOutcome:
         limit = return_k if return_k is not None else top_k
         if not hydrated:
-            return [], False
+            return _RerankOutcome(
+                chunks=[],
+                applied=False,
+                candidates_scored=0,
+                timed_out=False,
+            )
 
         if not use_reranker or self._reranker is None:
-            return self._rrf_fallback(hydrated, limit), False
+            return _RerankOutcome(
+                chunks=self._rrf_fallback(hydrated, limit),
+                applied=False,
+                candidates_scored=0,
+                timed_out=False,
+            )
 
-        pool_size = max(top_k * self._rerank_pool_multiplier, self._min_rerank_pool)
+        pool_size = self._resolve_rerank_pool_size(
+            top_k=top_k,
+            rerank_pool_size=rerank_pool_size,
+        )
         pool = hydrated[:pool_size]
         try:
             async with asyncio.timeout(self._rerank_timeout_seconds):
@@ -907,7 +1003,12 @@ class HybridRetrievalService:
                 timeout_seconds=self._rerank_timeout_seconds,
                 pool_size=len(pool),
             )
-            return self._rrf_fallback(hydrated, limit), False
+            return _RerankOutcome(
+                chunks=self._rrf_fallback(hydrated, limit),
+                applied=False,
+                candidates_scored=len(pool),
+                timed_out=True,
+            )
 
         by_id = {str(item.chunk_id): item for item in pool}
         results: list[RetrievedChunk] = []
@@ -935,4 +1036,9 @@ class HybridRetrievalService:
                     final_rank=final_rank,
                 )
             )
-        return results, True
+        return _RerankOutcome(
+            chunks=results,
+            applied=True,
+            candidates_scored=len(pool),
+            timed_out=False,
+        )

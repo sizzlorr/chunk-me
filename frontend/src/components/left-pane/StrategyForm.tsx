@@ -18,12 +18,14 @@ interface StrategyFormProps {
   onCancel?: () => void;
 }
 
+const DEFAULT_RECURSIVE_SEPARATORS = ["\n\n", "\n", ". ", " ", ""];
+
 const DEFAULT_CONFIGS: Record<ChunkingStrategy, ChunkingConfig> = {
   recursive: {
     strategy: "recursive",
     chunk_size: 512,
     chunk_overlap: 64,
-    separators: ["\n\n", "\n", ". ", " ", ""],
+    separators: [...DEFAULT_RECURSIVE_SEPARATORS],
     contextual_prefix: false,
   },
   parent_child: {
@@ -39,18 +41,38 @@ const DEFAULT_CONFIGS: Record<ChunkingStrategy, ChunkingConfig> = {
     breakpoint_threshold: 0.75,
     min_chunk_size: 128,
     max_chunk_size: null,
+    probe_window_threshold: null,
+    probe_window_tokens: null,
+    chunk_overlap: null,
     contextual_prefix: false,
   },
   markdown: {
     strategy: "markdown",
     headers_to_split_on: ["#", "##", "###"],
     max_chunk_size: 800,
+    chunk_overlap: null,
     strip_headers: false,
+    repeat_section_header: false,
     contextual_prefix: false,
   },
 };
 
-const ATX_HEADER_OPTIONS = ["#", "##", "###", "####"];
+const ATX_HEADER_OPTIONS = ["#", "##", "###", "####", "#####", "######"];
+
+function parseSeparatorsInput(raw: string): string[] | null {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed) || parsed.length === 0) {
+      return null;
+    }
+    if (!parsed.every((item): item is string => typeof item === "string")) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
 
 function validateConfig(config: ChunkingConfig): string | null {
   switch (config.strategy) {
@@ -60,6 +82,9 @@ function validateConfig(config: ChunkingConfig): string | null {
       }
       if (config.chunk_overlap < 0 || config.chunk_overlap >= config.chunk_size) {
         return "chunk_overlap must be >= 0 and strictly less than chunk_size.";
+      }
+      if (config.separators.length === 0) {
+        return "separators must contain at least one separator string.";
       }
       return null;
     case "parent_child":
@@ -77,8 +102,8 @@ function validateConfig(config: ChunkingConfig): string | null {
       if (config.breakpoint_threshold < 0.1 || config.breakpoint_threshold > 0.99) {
         return "breakpoint_threshold must be between 0.10 and 0.99.";
       }
-      if (config.min_chunk_size < 16) {
-        return "min_chunk_size must be at least 16 tokens.";
+      if (config.min_chunk_size < 16 || config.min_chunk_size > 4096) {
+        return "min_chunk_size must be between 16 and 4096 tokens.";
       }
       if (
         config.max_chunk_size !== null &&
@@ -89,6 +114,31 @@ function validateConfig(config: ChunkingConfig): string | null {
       ) {
         return "max_chunk_size must be between 64 and 8192 tokens and >= min_chunk_size.";
       }
+      if (
+        config.probe_window_threshold !== null &&
+        config.probe_window_threshold !== undefined &&
+        (config.probe_window_threshold < 0 || config.probe_window_threshold > 10000)
+      ) {
+        return "probe_window_threshold must be between 0 and 10000 sentences.";
+      }
+      if (
+        config.probe_window_tokens !== null &&
+        config.probe_window_tokens !== undefined &&
+        (config.probe_window_tokens < 16 || config.probe_window_tokens > 512)
+      ) {
+        return "probe_window_tokens must be between 16 and 512 tokens.";
+      }
+      if (
+        config.chunk_overlap !== null &&
+        config.chunk_overlap !== undefined &&
+        (config.chunk_overlap < 0 ||
+          config.chunk_overlap > 4096 ||
+          (config.max_chunk_size !== null &&
+            config.max_chunk_size !== undefined &&
+            config.chunk_overlap >= config.max_chunk_size))
+      ) {
+        return "chunk_overlap must be between 0 and 4096 and strictly less than max_chunk_size.";
+      }
       return null;
     case "markdown":
       if (config.headers_to_split_on.length === 0) {
@@ -96,6 +146,15 @@ function validateConfig(config: ChunkingConfig): string | null {
       }
       if (config.max_chunk_size < 64 || config.max_chunk_size > 8192) {
         return "max_chunk_size must be between 64 and 8192 tokens.";
+      }
+      if (
+        config.chunk_overlap !== null &&
+        config.chunk_overlap !== undefined &&
+        (config.chunk_overlap < 0 ||
+          config.chunk_overlap > 4096 ||
+          config.chunk_overlap >= config.max_chunk_size)
+      ) {
+        return "chunk_overlap must be between 0 and 4096 and strictly less than max_chunk_size.";
       }
       return null;
   }
@@ -113,6 +172,13 @@ export function StrategyForm({
     ...initialConfig,
     embedding_provider: initialConfig.embedding_provider ?? "gemini",
   }));
+  const [showAdvanced, setShowAdvanced] = useState(false);
+  const [separatorsText, setSeparatorsText] = useState(() =>
+    initialConfig.strategy === "recursive"
+      ? JSON.stringify(initialConfig.separators)
+      : JSON.stringify(DEFAULT_RECURSIVE_SEPARATORS)
+  );
+  const [separatorsError, setSeparatorsError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -120,6 +186,12 @@ export function StrategyForm({
       ...initialConfig,
       embedding_provider: initialConfig.embedding_provider ?? "gemini",
     });
+    if (initialConfig.strategy === "recursive") {
+      setSeparatorsText(JSON.stringify(initialConfig.separators));
+    } else {
+      setSeparatorsText(JSON.stringify(DEFAULT_RECURSIVE_SEPARATORS));
+    }
+    setSeparatorsError(null);
     setError(null);
   }, [initialConfig]);
 
@@ -132,6 +204,12 @@ export function StrategyForm({
       nextStrategy === initialConfig.strategy
         ? initialConfig
         : structuredClone(DEFAULT_CONFIGS[nextStrategy]);
+    if (baseNext.strategy === "recursive") {
+      setSeparatorsText(JSON.stringify(baseNext.separators));
+    } else {
+      setSeparatorsText(JSON.stringify(DEFAULT_RECURSIVE_SEPARATORS));
+    }
+    setSeparatorsError(null);
     setConfig({
       ...baseNext,
       embedding_provider: activeProvider,
@@ -143,6 +221,10 @@ export function StrategyForm({
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (config.strategy === "recursive" && separatorsError) {
+      setError(separatorsError);
+      return;
+    }
     const validationError = validateConfig(config);
     if (validationError) {
       setError(validationError);
@@ -394,9 +476,11 @@ export function StrategyForm({
               value={config.max_chunk_size ?? ""}
               onChange={(event) => {
                 const raw = event.target.value.trim();
+                const nextMax = raw === "" ? null : Number(raw) || 0;
                 setConfig({
                   ...config,
-                  max_chunk_size: raw === "" ? null : Number(raw) || 0,
+                  max_chunk_size: nextMax,
+                  ...(nextMax === null ? { chunk_overlap: null } : {}),
                 });
               }}
               className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-sm text-slate-100 placeholder:text-slate-600"
@@ -413,7 +497,7 @@ export function StrategyForm({
               position="top"
               focusable={false}
               className="mb-1"
-              content="Heading levels (# to ####) that start a new passage while keeping track of its section path."
+              content="Heading levels (# to ######) that start a new passage while keeping track of its section path."
             >
               <span className="cursor-help text-xs text-slate-400 transition-colors hover:text-slate-200">
                 Split on Headers
@@ -472,7 +556,14 @@ export function StrategyForm({
               <input
                 type="checkbox"
                 checked={config.strip_headers}
-                onChange={(event) => setConfig({ ...config, strip_headers: event.target.checked })}
+                onChange={(event) => {
+                  const checked = event.target.checked;
+                  setConfig({
+                    ...config,
+                    strip_headers: checked,
+                    ...(checked ? { repeat_section_header: false } : {}),
+                  });
+                }}
                 className="rounded border-slate-600 bg-slate-900 text-cyan-500"
               />
               <Tooltip
@@ -508,6 +599,216 @@ export function StrategyForm({
           </span>
         </Tooltip>
       </label>
+
+      {config.strategy !== "parent_child" && (
+        <div className="space-y-2 rounded-lg border border-slate-800/80 bg-slate-950/50 px-2.5 py-2">
+          <button
+            type="button"
+            aria-expanded={showAdvanced}
+            onClick={() => setShowAdvanced((prev) => !prev)}
+            className="flex w-full items-center justify-between text-left text-xs font-medium text-slate-400 transition hover:text-slate-200"
+          >
+            <span>Advanced Options</span>
+            <ChevronDown
+              className={`h-3.5 w-3.5 transition-transform ${showAdvanced ? "rotate-180" : ""}`}
+            />
+          </button>
+
+          {showAdvanced && config.strategy === "recursive" && (
+            <div className="space-y-1.5 pt-1">
+              <div className="flex items-center justify-between gap-2">
+                <Tooltip
+                  align="left"
+                  position="top"
+                  focusable={false}
+                  content="Ordered JSON array of separator strings used to split text hierarchically."
+                >
+                  <span className="cursor-help text-[11px] text-slate-400 transition-colors hover:text-slate-200">
+                    Separators (JSON array)
+                  </span>
+                </Tooltip>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const reset = [...DEFAULT_RECURSIVE_SEPARATORS];
+                    setSeparatorsText(JSON.stringify(reset));
+                    setSeparatorsError(null);
+                    setConfig({ ...config, separators: reset });
+                  }}
+                  className="text-[11px] text-cyan-300 transition hover:text-cyan-200"
+                >
+                  Reset
+                </button>
+              </div>
+              <input
+                type="text"
+                aria-label="Separators JSON array"
+                value={separatorsText}
+                onChange={(event) => {
+                  const nextRaw = event.target.value;
+                  setSeparatorsText(nextRaw);
+                  const parsed = parseSeparatorsInput(nextRaw);
+                  if (!parsed) {
+                    setSeparatorsError(
+                      "Enter a valid non-empty JSON array of strings, e.g. [\"\\n\\n\", \"\\n\", \" \", \"\"]."
+                    );
+                    return;
+                  }
+                  setSeparatorsError(null);
+                  setConfig({ ...config, separators: parsed });
+                }}
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-slate-100 focus:border-cyan-500 focus:outline-none"
+              />
+              {separatorsError && (
+                <p className="text-[11px] text-rose-300">{separatorsError}</p>
+              )}
+            </div>
+          )}
+
+          {showAdvanced && config.strategy === "markdown" && (
+            <div className="space-y-2 pt-1">
+              <label className="flex items-center gap-2 text-xs text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={config.repeat_section_header ?? false}
+                  disabled={config.strip_headers}
+                  onChange={(event) =>
+                    setConfig({ ...config, repeat_section_header: event.target.checked })
+                  }
+                  className="rounded border-slate-600 bg-slate-900 text-cyan-500 disabled:opacity-50"
+                />
+                <Tooltip
+                  align="left"
+                  position="top"
+                  focusable={false}
+                  content="Prepend [section_path] to continuation sub-chunks when an oversized section is split (requires Strip headers OFF)."
+                >
+                  <span className="cursor-help transition-colors hover:text-white">
+                    Repeat Section Header
+                  </span>
+                </Tooltip>
+              </label>
+
+              <label className="block space-y-1 text-xs text-slate-400">
+                <Tooltip
+                  align="left"
+                  position="top"
+                  focusable={false}
+                  content="Sub-split token overlap when a section exceeds Max Chunk Size. Leave blank for auto (min(64, max/8)); enter 0 for zero overlap."
+                >
+                  <span className="cursor-help transition-colors hover:text-slate-200">
+                    Sub-split Overlap (tokens)
+                  </span>
+                </Tooltip>
+                <input
+                  type="number"
+                  min={0}
+                  max={4096}
+                  placeholder="Auto (min(64, max/8))"
+                  value={config.chunk_overlap ?? ""}
+                  onChange={(event) => {
+                    const raw = event.target.value.trim();
+                    setConfig({
+                      ...config,
+                      chunk_overlap: raw === "" ? null : Number(raw),
+                    });
+                  }}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm text-slate-100 placeholder:text-slate-600"
+                />
+              </label>
+            </div>
+          )}
+
+          {showAdvanced && config.strategy === "semantic" && (
+            <div className="grid grid-cols-3 gap-2 pt-1">
+              <label className="space-y-1 text-xs text-slate-400">
+                <Tooltip
+                  align="left"
+                  position="top"
+                  focusable={false}
+                  content="Sentence count above which probe windows coalesce sentences. Blank = default (80); 0 = embed every sentence."
+                >
+                  <span className="cursor-help transition-colors hover:text-slate-200">
+                    Probe Threshold
+                  </span>
+                </Tooltip>
+                <input
+                  type="number"
+                  min={0}
+                  max={10000}
+                  placeholder="Default (80)"
+                  value={config.probe_window_threshold ?? ""}
+                  onChange={(event) => {
+                    const raw = event.target.value.trim();
+                    setConfig({
+                      ...config,
+                      probe_window_threshold: raw === "" ? null : Number(raw),
+                    });
+                  }}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-100 placeholder:text-slate-600"
+                />
+              </label>
+
+              <label className="space-y-1 text-xs text-slate-400">
+                <Tooltip
+                  align="center"
+                  position="top"
+                  focusable={false}
+                  content="Target token size per coalesced probe window (16–512). Blank = auto."
+                >
+                  <span className="cursor-help transition-colors hover:text-slate-200">
+                    Probe Tokens
+                  </span>
+                </Tooltip>
+                <input
+                  type="number"
+                  min={16}
+                  max={512}
+                  placeholder="Auto (48–96)"
+                  value={config.probe_window_tokens ?? ""}
+                  onChange={(event) => {
+                    const raw = event.target.value.trim();
+                    setConfig({
+                      ...config,
+                      probe_window_tokens: raw === "" ? null : Number(raw),
+                    });
+                  }}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-100 placeholder:text-slate-600"
+                />
+              </label>
+
+              <label className="space-y-1 text-xs text-slate-400">
+                <Tooltip
+                  align="right"
+                  position="top"
+                  focusable={false}
+                  content="Token overlap when an oversized semantic chunk is split by Max Size. Blank = auto; 0 = none."
+                >
+                  <span className="cursor-help transition-colors hover:text-slate-200">
+                    Split Overlap
+                  </span>
+                </Tooltip>
+                <input
+                  type="number"
+                  min={0}
+                  max={4096}
+                  placeholder={config.max_chunk_size == null ? "Needs Max" : "Auto"}
+                  disabled={config.max_chunk_size == null}
+                  value={config.chunk_overlap ?? ""}
+                  onChange={(event) => {
+                    const raw = event.target.value.trim();
+                    setConfig({
+                      ...config,
+                      chunk_overlap: raw === "" ? null : Number(raw),
+                    });
+                  }}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-100 placeholder:text-slate-600 disabled:cursor-not-allowed disabled:opacity-50"
+                />
+              </label>
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="space-y-1.5">
         <Tooltip

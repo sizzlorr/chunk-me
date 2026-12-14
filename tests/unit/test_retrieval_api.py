@@ -26,6 +26,7 @@ class _StubRetrievalService:
     def __init__(self, *, outcome: RetrieveResponse | Exception) -> None:
         self._outcome = outcome
         self.seen_session_id: str | None = None
+        self.seen_kwargs: dict[str, object] = {}
 
     async def retrieve(
         self,
@@ -38,10 +39,15 @@ class _StubRetrievalService:
         use_reranker: bool = True,
         rrf_k: int = 60,
         session_id: str | None = None,
-        **_extra: object,
+        **extra: object,
     ) -> RetrieveResponse:
-        _ = (document_id, index_id, query, top_k, use_reranker, rrf_k)
+        _ = (document_id, index_id, query, rrf_k)
         self.seen_session_id = session_id
+        self.seen_kwargs = {
+            "top_k": top_k,
+            "use_reranker": use_reranker,
+            **extra,
+        }
         if isinstance(self._outcome, Exception):
             raise self._outcome
         return self._outcome
@@ -175,3 +181,95 @@ async def test_retrieve_maps_domain_errors_and_returns_response(
         assert body["chunks"][0]["raw_rank"] == 2
     finally:
         test_app.dependency_overrides.clear()
+
+
+async def test_retrieve_forwards_rerank_pool_fts_mode_top_k_bounds_and_service_di(
+    test_app: FastAPI,
+    async_client: AsyncClient,
+    test_settings: Settings,
+) -> None:
+    """Retrieve route forwards rerank_pool_size & fts_mode, enforces top_k<=25, and reuses DI."""
+    from types import SimpleNamespace
+
+    from chunk_me.services.retrieval import HybridRetrievalService
+
+    doc_id = uuid4()
+    idx_id = uuid4()
+    headers = _auth_header(test_settings, session_id="sess-di")
+    canned = RetrieveResponse(
+        document_id=doc_id,
+        index_id=idx_id,
+        query="q",
+        chunks=[],
+        telemetry=RetrievalTelemetry(
+            embed_ms=1.0,
+            db_search_ms=1.0,
+            rerank_ms=0.0,
+            total_ms=2.0,
+            dense_candidates=0,
+            sparse_candidates=0,
+            fused_candidates=0,
+            hydrated_candidates=0,
+            reranker_enabled=False,
+            strategy="recursive",
+        ),
+    )
+    stub = _StubRetrievalService(outcome=canned)
+    test_app.dependency_overrides[get_db_session] = _dummy_db
+    test_app.dependency_overrides[get_retrieval_service] = lambda: stub
+    try:
+        bad_top_k = await async_client.post(
+            f"/api/v1/documents/{doc_id}/retrieve",
+            headers=headers,
+            json={"query": "hello", "index_id": str(idx_id), "top_k": 26},
+        )
+        assert bad_top_k.status_code == 422
+
+        ok_resp = await async_client.post(
+            f"/api/v1/documents/{doc_id}/retrieve",
+            headers=headers,
+            json={
+                "query": "hello",
+                "index_id": str(idx_id),
+                "top_k": 25,
+                "fts_mode": "strict_only",
+                "rerank_pool_size": 45,
+            },
+        )
+        assert ok_resp.status_code == 200
+        assert stub.seen_kwargs["top_k"] == 25
+        assert stub.seen_kwargs["fts_mode"] == "strict_only"
+        assert stub.seen_kwargs["rerank_pool_size"] == 45
+    finally:
+        test_app.dependency_overrides.clear()
+
+    # Verify get_retrieval_service reuses app.state.retrieval_service or wires Settings fallback
+    dummy_embedder = SimpleNamespace(model_name="dummy", dimensions=768)
+    state_service = HybridRetrievalService(
+        embedding_provider=dummy_embedder,
+    )
+    req_with_state = SimpleNamespace(
+        app=SimpleNamespace(state=SimpleNamespace(retrieval_service=state_service))
+    )
+    assert (
+        get_retrieval_service(
+            req_with_state,  # type: ignore[arg-type]
+            test_settings,
+        )
+        is state_service
+    )
+
+    custom_settings = Settings(
+        app_env="test",
+        retrieval_rerank_pool_multiplier=6,
+        retrieval_min_rerank_pool=35,
+    )
+    req_fallback = SimpleNamespace(
+        app=SimpleNamespace(state=SimpleNamespace(embedding_provider=dummy_embedder))
+    )
+    fallback_service = get_retrieval_service(
+        req_fallback,  # type: ignore[arg-type]
+        custom_settings,
+    )
+    assert fallback_service._rerank_pool_multiplier == 6
+    assert fallback_service._min_rerank_pool == 35

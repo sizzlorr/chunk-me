@@ -1,9 +1,48 @@
 import type {
   ArenaMode,
+  ChunkingConfig,
   ContextOrder,
+  FtsMode,
   RetrievalMode,
   SidePipelineConfig,
 } from "../api/types";
+
+const DEFAULT_RECURSIVE_SEPARATORS_JSON = JSON.stringify(["\n\n", "\n", ". ", " ", ""]);
+
+export function formatChunkingAdvancedTags(config: ChunkingConfig): string[] {
+  const tags: string[] = [];
+  switch (config.strategy) {
+    case "recursive":
+      if (JSON.stringify(config.separators) !== DEFAULT_RECURSIVE_SEPARATORS_JSON) {
+        tags.push("custom-seps");
+      }
+      break;
+    case "parent_child":
+      break;
+    case "semantic":
+      if (config.probe_window_threshold !== null && config.probe_window_threshold !== undefined) {
+        tags.push(`probe=${config.probe_window_threshold}`);
+      }
+      if (config.probe_window_tokens !== null && config.probe_window_tokens !== undefined) {
+        tags.push(`ptok=${config.probe_window_tokens}`);
+      }
+      if (config.chunk_overlap !== null && config.chunk_overlap !== undefined) {
+        tags.push(`ovlp=${config.chunk_overlap}`);
+      }
+      break;
+    case "markdown":
+      if (config.strip_headers) {
+        tags.push("strip-hdr");
+      } else if (config.repeat_section_header) {
+        tags.push("+repeat-hdr");
+      }
+      if (config.chunk_overlap !== null && config.chunk_overlap !== undefined) {
+        tags.push(`ovlp=${config.chunk_overlap}`);
+      }
+      break;
+  }
+  return tags;
+}
 
 export const DEFAULT_SIDE_PIPELINE_CONFIG: SidePipelineConfig = {
   retrieval_mode: "hybrid_rrf",
@@ -19,6 +58,7 @@ export const DEFAULT_SIDE_PIPELINE_CONFIG: SidePipelineConfig = {
   fts_length_norm: false,
   candidate_multiplier: null,
   min_candidates: null,
+  rerank_pool_size: null,
   strict_citations: true,
   context_order: "relevance",
   include_metadata_headers: true,
@@ -33,6 +73,16 @@ export function createSideConfig(
     ...DEFAULT_SIDE_PIPELINE_CONFIG,
     ...overrides,
   };
+}
+
+export function createCleanBaselineSideConfig(): SidePipelineConfig {
+  return createSideConfig({
+    use_reranker: false,
+    hydrate_parents: false,
+    include_metadata_headers: false,
+    fts_mode: "strict_only",
+    fts_length_norm: false,
+  });
 }
 
 export function areSideConfigsEqual(
@@ -53,6 +103,7 @@ export function areSideConfigsEqual(
     a.fts_length_norm === b.fts_length_norm &&
     a.candidate_multiplier === b.candidate_multiplier &&
     a.min_candidates === b.min_candidates &&
+    a.rerank_pool_size === b.rerank_pool_size &&
     a.strict_citations === b.strict_citations &&
     a.context_order === b.context_order &&
     a.include_metadata_headers === b.include_metadata_headers &&
@@ -76,6 +127,7 @@ export function countNonDefaultFields(cfg: SidePipelineConfig): number {
   if (cfg.fts_length_norm !== DEFAULT_SIDE_PIPELINE_CONFIG.fts_length_norm) count += 1;
   if (cfg.candidate_multiplier !== DEFAULT_SIDE_PIPELINE_CONFIG.candidate_multiplier) count += 1;
   if (cfg.min_candidates !== DEFAULT_SIDE_PIPELINE_CONFIG.min_candidates) count += 1;
+  if (cfg.rerank_pool_size !== DEFAULT_SIDE_PIPELINE_CONFIG.rerank_pool_size) count += 1;
   if (cfg.strict_citations !== DEFAULT_SIDE_PIPELINE_CONFIG.strict_citations) count += 1;
   if (cfg.context_order !== DEFAULT_SIDE_PIPELINE_CONFIG.context_order) count += 1;
   if (cfg.include_metadata_headers !== DEFAULT_SIDE_PIPELINE_CONFIG.include_metadata_headers) count += 1;
@@ -103,6 +155,17 @@ function formatOrderShort(order: ContextOrder): string {
       return "Doc";
     case "lost_in_middle":
       return "Middle";
+  }
+}
+
+function formatFtsModeShort(mode: FtsMode): string {
+  switch (mode) {
+    case "strict_only":
+      return "Strict Only";
+    case "strict_with_or_fallback":
+      return "Strict+OR";
+    case "always_or":
+      return "Always OR";
   }
 }
 
@@ -172,7 +235,7 @@ export function describePipelineDiffs(
   }
   if (rawA.fts_mode !== rawB.fts_mode) {
     diffs.push(
-      `FTS ${rawA.fts_mode === "always_or" ? "Always OR" : "Strict+OR"} vs ${rawB.fts_mode === "always_or" ? "Always OR" : "Strict+OR"}`
+      `FTS ${formatFtsModeShort(rawA.fts_mode)} vs ${formatFtsModeShort(rawB.fts_mode)}`
     );
   }
   if (rawA.fts_length_norm !== rawB.fts_length_norm) {
@@ -183,6 +246,11 @@ export function describePipelineDiffs(
     rawA.min_candidates !== rawB.min_candidates
   ) {
     diffs.push("Pool Size A≠B");
+  }
+  if ((rawA.rerank_pool_size ?? null) !== (rawB.rerank_pool_size ?? null)) {
+    const labelA = rawA.rerank_pool_size ? String(rawA.rerank_pool_size) : "Auto";
+    const labelB = rawB.rerank_pool_size ? String(rawB.rerank_pool_size) : "Auto";
+    diffs.push(`Rerank Pool ${labelA} vs ${labelB}`);
   }
 
   return diffs;
@@ -229,8 +297,32 @@ export function describeActiveCustomizations(
   if (a.max_tokens === b.max_tokens && a.max_tokens !== DEFAULT_SIDE_PIPELINE_CONFIG.max_tokens) {
     pills.push(`Max Tok ${a.max_tokens}`);
   }
-  if (a.fts_mode === b.fts_mode && a.fts_mode === "always_or") {
-    pills.push("FTS Always OR");
+  if (a.rrf_k === b.rrf_k && a.rrf_k !== DEFAULT_SIDE_PIPELINE_CONFIG.rrf_k) {
+    pills.push(`RRF k ${a.rrf_k}`);
+  }
+  if (
+    a.dense_weight === b.dense_weight &&
+    a.sparse_weight === b.sparse_weight &&
+    (a.dense_weight !== DEFAULT_SIDE_PIPELINE_CONFIG.dense_weight ||
+      a.sparse_weight !== DEFAULT_SIDE_PIPELINE_CONFIG.sparse_weight)
+  ) {
+    pills.push(`Weights ${a.dense_weight}/${a.sparse_weight}`);
+  }
+  if (a.candidate_multiplier === b.candidate_multiplier && a.candidate_multiplier !== null) {
+    pills.push(`Pool ×${a.candidate_multiplier}`);
+  }
+  if (a.min_candidates === b.min_candidates && a.min_candidates !== null) {
+    pills.push(`Min Cand ${a.min_candidates}`);
+  }
+  if (
+    (a.rerank_pool_size ?? null) === (b.rerank_pool_size ?? null) &&
+    a.rerank_pool_size !== null &&
+    a.rerank_pool_size !== undefined
+  ) {
+    pills.push(`Rerank Pool ${a.rerank_pool_size}`);
+  }
+  if (a.fts_mode === b.fts_mode && a.fts_mode !== "strict_with_or_fallback") {
+    pills.push(`FTS ${formatFtsModeShort(a.fts_mode)}`);
   }
   if (a.fts_length_norm === b.fts_length_norm && a.fts_length_norm) {
     pills.push("FTS Norm ON");

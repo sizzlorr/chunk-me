@@ -40,7 +40,9 @@ class _SpyRanker:
 async def test_reranker_fast_paths_empty_blank_and_zero_topk() -> None:
     """Empty candidates, blank query, or non-positive top_k return [] without invoking Ranker."""
     spy = _SpyRanker({})
-    reranker = FlashRankReranker(ranker=spy)
+    reranker = FlashRankReranker(ranker=spy, model_name="custom-flashrank", max_length=256)
+    assert reranker.model_name == "custom-flashrank"
+    assert reranker.max_length == 256
 
     assert await reranker.rerank("query", [], top_k=5) == []
     assert await reranker.rerank("   ", [RerankCandidate(id="1", text="hello")], top_k=5) == []
@@ -101,7 +103,9 @@ async def test_flashrank_real_onnx_smoke() -> None:
 
 async def test_flashrank_warmup_loads_ranker_off_thread() -> None:
     spy = _SpyRanker({})
-    reranker = FlashRankReranker(ranker=spy)
+    reranker = FlashRankReranker(ranker=spy, model_name="custom-flashrank", max_length=256)
+    assert reranker.model_name == "custom-flashrank"
+    assert reranker.max_length == 256
     await reranker.warmup()
     assert reranker._get_ranker_sync() is spy
 
@@ -218,6 +222,8 @@ async def test_retrieval_rerank_timeout_falls_back_to_rrf() -> None:
     elapsed = time.perf_counter() - started
     assert elapsed < 0.2
     assert res.telemetry.reranker_enabled is False
+    assert res.telemetry.rerank_timed_out is True
+    assert res.telemetry.rerank_candidates == 1
     assert len(res.chunks) == 1
     assert res.chunks[0].rerank_score is None
     assert res.chunks[0].final_rank == 1
@@ -294,6 +300,9 @@ async def test_retrieval_splits_near_miss_chunks_across_rerank_rrf_small_and_bud
             return {}
 
     class _ReverseReranker:
+        model_name = "ms-marco-MiniLM-L-12-v2"
+        max_length = 512
+
         def __init__(self) -> None:
             self.calls = 0
             self.pool_sizes: list[int] = []
@@ -443,5 +452,24 @@ async def test_retrieval_splits_near_miss_chunks_across_rerank_rrf_small_and_bud
     )
     assert free_service.candidate_ks == [6]
     assert free_reranker.pool_sizes == [5]
+    assert free_res.telemetry.rerank_candidates == 5
+    assert free_res.telemetry.reranker_model == "ms-marco-MiniLM-L-12-v2"
+    assert free_res.telemetry.reranker_max_length == 512
+    assert free_res.telemetry.rerank_timed_out is False
     assert len(free_res.chunks) == 3
     assert len(free_res.near_miss_chunks) == 2
+
+    # Explicit per-request rerank_pool_size overrides configured pool multiplier/min
+    override_res = await free_service.retrieve(
+        None,  # type: ignore[arg-type]
+        document_id=uuid4(),
+        index_id=uuid4(),
+        query="test",
+        top_k=3,
+        near_miss_k=3,
+        use_reranker=True,
+        rerank_pool_size=6,
+    )
+    assert free_reranker.pool_sizes[-1] == 6
+    assert override_res.telemetry.rerank_candidates == 6
+    assert len(override_res.near_miss_chunks) == 3

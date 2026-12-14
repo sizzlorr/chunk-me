@@ -194,6 +194,34 @@ async def test_semantic_chunker_groups_large_document_sentences_into_windows() -
     assert len(drafts) >= 2
     assert all(text[d.start_char : d.end_char] == d.content for d in drafts)
 
+    # Setting probe_window_threshold=0 disables coalescing and embeds every sentence.
+    exact_provider = _CountingEmbeddingProvider()
+    exact_chunker = SemanticChunker(
+        SemanticConfig(
+            breakpoint_threshold=0.75,
+            min_chunk_size=128,
+            probe_window_threshold=0,
+        ),
+        embedding_provider=exact_provider,
+    )
+    exact_drafts = await exact_chunker.chunk(text)
+    assert exact_provider.embedded_count == 150
+    assert len(exact_drafts) >= 2
+
+    # Custom probe_window_tokens controls window granularity when threshold is active.
+    small_window_provider = _CountingEmbeddingProvider()
+    small_window_chunker = SemanticChunker(
+        SemanticConfig(
+            breakpoint_threshold=0.75,
+            min_chunk_size=128,
+            probe_window_threshold=10,
+            probe_window_tokens=24,
+        ),
+        embedding_provider=small_window_provider,
+    )
+    await small_window_chunker.chunk(text)
+    assert small_window_provider.embedded_count > provider.embedded_count
+
 
 async def test_markdown_chunker_tracks_hierarchy_fences_and_max_size() -> None:
     """MarkdownHeaderChunker builds section_path, ignores fenced #, and caps chunk size."""
@@ -255,25 +283,52 @@ async def test_markdown_chunker_eliminates_orphan_headers_and_preserves_hierarch
 
 
 async def test_markdown_chunker_oversized_section_adds_overlap_and_breadcrumbs() -> None:
-    """Oversized section sub-splits keep overlap and prepend [section_path] breadcrumbs."""
+    """Oversized section sub-splits honor repeat_section_header and explicit chunk_overlap."""
     body = " ".join(f"experienceword{i}" for i in range(140))
     md_text = f"## Commercial Work Experience\n\n{body}\n"
-    chunker = MarkdownHeaderChunker(
+
+    # Baseline default: repeat_section_header=False omits [section_path]\n, uses default overlap.
+    baseline_chunker = MarkdownHeaderChunker(
         MarkdownConfig(
             headers_to_split_on=["#", "##", "###"],
             max_chunk_size=64,
             strip_headers=False,
         )
     )
-    drafts = await chunker.chunk(md_text)
+    baseline_drafts = await baseline_chunker.chunk(md_text)
+    assert len(baseline_drafts) >= 3
+    assert all(count_tokens(d.content) <= 64 for d in baseline_drafts)
+    assert all(d.section_path == "Commercial Work Experience" for d in baseline_drafts)
+    assert baseline_drafts[0].content.startswith("## Commercial Work Experience")
+    assert not any(d.content.startswith("[Commercial Work Experience]") for d in baseline_drafts)
+    assert all(d.start_char < prev.end_char for prev, d in itertools.pairwise(baseline_drafts))
 
-    assert len(drafts) >= 3
-    assert all(count_tokens(d.content) <= 64 for d in drafts)
-    assert all(d.section_path == "Commercial Work Experience" for d in drafts)
-    assert drafts[0].content.startswith("## Commercial Work Experience")
-    assert not drafts[0].content.startswith("[Commercial Work Experience]")
-    assert all(d.content.startswith("[Commercial Work Experience]\n") for d in drafts[1:])
-    assert all(d.start_char < prev.end_char for prev, d in itertools.pairwise(drafts))
+    # Opt-in repeat_section_header=True prepends [section_path]\n to continuation sub-chunks.
+    repeat_chunker = MarkdownHeaderChunker(
+        MarkdownConfig(
+            headers_to_split_on=["#", "##", "###"],
+            max_chunk_size=64,
+            strip_headers=False,
+            repeat_section_header=True,
+        )
+    )
+    repeat_drafts = await repeat_chunker.chunk(md_text)
+    assert repeat_drafts[0].content.startswith("## Commercial Work Experience")
+    assert not repeat_drafts[0].content.startswith("[Commercial Work Experience]")
+    assert all(d.content.startswith("[Commercial Work Experience]\n") for d in repeat_drafts[1:])
+
+    # Explicit chunk_overlap=0 disables sub-split overlap.
+    no_overlap_chunker = MarkdownHeaderChunker(
+        MarkdownConfig(
+            headers_to_split_on=["#", "##", "###"],
+            max_chunk_size=64,
+            strip_headers=False,
+            chunk_overlap=0,
+        )
+    )
+    no_overlap_drafts = await no_overlap_chunker.chunk(md_text)
+    assert len(no_overlap_drafts) >= 3
+    assert all(d.start_char >= prev.end_char for prev, d in itertools.pairwise(no_overlap_drafts))
 
 
 def test_chunker_factory_dispatches_and_validates_dependencies() -> None:
@@ -313,6 +368,41 @@ async def test_parent_child_parent_overlap_and_semantic_max_chunk_size() -> None
     sem_drafts = await sem.chunk(uniform_long)
     assert len(sem_drafts) >= 2
     assert all(d.token_count <= 64 for d in sem_drafts)
+
+    sem_no_overlap = SemanticChunker(
+        SemanticConfig(
+            breakpoint_threshold=0.75,
+            min_chunk_size=16,
+            max_chunk_size=64,
+            chunk_overlap=0,
+        ),
+        embedding_provider=_FakeEmbeddingProvider(),
+    )
+    sem_no_overlap_drafts = await sem_no_overlap.chunk(uniform_long)
+    assert len(sem_no_overlap_drafts) >= 2
+    assert all(
+        d.start_char >= prev.end_char for prev, d in itertools.pairwise(sem_no_overlap_drafts)
+    )
+
+    # Single coalesced window still respects max_chunk_size and chunk_overlap
+    single_window_text = " ".join(f"Postgres query {i} runs fast." for i in range(30))
+    sem_single_window = SemanticChunker(
+        SemanticConfig(
+            breakpoint_threshold=0.75,
+            min_chunk_size=16,
+            max_chunk_size=64,
+            probe_window_threshold=1,
+            probe_window_tokens=512,
+            chunk_overlap=0,
+        ),
+        embedding_provider=_FakeEmbeddingProvider(),
+    )
+    single_window_drafts = await sem_single_window.chunk(single_window_text)
+    assert len(single_window_drafts) >= 2
+    assert all(d.token_count <= 64 for d in single_window_drafts)
+    assert all(
+        d.start_char >= prev.end_char for prev, d in itertools.pairwise(single_window_drafts)
+    )
 
 
 async def test_indexing_contextual_prefix_enriches_chunks_before_embedding() -> None:
