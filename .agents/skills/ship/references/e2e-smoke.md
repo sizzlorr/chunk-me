@@ -6,19 +6,29 @@ Run this procedure during `ship` Step 3 inside the feature worktree.
 
 ## 1. Prerequisite Check (Postgres & Redis)
 
-Probe TCP connectivity for local Postgres and Redis (default `127.0.0.1:5432` and `127.0.0.1:6379`, or the host/port configured in `.env`). If the sandbox blocks localhost sockets, retry this single probe command with `BypassSandbox: true`:
+Probe TCP connectivity for the configured Postgres and Redis targets (resolved via `get_settings()`, falling back to `127.0.0.1:5432` and `127.0.0.1:6379`). If the sandbox blocks `uv` or localhost/network sockets, retry this single probe command with `BypassSandbox: true`:
 
 ```bash
 uv run python -c "
 import socket
-for name, port in [('postgres', 5432), ('redis', 6379)]:
-    with socket.socket() as s:
-        s.settimeout(0.5)
+from urllib.parse import urlparse
+from chunk_me.core.config import get_settings
+
+s = get_settings()
+db = urlparse(s.database_url.get_secret_value())
+rd = urlparse(s.redis_url.get_secret_value())
+targets = [
+    ('postgres', db.hostname or '127.0.0.1', db.port or 5432),
+    ('redis', rd.hostname or '127.0.0.1', rd.port or 6379),
+]
+for name, host, port in targets:
+    with socket.socket() as sock:
+        sock.settimeout(2.0)
         try:
-            s.connect(('127.0.0.1', port))
-            print(f'{name}: reachable')
+            sock.connect((host, port))
+            print(f'{name}: reachable ({host}:{port})')
         except OSError as exc:
-            raise SystemExit(f'{name}:{port} unreachable: {exc}')
+            raise SystemExit(f'{name}:{host}:{port} unreachable: {exc}')
 "
 ```
 
@@ -70,7 +80,7 @@ Run bounded `curl --max-time 5 -fsS` checks against the running server before to
    ```
    Verify `/api/v1/health` returns HTTP 200 with `"status":"ok"`.
 2. Live auth + documents API check (reading local `DEMO_PASSCODE` from `.env` without printing it):
-   - `POST http://127.0.0.1:<PORT>/api/v1/auth/session` with `{"passcode": "<DEMO_PASSCODE>"}` -> HTTP 200 with Bearer `access_token`.
+   - `POST http://127.0.0.1:<PORT>/api/v1/auth/login` with `{"passcode": "<DEMO_PASSCODE>"}` -> HTTP 200 with Bearer `access_token`.
    - `GET http://127.0.0.1:<PORT>/api/v1/documents` with `Authorization: Bearer <token>` -> HTTP 200.
 
 If any pre-flight check fails or times out, stop immediately, kill the FastAPI daemon, and report the exact failure — do **not** invoke Playwright against an unhealthy server.
