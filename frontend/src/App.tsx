@@ -76,6 +76,20 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    const cleanPath = pathname.replace(/\/+$/, "") || "/";
+    const isResultsRoute = cleanPath === "/results";
+    document.title = isResultsRoute
+      ? "RAG Chunking Strategy Benchmark Results — ChunkMe"
+      : "ChunkMe — Adaptive RAG & Model Arena Workbench";
+    const metaDesc = document.querySelector('meta[name="description"]');
+    if (metaDesc instanceof HTMLMetaElement) {
+      metaDesc.content = isResultsRoute
+        ? "Interactive head-to-head RAG chunking benchmark across 6 strategies and 30 queries comparing faithfulness, answer relevancy, latency, and cost."
+        : "Side-by-side RAG experimentation workbench comparing chunking strategies, pgvector + BM25 hybrid retrieval, FlashRank reranking, and LLM-as-a-Judge evaluation.";
+    }
+  }, [pathname]);
+
+  useEffect(() => {
     try {
       window.localStorage.setItem(LEFT_PANEL_STORAGE_KEY, String(leftOpen));
     } catch {

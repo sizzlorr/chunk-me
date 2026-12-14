@@ -81,3 +81,87 @@ async def test_static_spa_serving_and_api_priority(
 async def test_root_returns_404_when_serve_static_disabled(async_client: AsyncClient) -> None:
     response = await async_client.get("/")
     assert response.status_code == 404
+
+
+async def test_seo_meta_injection_robots_and_sitemap(
+    tmp_path: Path,
+    test_settings: Settings,
+    fake_redis: FakeRedis,
+    fake_db_engine: FakeAsyncEngine,
+) -> None:
+    dist_dir = tmp_path / "dist"
+    (dist_dir / "assets").mkdir(parents=True)
+    (dist_dir / "index.html").write_text(
+        (
+            "<!doctype html><html><head>"
+            "<!-- SEO_META_START --><title>Default</title><!-- SEO_META_END -->"
+            "</head><body><div id='root'></div></body></html>"
+        ),
+        encoding="utf-8",
+    )
+
+    spa_settings = test_settings.model_copy(
+        update={
+            "serve_static": True,
+            "static_dir": str(dist_dir),
+            "allow_iframe_embedding": False,
+        }
+    )
+    app = create_app(spa_settings)
+    app.state.redis_client = cast(Redis, fake_redis)
+    app.state.db_engine = cast(AsyncEngine, fake_db_engine)
+
+    headers = {
+        "Host": "chunkme.example.com",
+        "X-Forwarded-Proto": "https",
+    }
+
+    async with AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://testserver",
+    ) as client:
+        robots_resp = await client.get("/robots.txt", headers=headers)
+        assert robots_resp.status_code == 200
+        assert "text/plain" in robots_resp.headers["content-type"]
+        assert "Disallow: /api/" in robots_resp.text
+        assert "Sitemap: https://chunkme.example.com/sitemap.xml" in robots_resp.text
+
+        sitemap_resp = await client.get("/sitemap.xml", headers=headers)
+        assert sitemap_resp.status_code == 200
+        assert "application/xml" in sitemap_resp.headers["content-type"]
+        assert "<loc>https://chunkme.example.com/</loc>" in sitemap_resp.text
+        assert "<loc>https://chunkme.example.com/results</loc>" in sitemap_resp.text
+
+        home_resp = await client.get("/", headers=headers)
+        assert home_resp.status_code == 200
+        assert home_resp.headers.get("Cache-Control") == "no-cache"
+        assert "text/html" in home_resp.headers["content-type"]
+        expected_home_og = (
+            '<meta property="og:title" '
+            'content="ChunkMe — Adaptive RAG &amp; Model Arena Workbench" />'
+        )
+        assert expected_home_og in home_resp.text
+        assert (
+            '<meta property="og:image" content="https://chunkme.example.com/og-image.png" />'
+            in home_resp.text
+        )
+        assert '<link rel="canonical" href="https://chunkme.example.com/" />' in home_resp.text
+
+        results_resp = await client.get("/results", headers=headers)
+        assert results_resp.status_code == 200
+        assert results_resp.headers.get("Cache-Control") == "no-cache"
+        assert "text/html" in results_resp.headers["content-type"]
+        expected_results_og = (
+            '<meta property="og:title" '
+            'content="RAG Chunking Strategy Benchmark Results — ChunkMe" />'
+        )
+        assert expected_results_og in results_resp.text
+        assert '<meta property="og:type" content="article" />' in results_resp.text
+        assert (
+            '<meta property="og:image" content="https://chunkme.example.com/og-results.png" />'
+            in results_resp.text
+        )
+        assert (
+            '<link rel="canonical" href="https://chunkme.example.com/results" />'
+            in results_resp.text
+        )

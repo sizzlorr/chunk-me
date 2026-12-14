@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="#020617" stroke="#1e293b" stroke-width="2" />
+  <g transform="translate(10, 12.5) scale(1.22)">
+    <polygon
+      points="2,6 16,2 14,16 3,18"
+      fill="#22d3ee"
+      stroke="#020617"
+      stroke-width="1.2"
+      stroke-linejoin="round"
+    />
+    <polygon
+      points="16,2 33,5 28,17 14,16"
+      fill="#818cf8"
+      stroke="#020617"
+      stroke-width="1.2"
+      stroke-linejoin="round"
+    />
+    <polygon
+      points="4,19 15,17 31,19 26,30 8,29"
+      fill="#fbbf24"
+      stroke="#020617"
+      stroke-width="1.2"
+      stroke-linejoin="round"
+    />
+  </g>
+</svg>
