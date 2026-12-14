@@ -1,12 +1,13 @@
-import { KeyRound, Loader2, Sparkles } from "lucide-react";
+import { BarChart3, KeyRound, Loader2, Sparkles } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { ApiError, apiClient, saveStoredAuth, type StoredAuth } from "../api/client";
 
 interface LoginGateProps {
   onAuthenticated: (auth: StoredAuth) => void;
+  onOpenResults?: () => void;
 }
 
-export function LoginGate({ onAuthenticated }: LoginGateProps) {
+export function LoginGate({ onAuthenticated, onOpenResults }: LoginGateProps) {
   const [passcode, setPasscode] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -105,6 +106,22 @@ export function LoginGate({ onAuthenticated }: LoginGateProps) {
             )}
           </button>
         </form>
+
+        {onOpenResults && (
+          <div className="mt-5 border-t border-slate-800/80 pt-4 text-center">
+            <a
+              href="/results"
+              onClick={(event) => {
+                event.preventDefault();
+                onOpenResults();
+              }}
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-400 transition hover:text-cyan-300"
+            >
+              <BarChart3 className="h-3.5 w-3.5 text-indigo-400" />
+              <span>View public benchmark report (/results)</span>
+            </a>
+          </div>
+        )}
       </div>
     </div>
   );

@@ -1,103 +1,95 @@
 # PROJECT SPECIFICATION: ChunkMe — Adaptive RAG & Model Arena Workbench
 
+> **Status:** Living System Specification (Aligned with Milestones 1–15, [PLAN.md](PLAN.md), and [AGENTS.md](../AGENTS.md))
+
+---
+
 ## 1. Mission & Engineering Philosophy
-We are building **ChunkMe** — a production-grade, deployable AI Engineering workbench for evaluating RAG chunking strategies, adaptive document ingestion, and side-by-side LLM model comparison with live observability and automated evaluation metrics.
 
-**CRITICAL OPERATING MODE (Educational & Incremental Co-Development):**
-- The human developer is an experienced Senior Frontend/TypeScript engineer transitioning into **AI Engineering (Python + TS)**.
-- **Strict Step-by-Step Execution:** NEVER generate the entire project or multiple phases at once. We work strictly **one Milestone at a time**. At the end of each Milestone, STOP, summarize what was built, and wait for explicit human code review and approval before moving to the next Milestone.
-- **Code Clarity & Typing:** Write clean, idiomatic, production-ready Python 3.12+ with strict type annotations (`mypy` / `pyright` compliant), clear docstrings explaining architectural intent (e.g., *why* a semaphore, transaction, or reducer is used), and zero over-engineering.
-- **Living Documentation (`DEV_LOG.md`):** After completing EVERY Milestone, append a structured entry to `DEV_LOG.md` in the root directory. Each entry must include:
-  1. **Milestone Goal & Architecture Decisions** (what was built and why this approach was chosen over alternatives).
-  2. **Key Files & Code Walkthrough** (where the core logic lives and how data flows).
-  3. **Python / AI Engineering Concepts Applied** (e.g., `asyncio.TaskGroup`, Pydantic Discriminated Unions, RRF SQL query, LangGraph `interrupt`, etc.).
-  4. **Verification Steps** (exact commands to run tests, linters, and manually verify the milestone).
-  5. **Agent's Critical Reflection & Trade-offs** (honest engineering thoughts on current limitations, bottlenecks, and shortcuts).
-  6. **Future Improvements** (concrete ideas on how to upgrade this milestone in a v2 / high-scale production setup).
+**ChunkMe** is a full-stack AI Engineering workbench designed to make Retrieval-Augmented Generation transparent, measurable, and empirically comparable. Instead of treating chunking, retrieval, reranking, and generation as opaque black boxes, ChunkMe lets developers inspect document anatomy, test contrasting indexing strategies on the same corpus, compare models and retrieval pipelines concurrently in real time, and verify answer quality with live and offline evaluations.
+
+### Engineering & Co-Development Standards
+- **Incremental Milestone Delivery:** Built strictly **one milestone at a time**. Every completed milestone passes full linting (`ruff`), strict static type checking (`mypy --strict`, `tsc -b`), automated tests (`pytest`), frontend bundling (`vite build`), and a structured [DEV_LOG.md](DEV_LOG.md) review before moving on.
+- **Zero Legacy or Cargo-Cult Wrappers:** Modern Python 3.12+ idioms (Pydantic v2 Discriminated Unions & `model_validator`, SQLAlchemy 2.0 `select()`, LangGraph `StateGraph` + `interrupt()`, `uv`) and strict TypeScript (`strict: true`, schema parity in [frontend/src/api/types.ts](../frontend/src/api/types.ts)).
+- **Explicit, Auditable Abstractions:** Untyped third-party packages (`pymupdf4llm`, `flashrank`) are isolated behind thin typed adapters so `src/chunk_me/` never relaxes `mypy --strict`.
+- **Living Documentation:** Architectural decisions, trade-offs, and benchmarks live in [DEV_LOG.md](DEV_LOG.md); real-world RAG failure modes and fixes follow the 5-part post-mortem template in [ENGINEERING_CHALLENGES.md](ENGINEERING_CHALLENGES.md).
 
 ---
 
-## 2. Target Tech Stack
-- **Backend:** Python 3.12+, FastAPI, Uvicorn, Pydantic v2, `pydantic-settings`, `structlog`, `PyJWT` (signed Bearer JWT auth)
-- **Package & Quality Tooling:** `uv`, `ruff` (lint + format), `mypy` (`--strict`), `pytest`, `pytest-asyncio`, `httpx`
-- **Database & Cache:** PostgreSQL 16 with `pgvector` extension (`SQLAlchemy 2.0 async` + `asyncpg` + `Alembic`; Neon Postgres SSL + `pool_pre_ping` ready), Redis (`redis.asyncio`; Upstash `rediss://` TLS ready for embedding caching, rate limiting, and budget caps)
-- **Document Parsing:** `pymupdf` / `pymupdf4llm` (digital PDFs), Markdown (`.md`), plain text (`.txt`), max ~10MB; extracted normalized text & structural metadata stored directly in PostgreSQL (no S3/MinIO)
-- **AI & Orchestration:**
-  - `LangGraph` (`StateGraph` + `AsyncPostgresSaver` via `psycopg` + HITL `interrupt()`)
-  - Clean `LLMProvider` protocol supporting **Google Gemini** (`google-genai`) and **OpenRouter** (`openai.AsyncOpenAI`)
-  - **Embeddings:** Gemini Embeddings (`gemini-embedding-001` at **768 dims** via MRL, `RETRIEVAL_DOCUMENT` / `RETRIEVAL_QUERY` task types) + Redis embedding cache
-  - **Reranking:** Local ONNX Cross-Encoder (`flashrank` / `ms-marco-MiniLM-L-12-v2`) offloaded via `asyncio.to_thread` (no PyTorch bloat; weights pre-baked into production image)
-- **Observability & Evals:** `Langfuse` Cloud (free tier default, with optional `--profile observability` local self-hosted service in `docker-compose.yml`), custom Pydantic structured-output `LLM-as-a-Judge` (Gemini Flash + programmatic `[n]` citation validation) for fast live Arena evals, plus `DeepEval` in the offline Milestone 6 `pytest` golden-dataset suite
-- **Frontend:** Vite + React 19, TypeScript (strict), Tailwind CSS v4, Lucide Icons, native `fetch` `ReadableStream` SSE parser (added under `frontend/` in Milestone 4; Python backend stays at repo root)
-- **Deployment Target ($0/mo):** Single multi-stage production `Dockerfile` (FastAPI serving built React SPA + pre-baked FlashRank ONNX weights on configurable `PORT`, e.g., `7860`) targeting **Hugging Face Spaces (16GB RAM Docker Space)** or **Render free tier**, backed by **Neon Postgres (`pgvector`)** and **Upstash Redis**
+## 2. Architecture & Locked-In Stack
+
+| Layer | Specification & Guardrails |
+| :--- | :--- |
+| **Backend API** | Python 3.12+, FastAPI (factory pattern + lifespan), Uvicorn, Pydantic v2, `pydantic-settings`, `structlog`, `PyJWT` (signed Bearer JWT), `tenacity` |
+| **Package & Quality Tooling** | `uv` exclusively (no `pip`), `ruff` (lint + format), `mypy --strict`, `pytest`, `pytest-asyncio`, `httpx` |
+| **Database & Cache** | PostgreSQL 16 + `pgvector` (`SQLAlchemy 2.0 async` + `asyncpg` + `Alembic`, `pool_pre_ping=True`, `pool_recycle`, Neon SSL ready) and Redis (`redis.asyncio`, Upstash `rediss://` TLS ready) |
+| **Document Storage & Parsing** | `pymupdf` / `pymupdf4llm` (digital PDFs with `PageSpan` offsets), UTF-8 `.md` and `.txt` up to `10 MB`; normalized text & structural metadata stored directly in PostgreSQL (no S3/MinIO or persistent local upload dirs) |
+| **LLM Gateway (`LLMProvider`)** | Custom typed protocol combining **Google Gemini** (`google-genai`) and **OpenRouter** (`openai.AsyncOpenAI`, strict `json_schema` mode + 1-shot validation repair retry). No `litellm`. |
+| **Embeddings** | Dual selectable **768-dim** providers: Gemini (`gemini-embedding-001` via MRL + retrieval task types) and OpenRouter (`openai/text-embedding-3-small`), backed by per-batch Redis caching and quota-aware 429 retry/resume |
+| **Local Reranking** | Local ONNX Cross-Encoder (`flashrank` / `ms-marco-MiniLM-L-12-v2`) executed via `asyncio.to_thread(...)` and pre-baked into the Docker image (no `torch` or `sentence-transformers`) |
+| **Agents & Workflows** | LangGraph `StateGraph` (`extract_features -> recommend_config -> interrupt(approval) -> enqueue_indexing_job`) persisted via `AsyncPostgresSaver` (`psycopg` checkpoint pool with Neon pre-ping & keepalives) |
+| **Observability & Evals** | Langfuse Cloud default (`--profile observability` local self-hosted option in `docker-compose.yml`) with typed no-op fallback; decoupled single-side live `LLM-as-a-Judge` + programmatic `[n]` citation audit; offline `DeepEval` golden suite (`--dev` only, `@pytest.mark.eval`) |
+| **Frontend (`frontend/`)** | Vite + React 19 + TypeScript (`strict: true`) + Tailwind CSS v4 + Lucide Icons + `react-markdown` / `remark-gfm`; native `fetch()` + `ReadableStream` SSE client with `AbortController` |
+| **Deployment (`$0/mo`)** | Single multi-stage `Dockerfile` serving built React SPA + FastAPI + pre-baked FlashRank ONNX weights on `${PORT:-7860}`, targeting Hugging Face Spaces / Render + Neon Postgres + Upstash Redis ([DEPLOYMENT.md](DEPLOYMENT.md)) |
 
 ---
 
-## 3. Core Product Features
-1. **Access Control & Demo Workspace:**
-   - Passcode / demo-invite gate issuing a signed **Bearer JWT** (`Authorization: Bearer <token>`, stored client-side for Hugging Face Spaces iframe compatibility where third-party cookies get blocked).
-   - **2–3 pre-seeded read-only demo documents** already indexed across 2 contrasting chunking strategies for instant 1-click Arena testing.
-   - **Per-session isolated user uploads** (`session_id` claim in JWT) with automatic TTL cleanup, protected by Redis sliding-window rate limits and a daily global budget cap.
-2. **Polymorphic Chunking Configuration (Discriminated Union):**
-   - Users and the Profiler Agent configure chunking via strategy-specific schemas keyed canonically by `(document_id, config_hash)`:
-     - `recursive`: `chunk_size`, `chunk_overlap`, `separators` (custom user-defined list)
-     - `parent_child`: `parent_chunk_size`, `child_chunk_size`, `child_overlap` (child chunks embedded/searched; parent chunks hydrated as LLM context and cited)
-     - `semantic`: `breakpoint_threshold`, `min_chunk_size` (reuses Gemini 768d embeddings + Redis cache)
-     - `markdown`: `headers_to_split_on`, `max_chunk_size`, `strip_headers`
-3. **Ingestion Profiler Agent (LangGraph + Human-in-the-Loop):**
-   - Extracts document structural features (page count, header density, tables/code blocks ratio, sample excerpts) without sending the whole file to an LLM.
-   - Recommends a populated `ChunkingConfig` + reasoning via structured output.
-   - Flow: `extract_features -> recommend_config -> interrupt(approval) -> enqueue_indexing_job` — pausing execution via LangGraph `interrupt()` so the user can approve or override parameters before async background chunking + batched embedding begins. Adding a 2nd/3rd strategy to an existing document uses a direct manual-index endpoint without re-running the Profiler.
-4. **Hybrid Retrieval & Reranking Engine:**
-   - **Single-document focus per query** (supporting multiple indexed strategies per document).
-   - Stores chunks + metadata + strategy `config_hash` in PostgreSQL (`pgvector` partial HNSW index on `vector(768)` + `tsvector` GIN index).
-   - Executes Hybrid Search combining Dense Vector similarity and Sparse BM25/FTS via Reciprocal Rank Fusion (RRF), followed by optional **FlashRank ONNX Cross-Encoder Reranking**, parent-child hydration, and full Retrieval Telemetry.
-5. **Dual-Mode Side-by-Side Arena (Parallel Streaming):**
-   - Toggle between **Model A vs Model B** (1 shared retrieval) and **Chunking Strategy A vs Strategy B** (same model, 2 parallel retrievals).
-   - **Independent single-turn evaluation runs** (scrollable run history, avoiding divergent multi-turn chat state).
-   - Streams responses from Side A and Side B concurrently over a single multiplexed `POST` SSE connection (`asyncio.TaskGroup`) with per-side error isolation, prompt-enforced `[1]`, `[2]` inline clickable citations, and real-time **TTFT (Time To First Token)**, total latency, token usage, and USD cost per side.
-6. **Live Evals & Observability:**
-   - Full LangGraph, Arena, and Judge tracing in **Langfuse** (Cloud default + optional local `--profile observability` compose service).
-   - Fast (<2–3s) structured-output `LLM-as-a-Judge` (Gemini Flash) + programmatic `[n]` citation accuracy check triggered upon stream completion, streamed live over SSE (`eval_result`) with scores and a winner badge, logged to Langfuse, plus an offline **`DeepEval`** golden-dataset `pytest` suite.
+## 3. Core Product Capabilities
+
+### 3.1 Access Control, Demo Seed & Session Isolation
+- **Passcode-Gated Bearer JWT Auth:** Separate `demo` and `admin` roles issued by `POST /api/v1/auth/login` with signed `Authorization: Bearer <token>` headers (no cookies, iframe-safe for Hugging Face Spaces).
+- **Isolated Workspaces & Auto-Cleanup:** Queries scope strictly to `is_demo=True OR session_id == current_session.session_id`. Pre-seeded read-only demo documents are ready immediately; non-demo guest uploads expire cleanly on a 24h TTL while admin uploads persist.
+
+### 3.2 Calibrated LangGraph Profiler Agent (HITL)
+- **5-Zone Stratified Structural Analysis:** Samples early (`10%`), early-mid (`30%`), middle (`50%`), late-mid (`70%`), and appendix (`90%`) bands plus the densest code/table hotspot (`code_hotspot`), tracking unfenced PDF code runs (`max_code_block_tokens`, `late_code_ratio`, `paragraph_token_p95`).
+- **Guarded Recommendations & Calibration:** Prevents uncapped `Semantic` chunks on multi-page code/table manuals, exposes 1-click `alternative_config` switching, surfaces risk/quota warnings, and enforces rubric-based confidence ceilings (`high`, `medium`, `low`) with Langfuse usage/cost logging.
+
+### 3.3 Polymorphic Chunking & Incremental Indexing
+- **4 Strategy Variants (Canonical `config_hash`):** `recursive`, `parent_child` (with configurable `parent_overlap` & child-vs-parent retrieval), `semantic` (adaptive probe windowing on large PDFs), and `markdown` (hierarchy breadcrumbs without orphan headers), all supporting `contextual_prefix` and `embedding_provider` selection.
+- **Multi-Strategy & Fault-Tolerant Jobs:** Add multiple strategies per document without re-running the Profiler; failed jobs retain completed Redis embedding batches and resume cleanly on **Retry**.
+
+### 3.4 Hybrid Search, Reranking & Cutoff Inspector
+- **PostgreSQL RRF + Relaxed-OR Sparse Fallback:** Fuses `pgvector` partial HNSW cosine similarity and `tsvector` GIN full-text search via Reciprocal Rank Fusion (`rrf_k`, `fts_mode`), automatically widening verbose natural-language queries when strict FTS returns sparse hits.
+- **Hydration & Near-Miss Cutoff:** Off-thread FlashRank cross-encoder scoring (`child` or `parent` target), Parent-Child hydration, configurable `max_context_tokens` budget, and full visibility into **Near-Miss Cutoff** candidates (`rerank_cutoff`, `rrf_cutoff`, `token_budget`).
+
+### 3.5 3-Mode Parallel Arena, Batch Suite & Synthetic Questions
+- **Comparison Modes & Presets:** **Model A vs B** (shared retrieval), **Strategy A vs B** (two parallel retrievals), and **Pipeline Ablation** (shared model & index, divergent retrieval/generation settings), plus 1-click experiment presets (`Hybrid vs Dense`, `FlashRank ON vs OFF`, `Hydration ON vs OFF`, `Strict vs Free Citations`).
+- **Multiplexed SSE & Citations:** Concurrent streaming via `asyncio.TaskGroup` (`run_started`, `retrieval`, `delta`, `metrics`, `streams_done`, `eval_result`, `error`), live TTFT/latency/tokens/USD spend, clickable inline `[n]` citation previews synced with `ChunksInspector`, single-side Retry, Rerun, Delete, and **Open in Langfuse**.
+- **On-Demand Synthetic Question Generator & Batch Runner:** Generates 5 categorized questions (`fact_lookup`, `multi_chunk_synthesis`, `tail_retrieval`, `comparison`, `abstention_probe`) cached 24h in Redis; **Batch Runner** executes 1–10 queued or imported `.json` eval cases sequentially with `0s/3s/6s` pacing, Pause/Resume/Skip/Stop, HTTP 429/budget auto-pause, `Run AI Judge: Off` latency-only toggle, and a session-pinned **Batch Summary Scorecard** (`Expected Facts %`, Markdown/JSON export).
+
+### 3.6 Live & Offline Evals + Langfuse Observability
+- **Decoupled Parallel LLM-as-a-Judge:** Evaluates Side A and Side B independently in parallel using evidence-first schema ordering (`abstention`, `unsupported_claims`, `missing_details`, `notes` before numeric scores) plus programmatic `[n]` citation auditing and sanitized `fallback_reason` surfacing.
+- **Golden Eval Export & DeepEval:** Export any Arena trial to a `DeepEval`-compatible JSON test case and verify against `tests/evals/golden_dataset.json` via `uv run pytest tests/evals --run-evals`.
 
 ---
 
-## 4. Phased Implementation Plan (Milestones)
+## 4. Security, Isolation & Performance Invariants
 
-- **Milestone 1: Project Skeleton, Tooling, Auth & Async FastAPI Foundation (Backend Only)**
-  - Clean up root Python repo (`chunk-me` with `uv`, `ruff`, `mypy --strict`, `pytest`, `pytest-asyncio`, `httpx`).
-  - Create `docker-compose.yml` (PostgreSQL 16 + `pgvector`, Redis 7, plus optional `--profile observability` self-hosted Langfuse).
-  - Set up FastAPI app with `lifespan` (Neon-ready async DB engine & Upstash-ready Redis pool), `pydantic-settings`, `structlog`, `/api/v1/health`, passcode-gate Bearer JWT auth (`/api/v1/auth/login`), Redis sliding-window rate limiter, and `/api/v1/sse/demo` multiplexed `asyncio.TaskGroup` SSE test endpoint.
-  - Initialize `DEV_LOG.md` with Milestone 1 entry.
-
-- **Milestone 2: Polymorphic Chunking Engine, DB Schema & Async Ingestion Pipeline (Backend Only)**
-  - Implement Pydantic v2 Discriminated Union (`ChunkingConfig`), canonical `config_hash`, and strategy-specific splitters (`recursive`, `parent_child`, `semantic`, `markdown`).
-  - Design SQLAlchemy 2.0 async models (`Document`, `DocumentIndex`, `Chunk`, `ArenaRun`) + Alembic initial migration (`pgvector` `vector(768)` partial HNSW index, `tsvector` GIN index).
-  - Build `DocumentParser` (`pymupdf` / `pymupdf4llm`, `.md`, `.txt`, max ~10MB) storing normalized text & structural metadata in Postgres, and batched Gemini Embedding generation (`gemini-embedding-001` at 768 dims) with `asyncio.Semaphore` rate-limit control and Redis embedding cache.
-
-- **Milestone 3: Hybrid Search (RRF), Parent-Child Hydration & FlashRank Reranking (Backend Only)**
-  - Implement PostgreSQL CTE hybrid query combining `pgvector` cosine distance and `tsvector` full-text search via Reciprocal Rank Fusion (RRF).
-  - Add local ONNX `FlashRankReranker` (`ms-marco-MiniLM-L-12-v2`) offloaded via `asyncio.to_thread`, parent-child chunk hydration, and Retrieval Telemetry (latency breakdown, raw RRF vs reranked scores).
-  - Write integration tests with `pytest-asyncio`.
-
-- **Milestone 4: LangGraph Ingestion Profiler Agent (HITL), Demo Seed & Frontend Shell (Part 1)**
-  - **Backend:** Build lightweight document structure analyzer (`DocumentFeatures`), initial `GeminiProvider` structured-output client, and LangGraph `StateGraph` (`extract_features -> recommend_config -> interrupt(approval) -> enqueue_indexing_job`) with `AsyncPostgresSaver` (`psycopg`) checkpointer; add manual 2nd-strategy indexing endpoint and idempotent demo document seeder (2–3 pre-indexed read-only docs).
-  - **Frontend (Part 1):** Initialize `frontend/` (Vite + React 19 + TypeScript strict + Tailwind v4); implement Passcode Login Gate (Bearer JWT), header with an interactive `ChunkMe` SVG/CSS logo that fractures into animated chunks on hover, and the Left Pane (demo doc selector, file upload, Profiler Agent recommendation card, dynamic polymorphic strategy form, HITL approval trigger, indexing progress, and "+ Add Strategy" flow).
-
-- **Milestone 5: Dual-Mode Parallel Arena, Multiplexed SSE & Chat UI (Part 2)**
-  - **Backend:** Complete `LLMProvider` gateway (`GeminiProvider` + `OpenRouterProvider` via `AsyncOpenAI`) with streaming, TTFT measurement, exact token counting, and USD cost calculation; build `ArenaService` supporting `model_comparison` (1 shared retrieval) and `strategy_comparison` (2 parallel retrievals) with concurrent dual streaming (`asyncio.TaskGroup`) over a single multiplexed `POST` SSE endpoint (`run_started`, `retrieval`, `delta`, `metrics`, `streams_done`, `eval_result`, `error`) and run history persistence.
-  - **Frontend (Part 2):** Implement the Center Arena Pane with `Model A vs B` / `Strategy A vs B` mode toggle, native `fetch` `ReadableStream` SSE parser with Bearer auth, real-time side-by-side markdown streaming, TTFT/token/cost badges, clickable `[n]` chunk citations, and scrollable single-turn evaluation run history.
-
-- **Milestone 6: Observability (Langfuse), Live & Offline Evals & Telemetry UI (Part 3)**
-  - **Backend:** Wire Langfuse tracing across LangGraph nodes, Arena retrieval spans, dual LLM generations, and judge calls; implement fast (<2–3s) structured-output `LLM-as-a-Judge` + programmatic `[n]` citation check streamed as `eval_result` and scored in Langfuse; add offline `DeepEval` golden-dataset `pytest` suite (`@pytest.mark.eval`).
-  - **Frontend (Part 3):** Implement the Right Telemetry Pane (retrieval latency breakdown waterfall, retrieved chunks inspector with raw vs reranked scores and click-to-highlight citation sync, Winner Badge + eval metric bars, and session eval benchmarks).
-
-- **Milestone 7: Production Hardening & $0/mo Single-Container Deployment**
-  - Add multi-stage production `Dockerfile` (Node Vite build + Python 3.12 `uv` + pre-baked FlashRank ONNX weights; FastAPI serving built React SPA on `${PORT:-7860}`), strict env validation, Redis daily budget circuit-breaker, anonymous-session TTL cleanup, iframe-compatible security headers, and Neon/Upstash deployment configs for **Hugging Face Spaces (16GB RAM Docker Space)** and **Render free tier**.
+1. **Auth & Embedding Safety:** Strict Bearer JWT auth (`Authorization: Bearer <token>`), zero cookie reliance, and configurable iframe compatibility (`ALLOW_IFRAME_EMBEDDING`).
+2. **Row-Level Tenant Scoping:** All document, index, retrieval, and Arena queries filter on `is_demo=True OR session_id == current_session.session_id`; mutations/deletes on `is_demo=True` documents are blocked.
+3. **Async Discipline:** CPU/blocking tasks (PDF parsing, FlashRank ONNX inference) always run inside `asyncio.to_thread(...)`. External LLM and embedding calls are bounded by `asyncio.Semaphore`.
+4. **Error Isolation & Cost Controls:** `asyncio.TaskGroup` Arena streaming catches provider errors per side so a failure on Side A never cancels Side B; Redis sliding-window rate limits and an atomic daily USD budget circuit breaker protect shared API keys.
 
 ---
 
-## 5. Immediate Action Required
-The complete, milestone-by-milestone technical blueprint — including file trees, dependencies, database schema, API/SSE contracts, and verification commands — lives in [PLAN.md](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/docs/PLAN.md).
+## 5. Milestone Status & Roadmap (Milestones 1–15)
 
-Start execution strictly **one Milestone at a time**, beginning with **Milestone 1** once the developer confirms the plan. Do not write application code until Milestone 1 is explicitly approved.
+| Milestone | Status | Scope | Blueprint |
+| :--- | :--- | :--- | :--- |
+| **M1** | Done | Project Skeleton, Auth, Rate Limiting & SSE Demo Foundation | [milestone-01-foundation.md](plan/milestone-01-foundation.md) |
+| **M2** | Done | Polymorphic Chunking Engine, DB Schema & Async Ingestion Pipeline | [milestone-02-chunking-ingestion.md](plan/milestone-02-chunking-ingestion.md) |
+| **M3** | Done | Hybrid Search (RRF), Parent-Child Hydration & FlashRank Reranking | [milestone-03-hybrid-retrieval.md](plan/milestone-03-hybrid-retrieval.md) |
+| **M4** | Done | LangGraph Ingestion Profiler Agent (HITL), Demo Seed & Frontend Shell | [milestone-04-profiler-frontend-shell.md](plan/milestone-04-profiler-frontend-shell.md) |
+| **M5** | Done | Dual-Mode Parallel Arena, Multiplexed SSE & Chat UI | [milestone-05-dual-mode-arena.md](plan/milestone-05-dual-mode-arena.md) |
+| **M6** | Done | Observability (Langfuse), Live & Offline Evals & Telemetry UI | [milestone-06-observability-evals.md](plan/milestone-06-observability-evals.md) |
+| **M7** | Done | Production Hardening & $0/mo Single-Container Deployment | [milestone-07-production-deployment.md](plan/milestone-07-production-deployment.md) |
+| **M8** | Done | Near-Miss Cutoff Inspector, Golden Eval Export & Langfuse Trace Enrichment | [milestone-08-near-miss-eval-export.md](plan/milestone-08-near-miss-eval-export.md) |
+| **M9** | Planned | Document-Level Custom Instructions & Prompt A/B Overrides | [milestone-09-document-instructions.md](plan/milestone-09-document-instructions.md) |
+| **M10** | Planned | 2D Embedding Space Visualization (Chunk & Query Vector Map) | [milestone-10-vector-map.md](plan/milestone-10-vector-map.md) |
+| **M11** | Done | Synthetic Test Query Generator & Batch Evaluation Suite Runner | [milestone-11-query-gen-batch-runner.md](plan/milestone-11-query-gen-batch-runner.md) |
+| **M12** | Planned | Client-Side Chunk Highlighting in ChunksInspector | [milestone-12-chunk-highlighting.md](plan/milestone-12-chunk-highlighting.md) |
+| **M13** | Done | Profiler Agent Audit, Calibration & Risk-Aware HITL Hardening | [milestone-13-profiler-calibration-hardening.md](plan/milestone-13-profiler-calibration-hardening.md) |
+| **M14** | Planned | Spatial PDF Cleanup (10-Page DBSCAN) & Key-Value Table Compression | [milestone-14-spatial-pdf-tables.md](plan/milestone-14-spatial-pdf-tables.md) |
+| **M15** | Planned | PDF Figure Extraction & Cached Multimodal Vision Indexing | [milestone-15-figure-vision-indexing.md](plan/milestone-15-figure-vision-indexing.md) |
+
+For full database schemas, API contracts, and architectural gotchas, see [PLAN.md](PLAN.md).

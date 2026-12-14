@@ -1,4 +1,4 @@
-import { Activity, LogOut, ShieldCheck } from "lucide-react";
+import { Activity, BarChart3, LogOut, ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { apiClient } from "../api/client";
 import type { AdminUsageResponse, SessionRole } from "../api/types";
@@ -8,9 +8,10 @@ interface HeaderProps {
   role: SessionRole;
   sessionId: string;
   onLogout: () => void;
+  onOpenResults?: () => void;
 }
 
-export function Header({ role, sessionId, onLogout }: HeaderProps) {
+export function Header({ role, sessionId, onLogout, onOpenResults }: HeaderProps) {
   const [adminUsage, setAdminUsage] = useState<AdminUsageResponse | null>(null);
   const [refreshingUsage, setRefreshingUsage] = useState(false);
 
@@ -134,6 +135,20 @@ export function Header({ role, sessionId, onLogout }: HeaderProps) {
             <span className="font-mono text-xs text-slate-400">{sessionId.slice(0, 8)}</span>
           </div>
         </Tooltip>
+
+        {onOpenResults && (
+          <a
+            href="/results"
+            onClick={(event) => {
+              event.preventDefault();
+              onOpenResults();
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-300 transition hover:border-indigo-500/45 hover:bg-slate-800 hover:text-indigo-200"
+          >
+            <BarChart3 className="h-3.5 w-3.5 text-indigo-400" />
+            <span>Results</span>
+          </a>
+        )}
 
         <button
           type="button"

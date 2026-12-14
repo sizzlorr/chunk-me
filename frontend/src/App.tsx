@@ -12,6 +12,7 @@ import { LoginGate } from "./components/LoginGate";
 import { CenterArenaPane, type ArenaOpenDrawer } from "./components/center-pane/CenterArenaPane";
 import { LeftPane } from "./components/left-pane/LeftPane";
 import { RightTelemetryPane } from "./components/right-pane/RightTelemetryPane";
+import { ResultsReportPage } from "./components/results/ResultsReportPage";
 import { Tooltip } from "./components/ui/Tooltip";
 
 const LEFT_PANEL_STORAGE_KEY = "chunkme_left_panel_open";
@@ -55,6 +56,24 @@ export default function App() {
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [citationPreview, setCitationPreview] = useState<ActiveCitationPreview | null>(null);
   const [arenaDrawer, setArenaDrawer] = useState<ArenaOpenDrawer>("none");
+  const [pathname, setPathname] = useState<string>(() =>
+    typeof window !== "undefined" ? window.location.pathname : "/"
+  );
+
+  useEffect(() => {
+    function handlePopState() {
+      setPathname(window.location.pathname);
+    }
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
+  }, []);
+
+  const navigate = useCallback((to: string) => {
+    if (window.location.pathname !== to) {
+      window.history.pushState({}, "", to);
+    }
+    setPathname(to);
+  }, []);
 
   useEffect(() => {
     try {
@@ -128,8 +147,13 @@ export default function App() {
     setSelectedRunId(null);
   }, [selectedDocumentId]);
 
+  const isResultsRoute = pathname === "/results" || pathname === "/results/";
+  if (isResultsRoute) {
+    return <ResultsReportPage onOpenWorkbench={() => navigate("/")} />;
+  }
+
   if (!auth) {
-    return <LoginGate onAuthenticated={setAuth} />;
+    return <LoginGate onAuthenticated={setAuth} onOpenResults={() => navigate("/results")} />;
   }
 
   const allVisibleRuns = activeRun ? [...arenaRuns, activeRun] : arenaRuns;
@@ -140,7 +164,12 @@ export default function App() {
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-slate-950 text-slate-100">
-      <Header role={auth.role} sessionId={auth.sessionId} onLogout={handleLogout} />
+      <Header
+        role={auth.role}
+        sessionId={auth.sessionId}
+        onLogout={handleLogout}
+        onOpenResults={() => navigate("/results")}
+      />
 
       <main className="relative flex min-h-0 flex-1 overflow-hidden">
         {(leftOpen || rightOpen) && (

@@ -468,7 +468,7 @@ export function StrategyForm({
                 className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm text-slate-100"
               />
             </label>
-            <label className="flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-sm text-slate-300">
+            <label className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm text-slate-300">
               <input
                 type="checkbox"
                 checked={config.strip_headers}

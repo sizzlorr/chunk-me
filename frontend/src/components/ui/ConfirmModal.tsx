@@ -1,4 +1,4 @@
-import { AlertTriangle, Loader2, X } from "lucide-react";
+import { AlertTriangle, Loader2, Play, X } from "lucide-react";
 import { useEffect, useId } from "react";
 import { createPortal } from "react-dom";
 
@@ -7,6 +7,7 @@ export interface ConfirmModalProps {
   title: string;
   description: string;
   detail?: string;
+  tone?: "danger" | "primary";
   confirmLabel?: string;
   cancelLabel?: string;
   confirming?: boolean;
@@ -19,6 +20,7 @@ export function ConfirmModal({
   title,
   description,
   detail,
+  tone = "danger",
   confirmLabel = "Delete",
   cancelLabel = "Cancel",
   confirming = false,
@@ -45,6 +47,14 @@ export function ConfirmModal({
     return null;
   }
 
+  const isPrimary = tone === "primary";
+  const badgeCls = isPrimary
+    ? "border-indigo-500/35 bg-indigo-500/15 text-indigo-300"
+    : "border-rose-500/35 bg-rose-500/15 text-rose-300";
+  const confirmBtnCls = isPrimary
+    ? "bg-indigo-500 text-slate-950 hover:bg-indigo-400"
+    : "bg-rose-600 text-white hover:bg-rose-500";
+
   return createPortal(
     <div
       onClick={(event) => {
@@ -63,8 +73,14 @@ export function ConfirmModal({
       >
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-rose-500/35 bg-rose-500/15 text-rose-300">
-              <AlertTriangle className="h-4 w-4" />
+            <span
+              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border ${badgeCls}`}
+            >
+              {isPrimary ? (
+                <Play className="h-4 w-4 fill-current" />
+              ) : (
+                <AlertTriangle className="h-4 w-4" />
+              )}
             </span>
             <h2 id={titleId} className="text-sm font-semibold text-slate-100">
               {title}
@@ -106,7 +122,7 @@ export function ConfirmModal({
             type="button"
             disabled={confirming}
             onClick={() => void onConfirm()}
-            className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg bg-rose-600 px-3 text-xs font-semibold text-white transition hover:bg-rose-500 disabled:cursor-not-allowed disabled:opacity-60"
+            className={`inline-flex h-8 items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-60 ${confirmBtnCls}`}
           >
             {confirming && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
             <span>{confirmLabel}</span>

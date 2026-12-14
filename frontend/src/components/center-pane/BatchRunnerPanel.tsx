@@ -12,7 +12,7 @@ import {
   Trash2,
   Upload,
 } from "lucide-react";
-import { useRef, useState, type ChangeEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import type { ArenaRunRead } from "../../api/types";
 import { ConfirmModal } from "../ui/ConfirmModal";
 
@@ -179,11 +179,22 @@ export function BatchRunnerPanel({
 }: BatchRunnerPanelProps) {
   const [importNotice, setImportNotice] = useState<string | null>(null);
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
+  const [confirmStartOpen, setConfirmStartOpen] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const isActive = batchStatus === "running" || batchStatus === "paused";
-  const textValue = items.map((item) => item.query).join("\n");
+  const externalItemsKey = items.map((item) => item.query).join("\n");
+  const [draftText, setDraftText] = useState<string>(externalItemsKey);
+  const lastParsedKeyRef = useRef<string>(externalItemsKey);
+
+  useEffect(() => {
+    if (externalItemsKey !== lastParsedKeyRef.current) {
+      lastParsedKeyRef.current = externalItemsKey;
+      setDraftText(externalItemsKey);
+    }
+  }, [externalItemsKey]);
+
   const factsAttachedCount = items.filter((item) => item.expectedFacts.length > 0).length;
   const completedCount = items.filter(
     (item) => item.status === "done" || item.status === "skipped"
@@ -193,11 +204,19 @@ export function BatchRunnerPanel({
 
   function handleTextChange(raw: string) {
     setImportError(null);
+    setDraftText(raw);
+
     const lines = raw
       .split(/\r?\n/)
       .map((line) => line.trim())
       .filter(Boolean)
       .slice(0, MAX_BATCH_QUERIES);
+
+    const nextKey = lines.join("\n");
+    lastParsedKeyRef.current = nextKey;
+    if (nextKey === externalItemsKey) {
+      return;
+    }
 
     const existingFactsByQuery = new Map<string, string[]>();
     for (const prev of items) {
@@ -328,7 +347,7 @@ export function BatchRunnerPanel({
           </div>
           <textarea
             rows={4}
-            value={textValue}
+            value={draftText}
             onChange={(event) => handleTextChange(event.target.value)}
             placeholder={
               "What formula and k parameter power hybrid retrieval?\nCompare Dense vs Hybrid RRF latency on multi-page sections.\nWhich Bluetooth 5.4 profiles are enabled by default? (abstention probe)"
@@ -382,7 +401,7 @@ export function BatchRunnerPanel({
             <button
               type="button"
               disabled={items.length === 0 || !isConfigValid || !hasReadyIndex}
-              onClick={onStartBatch}
+              onClick={() => setConfirmStartOpen(true)}
               className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-indigo-400 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500"
             >
               <Play className="h-3.5 w-3.5 fill-current" />
@@ -520,8 +539,30 @@ export function BatchRunnerPanel({
         onConfirm={() => {
           setImportNotice(null);
           setImportError(null);
+          lastParsedKeyRef.current = "";
+          setDraftText("");
           onReplaceItems([]);
           setConfirmClearOpen(false);
+        }}
+      />
+
+      <ConfirmModal
+        open={confirmStartOpen}
+        tone="primary"
+        title="Start batch evaluation?"
+        description={`This will sequentially execute ${items.length} ${
+          items.length === 1 ? "query" : "queries"
+        } (${items.length * 2} Arena side generations${
+          runEval ? " + live AI Judge evaluations" : ", latency-only without AI Judge"
+        }) with ${pacingSeconds}s pacing.`}
+        detail={`${documentFilename} · ${items.length} ${
+          items.length === 1 ? "query" : "queries"
+        } · ${pacingSeconds}s pacing · AI Judge: ${runEval ? "On" : "Off"}`}
+        confirmLabel={`Run Batch (${items.length})`}
+        onCancel={() => setConfirmStartOpen(false)}
+        onConfirm={() => {
+          setConfirmStartOpen(false);
+          onStartBatch();
         }}
       />
     </div>
