@@ -134,6 +134,7 @@ Every index is deduplicated per `(document_id, config_hash)` via SHA-256 over ca
 | `rerank_pool_size` | Rerank Pool | `int \| null`, `1..200` | `null` | `null` | **Requires `use_reranker=true`.** Caps candidates sent to FlashRank. `null` -> `max(top_k * 3, 20)` (`retrieval_rerank_pool_multiplier=3`, `retrieval_min_rerank_pool=20`). |
 | `fts_mode` | Keyword Mode | `"strict_with_or_fallback"` \| `"strict_only"` \| `"always_or"` | `"strict_with_or_fallback"` | `"strict_only"` | **Hybrid RRF / Sparse Only.** `strict_only` requires all query terms (pure PG FTS baseline); `strict_with_or_fallback` widens empty strict hits to relaxed `OR`; `always_or` matches any query term. |
 | `fts_length_norm` | Length Norm | `bool` | `false` | `false` | **Hybrid RRF / Sparse Only.** Normalizes `ts_rank_cd` by document length so long chunks do not dominate solely due to length. |
+| `parent_score_aggregation` | Parent Aggregation | `"max"` \| `"sum"` \| `"rrf_bonus"` | `"max"` | `"max"` | **Parent-Child + `hydrate_parents=true` only.** Controls how multiple matched child chunks for the same parent combine: `max` keeps the strongest child (MaxP); `rrf_bonus` adds a damped reciprocal-rank boost for extra child hits (`+0.5 / (rrf_k + rank)` pre-rerank, `+score / (5 + rank)` post-rerank); `sum` sums all matched child scores (SumP). Multi-hit counts are reported on `RetrievedChunk.matched_child_count`. |
 
 ### Applicability Matrix
 
@@ -143,8 +144,10 @@ Every index is deduplicated per `(document_id, config_hash)` via SHA-256 over ca
 | `fts_mode`, `fts_length_norm` | Active | Ignored | Active | Active (if Sparse/Hybrid) | Active (if Sparse/Hybrid) |
 | `hydrate_parents` | Active (if PC) | Active (if PC) | Active (if PC) | Ignored | Active |
 | `rerank_target` | Active* | Active* | Active* | Ignored | Active* |
+| `parent_score_aggregation` | Active† | Active† | Active† | Ignored | Active† |
 
 *\*`rerank_target` requires `use_reranker=true` and `hydrate_parents=true`.*
+*†`parent_score_aggregation` requires `hydrate_parents=true` on a `parent_child` index.*
 
 ---
 
@@ -246,6 +249,7 @@ Use this section when designing controlled RAG hypotheses, writing synthetic tes
 | **H8: Chunking strategy matches document anatomy under equal token budget** | `strategy_comparison`: e.g., `semantic` vs `recursive` vs `markdown` with `max_context_tokens=2048` | Mixed 5-category batch (`fact_lookup`, `multi_chunk_synthesis`, `tail_retrieval`, `comparison`, `abstention_probe`). | `context_tokens` parity, `Batch Summary Scorecard` (`Expected Facts %`, avg `faithfulness` / `relevancy`), `total_ms`. |
 | **H9: Context ordering mitigates "Lost in the Middle"** | `ablation`: `context_order="relevance"` vs `"document_order"` vs `"lost_in_middle"` with `top_k=10..15` | `multi_chunk_synthesis` requiring facts from ranks 3–7. | `faithfulness`, `answer_relevancy`, `missing_details` / `unsupported_claims`. |
 | **H10: Strict citations reduce hallucinations (or hurt fluency)** | `ablation` (`citations_strict_vs_free`): `strict_citations=true` vs `false` | `abstention_probe` + `multi_chunk_synthesis`. | `citation_check` (`invalid_indices`, `syntax_accuracy`), `faithfulness` under `no_citations` rubric. |
+| **H11: Multi-child parent aggregation boosts `multi_chunk_synthesis` (MaxP vs RRF Bonus vs SumP)** | `ablation` on `parent_child` index (`hydrate_parents=true`): `parent_score_aggregation="rrf_bonus"` (or `"sum"`) vs `"max"` *(optionally with `rerank_pool_size=40`)* | `multi_chunk_synthesis` spanning multiple steps/details inside a long section vs `fact_lookup` (to check for overlap/length inflation). | `chunks[].matched_child_count`, `rerank_score` / `rrf_score` rank shifts, `answer_relevancy`, `missing_details` in Judge notes. |
 
 ---
 
@@ -283,6 +287,7 @@ Use this section when designing controlled RAG hypotheses, writing synthetic tes
     "max_context_tokens": null,
     "hydrate_parents": false,
     "rerank_target": "child",
+    "parent_score_aggregation": "max",
     "rrf_k": 60,
     "dense_weight": 1.0,
     "sparse_weight": 1.0,
@@ -304,6 +309,7 @@ Use this section when designing controlled RAG hypotheses, writing synthetic tes
     "max_context_tokens": null,
     "hydrate_parents": true,
     "rerank_target": "child",
+    "parent_score_aggregation": "max",
     "rrf_k": 60,
     "dense_weight": 1.0,
     "sparse_weight": 1.0,

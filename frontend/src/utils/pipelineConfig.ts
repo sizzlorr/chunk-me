@@ -3,6 +3,7 @@ import type {
   ChunkingConfig,
   ContextOrder,
   FtsMode,
+  ParentScoreAggregation,
   RetrievalMode,
   SidePipelineConfig,
 } from "../api/types";
@@ -51,6 +52,7 @@ export const DEFAULT_SIDE_PIPELINE_CONFIG: SidePipelineConfig = {
   max_context_tokens: null,
   hydrate_parents: true,
   rerank_target: "child",
+  parent_score_aggregation: "max",
   rrf_k: 60,
   dense_weight: 1,
   sparse_weight: 1,
@@ -96,6 +98,7 @@ export function areSideConfigsEqual(
     a.max_context_tokens === b.max_context_tokens &&
     a.hydrate_parents === b.hydrate_parents &&
     a.rerank_target === b.rerank_target &&
+    (a.parent_score_aggregation ?? "max") === (b.parent_score_aggregation ?? "max") &&
     a.rrf_k === b.rrf_k &&
     a.dense_weight === b.dense_weight &&
     a.sparse_weight === b.sparse_weight &&
@@ -120,6 +123,12 @@ export function countNonDefaultFields(cfg: SidePipelineConfig): number {
   if (cfg.max_context_tokens !== DEFAULT_SIDE_PIPELINE_CONFIG.max_context_tokens) count += 1;
   if (cfg.hydrate_parents !== DEFAULT_SIDE_PIPELINE_CONFIG.hydrate_parents) count += 1;
   if (cfg.rerank_target !== DEFAULT_SIDE_PIPELINE_CONFIG.rerank_target) count += 1;
+  if (
+    (cfg.parent_score_aggregation ?? "max") !==
+    DEFAULT_SIDE_PIPELINE_CONFIG.parent_score_aggregation
+  ) {
+    count += 1;
+  }
   if (cfg.rrf_k !== DEFAULT_SIDE_PIPELINE_CONFIG.rrf_k) count += 1;
   if (cfg.dense_weight !== DEFAULT_SIDE_PIPELINE_CONFIG.dense_weight) count += 1;
   if (cfg.sparse_weight !== DEFAULT_SIDE_PIPELINE_CONFIG.sparse_weight) count += 1;
@@ -169,6 +178,17 @@ function formatFtsModeShort(mode: FtsMode): string {
   }
 }
 
+function formatParentAggShort(mode: ParentScoreAggregation): string {
+  switch (mode) {
+    case "max":
+      return "Max";
+    case "sum":
+      return "Sum";
+    case "rrf_bonus":
+      return "RRF Bonus";
+  }
+}
+
 export function describePipelineDiffs(
   rawA: SidePipelineConfig | null | undefined,
   rawB: SidePipelineConfig | null | undefined
@@ -203,6 +223,11 @@ export function describePipelineDiffs(
     diffs.push(
       `Rerank ${rawA.rerank_target === "child" ? "Child" : "Parent"} vs ${rawB.rerank_target === "child" ? "Child" : "Parent"}`
     );
+  }
+  const aggA = rawA.parent_score_aggregation ?? "max";
+  const aggB = rawB.parent_score_aggregation ?? "max";
+  if (aggA !== aggB) {
+    diffs.push(`Parent Agg ${formatParentAggShort(aggA)} vs ${formatParentAggShort(aggB)}`);
   }
   if (rawA.strict_citations !== rawB.strict_citations) {
     diffs.push(
@@ -281,6 +306,11 @@ export function describeActiveCustomizations(
   }
   if (a.rerank_target === b.rerank_target && a.rerank_target !== "child") {
     pills.push("Rerank Parent");
+  }
+  const aggA = a.parent_score_aggregation ?? "max";
+  const aggB = b.parent_score_aggregation ?? "max";
+  if (aggA === aggB && aggA !== "max") {
+    pills.push(`Parent Agg ${formatParentAggShort(aggA)}`);
   }
   if (a.strict_citations === b.strict_citations && !a.strict_citations) {
     pills.push("Free Citations");

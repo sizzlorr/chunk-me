@@ -2711,3 +2711,27 @@ async def test_arena_langfuse_trace_names_and_full_config_propagation() -> None:
     assert t_retry.output["side"] == "b"
     assert t_retry.output["model"] == "openai/gpt-4o-mini"
     assert t_retry.output["response"] == "Grounded reply [1]."
+
+    # 5. parent_score_aggregation ablation splits retrieval_key, trace name, and metadata
+    agg_cfg_a = SidePipelineConfig(parent_score_aggregation="rrf_bonus")
+    agg_cfg_b = SidePipelineConfig(parent_score_aggregation="max")
+    assert agg_cfg_a.retrieval_key() != agg_cfg_b.retrieval_key()
+    agg_req = ArenaStreamRequest(
+        document_id=doc_id,
+        mode="ablation",
+        query="Compare parent aggregation",
+        index_a_id=idx_a,
+        index_b_id=idx_a,
+        model_a="gemini-3.5-flash-lite",
+        model_b="gemini-3.5-flash-lite",
+        config_a=agg_cfg_a,
+        config_b=agg_cfg_b,
+        run_eval=False,
+    )
+    _ = [frame async for frame in service.stream_run(agg_req, session_id="sess-lf")]
+    t_agg = captured_traces[-1]
+    assert t_agg.name == "ablation: parent_agg(rrf_bonus_vs_max) | parent_child(1200/256)+pfx"
+    assert t_agg.metadata["parent_score_aggregation_a"] == "rrf_bonus"
+    assert t_agg.metadata["parent_score_aggregation_b"] == "max"
+    assert t_agg.spans["retrieval_a"].input_data["parent_score_aggregation"] == "rrf_bonus"
+    assert t_agg.spans["retrieval_b"].input_data["parent_score_aggregation"] == "max"

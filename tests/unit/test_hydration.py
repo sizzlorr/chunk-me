@@ -390,3 +390,263 @@ async def test_retrieval_modes_child_rerank_and_token_budget_with_fake_session()
         hydrate_parents=True,
     )
     assert res_non_pc.telemetry.hydration_enabled is False
+
+
+def test_hydrate_parent_child_aggregation_modes() -> None:
+    """max preserves single top child; rrf_bonus and sum aggregate multiple child hits."""
+    parent_single_id = uuid4()
+    parent_multi_id = uuid4()
+    parents = {
+        parent_single_id: ParentChunkData(
+            id=parent_single_id,
+            chunk_index=0,
+            content="Single-hit parent",
+            token_count=200,
+            page_number=1,
+            section_path="Intro",
+        ),
+        parent_multi_id: ParentChunkData(
+            id=parent_multi_id,
+            chunk_index=1,
+            content="Multi-hit parent",
+            token_count=300,
+            page_number=2,
+            section_path="Details",
+        ),
+    }
+    single_child = FusedCandidate(
+        chunk_id=uuid4(),
+        parent_chunk_id=parent_single_id,
+        chunk_level="child",
+        chunk_index=0,
+        content="Best single child",
+        token_count=40,
+        page_number=1,
+        section_path="Intro",
+        dense_score=0.90,
+        sparse_score=0.5,
+        rrf_score=0.025,
+    )
+    multi_children = [
+        FusedCandidate(
+            chunk_id=uuid4(),
+            parent_chunk_id=parent_multi_id,
+            chunk_level="child",
+            chunk_index=idx + 1,
+            content=f"Multi child {idx}",
+            token_count=40,
+            page_number=2,
+            section_path="Details",
+            dense_score=0.85 - idx * 0.02,
+            sparse_score=0.4,
+            rrf_score=0.022 - idx * 0.002,
+        )
+        for idx in range(3)
+    ]
+    candidates = [single_child, *multi_children]
+
+    # 1. max: single_parent stays #1; multi_parent records matched_child_count=3 & best excerpt
+    res_max = hydrate_parent_child_candidates(
+        candidates, parents, parent_score_aggregation="max", rrf_k=60
+    )
+    assert [c.chunk_id for c in res_max] == [parent_single_id, parent_multi_id]
+    assert res_max[0].matched_child_count == 1
+    assert res_max[1].matched_child_count == 3
+    assert res_max[1].matched_excerpt == "Multi child 0"
+    assert res_max[1].raw_rank == 2
+
+    # 2. rrf_bonus: multi_parent gets 0.5/(60+3) + 0.5/(60+4) > 0.025 -> promoted to #1
+    res_bonus = hydrate_parent_child_candidates(
+        candidates, parents, parent_score_aggregation="rrf_bonus", rrf_k=60
+    )
+    assert [c.chunk_id for c in res_bonus] == [parent_multi_id, parent_single_id]
+    assert res_bonus[0].raw_rank == 1
+    assert res_bonus[0].matched_child_count == 3
+    assert res_bonus[0].matched_excerpt == "Multi child 0"
+    assert res_bonus[0].rrf_score > res_bonus[1].rrf_score
+
+    # 3. sum: sums all 3 child RRF scores (0.022 + 0.020 + 0.018 = 0.060) -> promoted to #1
+    res_sum = hydrate_parent_child_candidates(
+        candidates, parents, parent_score_aggregation="sum", rrf_k=60
+    )
+    assert [c.chunk_id for c in res_sum] == [parent_multi_id, parent_single_id]
+    assert round(res_sum[0].rrf_score, 6) == 0.06
+    assert res_sum[0].raw_rank == 1
+
+
+async def test_child_rerank_aggregation_modes_contrast_max_rrf_bonus_and_sum() -> None:
+    """Child-rerank aggregation contrasts MaxP, damped RRF Bonus, and noisy SumP."""
+    from collections.abc import Sequence
+    from types import SimpleNamespace
+    from typing import Any
+
+    from chunk_me.db.models import Chunk, DocumentIndex
+    from chunk_me.services.reranker import RerankCandidate, RerankScore
+    from chunk_me.services.retrieval import HybridRetrievalService
+
+    doc_id = uuid4()
+    index_id = uuid4()
+    p_single_id = uuid4()
+    p_multi_id = uuid4()
+    p_noisy_id = uuid4()
+
+    c_single_id = uuid4()
+    c_multi_ids = [uuid4(), uuid4(), uuid4()]
+    c_noisy_ids = [uuid4(), uuid4(), uuid4(), uuid4()]
+
+    index_row = DocumentIndex(
+        id=index_id,
+        document_id=doc_id,
+        config_hash="hash-pc-agg",
+        strategy="parent_child",
+        config={"strategy": "parent_child", "parent_chunk_size": 800, "child_chunk_size": 150},
+        status="ready",
+        total_chunks=11,
+        embedded_chunks=11,
+    )
+
+    def _make_parent(pid: Any, idx: int, label: str) -> Chunk:
+        return Chunk(
+            id=pid,
+            index_id=index_id,
+            document_id=doc_id,
+            chunk_level="parent",
+            chunk_index=idx,
+            content=f"Parent {label}",
+            token_count=200,
+            page_number=idx + 1,
+            section_path=label,
+            metadata_json={},
+            embedding=None,
+        )
+
+    parents_list = [
+        _make_parent(p_single_id, 0, "SingleStrong"),
+        _make_parent(p_multi_id, 1, "MultiStrong"),
+        _make_parent(p_noisy_id, 2, "MultiNoisy"),
+    ]
+
+    def _row(cid: Any, pid: Any, idx: int, text: str, rrf: float) -> dict[str, Any]:
+        return {
+            "chunk_id": cid,
+            "parent_chunk_id": pid,
+            "chunk_level": "child",
+            "chunk_index": idx,
+            "content": text,
+            "token_count": 40,
+            "page_number": 1,
+            "section_path": "S",
+            "dense_score": None,
+            "sparse_score": 0.5,
+            "rrf_score": rrf,
+        }
+
+    raw_rows = [
+        _row(c_single_id, p_single_id, 10, "Single child best", 0.030),
+        _row(c_multi_ids[0], p_multi_id, 11, "Multi child primary", 0.025),
+        _row(c_multi_ids[1], p_multi_id, 12, "Multi child second", 0.024),
+        _row(c_multi_ids[2], p_multi_id, 13, "Multi child third", 0.023),
+        _row(c_noisy_ids[0], p_noisy_id, 14, "Noisy child 0", 0.020),
+        _row(c_noisy_ids[1], p_noisy_id, 15, "Noisy child 1", 0.019),
+        _row(c_noisy_ids[2], p_noisy_id, 16, "Noisy child 2", 0.018),
+        _row(c_noisy_ids[3], p_noisy_id, 17, "Noisy child 3", 0.017),
+    ]
+
+    scores_by_id = {
+        str(c_single_id): 0.80,
+        str(c_multi_ids[0]): 0.72,
+        str(c_multi_ids[1]): 0.68,
+        str(c_multi_ids[2]): 0.62,
+        str(c_noisy_ids[0]): 0.25,
+        str(c_noisy_ids[1]): 0.22,
+        str(c_noisy_ids[2]): 0.20,
+        str(c_noisy_ids[3]): 0.18,
+    }
+
+    class _ScoredReranker:
+        model_name = "stub-reranker"
+        max_length = 512
+
+        async def rerank(
+            self,
+            query: str,
+            candidates: Sequence[RerankCandidate],
+            *,
+            top_k: int,
+        ) -> list[RerankScore]:
+            _ = query
+            ranked = sorted(
+                (RerankScore(id=c.id, score=scores_by_id[c.id]) for c in candidates),
+                key=lambda r: -r.score,
+            )
+            return ranked[:top_k]
+
+    class _Session:
+        async def scalar(self, _stmt: Any) -> DocumentIndex:
+            return index_row
+
+        async def execute(self, _stmt: Any, _params: Any = None) -> Any:
+            return SimpleNamespace(mappings=lambda: SimpleNamespace(all=lambda: raw_rows))
+
+        async def scalars(self, _stmt: Any) -> list[Chunk]:
+            return parents_list
+
+    embedder = SimpleNamespace(model_name="dummy", dimensions=768)
+    service = HybridRetrievalService(
+        embedding_provider=embedder,
+        reranker=_ScoredReranker(),
+        min_candidates=10,
+    )
+    session = _Session()
+
+    # 1. max: SingleStrong (0.80) > MultiStrong (0.72) > MultiNoisy (0.25)
+    res_max = await service.retrieve(
+        session,  # type: ignore[arg-type]
+        document_id=doc_id,
+        index_id=index_id,
+        query="synthesis query",
+        top_k=3,
+        retrieval_mode="sparse_only",
+        hydrate_parents=True,
+        rerank_target="child",
+        parent_score_aggregation="max",
+    )
+    assert [c.chunk_id for c in res_max.chunks] == [p_single_id, p_multi_id, p_noisy_id]
+    assert res_max.chunks[1].matched_child_count == 3
+    assert res_max.chunks[1].matched_excerpt == "Multi child primary"
+
+    # 2. rrf_bonus: MultiStrong (~0.874) beats SingleStrong (0.80); MultiNoisy (~0.301) stays last
+    res_bonus = await service.retrieve(
+        session,  # type: ignore[arg-type]
+        document_id=doc_id,
+        index_id=index_id,
+        query="synthesis query",
+        top_k=3,
+        retrieval_mode="sparse_only",
+        hydrate_parents=True,
+        rerank_target="child",
+        parent_score_aggregation="rrf_bonus",
+    )
+    assert [c.chunk_id for c in res_bonus.chunks] == [p_multi_id, p_single_id, p_noisy_id]
+    assert res_bonus.chunks[0].rerank_score is not None
+    assert res_bonus.chunks[0].rerank_score > 0.80
+    assert res_bonus.chunks[0].source_chunk_id == c_multi_ids[0]
+    assert res_bonus.chunks[0].matched_excerpt == "Multi child primary"
+    assert res_bonus.chunks[0].matched_child_count == 3
+    assert res_bonus.chunks[2].rerank_score is not None
+    assert res_bonus.chunks[2].rerank_score < 0.35
+
+    # 3. sum: MultiStrong (2.02), MultiNoisy (0.85) > SingleStrong (0.80) — noisy inflation
+    res_sum = await service.retrieve(
+        session,  # type: ignore[arg-type]
+        document_id=doc_id,
+        index_id=index_id,
+        query="synthesis query",
+        top_k=3,
+        retrieval_mode="sparse_only",
+        hydrate_parents=True,
+        rerank_target="child",
+        parent_score_aggregation="sum",
+    )
+    assert [c.chunk_id for c in res_sum.chunks] == [p_multi_id, p_noisy_id, p_single_id]
+    assert res_sum.chunks[1].rerank_score == 0.85

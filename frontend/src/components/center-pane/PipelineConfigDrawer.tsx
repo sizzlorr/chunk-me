@@ -16,6 +16,7 @@ import type {
   FtsMode,
   IndexJobStatus,
   ModelCatalogItem,
+  ParentScoreAggregation,
   RerankTarget,
   RetrievalMode,
   SidePipelineConfig,
@@ -721,6 +722,36 @@ function PipelineSettingsPanel({
                 Keyword settings apply in Hybrid RRF or Sparse Only mode.
               </p>
             )}
+          </div>
+
+          <div className="space-y-1 pt-0.5">
+            <label className="space-y-1 text-xs text-slate-400">
+              <Tooltip
+                align="left"
+                position="top"
+                focusable={false}
+                content={`How multiple matched child hits for the same parent passage are scored: Max keeps the strongest single child (MaxP), RRF Bonus adds a damped boost for extra child hits, and Sum adds all child scores (SumP).${!isParentChild || !config.hydrate_parents ? " Requires a Parent-Child index with Parent Hydration enabled." : ""}`}
+              >
+                <span className="cursor-help transition-colors hover:text-slate-200">
+                  Parent Aggregation
+                </span>
+              </Tooltip>
+              <StyledSelect
+                focusCls={focusCls}
+                value={config.parent_score_aggregation ?? "max"}
+                disabled={disabled || !isParentChild || !config.hydrate_parents}
+                onChange={(event) =>
+                  onChange({
+                    ...config,
+                    parent_score_aggregation: event.target.value as ParentScoreAggregation,
+                  })
+                }
+              >
+                <option value="max">Max (First-Hit)</option>
+                <option value="rrf_bonus">RRF Bonus (Multi-Hit)</option>
+                <option value="sum">Sum (All Hits)</option>
+              </StyledSelect>
+            </label>
           </div>
         </div>
       )}

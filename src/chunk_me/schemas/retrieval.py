@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 RetrievalMode = Literal["hybrid_rrf", "dense_only", "sparse_only"]
 FtsMode = Literal["strict_only", "strict_with_or_fallback", "always_or"]
 RerankTarget = Literal["child", "parent"]
+ParentScoreAggregation = Literal["max", "sum", "rrf_bonus"]
 
 
 class RetrieveRequest(BaseModel):
@@ -25,6 +26,7 @@ class RetrieveRequest(BaseModel):
     sparse_weight: float = Field(default=1.0, ge=0.0, le=10.0)
     hydrate_parents: bool = True
     rerank_target: RerankTarget = "child"
+    parent_score_aggregation: ParentScoreAggregation = "max"
     fts_mode: FtsMode = "strict_with_or_fallback"
     fts_length_norm: bool = False
     candidate_multiplier: int | None = Field(default=None, ge=1, le=20)
@@ -63,6 +65,7 @@ class RetrievedChunk(BaseModel):
     rerank_score: float | None = None
     raw_rank: int = Field(ge=1)
     final_rank: int = Field(ge=1)
+    matched_child_count: int = Field(default=1, ge=1)
 
 
 class RetrievalTelemetry(BaseModel):

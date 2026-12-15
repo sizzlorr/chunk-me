@@ -173,6 +173,8 @@ def _ablation_diff_label(cfg_a: SidePipelineConfig, cfg_b: SidePipelineConfig) -
             return f"hydration({'on' if val_a else 'off'}_vs_{'on' if val_b else 'off'})"
         if key == "strict_citations":
             return f"citations({'strict' if val_a else 'free'}_vs_{'strict' if val_b else 'free'})"
+        if key == "parent_score_aggregation":
+            return f"parent_agg({val_a}_vs_{val_b})"
         return f"{key}({val_a}_vs_{val_b})"
     if len(diff_keys) <= 3:
         return "+".join(diff_keys)
@@ -317,6 +319,7 @@ def _build_retrieval_span_input(
         "max_context_tokens": side_cfg.max_context_tokens,
         "hydrate_parents": side_cfg.hydrate_parents,
         "rerank_target": side_cfg.rerank_target,
+        "parent_score_aggregation": side_cfg.parent_score_aggregation,
         "rrf_k": side_cfg.rrf_k,
         "dense_weight": side_cfg.dense_weight,
         "sparse_weight": side_cfg.sparse_weight,
@@ -405,6 +408,7 @@ class ArenaService:
                 sparse_weight=side_config.sparse_weight,
                 hydrate_parents=side_config.hydrate_parents,
                 rerank_target=side_config.rerank_target,
+                parent_score_aggregation=side_config.parent_score_aggregation,
                 fts_mode=side_config.fts_mode,
                 fts_length_norm=side_config.fts_length_norm,
                 candidate_multiplier=side_config.candidate_multiplier,

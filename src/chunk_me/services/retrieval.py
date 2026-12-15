@@ -4,7 +4,7 @@ import asyncio
 import re
 import time
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal, cast
 from uuid import UUID
 
@@ -16,6 +16,7 @@ from chunk_me.core.logging import get_logger
 from chunk_me.db.models import Chunk, Document, DocumentIndex
 from chunk_me.schemas.retrieval import (
     FtsMode,
+    ParentScoreAggregation,
     RerankTarget,
     RetrievalMode,
     RetrievalTelemetry,
@@ -23,7 +24,7 @@ from chunk_me.schemas.retrieval import (
     RetrieveResponse,
 )
 from chunk_me.services.embeddings import EmbeddingProvider, EmbeddingServiceError
-from chunk_me.services.reranker import RerankCandidate, Reranker
+from chunk_me.services.reranker import RerankCandidate, Reranker, RerankScore
 
 ChunkLevel = Literal["standard", "parent", "child"]
 _SPARSE_OPERATORS = frozenset({"and", "or", "not"})
@@ -103,6 +104,7 @@ class HydratedCandidate:
     sparse_score: float | None
     rrf_score: float
     raw_rank: int
+    matched_child_count: int = 1
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,77 +117,139 @@ class _RerankOutcome:
     timed_out: bool
 
 
+def _aggregate_parent_score(
+    scores: Sequence[float],
+    *,
+    mode: ParentScoreAggregation,
+    child_ranks: Sequence[int],
+    rrf_k: int = 60,
+    is_rerank: bool = False,
+) -> float:
+    """Aggregate child scores belonging to the same parent chunk."""
+    if not scores:
+        return 0.0
+    if mode == "max" or len(scores) == 1:
+        return float(scores[0])
+    if mode == "sum":
+        return float(sum(scores))
+    if is_rerank:
+        return float(
+            scores[0]
+            + sum(
+                score / (5.0 + rank)
+                for score, rank in zip(scores[1:], child_ranks[1:], strict=True)
+            )
+        )
+    return float(scores[0] + sum(0.5 / (rrf_k + rank) for rank in child_ranks[1:]))
+
+
 def hydrate_parent_child_candidates(
     candidates: Sequence[FusedCandidate],
     parents_by_id: Mapping[UUID, ParentChunkData],
+    *,
+    parent_score_aggregation: ParentScoreAggregation = "max",
+    rrf_k: int = 60,
 ) -> list[HydratedCandidate]:
     """Hydrate child hits with parent context and deduplicate by ``parent_chunk_id``.
 
-    Preserves the incoming RRF ordering so the highest-scoring matched child dictates
-    the parent's ``rrf_score``, ``dense_score``, ``sparse_score``, and ``matched_excerpt``.
+    When ``parent_score_aggregation`` is ``"max"`` (default), preserves incoming RRF
+    ordering and uses the highest-scoring matched child. ``"sum"`` and ``"rrf_bonus"``
+    aggregate sibling child hits and re-sort parents by aggregated RRF score.
     """
-    hydrated: list[HydratedCandidate] = []
-    seen_parents: set[UUID] = set()
+    parent_groups: dict[UUID, list[tuple[int, FusedCandidate]]] = {}
+    parent_first_pos: dict[UUID, int] = {}
+    non_parent_entries: list[tuple[int, FusedCandidate]] = []
     seen_chunks: set[UUID] = set()
 
-    for candidate in candidates:
+    for child_rank, candidate in enumerate(candidates, start=1):
         parent_id = candidate.parent_chunk_id
         if parent_id is not None and parent_id in parents_by_id:
-            if parent_id in seen_parents:
-                continue
-            seen_parents.add(parent_id)
-            parent = parents_by_id[parent_id]
-            hydrated.append(
-                HydratedCandidate(
-                    chunk_id=parent.id,
-                    source_chunk_id=candidate.chunk_id,
-                    parent_chunk_id=parent.id,
-                    chunk_level="parent",
-                    chunk_index=parent.chunk_index,
-                    content=parent.content,
-                    matched_excerpt=candidate.content,
-                    token_count=parent.token_count,
-                    page_number=(
-                        candidate.page_number
-                        if candidate.page_number is not None
-                        else parent.page_number
-                    ),
-                    section_path=(
-                        candidate.section_path
-                        if candidate.section_path is not None
-                        else parent.section_path
-                    ),
-                    dense_score=candidate.dense_score,
-                    sparse_score=candidate.sparse_score,
-                    rrf_score=candidate.rrf_score,
-                    raw_rank=len(hydrated) + 1,
-                )
-            )
+            if parent_id not in parent_groups:
+                parent_first_pos[parent_id] = child_rank - 1
+                parent_groups[parent_id] = []
+            parent_groups[parent_id].append((child_rank, candidate))
             continue
 
         if candidate.chunk_id in seen_chunks:
             continue
         seen_chunks.add(candidate.chunk_id)
-        hydrated.append(
-            HydratedCandidate(
-                chunk_id=candidate.chunk_id,
-                source_chunk_id=candidate.chunk_id,
-                parent_chunk_id=candidate.parent_chunk_id,
-                chunk_level=candidate.chunk_level,
-                chunk_index=candidate.chunk_index,
-                content=candidate.content,
-                matched_excerpt=None,
-                token_count=candidate.token_count,
-                page_number=candidate.page_number,
-                section_path=candidate.section_path,
-                dense_score=candidate.dense_score,
-                sparse_score=candidate.sparse_score,
-                rrf_score=candidate.rrf_score,
-                raw_rank=len(hydrated) + 1,
+        non_parent_entries.append((child_rank - 1, candidate))
+
+    entries: list[tuple[int, float, HydratedCandidate]] = []
+    for parent_id, group in parent_groups.items():
+        group_sorted = sorted(group, key=lambda pair: -pair[1].rrf_score)
+        _, primary = group_sorted[0]
+        parent = parents_by_id[parent_id]
+        agg_rrf = _aggregate_parent_score(
+            [c.rrf_score for _, c in group_sorted],
+            mode=parent_score_aggregation,
+            child_ranks=[r for r, _ in group_sorted],
+            rrf_k=rrf_k,
+            is_rerank=False,
+        )
+        entries.append(
+            (
+                parent_first_pos[parent_id],
+                agg_rrf,
+                HydratedCandidate(
+                    chunk_id=parent.id,
+                    source_chunk_id=primary.chunk_id,
+                    parent_chunk_id=parent.id,
+                    chunk_level="parent",
+                    chunk_index=parent.chunk_index,
+                    content=parent.content,
+                    matched_excerpt=primary.content,
+                    token_count=parent.token_count,
+                    page_number=(
+                        primary.page_number
+                        if primary.page_number is not None
+                        else parent.page_number
+                    ),
+                    section_path=(
+                        primary.section_path
+                        if primary.section_path is not None
+                        else parent.section_path
+                    ),
+                    dense_score=primary.dense_score,
+                    sparse_score=primary.sparse_score,
+                    rrf_score=agg_rrf,
+                    raw_rank=1,
+                    matched_child_count=len(group_sorted),
+                ),
             )
         )
 
-    return hydrated
+    for pos, candidate in non_parent_entries:
+        entries.append(
+            (
+                pos,
+                candidate.rrf_score,
+                HydratedCandidate(
+                    chunk_id=candidate.chunk_id,
+                    source_chunk_id=candidate.chunk_id,
+                    parent_chunk_id=candidate.parent_chunk_id,
+                    chunk_level=candidate.chunk_level,
+                    chunk_index=candidate.chunk_index,
+                    content=candidate.content,
+                    matched_excerpt=None,
+                    token_count=candidate.token_count,
+                    page_number=candidate.page_number,
+                    section_path=candidate.section_path,
+                    dense_score=candidate.dense_score,
+                    sparse_score=candidate.sparse_score,
+                    rrf_score=candidate.rrf_score,
+                    raw_rank=1,
+                    matched_child_count=1,
+                ),
+            )
+        )
+
+    if parent_score_aggregation != "max":
+        entries.sort(key=lambda item: (-item[1], item[0]))
+    else:
+        entries.sort(key=lambda item: item[0])
+
+    return [replace(item, raw_rank=rank) for rank, (_, _, item) in enumerate(entries, start=1)]
 
 
 _DENSE_ONLY_SQL = """
@@ -456,6 +520,7 @@ class HybridRetrievalService:
         sparse_weight: float = 1.0,
         hydrate_parents: bool = True,
         rerank_target: RerankTarget = "child",
+        parent_score_aggregation: ParentScoreAggregation = "max",
         fts_mode: FtsMode = "strict_with_or_fallback",
         fts_length_norm: bool = False,
         candidate_multiplier: int | None = None,
@@ -514,7 +579,12 @@ class HybridRetrievalService:
             else set()
         )
         parents_by_id = await self._fetch_parents(session, parent_ids)
-        hydrated = hydrate_parent_child_candidates(fused_candidates, parents_by_id)
+        hydrated = hydrate_parent_child_candidates(
+            fused_candidates,
+            parents_by_id,
+            parent_score_aggregation=parent_score_aggregation,
+            rrf_k=rrf_k,
+        )
         db_search_ms = (time.perf_counter() - db_started) * 1000.0
 
         reranker_active = bool(use_reranker and self._reranker is not None)
@@ -528,6 +598,8 @@ class HybridRetrievalService:
                 top_k=top_k,
                 return_k=fetch_k,
                 rerank_pool_size=rerank_pool_size,
+                parent_score_aggregation=parent_score_aggregation,
+                rrf_k=rrf_k,
             )
         else:
             rerank_outcome = await self._apply_reranking(
@@ -787,6 +859,7 @@ class HybridRetrievalService:
                 rerank_score=None,
                 raw_rank=item.raw_rank,
                 final_rank=item.raw_rank,
+                matched_child_count=item.matched_child_count,
             )
             for item in hydrated[:top_k]
         ]
@@ -840,6 +913,8 @@ class HybridRetrievalService:
         top_k: int,
         return_k: int | None = None,
         rerank_pool_size: int | None = None,
+        parent_score_aggregation: ParentScoreAggregation = "max",
+        rrf_k: int = 60,
     ) -> _RerankOutcome:
         limit = return_k if return_k is not None else top_k
         if not fused_candidates or self._reranker is None:
@@ -878,56 +953,89 @@ class HybridRetrievalService:
                 timed_out=True,
             )
 
-        raw_rank_by_chunk_id = {item.chunk_id: item.raw_rank for item in pre_rerank_hydrated}
+        pre_rerank_by_id = {item.chunk_id: item for item in pre_rerank_hydrated}
         by_child_id = {str(item.chunk_id): item for item in child_pool}
-        seen_parents: set[UUID] = set()
+        parent_groups: dict[UUID, list[tuple[int, RerankScore, FusedCandidate]]] = {}
+        parent_first_pos: dict[UUID, int] = {}
+        non_parent_entries: list[tuple[int, RerankScore, FusedCandidate]] = []
         seen_chunks: set[UUID] = set()
-        results: list[RetrievedChunk] = []
 
-        for scored in reranked:
+        for child_rank, scored in enumerate(reranked, start=1):
             candidate = by_child_id.get(scored.id)
             if candidate is None:
                 continue
 
             parent_id = candidate.parent_chunk_id
             if parent_id is not None and parent_id in parents_by_id:
-                if parent_id in seen_parents:
-                    continue
-                seen_parents.add(parent_id)
-                parent = parents_by_id[parent_id]
-                results.append(
+                if parent_id not in parent_groups:
+                    parent_first_pos[parent_id] = child_rank - 1
+                    parent_groups[parent_id] = []
+                parent_groups[parent_id].append((child_rank, scored, candidate))
+                continue
+
+            if candidate.chunk_id in seen_chunks:
+                continue
+            seen_chunks.add(candidate.chunk_id)
+            non_parent_entries.append((child_rank - 1, scored, candidate))
+
+        entries: list[tuple[int, float, RetrievedChunk]] = []
+        for parent_id, group in parent_groups.items():
+            group_sorted = sorted(group, key=lambda item: -item[1].score)
+            _, _, primary = group_sorted[0]
+            parent = parents_by_id[parent_id]
+            agg_score = _aggregate_parent_score(
+                [s.score for _, s, _ in group_sorted],
+                mode=parent_score_aggregation,
+                child_ranks=[r for r, _, _ in group_sorted],
+                rrf_k=rrf_k,
+                is_rerank=True,
+            )
+            pre_item = pre_rerank_by_id.get(parent.id)
+            rrf_score = pre_item.rrf_score if pre_item is not None else primary.rrf_score
+            raw_rank = (
+                pre_item.raw_rank if pre_item is not None else (parent_first_pos[parent_id] + 1)
+            )
+            entries.append(
+                (
+                    parent_first_pos[parent_id],
+                    agg_score,
                     RetrievedChunk(
                         chunk_id=parent.id,
-                        source_chunk_id=candidate.chunk_id,
+                        source_chunk_id=primary.chunk_id,
                         parent_chunk_id=parent.id,
                         chunk_level="parent",
                         chunk_index=parent.chunk_index,
                         content=parent.content,
-                        matched_excerpt=candidate.content,
+                        matched_excerpt=primary.content,
                         token_count=parent.token_count,
                         page_number=(
-                            candidate.page_number
-                            if candidate.page_number is not None
+                            primary.page_number
+                            if primary.page_number is not None
                             else parent.page_number
                         ),
                         section_path=(
-                            candidate.section_path
-                            if candidate.section_path is not None
+                            primary.section_path
+                            if primary.section_path is not None
                             else parent.section_path
                         ),
-                        dense_score=candidate.dense_score,
-                        sparse_score=candidate.sparse_score,
-                        rrf_score=candidate.rrf_score,
-                        rerank_score=scored.score,
-                        raw_rank=raw_rank_by_chunk_id.get(parent.id, len(results) + 1),
-                        final_rank=len(results) + 1,
-                    )
+                        dense_score=primary.dense_score,
+                        sparse_score=primary.sparse_score,
+                        rrf_score=rrf_score,
+                        rerank_score=agg_score,
+                        raw_rank=raw_rank,
+                        final_rank=1,
+                        matched_child_count=len(group_sorted),
+                    ),
                 )
-            else:
-                if candidate.chunk_id in seen_chunks:
-                    continue
-                seen_chunks.add(candidate.chunk_id)
-                results.append(
+            )
+
+        for pos, scored, candidate in non_parent_entries:
+            pre_item = pre_rerank_by_id.get(candidate.chunk_id)
+            raw_rank = pre_item.raw_rank if pre_item is not None else (pos + 1)
+            entries.append(
+                (
+                    pos,
+                    scored.score,
                     RetrievedChunk(
                         chunk_id=candidate.chunk_id,
                         source_chunk_id=candidate.chunk_id,
@@ -943,14 +1051,22 @@ class HybridRetrievalService:
                         sparse_score=candidate.sparse_score,
                         rrf_score=candidate.rrf_score,
                         rerank_score=scored.score,
-                        raw_rank=raw_rank_by_chunk_id.get(candidate.chunk_id, len(results) + 1),
-                        final_rank=len(results) + 1,
-                    )
+                        raw_rank=raw_rank,
+                        final_rank=1,
+                        matched_child_count=1,
+                    ),
                 )
+            )
 
-            if len(results) >= limit:
-                break
+        if parent_score_aggregation != "max":
+            entries.sort(key=lambda item: (-item[1], item[0]))
+        else:
+            entries.sort(key=lambda item: item[0])
 
+        results = [
+            chunk.model_copy(update={"final_rank": final_rank})
+            for final_rank, (_, _, chunk) in enumerate(entries[:limit], start=1)
+        ]
         return _RerankOutcome(
             chunks=results,
             applied=True,
@@ -1034,6 +1150,7 @@ class HybridRetrievalService:
                     rerank_score=scored.score,
                     raw_rank=candidate.raw_rank,
                     final_rank=final_rank,
+                    matched_child_count=candidate.matched_child_count,
                 )
             )
         return _RerankOutcome(

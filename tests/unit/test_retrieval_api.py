@@ -234,12 +234,14 @@ async def test_retrieve_forwards_rerank_pool_fts_mode_top_k_bounds_and_service_d
                 "top_k": 25,
                 "fts_mode": "strict_only",
                 "rerank_pool_size": 45,
+                "parent_score_aggregation": "rrf_bonus",
             },
         )
         assert ok_resp.status_code == 200
         assert stub.seen_kwargs["top_k"] == 25
         assert stub.seen_kwargs["fts_mode"] == "strict_only"
         assert stub.seen_kwargs["rerank_pool_size"] == 45
+        assert stub.seen_kwargs["parent_score_aggregation"] == "rrf_bonus"
     finally:
         test_app.dependency_overrides.clear()
 

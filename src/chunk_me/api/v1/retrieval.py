@@ -89,6 +89,7 @@ async def retrieve_document_chunks(
             sparse_weight=payload.sparse_weight,
             hydrate_parents=payload.hydrate_parents,
             rerank_target=payload.rerank_target,
+            parent_score_aggregation=payload.parent_score_aggregation,
             fts_mode=payload.fts_mode,
             fts_length_norm=payload.fts_length_norm,
             candidate_multiplier=payload.candidate_multiplier,

@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from chunk_me.schemas.evals import ArenaEvalResult
 from chunk_me.schemas.retrieval import (
     FtsMode,
+    ParentScoreAggregation,
     RerankTarget,
     RetrievalMode,
     RetrievalTelemetry,
@@ -47,6 +48,7 @@ class SidePipelineConfig(BaseModel):
     max_context_tokens: int | None = Field(default=None, ge=64, le=128_000)
     hydrate_parents: bool = True
     rerank_target: RerankTarget = "child"
+    parent_score_aggregation: ParentScoreAggregation = "max"
     rrf_k: int = Field(default=60, ge=1, le=1000)
     dense_weight: float = Field(default=1.0, ge=0.0, le=10.0)
     sparse_weight: float = Field(default=1.0, ge=0.0, le=10.0)
@@ -72,6 +74,7 @@ class SidePipelineConfig(BaseModel):
             self.max_context_tokens,
             self.hydrate_parents,
             self.rerank_target,
+            self.parent_score_aggregation,
             self.rrf_k,
             self.dense_weight,
             self.sparse_weight,

@@ -133,10 +133,16 @@ export function ChunksInspector({ run, highlightedCitation }: ChunksInspectorPro
                           <Tooltip
                             align="left"
                             position="top"
-                            content="Matched on a short snippet for accuracy, then expanded to the full surrounding passage so the AI has more context."
+                            content={
+                              (chunk.matched_child_count ?? 1) > 1
+                                ? `Matched ${chunk.matched_child_count} child snippets inside this parent passage before expanding to the full surrounding context.`
+                                : "Matched on a short snippet for accuracy, then expanded to the full surrounding passage so the AI has more context."
+                            }
                           >
                             <span className="cursor-help rounded bg-indigo-500/15 px-1.5 py-0.5 text-[11px] font-medium text-indigo-300 transition-colors hover:bg-indigo-500/25">
-                              Parent hydrated
+                              {(chunk.matched_child_count ?? 1) > 1
+                                ? `Parent hydrated · ${chunk.matched_child_count} hits`
+                                : "Parent hydrated"}
                             </span>
                           </Tooltip>
                         )}

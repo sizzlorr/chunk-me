@@ -167,6 +167,7 @@ export type ArenaSide = "a" | "b";
 export type RetrievalMode = "hybrid_rrf" | "dense_only" | "sparse_only";
 export type FtsMode = "strict_only" | "strict_with_or_fallback" | "always_or";
 export type RerankTarget = "child" | "parent";
+export type ParentScoreAggregation = "max" | "sum" | "rrf_bonus";
 export type ContextOrder = "relevance" | "document_order" | "lost_in_middle";
 export type EvalRubric = "standard" | "no_citations";
 
@@ -188,6 +189,7 @@ export interface SidePipelineConfig {
   max_context_tokens: number | null;
   hydrate_parents: boolean;
   rerank_target: RerankTarget;
+  parent_score_aggregation: ParentScoreAggregation;
   rrf_k: number;
   dense_weight: number;
   sparse_weight: number;
@@ -250,6 +252,7 @@ export interface RetrievedChunk {
   rerank_score: number | null;
   raw_rank: number;
   final_rank: number;
+  matched_child_count?: number;
 }
 
 export interface RetrievalTelemetry {
