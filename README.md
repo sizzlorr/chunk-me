@@ -44,7 +44,7 @@ ChunkMe is an end-to-end **AI Engineering Workbench** built for engineers who wa
 
 ### 4. 3-Mode Side-by-Side Arena (`Model A vs B`, `Strategy A vs B`, `Pipeline Ablation`)
 - **8 Curated Models Across Gemini & OpenRouter:** Native **Google Gemini** (`gemini-3.5-flash-lite`, `gemini-3.5-flash`, `gemini-3.8-flash`) and **OpenRouter** (`anthropic/claude-haiku-5.5`, `openai/gpt-4o-mini`, `meta-llama/llama-3.3-70b-instruct`, `deepseek/deepseek-v3.2`, `deepseek/deepseek-chat-v3-0324`).
-- **One-Click Experiment Presets & Full Pipeline Knobs:** Test `Hybrid vs Dense`, `FlashRank ON vs OFF`, `Hydration ON vs OFF`, `Strict vs Free Citations`, `Top-K`, `Max Context Tokens`, `Context Order` (`Relevance`, `Doc Order`, `Lost-in-Middle`), `Temperature`, `Max Tokens`, `RRF K`, and `FTS Mode` (`Websearch`, `Natural`, `Phrase`).
+- **One-Click Experiment Presets & Full Pipeline Knobs:** Test `Hybrid vs Dense`, `FlashRank ON vs OFF`, `Hydration ON vs OFF`, `Strict vs Free Citations`, `Top-K`, `Max Context Tokens`, `Context Order` (`Relevance`, `Doc Order`, `Lost-in-Middle`), `Temperature`, `Max Tokens`, `RRF K`, and `FTS Mode` (`Strict Only`, `Strict + OR Fallback`, `Always OR`). See [**docs/RAG_CONFIG_SPEC.md**](docs/RAG_CONFIG_SPEC.md) for all tunable parameters, ranges, and defaults.
 - **True Parallel Multiplexed SSE (`asyncio.TaskGroup`):** Streams Side A and Side B concurrently over one `POST` `ReadableStream` with **per-side error isolation**, live **TTFT**, total latency, token counts, USD cost, clickable inline `[n]` citation highlighting, and single-side **Retry**.
 
 ### 5. Live LLM-as-a-Judge, Synthetic Query Generator & Batch Evaluation Suite
@@ -166,6 +166,7 @@ The production image builds the Vite bundle, pre-downloads FlashRank ONNX weight
 ## Documentation Hub
 
 - [**docs/SPEC.md**](docs/SPEC.md) — System specification, locked-in stack guardrails, and architectural invariants
+- [**docs/RAG_CONFIG_SPEC.md**](docs/RAG_CONFIG_SPEC.md) — Complete user-tunable RAG configuration reference (all strategies, retrieval/prompt knobs, model catalog, presets, and AI experimentation playbook)
 - [**docs/PLAN.md**](docs/PLAN.md) — Master milestone index, PostgreSQL schema summary, and technical gotchas
 - [**docs/DEPLOYMENT.md**](docs/DEPLOYMENT.md) — Production deployment guide (Google Cloud Run, Neon Postgres, Upstash Redis, Render)
 - [**docs/DEV_LOG.md**](docs/DEV_LOG.md) — Per-milestone engineering decisions, trade-offs, and verification logs

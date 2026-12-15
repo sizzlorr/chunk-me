@@ -411,7 +411,7 @@ export function StrategyForm({
       )}
 
       {config.strategy === "semantic" && (
-        <div className="grid grid-cols-3 gap-2">
+        <div className="grid grid-cols-1 gap-2">
           <label className="space-y-1 text-xs text-slate-400">
             <Tooltip
               align="left"
@@ -432,12 +432,12 @@ export function StrategyForm({
               onChange={(event) =>
                 setConfig({ ...config, breakpoint_threshold: Number(event.target.value) || 0 })
               }
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-sm text-slate-100"
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm text-slate-100"
             />
           </label>
           <label className="space-y-1 text-xs text-slate-400">
             <Tooltip
-              align="center"
+              align="left"
               position="top"
               focusable={false}
               content="Smallest allowed passage size. Shorter pieces are automatically merged with a neighbor."
@@ -454,12 +454,12 @@ export function StrategyForm({
               onChange={(event) =>
                 setConfig({ ...config, min_chunk_size: Number(event.target.value) || 0 })
               }
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-sm text-slate-100"
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm text-slate-100"
             />
           </label>
           <label className="space-y-1 text-xs text-slate-400">
             <Tooltip
-              align="right"
+              align="left"
               position="top"
               focusable={false}
               content="Optional upper size limit per passage. Leave blank for no limit."
@@ -483,7 +483,7 @@ export function StrategyForm({
                   ...(nextMax === null ? { chunk_overlap: null } : {}),
                 });
               }}
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-sm text-slate-100 placeholder:text-slate-600"
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm text-slate-100 placeholder:text-slate-600"
             />
           </label>
         </div>
@@ -720,7 +720,7 @@ export function StrategyForm({
           )}
 
           {showAdvanced && config.strategy === "semantic" && (
-            <div className="grid grid-cols-3 gap-2 pt-1">
+            <div className="grid grid-cols-1 gap-2 pt-1">
               <label className="space-y-1 text-xs text-slate-400">
                 <Tooltip
                   align="left"
@@ -745,13 +745,13 @@ export function StrategyForm({
                       probe_window_threshold: raw === "" ? null : Number(raw),
                     });
                   }}
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-100 placeholder:text-slate-600"
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm text-slate-100 placeholder:text-slate-600"
                 />
               </label>
 
               <label className="space-y-1 text-xs text-slate-400">
                 <Tooltip
-                  align="center"
+                  align="left"
                   position="top"
                   focusable={false}
                   content="Target token size per coalesced probe window (16–512). Blank = auto."
@@ -773,13 +773,13 @@ export function StrategyForm({
                       probe_window_tokens: raw === "" ? null : Number(raw),
                     });
                   }}
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-100 placeholder:text-slate-600"
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm text-slate-100 placeholder:text-slate-600"
                 />
               </label>
 
               <label className="space-y-1 text-xs text-slate-400">
                 <Tooltip
-                  align="right"
+                  align="left"
                   position="top"
                   focusable={false}
                   content="Token overlap when an oversized semantic chunk is split by Max Size. Blank = auto; 0 = none."
@@ -802,7 +802,7 @@ export function StrategyForm({
                       chunk_overlap: raw === "" ? null : Number(raw),
                     });
                   }}
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-100 placeholder:text-slate-600 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm text-slate-100 placeholder:text-slate-600 disabled:cursor-not-allowed disabled:opacity-50"
                 />
               </label>
             </div>

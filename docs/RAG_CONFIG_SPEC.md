@@ -1,0 +1,333 @@
+# RAG Configuration & Experimentation Specification
+
+> **Purpose:** Complete, schema-verified reference of every user-tunable configuration across ChunkMe's 4 RAG pipeline stages (Chunking, Retrieval, Prompt/Generation, and Arena/Evaluation/Batch), plus an **AI Agent Experimentation Playbook** for formulating hypotheses, generating targeted test questions, and interpreting telemetry.
+>
+> **Sources of Truth:**
+> - Chunking schemas & hash: [`src/chunk_me/schemas/chunking.py`](../src/chunk_me/schemas/chunking.py)
+> - Retrieval schemas: [`src/chunk_me/schemas/retrieval.py`](../src/chunk_me/schemas/retrieval.py)
+> - Arena & pipeline schemas: [`src/chunk_me/schemas/arena.py`](../src/chunk_me/schemas/arena.py)
+> - Eval & query generator schemas: [`src/chunk_me/schemas/evals.py`](../src/chunk_me/schemas/evals.py), [`src/chunk_me/schemas/query_generator.py`](../src/chunk_me/schemas/query_generator.py)
+> - Model catalog & server defaults: [`src/chunk_me/services/llm/catalog.py`](../src/chunk_me/services/llm/catalog.py), [`src/chunk_me/core/config.py`](../src/chunk_me/core/config.py)
+> - Frontend presets & UI controls: [`frontend/src/utils/pipelineConfig.ts`](../frontend/src/utils/pipelineConfig.ts), [`StrategyForm.tsx`](../frontend/src/components/left-pane/StrategyForm.tsx), [`PipelineConfigDrawer.tsx`](../frontend/src/components/center-pane/PipelineConfigDrawer.tsx), [`ArenaControls.tsx`](../frontend/src/components/center-pane/ArenaControls.tsx), [`BatchRunnerPanel.tsx`](../frontend/src/components/center-pane/BatchRunnerPanel.tsx)
+
+---
+
+## 1. Overview & Baseline-First Principle
+
+ChunkMe exposes four configurable stages so users and AI agents can isolate **exactly one variable** per A/B trial and empirically verify its effect:
+
+1. **Stage 1 — Ingestion & Chunking (`ChunkingConfig`)**: How a document is segmented into indexed passages and embedded into 768-dim vectors.
+2. **Stage 2 — Retrieval, Fusion, Hydration & Reranking (`SidePipelineConfig` / `RetrieveRequest`)**: How candidate chunks are fetched (`pgvector` HNSW + PostgreSQL `tsvector` GIN), fused via Reciprocal Rank Fusion (RRF), optionally expanded to parent passages, scored by FlashRank ONNX, and capped by token budget.
+3. **Stage 3 — Prompt Assembly & Generation (`SidePipelineConfig`)**: How selected chunks are ordered, formatted, cited, and passed to the LLM.
+4. **Stage 4 — Arena Modes, Presets, Evaluation & Batch Runner**: How trials are paired (`model_comparison`, `strategy_comparison`, `ablation`), judged, and executed across multi-query suites.
+
+### Clean Baseline Anchors
+To evaluate any enhancement honestly against zero-magic defaults, ChunkMe provides two 1-click **Clean Baseline** presets:
+- **Chunking Clean Baseline** (`CLEAN_BASELINE_CHUNKING_CONFIG` in [LeftPane.tsx](../frontend/src/components/left-pane/LeftPane.tsx)):
+  `strategy="recursive"`, `chunk_size=512`, `chunk_overlap=64`, `separators=["\n\n", "\n", ". ", " ", ""]`, `contextual_prefix=false`, `embedding_provider="gemini"`.
+- **Pipeline Clean Baseline** (`createCleanBaselineSideConfig()` in [pipelineConfig.ts](../frontend/src/utils/pipelineConfig.ts)):
+  Starts from `DEFAULT_SIDE_PIPELINE_CONFIG` with:
+  - `use_reranker = false`
+  - `hydrate_parents = false`
+  - `include_metadata_headers = false`
+  - `fts_mode = "strict_only"`
+  - `fts_length_norm = false`
+
+---
+
+## 2. Stage 1: Ingestion & Chunking (`ChunkingConfig`)
+
+### Document Upload Constraints
+- **Supported formats:** `.pdf` (digital PDFs via `pymupdf` / `pymupdf4llm`), `.md`, `.txt`
+- **Size & page caps:** `max_upload_bytes = 10 MB` (`10 * 1024 * 1024`), `max_pdf_pages = 250`
+
+### Shared Chunking Fields (All Strategies)
+
+| API Field | UI Label | Type / Values | Default | Effect & Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| `strategy` | Chunking Strategy | `"recursive"` \| `"parent_child"` \| `"semantic"` \| `"markdown"` | `"recursive"` *(Clean Baseline)* | Discriminator selecting the chunker implementation. |
+| `contextual_prefix` | Contextual Prefix | `boolean` | `false` | When `true`, prepends `[Document \| Section]` metadata context to each passage before embedding/indexing. |
+| `embedding_provider` | Embedding Model | `"gemini"` \| `"openrouter"` | `"gemini"` | Selects 768-dim embedding model: **Gemini** (`gemini-embedding-001`) or **OpenRouter** (`openai/text-embedding-3-small`). |
+
+---
+
+### Strategy 1: `recursive` — Recursive (Token-Bounded)
+
+| API Field | UI Label | Type & Constraints | Default | Effect & Trade-offs |
+| :--- | :--- | :--- | :--- | :--- |
+| `chunk_size` | Chunk Size (tokens) | `int`, `32..8192` | `512` | Max token size per passage. Smaller = surgical fact lookup; larger = broader context. |
+| `chunk_overlap` | Overlap (tokens) | `int`, `0..4096` (`< chunk_size`) | `64` | Tokens repeated between adjacent chunks to avoid cutting claims across boundaries. |
+| `separators` *(Advanced)* | Separators (JSON array) | `list[str]`, non-empty | `["\n\n", "\n", ". ", " ", ""]` | Ordered hierarchy of split boundaries tried from coarsest to finest. |
+
+---
+
+### Strategy 2: `parent_child` — Parent-Child Hydration
+
+Indexes crisp `child` snippets for high-precision search while storing larger `parent` passages for optional context hydration.
+
+| API Field | UI Label | Type & Constraints | Default | Effect & Trade-offs |
+| :--- | :--- | :--- | :--- | :--- |
+| `parent_chunk_size` | Parent Size | `int`, `64..16384` | `1200` | Token size of the parent passage delivered to the LLM when `hydrate_parents=true`. |
+| `parent_overlap` | Parent Overlap | `int`, `0..4096` (`< parent_chunk_size`) | `0` | Tokens repeated between neighboring parent passages. |
+| `child_chunk_size` | Child Size | `int`, `32..4096` (`< parent_chunk_size`) | `256` | Token size of indexed child snippets searched by dense/sparse retrieval. |
+| `child_overlap` | Child Overlap | `int`, `0..2048` (`< child_chunk_size`) | `32` | Tokens repeated between neighboring child snippets inside the same parent. |
+
+---
+
+### Strategy 3: `semantic` — Semantic Breakpoints
+
+Splits text where adjacent embedding cosine distances exceed a quantile threshold.
+
+| API Field | UI Label | Type & Constraints | Default | Auto-Fallback & Effect |
+| :--- | :--- | :--- | :--- | :--- |
+| `breakpoint_threshold` | Breakpoint | `float`, `0.10..0.99` | `0.75` | Cosine distance quantile (`np.quantile`) required to start a new chunk. Higher = fewer, larger passages. |
+| `min_chunk_size` | Min Size | `int`, `16..4096` | `128` | Undersized groups below this token threshold are merged forward (or into the prior group at tail). |
+| `max_chunk_size` | Max Size | `int \| null`, `64..8192` (`>= min_chunk_size`) | `null` | Optional upper token cap. Oversized semantic groups are recursively sub-split. |
+| `probe_window_threshold` *(Advanced)* | Probe Threshold | `int \| null`, `0..10000` | `null` | Sentence count above which adjacent sentences coalesce into probe windows before embedding. `null` -> `80`; `0` -> embed every sentence individually. |
+| `probe_window_tokens` *(Advanced)* | Probe Tokens | `int \| null`, `16..512` | `null` | Target token size per probe window when coalescing is active. `null` -> `max(48, min(96, min_chunk_size // 2))`. |
+| `chunk_overlap` *(Advanced)* | Split Overlap | `int \| null`, `0..4096` (`< max_chunk_size`) | `null` | Token overlap when an oversized chunk is split by `max_chunk_size`. Disabled in UI if `max_chunk_size=null`. `null` -> `min(64, max_chunk_size // 8)`; `0` = no overlap. |
+
+---
+
+### Strategy 4: `markdown` — Markdown Header Hierarchy
+
+Splits along ATX headings while tracking `section_path` breadcrumbs and avoiding orphan header-only chunks.
+
+| API Field | UI Label | Type & Constraints | Default | Auto-Fallback & Effect |
+| :--- | :--- | :--- | :--- | :--- |
+| `headers_to_split_on` | Split on Headers | non-empty subset of `["#", "##", "###", "####", "#####", "######"]` | `["#", "##", "###"]` | ATX heading levels that start a new section boundary (deduplicated). |
+| `max_chunk_size` | Max Chunk Size | `int`, `64..8192` | `800` | Sections exceeding this token count are recursively sub-split. |
+| `strip_headers` | Strip headers | `bool` | `false` | Removes heading lines from chunk body text (section path still retained in metadata). Forces `repeat_section_header=false`. |
+| `repeat_section_header` *(Advanced)* | Repeat Section Header | `bool` | `false` | Prepends `[section_path]\n` to continuation sub-chunks when an oversized section splits (requires `strip_headers=false`). |
+| `chunk_overlap` *(Advanced)* | Sub-split Overlap (tokens) | `int \| null`, `0..4096` (`< max_chunk_size`) | `null` | Sub-split token overlap when a section exceeds `max_chunk_size`. `null` -> `min(64, max_chunk_size // 8)`; `0` = no overlap. |
+
+### Canonical `config_hash` Deduplication
+Every index is deduplicated per `(document_id, config_hash)` via SHA-256 over canonical JSON (`compute_config_hash()`):
+- Default-off / omitted-when-default fields (`embedding_provider="gemini"`, `markdown.repeat_section_header=false`, `markdown.chunk_overlap=null`, `semantic.probe_window_threshold=null`, `semantic.probe_window_tokens=null`, `semantic.chunk_overlap=null`) are stripped before hashing so upgrading or inspecting defaults preserves backwards-compatible hashes.
+
+---
+
+## 3. Stage 2: Retrieval, Fusion, Hydration & Reranking (`SidePipelineConfig` / `RetrieveRequest`)
+
+### Core Retrieval Controls
+
+| API Field | UI Label | Type & Constraints | Default | Clean Baseline | Effect & Trade-offs |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `retrieval_mode` | Search Mode | `"hybrid_rrf"` \| `"dense_only"` \| `"sparse_only"` | `"hybrid_rrf"` | `"hybrid_rrf"` | `hybrid_rrf` fuses vector similarity + keyword FTS via RRF; `dense_only` uses embeddings only; `sparse_only` uses PostgreSQL FTS only. |
+| `top_k` | Top-K | `int`, `1..25` | `5` | `5` | Maximum passages passed to the LLM (subject to `max_context_tokens` if set). |
+| `max_context_tokens` | Max Context Tokens | `int \| null`, `64..128000` | `null` | `null` | Optional token budget across retrieved chunks; enables equal-volume comparisons across different chunk sizes. **Top-1 chunk (`idx == 0`) is always kept** even if it exceeds the budget; dropped passages appear in `near_miss_chunks`. |
+| `use_reranker` | FlashRank Rerank | `bool` | `true` | `false` | Re-scores candidates using local ONNX cross-encoder (`ms-marco-MiniLM-L-12-v2`, `max_length=512`, `timeout=8.0s`). |
+| `hydrate_parents` | Parent Hydration | `bool` | `true` | `false` | **Parent-Child only:** Expands matched child snippets to their full parent passage before prompt assembly. |
+| `rerank_target` | Rerank Target | `"child"` \| `"parent"` | `"child"` | `"child"` | **Requires Parent-Child + `use_reranker=true` + `hydrate_parents=true`:** `child` scores concise snippets before hydrating parents; `parent` hydrates first and scores full parent passages. |
+
+---
+
+### Advanced Search Tuning Controls
+
+| API Field | UI Label | Type & Constraints | Default | Clean Baseline | Auto-Fallback & Applicability |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `rrf_k` | RRF k | `int`, `1..1000` | `60` | `60` | **Hybrid RRF only.** Smoothing constant `k` in `weight / (k + rank)`. Lower values amplify top-1 hits. |
+| `dense_weight` | Dense Wt | `float`, `0.0..10.0` | `1.0` | `1.0` | **Hybrid RRF only.** Multiplier for vector ranking contribution in RRF fusion. |
+| `sparse_weight` | Sparse Wt | `float`, `0.0..10.0` | `1.0` | `1.0` | **Hybrid RRF only.** Multiplier for keyword FTS ranking contribution in RRF fusion. |
+| `candidate_multiplier` | Pool Multiplier | `int \| null`, `1..20` | `null` | `null` | `null` -> `4` (`Settings.retrieval_candidate_multiplier`). Multiplies `top_k` for first-stage DB fetch. |
+| `min_candidates` | Min Candidates | `int \| null`, `5..200` | `null` | `null` | `null` -> `30` (`Settings.retrieval_min_candidates`). Floor for first-stage DB fetch: `candidate_k = max(top_k * eff_mult, eff_min)`. |
+| `rerank_pool_size` | Rerank Pool | `int \| null`, `1..200` | `null` | `null` | **Requires `use_reranker=true`.** Caps candidates sent to FlashRank. `null` -> `max(top_k * 3, 20)` (`retrieval_rerank_pool_multiplier=3`, `retrieval_min_rerank_pool=20`). |
+| `fts_mode` | Keyword Mode | `"strict_with_or_fallback"` \| `"strict_only"` \| `"always_or"` | `"strict_with_or_fallback"` | `"strict_only"` | **Hybrid RRF / Sparse Only.** `strict_only` requires all query terms (pure PG FTS baseline); `strict_with_or_fallback` widens empty strict hits to relaxed `OR`; `always_or` matches any query term. |
+| `fts_length_norm` | Length Norm | `bool` | `false` | `false` | **Hybrid RRF / Sparse Only.** Normalizes `ts_rank_cd` by document length so long chunks do not dominate solely due to length. |
+
+### Applicability Matrix
+
+| Setting | `hybrid_rrf` | `dense_only` | `sparse_only` | Non-`parent_child` Index | `parent_child` Index |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| `rrf_k`, `dense_weight`, `sparse_weight` | Active | Ignored | Ignored | Active (if Hybrid) | Active (if Hybrid) |
+| `fts_mode`, `fts_length_norm` | Active | Ignored | Active | Active (if Sparse/Hybrid) | Active (if Sparse/Hybrid) |
+| `hydrate_parents` | Active (if PC) | Active (if PC) | Active (if PC) | Ignored | Active |
+| `rerank_target` | Active* | Active* | Active* | Ignored | Active* |
+
+*\*`rerank_target` requires `use_reranker=true` and `hydrate_parents=true`.*
+
+---
+
+## 4. Stage 3: Prompt Assembly, Generation & Model Catalog
+
+### Prompt & Generation Controls (`SidePipelineConfig`)
+
+| API Field | UI Label | Type & Constraints | Default | Clean Baseline | Effect & Trade-offs |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `context_order` | Context Order | `"relevance"` \| `"document_order"` \| `"lost_in_middle"` | `"relevance"` | `"relevance"` | `relevance`: rank order (`1..N`); `document_order`: sorted by `(page_number, chunk_index)` for narrative continuity; `lost_in_middle`: places strongest chunks at start & end (`[0::2]` + `reversed([1::2])`). |
+| `strict_citations` | Strict Citations | `bool` | `true` | `true` | `true`: instructs the model to ground every claim with `[1]` inline citations. `false` on either side switches the Live Judge rubric to `no_citations` (**55% Faithfulness / 45% Answer Relevancy** instead of **45% / 35% / 20% Citation Accuracy**). |
+| `include_metadata_headers` | Metadata Headers | `bool` | `true` | `false` | Prepends page number and section breadcrumb headers above each passage in the prompt. |
+| `temperature` | Temperature | `float`, `0.0..1.5` | `0.2` | `0.2` | Generation randomness. Disabled in UI when the selected model has `supports_temperature=false`. |
+| `max_tokens` | Max Tokens | `int`, `64..8192` | `2048` | `2048` | Maximum output tokens generated by the LLM per side. |
+
+### Curated Model Catalog (`MODEL_CATALOG`)
+
+Models allowed for `model_a`, `model_b`, and `judge_model` ([catalog.py](../src/chunk_me/services/llm/catalog.py)):
+
+| Model ID | Display Label | Provider | Input $/1M | Output $/1M | Context Window | `supports_temperature` |
+| :--- | :--- | :--- | :---: | :---: | :---: | :---: |
+| `gemini-3.5-flash-lite` | Gemini 3.5 Flash-Lite | `gemini` | `$0.10` | `$0.40` | `1,000,000` | `true` |
+| `gemini-3.5-flash` | Gemini 3.5 Flash | `gemini` | `$0.30` | `$2.50` | `1,000,000` | `true` |
+| `gemini-3.8-flash` | Gemini 3.8 Flash | `gemini` | `$0.50` | `$3.00` | `1,000,000` | `true` |
+| `anthropic/claude-haiku-5.5` | Claude Haiku 5.5 | `openrouter` | `$0.10` | `$0.50` | `1,000,000` | `false` |
+| `openai/gpt-4o-mini` | GPT-4o Mini | `openrouter` | `$0.15` | `$0.60` | `128,000` | `true` |
+| `meta-llama/llama-3.3-70b-instruct` | Llama 3.3 70B Instruct | `openrouter` | `$0.59` | `$0.79` | `131,072` | `true` |
+| `deepseek/deepseek-v3.2` | DeepSeek V3.2 | `openrouter` | `$0.28` | `$0.42` | `163,840` | `true` |
+| `deepseek/deepseek-chat-v3-0324` | DeepSeek V3 0324 | `openrouter` | `$0.25` | `$1.00` | `163,840` | `true` |
+
+*Default Profiler & Judge model (`Settings`): `gemini-3.5-flash-lite` (when `judge_model` is omitted).*
+
+---
+
+## 5. Stage 4: Arena Modes, Presets, Evaluation & Batch Runner
+
+### Arena Comparison Modes (`ArenaMode`)
+
+| Mode (`ArenaStreamRequest.mode`) | UI Label | Varied Variable | Held Constant | Validation Rules |
+| :--- | :--- | :--- | :--- | :--- |
+| `model_comparison` | Model A vs B | `model_a` vs `model_b` | `index_a_id`, `config_a == config_b` | Requires valid `model_b`; `index_b_id` forced `null`; differing `config_a != config_b` rejected. |
+| `strategy_comparison` | Strategy A vs B | `index_a_id` vs `index_b_id` | `model_a == model_b`, `config_a == config_b` | Requires `index_b_id != index_a_id`; `model_b` must match `model_a`; differing configs rejected. |
+| `ablation` | Pipeline Ablation | `config_a` vs `config_b` | `index_a_id == index_b_id`, `model_a == model_b` | Shared index & shared model; retrieval runs twice only if `config_a.retrieval_key() != config_b.retrieval_key()`. |
+
+### 7 Built-In Experiment Presets (`ArenaControls.tsx`)
+
+| Preset ID | UI Label | Mode Set | Side A vs Side B Delta |
+| :--- | :--- | :--- | :--- |
+| `models` | Models A vs B | `model_comparison` | `model_a` vs `model_b`, both using `DEFAULT_SIDE_PIPELINE_CONFIG`. |
+| `strategies` | Strategies A vs B | `strategy_comparison` | `index_a_id` vs `index_b_id` *(requires >= 2 ready indexes)*, default pipeline config. |
+| `clean_baseline` | Clean Baseline | *(keeps current mode)* | Applies `createCleanBaselineSideConfig()` to both sides. |
+| `hybrid_vs_dense` | Hybrid vs Dense | `ablation` | `retrieval_mode: "hybrid_rrf"` vs `"dense_only"`. |
+| `rerank_on_vs_off` | FlashRank ON vs OFF | `ablation` | `use_reranker: true` vs `false`. |
+| `hydration_on_vs_off` | Hydration ON vs OFF | `ablation` | `hydrate_parents: true` vs `false` *(auto-selects `parent_child` index if present)*. |
+| `citations_strict_vs_free` | Strict vs Free Citations | `ablation` | `strict_citations: true` vs `false`. |
+
+### Live Evaluation, Synthetic Questions & Batch Runner Controls
+
+| Feature / Parameter | Type & Constraints | Default | Behavior |
+| :--- | :--- | :--- | :--- |
+| `run_eval` (`Run AI Judge`) | `bool` | `true` | When `false`, skips LLM-as-a-Judge after streaming for fast latency-only benchmarking (`eval_result` stays `null`). |
+| `judge_model` | `string \| null` (from `MODEL_CATALOG`) | `gemini-3.5-flash-lite` | Grades Side A and Side B independently in parallel; `standard` rubric (`0.45*F + 0.35*R + 0.20*C`) or `no_citations` (`0.55*F + 0.45*R`). |
+| `force_refresh` *(Suggest Questions)* | `bool` | `false` | Regenerates 5 stratified test questions (`24h` Redis cache when `false`). |
+| Batch Queue (`MAX_BATCH_QUERIES`) | `1..10` items | — | Accepts manual lines, AI suggestions, or imported `.json` (`[{ "query": "...", "filename"?: "...", "expected_facts"?: ["..."] }]`). |
+| Batch Pacing (`pacingSeconds`) | `0 \| 3 \| 6` seconds | — | Cooldown delay between sequential batch queries to stay within provider RPM limits. |
+
+### 5 Synthetic Question Categories (`QuestionCategory`)
+1. `fact_lookup` — Direct single-fact or exact value/identifier extraction.
+2. `multi_chunk_synthesis` — Requires combining evidence from multiple sections or pages.
+3. `tail_retrieval` — Targets late-document / appendix / dense code or table details.
+4. `comparison` — Contrasts two methods, parameters, or sections within the document.
+5. `abstention_probe` — Unanswerable or out-of-scope query designed to test grounding & hallucination resistance.
+
+---
+
+## 6. AI Agent Experimentation Playbook
+
+Use this section when designing controlled RAG hypotheses, writing synthetic test questions, and verifying outcomes in Arena or Batch runs.
+
+### Experimentation Rules
+1. **Anchor on Clean Baseline first:** Run a baseline pass (`Clean Baseline` chunking + `Clean Baseline` pipeline) before enabling `contextual_prefix`, `use_reranker`, `hydrate_parents`, or `strict_with_or_fallback`, so every gain or regression is measurable.
+2. **Change one axis per trial:**
+   - Comparing LLMs -> `model_comparison` (identical index & pipeline config).
+   - Comparing chunking parameters/strategies -> `strategy_comparison` (identical model & pipeline config; set `max_context_tokens` when comparing different `chunk_size`s to isolate chunk quality from total context volume).
+   - Comparing retrieval/prompt knobs -> `ablation` (identical model & index).
+3. **Inspect `near_miss_chunks` and `RetrievalTelemetry` alongside Judge scores:** A wrong answer may be a *retrieval miss* (`sparse_candidates == 0`, relevant chunk stuck in `near_miss_chunks` with `rerank_cutoff` or `token_budget`), not an LLM failure.
+
+### Hypothesis -> Config -> Question -> Signal Matrix
+
+| Hypothesis to Test | Mode & Config Setup (Side A vs Side B) | Best Question Design | Signals & Metrics to Inspect |
+| :--- | :--- | :--- | :--- |
+| **H1: Exact identifiers/codes fail in pure dense search** | `ablation` (`hybrid_vs_dense`): `retrieval_mode="hybrid_rrf"` vs `"dense_only"` | `fact_lookup` with exact function names, error codes, acronyms, or numeric constants. | `sparse_candidates`, `fused_candidates`, rank in `chunks` vs `near_miss_chunks`, `Expected Facts %`. |
+| **H2: Strict FTS misses natural-language phrasing** | `ablation`: `fts_mode="strict_with_or_fallback"` (or `"always_or"`) vs `"strict_only"` with `sparse_only` or `hybrid_rrf` | Verbose `multi_chunk_synthesis` or conversational `fact_lookup` containing synonyms/extra words. | `sparse_candidates` (often `0` under `strict_only`), `answer_relevancy`, `faithfulness`. |
+| **H3: FlashRank improves top-K precision within latency budget** | `ablation` (`rerank_on_vs_off`): `use_reranker=true` vs `false` | `tail_retrieval` or `comparison` where keywords appear across many sections. | `rerank_ms`, `rerank_candidates`, `rerank_timed_out`, `raw_rank` -> `final_rank` shifts, `faithfulness`. |
+| **H4: Expanding `rerank_pool_size` rescues buried relevant chunks** | `ablation`: `rerank_pool_size=60` (with `candidate_multiplier=6`, `min_candidates=60`) vs `null` (auto) | `tail_retrieval` or `multi_chunk_synthesis` with high vocabulary overlap across the doc. | `fused_candidates`, `rerank_candidates`, whether target chunk moves from `near_miss_chunks` into `chunks`. |
+| **H5: Parent hydration prevents fragmented answers** | `ablation` (`hydration_on_vs_off`) on `parent_child` index: `hydrate_parents=true` vs `false` | `multi_chunk_synthesis` or procedural how-to needing surrounding step/code context. | `hydrated_candidates`, `context_tokens`, `answer_relevancy`, `missing_details` in Judge notes. |
+| **H6: Reranking children vs parents changes precision** | `ablation` on `parent_child` index (`use_reranker=true`, `hydrate_parents=true`): `rerank_target="child"` vs `"parent"` | Focused `fact_lookup` inside long sections vs broad `comparison`. | `rerank_ms`, `rerank_score` spread, `context_tokens`, `winner`. |
+| **H7: Breadcrumb context (`contextual_prefix` / `repeat_section_header`) disambiguates lookalike tables/sections** | `strategy_comparison`: `markdown` (`repeat_section_header=true`) or `contextual_prefix=true` vs baseline index | `comparison` across repeated subsections (e.g., "v1 Limits" vs "v2 Limits"). | `chunks[].section_path`, `faithfulness` (confusion between sections), `citation_accuracy`. |
+| **H8: Chunking strategy matches document anatomy under equal token budget** | `strategy_comparison`: e.g., `semantic` vs `recursive` vs `markdown` with `max_context_tokens=2048` | Mixed 5-category batch (`fact_lookup`, `multi_chunk_synthesis`, `tail_retrieval`, `comparison`, `abstention_probe`). | `context_tokens` parity, `Batch Summary Scorecard` (`Expected Facts %`, avg `faithfulness` / `relevancy`), `total_ms`. |
+| **H9: Context ordering mitigates "Lost in the Middle"** | `ablation`: `context_order="relevance"` vs `"document_order"` vs `"lost_in_middle"` with `top_k=10..15` | `multi_chunk_synthesis` requiring facts from ranks 3–7. | `faithfulness`, `answer_relevancy`, `missing_details` / `unsupported_claims`. |
+| **H10: Strict citations reduce hallucinations (or hurt fluency)** | `ablation` (`citations_strict_vs_free`): `strict_citations=true` vs `false` | `abstention_probe` + `multi_chunk_synthesis`. | `citation_check` (`invalid_indices`, `syntax_accuracy`), `faithfulness` under `no_citations` rubric. |
+
+---
+
+### Machine-Readable Payload Templates
+
+#### 1. Chunking Config (`POST /api/v1/documents/{document_id}/indexes`)
+```json
+{
+  "strategy": "semantic",
+  "breakpoint_threshold": 0.75,
+  "min_chunk_size": 128,
+  "max_chunk_size": 1024,
+  "probe_window_threshold": 80,
+  "probe_window_tokens": 64,
+  "chunk_overlap": 64,
+  "contextual_prefix": false,
+  "embedding_provider": "gemini"
+}
+```
+
+#### 2. Arena Ablation Request (`POST /api/v1/arena/stream`)
+```json
+{
+  "document_id": "00000000-0000-0000-0000-000000000000",
+  "mode": "ablation",
+  "query": "How does the retry backoff handle HTTP 429 responses?",
+  "index_a_id": "00000000-0000-0000-0000-000000000001",
+  "model_a": "gemini-3.5-flash-lite",
+  "judge_model": "gemini-3.5-flash-lite",
+  "run_eval": true,
+  "config_a": {
+    "retrieval_mode": "hybrid_rrf",
+    "use_reranker": false,
+    "top_k": 5,
+    "max_context_tokens": null,
+    "hydrate_parents": false,
+    "rerank_target": "child",
+    "rrf_k": 60,
+    "dense_weight": 1.0,
+    "sparse_weight": 1.0,
+    "fts_mode": "strict_only",
+    "fts_length_norm": false,
+    "candidate_multiplier": null,
+    "min_candidates": null,
+    "rerank_pool_size": null,
+    "strict_citations": true,
+    "context_order": "relevance",
+    "include_metadata_headers": false,
+    "temperature": 0.2,
+    "max_tokens": 2048
+  },
+  "config_b": {
+    "retrieval_mode": "hybrid_rrf",
+    "use_reranker": true,
+    "top_k": 5,
+    "max_context_tokens": null,
+    "hydrate_parents": true,
+    "rerank_target": "child",
+    "rrf_k": 60,
+    "dense_weight": 1.0,
+    "sparse_weight": 1.0,
+    "fts_mode": "strict_with_or_fallback",
+    "fts_length_norm": false,
+    "candidate_multiplier": null,
+    "min_candidates": null,
+    "rerank_pool_size": null,
+    "strict_citations": true,
+    "context_order": "relevance",
+    "include_metadata_headers": true,
+    "temperature": 0.2,
+    "max_tokens": 2048
+  }
+}
+```
+
+#### 3. Batch Runner Import Case (`.json`)
+```json
+[
+  {
+    "query": "What is the default FlashRank timeout in seconds?",
+    "filename": "SPEC.md",
+    "expected_facts": ["8.0", "ms-marco-MiniLM-L-12-v2"]
+  }
+]
+```
