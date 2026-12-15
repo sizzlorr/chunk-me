@@ -116,7 +116,7 @@ def test_arena_stream_request_validation_and_grounded_prompt() -> None:
         index_a_id=idx_a,
         index_b_id=idx_b,
         model_a="gemini-3.5-flash-lite",
-        model_b="openai/gpt-4o-mini",
+        model_b="openai/gpt-4.1-mini",
     )
     assert req_model.query == "Explain RRF"
     assert req_model.index_b_id is None
@@ -128,10 +128,10 @@ def test_arena_stream_request_validation_and_grounded_prompt() -> None:
         index_a_id=idx_a,
         index_b_id=idx_b,
         model_a="gemini-3.5-flash-lite",
-        judge_model="openai/gpt-4o-mini",
+        judge_model="openai/gpt-4.1-mini",
     )
     assert req_strat.model_b == "gemini-3.5-flash-lite"
-    assert req_strat.judge_model == "openai/gpt-4o-mini"
+    assert req_strat.judge_model == "openai/gpt-4.1-mini"
 
     with pytest.raises(ValidationError):
         ArenaStreamRequest(
@@ -140,7 +140,7 @@ def test_arena_stream_request_validation_and_grounded_prompt() -> None:
             query="Explain RRF",
             index_a_id=idx_a,
             model_a="gemini-3.5-flash-lite",
-            model_b="openai/gpt-4o-mini",
+            model_b="openai/gpt-4.1-mini",
             judge_model="unknown/not-allowlisted",
         )
 
@@ -171,7 +171,7 @@ def test_arena_stream_request_validation_and_grounded_prompt() -> None:
             query="Explain RRF",
             index_a_id=idx_a,
             model_a="gemini-3.5-flash-lite",
-            model_b="openai/gpt-4o-mini",
+            model_b="openai/gpt-4.1-mini",
             config_a=SidePipelineConfig(use_reranker=True),
             config_b=SidePipelineConfig(use_reranker=False),
         )
@@ -183,7 +183,7 @@ def test_arena_stream_request_validation_and_grounded_prompt() -> None:
         query="Explain RRF",
         index_a_id=idx_a,
         model_a="gemini-3.5-flash-lite",
-        model_b="openai/gpt-4o-mini",
+        model_b="openai/gpt-4.1-mini",
         config_a=identical_custom,
         config_b=identical_custom,
     )
@@ -197,7 +197,7 @@ def test_arena_stream_request_validation_and_grounded_prompt() -> None:
             index_a_id=idx_a,
             index_b_id=idx_b,
             model_a="gemini-3.5-flash-lite",
-            model_b="openai/gpt-4o-mini",
+            model_b="openai/gpt-4.1-mini",
         )
 
     with pytest.raises(ValidationError):
@@ -230,7 +230,7 @@ def test_arena_stream_request_validation_and_grounded_prompt() -> None:
             index_a_id=idx_a,
             index_b_id=idx_a,
             model_a="gemini-3.5-flash-lite",
-            model_b="openai/gpt-4o-mini",
+            model_b="openai/gpt-4.1-mini",
         )
 
     sys_p, user_p = build_grounded_rag_prompt("Explain RRF", [_sample_chunk(0, "Chunk body")])
@@ -245,7 +245,7 @@ async def test_openrouter_provider_streams_deltas_and_final_usage_chunk() -> Non
         async for _ in no_key.stream(
             prompt="hi",
             system_prompt="sys",
-            model="openai/gpt-4o-mini",
+            model="openai/gpt-4.1-mini",
         ):
             pass
 
@@ -278,7 +278,7 @@ async def test_openrouter_provider_streams_deltas_and_final_usage_chunk() -> Non
         async for ev in provider.stream(
             prompt="Explain",
             system_prompt="Cite",
-            model="openai/gpt-4o-mini",
+            model="openai/gpt-4.1-mini",
         )
     ]
     assert [e.delta for e in events if e.delta] == ["Hello ", "[1]."]
@@ -380,7 +380,7 @@ async def test_arena_service_model_comparison_streams_and_persists() -> None:
         {idx_a: _sample_retrieval_response(doc_id, idx_a, "markdown")}
     )
     gemini_stub = _FakeStreamingProvider({"gemini-3.5-flash-lite": ["Gem ", "answer [1]."]})
-    openrouter_stub = _FakeStreamingProvider({"openai/gpt-4o-mini": ["GPT ", "reply [1]."]})
+    openrouter_stub = _FakeStreamingProvider({"openai/gpt-4.1-mini": ["GPT ", "reply [1]."]})
 
     service = ArenaService(
         session_factory=_make_recording_session_factory(saved_runs),
@@ -393,7 +393,7 @@ async def test_arena_service_model_comparison_streams_and_persists() -> None:
         query="What is RRF?",
         index_a_id=idx_a,
         model_a="gemini-3.5-flash-lite",
-        model_b="openai/gpt-4o-mini",
+        model_b="openai/gpt-4.1-mini",
     )
 
     raw_frames = [frame async for frame in service.stream_run(req, session_id="sess-1")]
@@ -518,7 +518,7 @@ async def test_arena_http_endpoints_auth_validation_and_sse(
                     index_a_id=idx_a,
                     index_b_id=None,
                     model_a="gemini-3.5-flash-lite",
-                    model_b="openai/gpt-4o-mini",
+                    model_b="openai/gpt-4.1-mini",
                     retrieval_a={
                         "chunks": [],
                         "telemetry": {
@@ -548,7 +548,7 @@ async def test_arena_http_endpoints_auth_validation_and_sse(
                     },
                     metrics_b={
                         "side": "b",
-                        "model": "openai/gpt-4o-mini",
+                        "model": "openai/gpt-4.1-mini",
                         "ttft_ms": 60.0,
                         "total_ms": 120.0,
                         "input_tokens": 10,
@@ -613,7 +613,7 @@ async def test_arena_http_endpoints_auth_validation_and_sse(
             "query": "Test query",
             "index_a_id": str(idx_a),
             "model_a": "gemini-3.5-flash-lite",
-            "model_b": "openai/gpt-4o-mini",
+            "model_b": "openai/gpt-4.1-mini",
         }
 
         test_app.dependency_overrides[get_arena_service] = lambda: _StubArenaService(
@@ -657,7 +657,7 @@ async def test_arena_retry_side_service_and_http_endpoint(
         index_a_id=idx_a,
         index_b_id=None,
         model_a="gemini-3.5-flash-lite",
-        model_b="deepseek/deepseek-chat-v3-0324",
+        model_b="deepseek/deepseek-v4.1-flash",
         retrieval_a=_sample_retrieval_response(doc_id, idx_a, "markdown").model_dump(
             mode="json", exclude={"document_id", "index_id", "query"}
         ),
@@ -676,7 +676,7 @@ async def test_arena_retry_side_service_and_http_endpoint(
         },
         metrics_b={
             "side": "b",
-            "model": "deepseek/deepseek-chat-v3-0324",
+            "model": "deepseek/deepseek-v4.1-flash",
             "ttft_ms": None,
             "total_ms": 50.0,
             "input_tokens": 0,
@@ -703,7 +703,7 @@ async def test_arena_retry_side_service_and_http_endpoint(
         return _ctx
 
     openrouter_stub = _FakeStreamingProvider(
-        {"deepseek/deepseek-chat-v3-0324": ["Recovered ", "Side B [1]."]}
+        {"deepseek/deepseek-v4.1-flash": ["Recovered ", "Side B [1]."]}
     )
     service = ArenaService(
         session_factory=_make_run_session_factory(),
@@ -869,7 +869,7 @@ async def test_delete_arena_run_enforces_auth_and_session_scope(
         query="Q?",
         index_a_id=uuid4(),
         model_a="gemini-3.5-flash-lite",
-        model_b="openai/gpt-4o-mini",
+        model_b="openai/gpt-4.1-mini",
         retrieval_a={},
         response_a="A",
         response_b="B",
@@ -1096,7 +1096,7 @@ async def test_arena_service_streams_live_eval_result_and_persists_trace_scores(
         query="Explain RRF",
         index_a_id=idx_a,
         model_a="gemini-3.5-flash-lite",
-        model_b="openai/gpt-4o-mini",
+        model_b="openai/gpt-4.1-mini",
     )
 
     raw_frames = [frame async for frame in service.stream_run(req, session_id="sess-eval")]
@@ -1279,6 +1279,11 @@ async def test_models_endpoint_exposes_supports_temperature(
     assert resp.status_code == 200
     by_id = {item["id"]: item for item in resp.json()}
     assert by_id["anthropic/claude-haiku-5.5"]["supports_temperature"] is False
+    assert by_id["openai/gpt-5-mini"]["supports_temperature"] is False
+    assert by_id["openai/gpt-4.1-mini"]["supports_temperature"] is True
+    assert by_id["deepseek/deepseek-v4.1-flash"]["supports_temperature"] is True
+    assert by_id["qwen/qwen3.7-flash"]["supports_temperature"] is True
+    assert by_id["z-ai/glm-5.3-flash"]["supports_temperature"] is True
     assert by_id["gemini-3.5-flash-lite"]["supports_temperature"] is True
 
 
@@ -1506,7 +1511,7 @@ async def test_retrieval_snapshot_backward_compatibility_and_near_miss_trace_enr
         query="Explain near miss",
         index_a_id=idx_a,
         model_a="gemini-3.5-flash-lite",
-        model_b="openai/gpt-4o-mini",
+        model_b="openai/gpt-4.1-mini",
     )
 
     frames = _parse_sse_frames(
@@ -1531,7 +1536,7 @@ async def test_retrieval_snapshot_backward_compatibility_and_near_miss_trace_enr
     assert trace.input_data["index_a_id"] == str(idx_a)
     assert trace.input_data["index_b_id"] is None
     assert trace.input_data["model_a"] == "gemini-3.5-flash-lite"
-    assert trace.input_data["model_b"] == "openai/gpt-4o-mini"
+    assert trace.input_data["model_b"] == "openai/gpt-4.1-mini"
     assert "raw_text" not in trace.input_data
     assert trace.input_data["config_a"]["top_k"] == 5
     assert trace.input_data["config_b"]["top_k"] == 5
@@ -1553,7 +1558,7 @@ async def test_retrieval_snapshot_backward_compatibility_and_near_miss_trace_enr
     assert trace.output["response_a"] == "Grounded answer [1]."
     assert trace.output["response_b"] == "Grounded answer [1]."
     assert trace.output["metrics_a"]["model"] == "gemini-3.5-flash-lite"
-    assert trace.output["metrics_b"]["model"] == "openai/gpt-4o-mini"
+    assert trace.output["metrics_b"]["model"] == "openai/gpt-4.1-mini"
 
 
 async def test_arena_langfuse_generation_ttft_judge_generation_and_dual_retrieval_spans() -> None:
@@ -1873,7 +1878,7 @@ async def test_arena_logs_judge_fallback_reason_warning_and_status_message() -> 
         providers={"gemini": _StreamingProvider()},
         evaluator=ArenaEvaluator(
             providers={"openrouter": _FailingJudge()},
-            judge_model="deepseek/deepseek-chat-v3-0324",
+            judge_model="deepseek/deepseek-v4.1-flash",
         ),
         observability=_ObsClient(),
     )
@@ -1885,7 +1890,7 @@ async def test_arena_logs_judge_fallback_reason_warning_and_status_message() -> 
         index_b_id=idx_a,
         model_a="gemini-3.5-flash-lite",
         model_b="gemini-3.5-flash-lite",
-        judge_model="deepseek/deepseek-chat-v3-0324",
+        judge_model="deepseek/deepseek-v4.1-flash",
     )
 
     frames = _parse_sse_frames(
@@ -2033,7 +2038,7 @@ def test_arena_single_side_config_mirroring_and_aligned_top_k_bounds() -> None:
         query="Explain RRF",
         index_a_id=idx_a,
         model_a="gemini-3.5-flash-lite",
-        model_b="openai/gpt-4o-mini",
+        model_b="openai/gpt-4.1-mini",
         top_k=25,
         config_a=custom_cfg,
     )
@@ -2456,7 +2461,7 @@ async def test_arena_langfuse_trace_names_and_full_config_propagation() -> None:
             return LLMResult(
                 parsed=response_model.model_validate(payload),
                 raw_text=json.dumps(payload),
-                model="openai/gpt-4o-mini",
+                model="openai/gpt-4.1-mini",
                 input_tokens=100,
                 output_tokens=30,
             )
@@ -2551,7 +2556,7 @@ async def test_arena_langfuse_trace_names_and_full_config_propagation() -> None:
         providers={"gemini": _StreamStub(), "openrouter": _StreamStub()},
         evaluator=ArenaEvaluator(
             providers={"openrouter": _JudgeStub()},
-            judge_model="openai/gpt-4o-mini",
+            judge_model="openai/gpt-4.1-mini",
         ),
         observability=_SpyObservability(),
     )
@@ -2583,7 +2588,7 @@ async def test_arena_langfuse_trace_names_and_full_config_propagation() -> None:
         index_b_id=idx_b,
         model_a="gemini-3.5-flash-lite",
         model_b="gemini-3.5-flash-lite",
-        judge_model="openai/gpt-4o-mini",
+        judge_model="openai/gpt-4.1-mini",
         config_a=strat_cfg,
         config_b=strat_cfg,
         batch_id="batch-abc",
@@ -2598,7 +2603,7 @@ async def test_arena_langfuse_trace_names_and_full_config_propagation() -> None:
     )
     assert {"arena", "strategy_comparison", "batch", "batch:batch-abc"}.issubset(set(t_strat.tags))
     assert t_strat.metadata["document_filename"] == "pico-sdk.pdf"
-    assert t_strat.metadata["judge_model"] == "openai/gpt-4o-mini"
+    assert t_strat.metadata["judge_model"] == "openai/gpt-4.1-mini"
     assert t_strat.metadata["batch_id"] == "batch-abc"
     assert t_strat.metadata["batch_index"] == 2
     assert t_strat.metadata["batch_size"] == 5
@@ -2652,7 +2657,7 @@ async def test_arena_langfuse_trace_names_and_full_config_propagation() -> None:
     judge_span = t_strat.spans["llm_judge"]
     assert judge_span.input_data["include_metadata_headers_a"] is False
     assert judge_span.metadata is not None
-    assert judge_span.metadata["judge_model"] == "openai/gpt-4o-mini"
+    assert judge_span.metadata["judge_model"] == "openai/gpt-4.1-mini"
 
     # 2. Model comparison trace name
     model_req = ArenaStreamRequest(
@@ -2661,12 +2666,12 @@ async def test_arena_langfuse_trace_names_and_full_config_propagation() -> None:
         query="Compare models",
         index_a_id=idx_a,
         model_a="gemini-3.5-flash-lite",
-        model_b="openai/gpt-4o-mini",
+        model_b="openai/gpt-4.1-mini",
         run_eval=False,
     )
     _ = [frame async for frame in service.stream_run(model_req, session_id="sess-lf")]
     t_model = captured_traces[-1]
-    assert t_model.name == "model_cmp: gemini-3.5-flash-lite vs gpt-4o-mini"
+    assert t_model.name == "model_cmp: gemini-3.5-flash-lite vs gpt-4.1-mini"
     assert "no_eval" in t_model.tags
     assert t_model.input_data["index_config_b"] is None
 
@@ -2694,7 +2699,7 @@ async def test_arena_langfuse_trace_names_and_full_config_propagation() -> None:
             run_id=last_run.id,
             request=ArenaRetrySideRequest(
                 side="b",
-                model="openai/gpt-4o-mini",
+                model="openai/gpt-4.1-mini",
                 temperature=0.6,
                 run_eval=False,
             ),
@@ -2702,14 +2707,14 @@ async def test_arena_langfuse_trace_names_and_full_config_propagation() -> None:
         )
     ]
     t_retry = captured_traces[-1]
-    assert t_retry.name == "retry_b: gpt-4o-mini (ablation)"
+    assert t_retry.name == "retry_b: gpt-4.1-mini (ablation)"
     assert t_retry.metadata["temperature_b"] == 0.6
     assert t_retry.metadata["chunk_strategy_a"] == "parent_child"
     assert t_retry.input_data["document_filename"] == "pico-sdk.pdf"
     assert t_retry.input_data["config_b"]["temperature"] == 0.6
     assert t_retry.output is not None
     assert t_retry.output["side"] == "b"
-    assert t_retry.output["model"] == "openai/gpt-4o-mini"
+    assert t_retry.output["model"] == "openai/gpt-4.1-mini"
     assert t_retry.output["response"] == "Grounded reply [1]."
 
     # 5. parent_score_aggregation ablation splits retrieval_key, trace name, and metadata
@@ -2735,3 +2740,85 @@ async def test_arena_langfuse_trace_names_and_full_config_propagation() -> None:
     assert t_agg.metadata["parent_score_aggregation_b"] == "max"
     assert t_agg.spans["retrieval_a"].input_data["parent_score_aggregation"] == "rrf_bonus"
     assert t_agg.spans["retrieval_b"].input_data["parent_score_aggregation"] == "max"
+
+
+async def test_arena_service_flags_empty_length_limited_stream_and_preserves_tokens() -> None:
+    """Empty stream ending with finish_reason='length' emits error SSE while preserving usage."""
+    doc_id = uuid4()
+    idx_a = uuid4()
+    idx_b = uuid4()
+    saved_runs: list[ArenaRun] = []
+
+    retrieval = _FakeRetrievalService(
+        {
+            idx_a: _sample_retrieval_response(doc_id, idx_a, "markdown"),
+            idx_b: _sample_retrieval_response(doc_id, idx_b, "recursive"),
+        }
+    )
+
+    class _HiddenReasoningExhaustionProvider:
+        async def stream(
+            self,
+            *,
+            prompt: str,
+            system_prompt: str,
+            model: str,
+            temperature: float = 0.2,
+            max_tokens: int = 1024,
+        ) -> AsyncIterator[LLMStreamEvent]:
+            _ = (system_prompt, model, temperature, max_tokens)
+            if "markdown index" in prompt:
+                yield LLMStreamEvent(delta="Healthy Side A [1].")
+                yield LLMStreamEvent(
+                    is_final=True,
+                    input_tokens=6640,
+                    output_tokens=400,
+                    finish_reason="stop",
+                )
+                return
+            yield LLMStreamEvent(
+                is_final=True,
+                input_tokens=6665,
+                output_tokens=4096,
+                finish_reason="length",
+            )
+
+    service = ArenaService(
+        session_factory=_make_recording_session_factory(saved_runs),
+        retrieval_service=retrieval,  # type: ignore[arg-type]
+        providers={"openrouter": _HiddenReasoningExhaustionProvider()},
+    )
+    req = ArenaStreamRequest(
+        document_id=doc_id,
+        mode="strategy_comparison",
+        query="Why did unemployment edge down?",
+        index_a_id=idx_a,
+        index_b_id=idx_b,
+        model_a="deepseek/deepseek-v4.1-flash",
+        model_b="deepseek/deepseek-v4.1-flash",
+        config_a=SidePipelineConfig(max_tokens=4096),
+        config_b=SidePipelineConfig(max_tokens=4096),
+        run_eval=False,
+    )
+
+    raw_frames = [frame async for frame in service.stream_run(req, session_id="sess-empty-len")]
+    parsed = _parse_sse_frames("".join(raw_frames))
+
+    errors = [(p["side"], p["message"]) for n, p in parsed if n == "error"]
+    assert len(errors) == 1
+    assert errors[0][0] == "b"
+    assert "max_tokens (4096)" in errors[0][1]
+
+    metrics_by_side = {p["side"]: p for n, p in parsed if n == "metrics"}
+    assert metrics_by_side["a"]["error"] is None
+    assert metrics_by_side["b"]["error"] == errors[0][1]
+    assert metrics_by_side["b"]["finish_reason"] == "length"
+    assert metrics_by_side["b"]["input_tokens"] == 6665
+    assert metrics_by_side["b"]["output_tokens"] == 4096
+    assert metrics_by_side["b"]["cost_usd"] > 0
+
+    assert len(saved_runs) == 1
+    assert saved_runs[0].response_a == "Healthy Side A [1]."
+    assert saved_runs[0].response_b == ""
+    assert saved_runs[0].metrics_b["error"] == errors[0][1]
+    assert saved_runs[0].metrics_b["output_tokens"] == 4096

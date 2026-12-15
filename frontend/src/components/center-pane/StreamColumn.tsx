@@ -119,6 +119,18 @@ function formatProviderError(
     };
   }
 
+  if (
+    lower.includes("max_tokens") ||
+    lower.includes("output token limit") ||
+    lower.includes("hidden reasoning")
+  ) {
+    return {
+      summary: `${modelName} hit the output token limit before producing visible text.`,
+      hint: "Hidden reasoning tokens consumed the token budget. Click Retry, increase Max Tokens, or switch to another model.",
+      raw: rawError,
+    };
+  }
+
   const withoutPrefix = rawError
     .replace(/^(?:Gemini|OpenRouter) streaming failed:\s*/i, "")
     .trim();
@@ -181,14 +193,24 @@ export function StreamColumn({
       : "bg-indigo-500/15 text-indigo-300 border-indigo-500/30";
 
   const preparedMarkdown = linkifyCitations(content);
-  const canRetry = Boolean(metrics.error && onRetry);
-  const formattedError = metrics.error
-    ? formatProviderError(metrics.error, title, retryModelLabel)
-    : null;
-  const hasEmptyFailure = Boolean(metrics.error && !content.trim());
   const isTruncated = Boolean(
     metrics.finish_reason && /max_tokens|length/i.test(metrics.finish_reason)
   );
+  const isCompletedEmpty = Boolean(
+    !streaming && !retrying && !content.trim() && !metrics.error && metrics.total_ms > 0
+  );
+  const effectiveError =
+    metrics.error ??
+    (isCompletedEmpty
+      ? isTruncated
+        ? `Model reached its output token limit (${metrics.output_tokens || "max_tokens"} tok) before producing visible text (often caused by hidden reasoning tokens).`
+        : "Model completed without returning any visible text."
+      : null);
+  const canRetry = Boolean(effectiveError && onRetry);
+  const formattedError = effectiveError
+    ? formatProviderError(effectiveError, title, retryModelLabel)
+    : null;
+  const hasEmptyFailure = Boolean(effectiveError && !content.trim());
   const canCopyAnswer = Boolean(content.trim() && !streaming && !retrying);
 
   return (
@@ -330,10 +352,12 @@ export function StreamColumn({
               {preparedMarkdown}
             </ReactMarkdown>
           </div>
-        ) : metrics.error ? null : (
+        ) : effectiveError ? null : streaming || retrying ? (
           <span className="text-slate-500">
             {retrying ? "Relaunching request..." : "Waiting for first token..."}
           </span>
+        ) : (
+          <span className="text-slate-500">No response yet.</span>
         )}
 
         {formattedError && (
@@ -367,6 +391,17 @@ export function StreamColumn({
               <span className="inline-flex items-center gap-1 text-slate-400">
                 <Clock className="h-3.5 w-3.5 text-rose-400/80" />
                 {formatDurationMs(metrics.total_ms)}
+              </span>
+            )}
+            {metrics.input_tokens + metrics.output_tokens > 0 && (
+              <span className="inline-flex items-center gap-1 text-slate-400">
+                <Cpu className="h-3.5 w-3.5 text-indigo-400/80" />
+                {`${metrics.input_tokens}→${metrics.output_tokens} tok`}
+              </span>
+            )}
+            {isTruncated && (
+              <span className="inline-flex items-center rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-medium text-amber-200">
+                Truncated
               </span>
             )}
           </>

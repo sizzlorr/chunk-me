@@ -133,7 +133,7 @@ async def test_query_generator_caches_and_falls_back_to_openrouter(
     """QueryGeneratorService caches in Redis, honors force_refresh, and falls back to OpenRouter."""
     doc_id = uuid4()
     gemini_stub = _StubQueryLLM(model_used="gemini-3.5-flash-lite")
-    openrouter_stub = _StubQueryLLM(model_used="openai/gpt-4o-mini")
+    openrouter_stub = _StubQueryLLM(model_used="openai/gpt-4.1-mini")
 
     svc = QueryGeneratorService(
         settings=test_settings,
@@ -191,7 +191,7 @@ async def test_query_generator_caches_and_falls_back_to_openrouter(
         sha256="def456",
         raw_text="Spec content.",
     )
-    assert fb_res.model == "openai/gpt-4o-mini"
+    assert fb_res.model == "openai/gpt-4.1-mini"
     assert openrouter_stub.calls == 1
 
     # All providers failing raises QueryGenerationError

@@ -95,6 +95,20 @@ def _resolve_temperature(model_id: str, temperature: float) -> float | openai.Om
     return temperature
 
 
+def _build_extra_body(
+    model_id: str,
+    *,
+    ignore_providers: list[str] | None = None,
+) -> dict[str, Any] | None:
+    body: dict[str, Any] = {}
+    spec = get_model_spec(model_id)
+    if spec is not None and spec.openrouter_reasoning:
+        body["reasoning"] = dict(spec.openrouter_reasoning)
+    if ignore_providers:
+        body["provider"] = {"ignore": ignore_providers}
+    return body or None
+
+
 def _extract_openrouter_error_parts(
     exc: openai.APIStatusError,
 ) -> tuple[str | None, str | None, str | None]:
@@ -229,9 +243,7 @@ class OpenRouterProvider:
                     messages=messages,
                     temperature=_resolve_temperature(model, temperature),
                     response_format=response_format,
-                    extra_body={"provider": {"ignore": ignore_providers}}
-                    if ignore_providers
-                    else None,
+                    extra_body=_build_extra_body(model, ignore_providers=ignore_providers),
                 )
         assert completion is not None
         return completion
@@ -246,7 +258,7 @@ class OpenRouterProvider:
         temperature: float = 0.0,
     ) -> LLMResult[T]:
         """Generate structured JSON validated into ``response_model`` via OpenRouter."""
-        target_model = model or "openai/gpt-4o-mini"
+        target_model = model or "openai/gpt-4.1-mini"
         client = self._get_client()
         schema_json = json.dumps(response_model.model_json_schema())
         augmented_system = (
@@ -392,6 +404,7 @@ class OpenRouterProvider:
                             ],
                             temperature=_resolve_temperature(model, temperature),
                             max_tokens=max_tokens,
+                            extra_body=_build_extra_body(model),
                             stream=True,
                             stream_options={"include_usage": True},
                         )

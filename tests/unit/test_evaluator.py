@@ -274,13 +274,13 @@ async def test_evaluator_abstention_and_openrouter_judge_routing() -> None:
         chunks_b=chunks,
         response_a="The provided passages do not state an SLA.",
         response_b="The SLA is 99.9% [1].",
-        judge_model="openai/gpt-4o-mini",
+        judge_model="openai/gpt-4.1-mini",
     )
 
     assert gemini_judge.calls == 0
     assert openrouter_judge.calls == 2
-    assert openrouter_judge.models == ["openai/gpt-4o-mini", "openai/gpt-4o-mini"]
-    assert result.judge_model == "openai/gpt-4o-mini"
+    assert openrouter_judge.models == ["openai/gpt-4.1-mini", "openai/gpt-4.1-mini"]
+    assert result.judge_model == "openai/gpt-4.1-mini"
     assert result.side_a.faithfulness == 1.0
     assert result.side_a.answer_relevancy == 0.1  # clamped on full abstention
     assert result.side_a.citation_accuracy == 1.0
@@ -618,7 +618,7 @@ async def test_openrouter_provider_generate_structured_parses_fenced_json() -> N
         prompt="Grade response",
         system_prompt="Return JSON",
         response_model=_SampleSchema,
-        model="openai/gpt-4o-mini",
+        model="openai/gpt-4.1-mini",
     )
     assert res.parsed.score == 0.92
     assert res.parsed.notes == "Grounded"
@@ -773,7 +773,7 @@ async def test_openrouter_omits_temperature_when_model_does_not_support_it() -> 
         prompt="Grade",
         system_prompt="Return JSON",
         response_model=_SampleSchema,
-        model="openai/gpt-4o-mini",
+        model="openai/gpt-4.1-mini",
         temperature=0.0,
     )
 
@@ -948,7 +948,7 @@ async def test_openrouter_generate_structured_retries_without_response_format_on
         prompt="Grade",
         system_prompt="Return JSON",
         response_model=_JudgeSchema,
-        model="deepseek/deepseek-chat-v3-0324",
+        model="deepseek/deepseek-v4.1-flash",
     )
     assert res.parsed.score == 0.88
     assert len(seen_calls) == 2
@@ -983,7 +983,7 @@ async def test_openrouter_generate_structured_retries_without_response_format_on
             prompt="Grade",
             system_prompt="Return JSON",
             response_model=_JudgeSchema,
-            model="deepseek/deepseek-chat-v3-0324",
+            model="deepseek/deepseek-v4.1-flash",
         )
     assert auth_calls == 1
 
@@ -1023,13 +1023,16 @@ async def test_openrouter_generate_structured_retries_without_response_format_on
         prompt="Grade",
         system_prompt="Return JSON",
         response_model=_JudgeSchema,
-        model="deepseek/deepseek-chat-v3-0324",
+        model="deepseek/deepseek-v4.1-flash",
     )
     assert res_403.parsed.score == 0.91
     assert len(seen_403_calls) == 2
-    assert seen_403_calls[0]["extra_body"] is None
+    assert seen_403_calls[0]["extra_body"] == {"reasoning": {"effort": "none"}}
     assert seen_403_calls[1]["response_format"] is openai.omit
-    assert seen_403_calls[1]["extra_body"] == {"provider": {"ignore": ["SiliconFlow"]}}
+    assert seen_403_calls[1]["extra_body"] == {
+        "reasoning": {"effort": "none"},
+        "provider": {"ignore": ["SiliconFlow"]},
+    }
 
     # Account-level 403 (no upstream provider metadata) must NOT retry, and surfaces detail
     acct_403_calls = 0
@@ -1062,7 +1065,7 @@ async def test_openrouter_generate_structured_retries_without_response_format_on
             prompt="Grade",
             system_prompt="Return JSON",
             response_model=_JudgeSchema,
-            model="deepseek/deepseek-chat-v3-0324",
+            model="deepseek/deepseek-v4.1-flash",
         )
     assert acct_403_calls == 1
 
@@ -1110,7 +1113,7 @@ async def test_openrouter_generate_structured_retries_without_response_format_on
                 prompt="Grade",
                 system_prompt="Return JSON",
                 response_model=_JudgeSchema,
-                model="deepseek/deepseek-chat-v3-0324",
+                model="deepseek/deepseek-v4.1-flash",
             )
 
 
@@ -1311,3 +1314,87 @@ def test_single_side_judge_output_flattens_nested_scores_dict() -> None:
             '{"abstention": "none", "unsupported_claims": [], "missing_details": [], '
             '"notes": "No scores included."}'
         )
+
+
+async def test_openrouter_sends_per_model_reasoning_defaults() -> None:
+    """OpenRouterProvider sends catalog reasoning controls in both structured and stream calls."""
+    structured_extra_bodies: dict[str, Any] = {}
+    stream_extra_bodies: dict[str, Any] = {}
+
+    class _CompletionsCapture:
+        async def create(self, **kwargs: Any) -> Any:
+            model_id = kwargs["model"]
+            if kwargs.get("stream"):
+                stream_extra_bodies[model_id] = kwargs.get("extra_body")
+
+                async def _empty_ok_stream() -> Any:
+                    yield SimpleNamespace(
+                        choices=[
+                            SimpleNamespace(
+                                delta=SimpleNamespace(content="OK"),
+                                finish_reason="stop",
+                            )
+                        ],
+                        usage=SimpleNamespace(prompt_tokens=10, completion_tokens=2),
+                    )
+
+                return _empty_ok_stream()
+
+            structured_extra_bodies[model_id] = kwargs.get("extra_body")
+            return SimpleNamespace(
+                choices=[
+                    SimpleNamespace(
+                        message=SimpleNamespace(
+                            content=(
+                                '{"abstention": "none", "unsupported_claims": [], '
+                                '"missing_details": [], "notes": "OK", '
+                                '"faithfulness": 1.0, "answer_relevancy": 1.0, '
+                                '"citation_accuracy": 1.0}'
+                            )
+                        )
+                    )
+                ],
+                usage=SimpleNamespace(prompt_tokens=20, completion_tokens=15),
+            )
+
+    settings = Settings(
+        app_env="test",
+        openrouter_api_key=SecretStr("or-test-key"),
+        jwt_secret_key=SecretStr("test-jwt-secret-key-at-least-32-bytes-long"),
+    )
+    provider = OpenRouterProvider(
+        settings,
+        openai_client=cast(
+            openai.AsyncOpenAI,
+            SimpleNamespace(chat=SimpleNamespace(completions=_CompletionsCapture())),
+        ),
+        max_retries=1,
+    )
+
+    expected: dict[str, dict[str, Any] | None] = {
+        "deepseek/deepseek-v4.1-flash": {"reasoning": {"effort": "none"}},
+        "z-ai/glm-5.3-flash": {"reasoning": {"effort": "low"}},
+        "qwen/qwen3.7-flash": {"reasoning": {"enabled": False}},
+        "openai/gpt-5-mini": {"reasoning": {"effort": "minimal"}},
+        "anthropic/claude-haiku-5.5": {"reasoning": {"effort": "none"}},
+        "openai/gpt-4.1-mini": None,
+        "deepseek/deepseek-v3.2": None,
+    }
+
+    for model_id, expected_extra in expected.items():
+        await provider.generate_structured(
+            prompt="Grade",
+            system_prompt="Return JSON",
+            response_model=_SingleSideJudgeOutput,
+            model=model_id,
+        )
+        _ = [
+            ev
+            async for ev in provider.stream(
+                prompt="Answer",
+                system_prompt="System",
+                model=model_id,
+            )
+        ]
+        assert structured_extra_bodies[model_id] == expected_extra
+        assert stream_extra_bodies[model_id] == expected_extra

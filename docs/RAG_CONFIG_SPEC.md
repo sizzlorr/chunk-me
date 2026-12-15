@@ -173,10 +173,12 @@ Models allowed for `model_a`, `model_b`, and `judge_model` ([catalog.py](../src/
 | `gemini-3.5-flash` | Gemini 3.5 Flash | `gemini` | `$0.30` | `$2.50` | `1,000,000` | `true` |
 | `gemini-3.8-flash` | Gemini 3.8 Flash | `gemini` | `$0.50` | `$3.00` | `1,000,000` | `true` |
 | `anthropic/claude-haiku-5.5` | Claude Haiku 5.5 | `openrouter` | `$0.10` | `$0.50` | `1,000,000` | `false` |
-| `openai/gpt-4o-mini` | GPT-4o Mini | `openrouter` | `$0.15` | `$0.60` | `128,000` | `true` |
-| `meta-llama/llama-3.3-70b-instruct` | Llama 3.3 70B Instruct | `openrouter` | `$0.59` | `$0.79` | `131,072` | `true` |
-| `deepseek/deepseek-v3.2` | DeepSeek V3.2 | `openrouter` | `$0.28` | `$0.42` | `163,840` | `true` |
-| `deepseek/deepseek-chat-v3-0324` | DeepSeek V3 0324 | `openrouter` | `$0.25` | `$1.00` | `163,840` | `true` |
+| `openai/gpt-4.1-mini` | GPT-4.1 Mini | `openrouter` | `$0.40` | `$1.60` | `1,047,576` | `true` |
+| `openai/gpt-5-mini` | GPT-5 Mini | `openrouter` | `$0.25` | `$2.00` | `400,000` | `false` |
+| `deepseek/deepseek-v4.1-flash` | DeepSeek V4.1 Flash | `openrouter` | `$0.05` | `$0.48` | `1,048,576` | `true` |
+| `deepseek/deepseek-v3.2` | DeepSeek V3.2 | `openrouter` | `$0.26` | `$0.38` | `163,840` | `true` |
+| `qwen/qwen3.7-flash` | Qwen 3.7 Flash | `openrouter` | `$0.03` | `$0.13` | `1,000,000` | `true` |
+| `z-ai/glm-5.3-flash` | GLM 5.3 Flash | `openrouter` | `$0.042` | `$0.184` | `1,048,576` | `true` |
 
 *Default Profiler & Judge model (`Settings`): `gemini-3.5-flash-lite` (when `judge_model` is omitted).*
 

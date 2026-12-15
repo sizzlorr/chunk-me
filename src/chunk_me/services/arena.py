@@ -642,6 +642,17 @@ class ArenaService:
                 with contextlib.suppress(Exception):
                     await self._budget_tracker.reconcile(reservation, actual_usd=cost_usd)
 
+        if error_message is None and not full_text.strip():
+            if finish_reason and finish_reason.lower() in {"length", "max_tokens"}:
+                error_message = (
+                    f"Model reached max_tokens ({side_config.max_tokens}) before producing "
+                    "visible text (likely consumed by hidden reasoning tokens). "
+                    "Click Retry or increase max_tokens."
+                )
+            else:
+                error_message = "Model completed without returning any visible text."
+            await queue.put(("error", {"side": side, "message": error_message}))
+
         total_ms = round((time.perf_counter() - started) * 1000.0, 2)
         metrics = SideMetrics(
             side=side,

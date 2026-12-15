@@ -198,14 +198,14 @@ class QueryGeneratorService:
         for spec in MODEL_CATALOG:
             if (
                 spec.provider == "openrouter"
-                and spec.id == "openai/gpt-4o-mini"
+                and spec.id == "openai/gpt-4.1-mini"
                 and is_model_available(spec, self._settings)
             ):
                 return spec.id
         for spec in MODEL_CATALOG:
             if spec.provider == "openrouter" and is_model_available(spec, self._settings):
                 return spec.id
-        return "openai/gpt-4o-mini"
+        return "openai/gpt-4.1-mini"
 
     async def _read_cache(
         self,

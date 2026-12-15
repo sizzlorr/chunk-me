@@ -26,6 +26,7 @@ class ModelSpec:
     output_cost_per_1m: float
     context_window: int = 128_000
     supports_temperature: bool = True
+    openrouter_reasoning: tuple[tuple[str, str | bool | int], ...] | None = None
 
 
 @dataclass(frozen=True, slots=True)
