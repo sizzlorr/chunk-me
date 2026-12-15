@@ -761,7 +761,7 @@ export function CenterArenaPane({
     setBatchCountdown(null);
   }
 
-  async function executeBatchLoop(token: number) {
+  async function executeBatchLoop(token: number, batchId: string) {
     let idx = 0;
     while (idx < batchItemsRef.current.length) {
       if (batchRunTokenRef.current !== token || batchStopRef.current) {
@@ -795,12 +795,18 @@ export function CenterArenaPane({
         continue;
       }
 
-      const req = buildArenaRequest(currentItem.query);
-      if (!req) {
+      const baseReq = buildArenaRequest(currentItem.query);
+      if (!baseReq) {
         setBatchPauseReason("Arena configuration is incomplete for this mode.");
         batchPauseRef.current = true;
         continue;
       }
+      const req: ArenaStreamRequest = {
+        ...baseReq,
+        batch_id: batchId,
+        batch_index: idx,
+        batch_size: batchItemsRef.current.length,
+      };
 
       batchSkipRef.current = false;
       setBatchCurrentIndex(idx);
@@ -922,7 +928,8 @@ export function CenterArenaPane({
     batchPauseRef.current = false;
     batchSkipRef.current = false;
     const token = ++batchRunTokenRef.current;
-    void executeBatchLoop(token);
+    const batchId = `batch-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    void executeBatchLoop(token, batchId);
   }
 
   function handlePauseBatch() {

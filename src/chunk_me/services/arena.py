@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from chunk_me.core.budget import BudgetReservation, DailyBudgetTracker
 from chunk_me.core.logging import get_logger
-from chunk_me.db.models import ArenaRun, Document
+from chunk_me.db.models import ArenaRun, Document, DocumentIndex
 from chunk_me.observability import ObservabilityClient, SpanHandle, TraceHandle
 from chunk_me.schemas.arena import (
     ArenaMode,
@@ -121,6 +121,218 @@ def _retrieval_trace_output(result: RetrieveResponse) -> dict[str, object]:
     }
 
 
+def _short_model_name(model_id: str) -> str:
+    return model_id.split("/", 1)[-1]
+
+
+def _short_index_label(index_meta: Mapping[str, object] | None) -> str:
+    if not index_meta:
+        return "index"
+    strategy = str(index_meta.get("strategy") or "index")
+    raw_cfg = index_meta.get("config")
+    cfg = raw_cfg if isinstance(raw_cfg, Mapping) else {}
+
+    if strategy == "recursive":
+        base = f"recursive({cfg.get('chunk_size', '?')}/{cfg.get('chunk_overlap', '?')})"
+    elif strategy == "parent_child":
+        base = (
+            f"parent_child({cfg.get('parent_chunk_size', '?')}/{cfg.get('child_chunk_size', '?')})"
+        )
+    elif strategy == "semantic":
+        max_sz = cfg.get("max_chunk_size")
+        max_part = f",max={max_sz}" if max_sz is not None else ""
+        base = f"semantic(t={cfg.get('breakpoint_threshold', '?')}{max_part})"
+    elif strategy == "markdown":
+        base = f"markdown(max={cfg.get('max_chunk_size', '?')})"
+    else:
+        base = strategy
+
+    tags: list[str] = []
+    if cfg.get("contextual_prefix"):
+        tags.append("+pfx")
+    if cfg.get("embedding_provider") == "openrouter":
+        tags.append("+or")
+    return f"{base}{''.join(tags)}"
+
+
+def _ablation_diff_label(cfg_a: SidePipelineConfig, cfg_b: SidePipelineConfig) -> str:
+    dump_a = cfg_a.model_dump(mode="json")
+    dump_b = cfg_b.model_dump(mode="json")
+    diff_keys = [key for key in dump_a if dump_a[key] != dump_b.get(key)]
+    if not diff_keys:
+        return "same"
+    if len(diff_keys) == 1:
+        key = diff_keys[0]
+        val_a = dump_a[key]
+        val_b = dump_b[key]
+        if key == "use_reranker":
+            return f"rerank({'on' if val_a else 'off'}_vs_{'on' if val_b else 'off'})"
+        if key == "retrieval_mode":
+            return f"retrieval({val_a}_vs_{val_b})"
+        if key == "hydrate_parents":
+            return f"hydration({'on' if val_a else 'off'}_vs_{'on' if val_b else 'off'})"
+        if key == "strict_citations":
+            return f"citations({'strict' if val_a else 'free'}_vs_{'strict' if val_b else 'free'})"
+        return f"{key}({val_a}_vs_{val_b})"
+    if len(diff_keys) <= 3:
+        return "+".join(diff_keys)
+    return "custom"
+
+
+def _build_arena_trace_name(
+    *,
+    mode: ArenaMode,
+    model_a: str,
+    model_b: str,
+    cfg_a: SidePipelineConfig,
+    cfg_b: SidePipelineConfig,
+    index_meta_a: Mapping[str, object] | None,
+    index_meta_b: Mapping[str, object] | None,
+    batch_id: str | None = None,
+) -> str:
+    prefix = "batch/" if batch_id else ""
+    if mode == "model_comparison":
+        raw_name = (
+            f"{prefix}model_cmp: {_short_model_name(model_a)} vs {_short_model_name(model_b)}"
+        )
+    elif mode == "strategy_comparison":
+        label_a = _short_index_label(index_meta_a)
+        label_b = _short_index_label(index_meta_b)
+        raw_name = f"{prefix}strategy_cmp: {label_a} vs {label_b}"
+    else:
+        diff_label = _ablation_diff_label(cfg_a, cfg_b)
+        raw_name = f"{prefix}ablation: {diff_label} | {_short_index_label(index_meta_a)}"
+    return raw_name[:120]
+
+
+def _build_retry_trace_name(*, side: ArenaSide, model_id: str, mode: ArenaMode) -> str:
+    mode_short = (
+        "model_cmp"
+        if mode == "model_comparison"
+        else ("strategy_cmp" if mode == "strategy_comparison" else "ablation")
+    )
+    return f"retry_{side}: {_short_model_name(model_id)} ({mode_short})"[:120]
+
+
+def _resolve_effective_retrieval_params(
+    cfg: SidePipelineConfig,
+    retrieval_service: HybridRetrievalService,
+) -> dict[str, object]:
+    default_mult = getattr(retrieval_service, "_candidate_multiplier", 4)
+    default_min_cand = getattr(retrieval_service, "_min_candidates", 30)
+    default_pool_mult = getattr(retrieval_service, "_rerank_pool_multiplier", 3)
+    default_min_pool = getattr(retrieval_service, "_min_rerank_pool", 20)
+
+    cand_mult = cfg.candidate_multiplier if cfg.candidate_multiplier is not None else default_mult
+    min_cand = cfg.min_candidates if cfg.min_candidates is not None else default_min_cand
+    rerank_pool: int | None = None
+    if cfg.use_reranker:
+        rerank_pool = (
+            cfg.rerank_pool_size
+            if cfg.rerank_pool_size is not None
+            else max(cfg.top_k * int(default_pool_mult), int(default_min_pool))
+        )
+    return {
+        "candidate_multiplier": cand_mult,
+        "min_candidates": min_cand,
+        "rerank_pool_size": rerank_pool,
+    }
+
+
+def _flatten_index_metadata(
+    prefix: str,
+    index_meta: Mapping[str, object] | None,
+) -> dict[str, object]:
+    if not index_meta:
+        return {}
+    suffix = f"_{prefix}" if prefix else ""
+    flat: dict[str, object] = {}
+    for src_key, dst_key in (
+        ("strategy", "chunk_strategy"),
+        ("config_hash", "chunk_config_hash"),
+        ("total_chunks", "chunk_total"),
+    ):
+        val = index_meta.get(src_key)
+        if val is not None:
+            flat[f"{dst_key}{suffix}"] = val
+
+    raw_cfg = index_meta.get("config")
+    if isinstance(raw_cfg, Mapping):
+        scalar_keys = (
+            "contextual_prefix",
+            "embedding_provider",
+            "chunk_size",
+            "chunk_overlap",
+            "parent_chunk_size",
+            "parent_overlap",
+            "child_chunk_size",
+            "child_overlap",
+            "breakpoint_threshold",
+            "min_chunk_size",
+            "max_chunk_size",
+            "probe_window_threshold",
+            "probe_window_tokens",
+            "strip_headers",
+            "repeat_section_header",
+        )
+        for key in scalar_keys:
+            val = raw_cfg.get(key)
+            if val is not None:
+                flat[f"{key}{suffix}"] = val
+        headers = raw_cfg.get("headers_to_split_on")
+        if isinstance(headers, list) and headers:
+            flat[f"headers_to_split_on{suffix}"] = " ".join(str(h) for h in headers)
+        separators = raw_cfg.get("separators")
+        if isinstance(separators, list) and separators:
+            flat[f"separators{suffix}"] = json.dumps(separators)
+    return flat
+
+
+def _flatten_side_config_metadata(
+    prefix: str,
+    cfg: SidePipelineConfig,
+    effective_retrieval: Mapping[str, object],
+) -> dict[str, object]:
+    dumped = cfg.model_dump(mode="json")
+    for key, val in effective_retrieval.items():
+        if val is not None:
+            dumped[key] = val
+    return {f"{key}_{prefix}": val for key, val in dumped.items() if val is not None}
+
+
+def _build_retrieval_span_input(
+    *,
+    query: str,
+    index_id: UUID,
+    side_cfg: SidePipelineConfig,
+    effective_retrieval: Mapping[str, object],
+    index_meta: Mapping[str, object] | None,
+) -> dict[str, object]:
+    payload: dict[str, object] = {
+        "query": query,
+        "index_id": str(index_id),
+        "top_k": side_cfg.top_k,
+        "retrieval_mode": side_cfg.retrieval_mode,
+        "use_reranker": side_cfg.use_reranker,
+        "max_context_tokens": side_cfg.max_context_tokens,
+        "hydrate_parents": side_cfg.hydrate_parents,
+        "rerank_target": side_cfg.rerank_target,
+        "rrf_k": side_cfg.rrf_k,
+        "dense_weight": side_cfg.dense_weight,
+        "sparse_weight": side_cfg.sparse_weight,
+        "fts_mode": side_cfg.fts_mode,
+        "fts_length_norm": side_cfg.fts_length_norm,
+        "candidate_multiplier": side_cfg.candidate_multiplier,
+        "min_candidates": side_cfg.min_candidates,
+        "rerank_pool_size": side_cfg.rerank_pool_size,
+        "context_order": side_cfg.context_order,
+        "effective_retrieval": dict(effective_retrieval),
+    }
+    if index_meta is not None:
+        payload["index_config"] = dict(index_meta)
+    return payload
+
+
 class ArenaRunNotFoundError(LookupError):
     """Raised when an Arena run does not exist or is outside the caller's session."""
 
@@ -206,6 +418,52 @@ class ArenaService:
             return result.model_copy(update={"chunks": ordered_chunks})
         return result
 
+    async def _load_trace_context(
+        self,
+        *,
+        document_id: UUID,
+        index_a_id: UUID,
+        index_b_id: UUID | None,
+        session_id: str,
+    ) -> tuple[str | None, dict[str, object] | None, dict[str, object] | None]:
+        """Load document filename and index chunking configs for Langfuse trace enrichment."""
+        try:
+            async with self._session_factory() as session:
+                if not hasattr(session, "scalar") or not hasattr(session, "scalars"):
+                    return None, None, None
+
+                doc_stmt = select(Document.filename).where(
+                    Document.id == document_id,
+                    Document.is_demo.is_(True) | (Document.session_id == session_id),
+                )
+                filename = await session.scalar(doc_stmt)
+
+                target_ids = [index_a_id]
+                if index_b_id is not None and index_b_id != index_a_id:
+                    target_ids.append(index_b_id)
+
+                idx_stmt = select(DocumentIndex).where(
+                    DocumentIndex.document_id == document_id,
+                    DocumentIndex.id.in_(target_ids),
+                )
+                index_rows = list(await session.scalars(idx_stmt))
+                by_id: dict[UUID, dict[str, object]] = {
+                    row.id: {
+                        "index_id": str(row.id),
+                        "strategy": row.strategy,
+                        "config_hash": row.config_hash,
+                        "total_chunks": row.total_chunks,
+                        "config": dict(row.config),
+                    }
+                    for row in index_rows
+                }
+                meta_a = by_id.get(index_a_id)
+                meta_b = by_id.get(index_b_id) if index_b_id is not None else None
+                return filename, meta_a, meta_b
+        except Exception as exc:
+            self._logger.debug("arena_trace_context_load_failed", error=str(exc))
+            return None, None, None
+
     async def load_accessible_run(
         self,
         session: AsyncSession,
@@ -253,6 +511,14 @@ class ArenaService:
         output_tokens = 0
         finish_reason: str | None = None
         error_message: str | None = None
+        gen_base_meta: dict[str, object] = {
+            "side": side,
+            "temperature": side_config.temperature,
+            "max_tokens": side_config.max_tokens,
+            "strict_citations": side_config.strict_citations,
+            "context_order": side_config.context_order,
+            "include_metadata_headers": side_config.include_metadata_headers,
+        }
         gen_span = (
             trace.start_generation(
                 f"generation_{side}",
@@ -264,12 +530,10 @@ class ArenaService:
                     "strict_citations": side_config.strict_citations,
                     "context_order": side_config.context_order,
                     "include_metadata_headers": side_config.include_metadata_headers,
-                },
-                metadata={
-                    "side": side,
                     "temperature": side_config.temperature,
                     "max_tokens": side_config.max_tokens,
                 },
+                metadata=gen_base_meta,
             )
             if trace is not None
             else None
@@ -317,6 +581,7 @@ class ArenaService:
                             usage_details={"input": 0, "output": 0, "total": 0},
                             cost_details={"total": 0.0},
                             metadata={
+                                **gen_base_meta,
                                 "ttft_ms": None,
                                 "total_ms": total_ms,
                                 "finish_reason": None,
@@ -396,6 +661,7 @@ class ArenaService:
                 },
                 cost_details={"total": cost_usd},
                 metadata={
+                    **gen_base_meta,
                     "ttft_ms": ttft_ms,
                     "total_ms": total_ms,
                     "finish_reason": finish_reason,
@@ -442,6 +708,8 @@ class ArenaService:
                 "strict_citations": include_citations,
                 "strict_citations_a": strict_citations_a,
                 "strict_citations_b": strict_citations_b,
+                "include_metadata_headers_a": include_metadata_headers_a,
+                "include_metadata_headers_b": include_metadata_headers_b,
                 "rubric": rubric,
             },
             metadata={"judge_model": active_judge},
@@ -471,6 +739,7 @@ class ArenaService:
             },
             cost_details={"total": judge_usage.cost_usd},
             metadata={
+                "judge_model": eval_result.judge_model,
                 "eval_ms": eval_result.eval_ms,
                 "used_fallback": eval_result.used_fallback,
                 "fallback_reason": eval_result.fallback_reason,
@@ -515,31 +784,95 @@ class ArenaService:
 
         run_id = uuid4()
         created_at = datetime.now(tz=UTC)
-        trace = self._observability.start_trace(
-            name="arena_run",
+        model_a = request.model_a
+        model_b = request.model_b or request.model_a
+        document_filename, index_meta_a, index_meta_b = await self._load_trace_context(
+            document_id=request.document_id,
+            index_a_id=request.index_a_id,
+            index_b_id=index_b_id if request.mode != "model_comparison" else None,
             session_id=session_id,
-            tags=["arena", request.mode],
-            metadata={
-                "run_id": str(run_id),
-                "document_id": str(request.document_id),
-                "mode": request.mode,
-                "model_a": request.model_a,
-                "model_b": request.model_b or request.model_a,
-                "use_reranker_a": cfg_a.use_reranker,
-                "use_reranker_b": cfg_b.use_reranker,
-            },
-            input_data={
-                "query": request.query,
-                "document_id": str(request.document_id),
-                "mode": request.mode,
-                "run_eval": request.run_eval,
-                "index_a_id": str(request.index_a_id),
-                "index_b_id": str(index_b_id) if request.mode != "model_comparison" else None,
-                "model_a": request.model_a,
-                "model_b": request.model_b or request.model_a,
-                "config_a": cfg_a.model_dump(mode="json"),
-                "config_b": cfg_b.model_dump(mode="json"),
-            },
+        )
+        effective_a = _resolve_effective_retrieval_params(cfg_a, self._retrieval_service)
+        effective_b = _resolve_effective_retrieval_params(cfg_b, self._retrieval_service)
+        active_judge = (
+            request.judge_model
+            or (self._evaluator.judge_model if self._evaluator is not None else None)
+            if request.run_eval
+            else None
+        )
+        trace_name = _build_arena_trace_name(
+            mode=request.mode,
+            model_a=model_a,
+            model_b=model_b,
+            cfg_a=cfg_a,
+            cfg_b=cfg_b,
+            index_meta_a=index_meta_a,
+            index_meta_b=index_meta_b,
+            batch_id=request.batch_id,
+        )
+        trace_tags = ["arena", request.mode]
+        if request.batch_id:
+            trace_tags.extend(["batch", f"batch:{request.batch_id}"])
+        if not request.run_eval:
+            trace_tags.append("no_eval")
+
+        trace_metadata: dict[str, object] = {
+            "run_id": str(run_id),
+            "document_id": str(request.document_id),
+            "mode": request.mode,
+            "model_a": model_a,
+            "model_b": model_b,
+            "index_a_id": str(request.index_a_id),
+            "shared_retrieval": shared_retrieval,
+            "run_eval": request.run_eval,
+        }
+        if document_filename:
+            trace_metadata["document_filename"] = document_filename
+        if request.mode != "model_comparison":
+            trace_metadata["index_b_id"] = str(index_b_id)
+        if active_judge:
+            trace_metadata["judge_model"] = active_judge
+        if request.batch_id:
+            trace_metadata["batch_id"] = request.batch_id
+        if request.batch_index is not None:
+            trace_metadata["batch_index"] = request.batch_index
+        if request.batch_size is not None:
+            trace_metadata["batch_size"] = request.batch_size
+        trace_metadata.update(_flatten_index_metadata("a", index_meta_a))
+        trace_metadata.update(_flatten_index_metadata("b", index_meta_b or index_meta_a))
+        trace_metadata.update(_flatten_side_config_metadata("a", cfg_a, effective_a))
+        trace_metadata.update(_flatten_side_config_metadata("b", cfg_b, effective_b))
+
+        trace_input: dict[str, object] = {
+            "query": request.query,
+            "document_id": str(request.document_id),
+            "document_filename": document_filename,
+            "mode": request.mode,
+            "run_eval": request.run_eval,
+            "judge_model": active_judge,
+            "shared_retrieval": shared_retrieval,
+            "index_a_id": str(request.index_a_id),
+            "index_b_id": str(index_b_id) if request.mode != "model_comparison" else None,
+            "index_config_a": index_meta_a,
+            "index_config_b": index_meta_b if request.mode != "model_comparison" else None,
+            "model_a": model_a,
+            "model_b": model_b,
+            "config_a": cfg_a.model_dump(mode="json"),
+            "config_b": cfg_b.model_dump(mode="json"),
+            "effective_retrieval_a": effective_a,
+            "effective_retrieval_b": effective_b,
+        }
+        if request.batch_id:
+            trace_input["batch_id"] = request.batch_id
+            trace_input["batch_index"] = request.batch_index
+            trace_input["batch_size"] = request.batch_size
+
+        trace = self._observability.start_trace(
+            name=trace_name,
+            session_id=session_id,
+            tags=trace_tags,
+            metadata=trace_metadata,
+            input_data=trace_input,
         )
 
         yield format_sse_event(
@@ -553,15 +886,20 @@ class ArenaService:
 
         try:
             if shared_retrieval:
+                base_ret_meta: dict[str, object] = {
+                    "index_id": str(request.index_a_id),
+                    **_flatten_index_metadata("", index_meta_a),
+                }
                 ret_span = trace.start_span(
                     "retrieval_shared",
-                    input_data={
-                        "query": request.query,
-                        "top_k": cfg_a.top_k,
-                        "retrieval_mode": cfg_a.retrieval_mode,
-                        "use_reranker": cfg_a.use_reranker,
-                    },
-                    metadata={"index_id": str(request.index_a_id)},
+                    input_data=_build_retrieval_span_input(
+                        query=request.query,
+                        index_id=request.index_a_id,
+                        side_cfg=cfg_a,
+                        effective_retrieval=effective_a,
+                        index_meta=index_meta_a,
+                    ),
+                    metadata=base_ret_meta,
                 )
                 try:
                     retrieval_a = await self._retrieve_for_index(
@@ -573,7 +911,7 @@ class ArenaService:
                     )
                     ret_span.update(
                         output=_retrieval_trace_output(retrieval_a),
-                        metadata=retrieval_a.telemetry.model_dump(mode="json"),
+                        metadata={**base_ret_meta, **retrieval_a.telemetry.model_dump(mode="json")},
                     )
                 finally:
                     ret_span.end()
@@ -591,16 +929,23 @@ class ArenaService:
                     *,
                     index_id: UUID,
                     side_cfg: SidePipelineConfig,
+                    effective_ret: Mapping[str, object],
+                    index_meta: Mapping[str, object] | None,
                 ) -> RetrieveResponse:
+                    span_base_meta: dict[str, object] = {
+                        "index_id": str(index_id),
+                        **_flatten_index_metadata("", index_meta),
+                    }
                     span: SpanHandle = trace.start_span(
                         span_name,
-                        input_data={
-                            "query": request.query,
-                            "top_k": side_cfg.top_k,
-                            "retrieval_mode": side_cfg.retrieval_mode,
-                            "use_reranker": side_cfg.use_reranker,
-                        },
-                        metadata={"index_id": str(index_id)},
+                        input_data=_build_retrieval_span_input(
+                            query=request.query,
+                            index_id=index_id,
+                            side_cfg=side_cfg,
+                            effective_retrieval=effective_ret,
+                            index_meta=index_meta,
+                        ),
+                        metadata=span_base_meta,
                     )
                     try:
                         res = await self._retrieve_for_index(
@@ -612,7 +957,7 @@ class ArenaService:
                         )
                         span.update(
                             output=_retrieval_trace_output(res),
-                            metadata=res.telemetry.model_dump(mode="json"),
+                            metadata={**span_base_meta, **res.telemetry.model_dump(mode="json")},
                         )
                         return res
                     finally:
@@ -624,6 +969,8 @@ class ArenaService:
                             "retrieval_a",
                             index_id=request.index_a_id,
                             side_cfg=cfg_a,
+                            effective_ret=effective_a,
+                            index_meta=index_meta_a,
                         )
                     )
                     ret_task_b = ret_tg.create_task(
@@ -631,6 +978,8 @@ class ArenaService:
                             "retrieval_b",
                             index_id=index_b_id,
                             side_cfg=cfg_b,
+                            effective_ret=effective_b,
+                            index_meta=index_meta_b or index_meta_a,
                         )
                     )
                 retrieval_a = ret_task_a.result()
@@ -649,8 +998,6 @@ class ArenaService:
             yield format_sse_event("done", {"run_id": str(run_id)})
             return
 
-        model_a = request.model_a
-        model_b = request.model_b or request.model_a
         queue: asyncio.Queue[tuple[str, dict[str, object]] | None] = asyncio.Queue(maxsize=256)
 
         async def _coordinate() -> None:
@@ -775,6 +1122,9 @@ class ArenaService:
                 run_id=run_id,
                 session_id=session_id,
             )
+            document_id = run.document_id
+            index_a_id = run.index_a_id
+            index_b_id = run.index_b_id
             query = run.query
             mode = cast(ArenaMode, run.mode)
             snapshot_a = RetrievalSnapshot.model_validate(run.retrieval_a)
@@ -785,6 +1135,8 @@ class ArenaService:
             )
             snapshot = snapshot_b if request.side == "b" else snapshot_a
             model_id = request.model or (run.model_a if request.side == "a" else run.model_b)
+            model_a = model_id if request.side == "a" else run.model_a
+            model_b = model_id if request.side == "b" else run.model_b
             stored_cfg_a = (
                 SidePipelineConfig.model_validate(run.config_a)
                 if run.config_a
@@ -829,12 +1181,72 @@ class ArenaService:
                 )
             )
 
-        trace = self._observability.start_trace(
-            name="arena_retry_side",
+        document_filename, index_meta_a, index_meta_b = await self._load_trace_context(
+            document_id=document_id,
+            index_a_id=index_a_id,
+            index_b_id=index_b_id,
             session_id=session_id,
-            tags=["arena", "retry", request.side],
-            metadata={"run_id": str(run_id), "side": request.side, "model": model_id},
-            input_data={"query": query, "side": request.side},
+        )
+        effective_a = _resolve_effective_retrieval_params(cfg_a, self._retrieval_service)
+        effective_b = _resolve_effective_retrieval_params(cfg_b, self._retrieval_service)
+        active_judge = (
+            request.judge_model
+            or (self._evaluator.judge_model if self._evaluator is not None else None)
+            if should_run_eval
+            else None
+        )
+        retry_tags = ["arena", "retry", mode, request.side]
+        if not should_run_eval:
+            retry_tags.append("no_eval")
+
+        retry_metadata: dict[str, object] = {
+            "run_id": str(run_id),
+            "document_id": str(document_id),
+            "mode": mode,
+            "side": request.side,
+            "model": model_id,
+            "model_a": model_a,
+            "model_b": model_b,
+            "index_a_id": str(index_a_id),
+            "run_eval": should_run_eval,
+        }
+        if document_filename:
+            retry_metadata["document_filename"] = document_filename
+        if index_b_id is not None:
+            retry_metadata["index_b_id"] = str(index_b_id)
+        if active_judge:
+            retry_metadata["judge_model"] = active_judge
+        retry_metadata.update(_flatten_index_metadata("a", index_meta_a))
+        retry_metadata.update(_flatten_index_metadata("b", index_meta_b or index_meta_a))
+        retry_metadata.update(_flatten_side_config_metadata("a", cfg_a, effective_a))
+        retry_metadata.update(_flatten_side_config_metadata("b", cfg_b, effective_b))
+
+        retry_input: dict[str, object] = {
+            "run_id": str(run_id),
+            "query": query,
+            "document_id": str(document_id),
+            "document_filename": document_filename,
+            "mode": mode,
+            "side": request.side,
+            "model": model_id,
+            "model_a": model_a,
+            "model_b": model_b,
+            "run_eval": should_run_eval,
+            "judge_model": active_judge,
+            "index_a_id": str(index_a_id),
+            "index_b_id": str(index_b_id) if index_b_id is not None else None,
+            "index_config_a": index_meta_a,
+            "index_config_b": index_meta_b,
+            "config_a": cfg_a.model_dump(mode="json"),
+            "config_b": cfg_b.model_dump(mode="json"),
+        }
+
+        trace = self._observability.start_trace(
+            name=_build_retry_trace_name(side=request.side, model_id=model_id, mode=mode),
+            session_id=session_id,
+            tags=retry_tags,
+            metadata=retry_metadata,
+            input_data=retry_input,
         )
         queue: asyncio.Queue[tuple[str, dict[str, object]] | None] = asyncio.Queue(maxsize=128)
 
@@ -898,6 +1310,18 @@ class ArenaService:
                         side_config=config_override,
                         clear_eval_result=(request.run_eval is False),
                     )
+                trace.update(
+                    output={
+                        "side": request.side,
+                        "model": model_id,
+                        "response": full_text,
+                        "metrics": metrics.model_dump(mode="json"),
+                        "winner": eval_result.winner if eval_result is not None else None,
+                        "eval_result": (
+                            eval_result.model_dump(mode="json") if eval_result is not None else None
+                        ),
+                    }
+                )
                 await queue.put(("done", {"run_id": str(run_id), "side": request.side}))
             finally:
                 trace.end()

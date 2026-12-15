@@ -270,3 +270,110 @@ def test_analyzer_heuristic_rebalances_large_technical_pdf_and_calibrates_confid
     assert any("OpenRouter" in warning for warning in rec.risk_warnings)
     assert isinstance(rec.alternative_config, RecursiveConfig)
     assert rec.alternative_config.contextual_prefix is True
+
+
+def test_analyzer_detects_flattened_and_numbered_pdf_code_listings() -> None:
+    """Flattened, line-numbered, and <br>-delimited PDF code listings count toward code_ratio."""
+    analyzer = DocumentStructureAnalyzer()
+
+    pdf_text = (
+        "## 3.1. Blinking an LED\n"
+        "In Chapter 2 we saw how the machine.Pin class could be used to turn an LED on and off "
+        "by driving a GPIO pin high and low. The hardware timer class triggers callbacks at "
+        "regular intervals without blocking your main loop.\n\n"
+        '1 from machine import Pin, Timer 2 3 led = Pin("LED", Pin.OUT) 4 tim = Timer() '
+        "5 def tick(timer): 6     global led 7     led.toggle() 8 "
+        "9 tim.init(freq=2.5, mode=Timer.PERIODIC, callback=tick)\n\n"
+        "## 3.2. I2C Bus\n"
+        "- 1 from machine import I2C 2 3 i2c = I2C(0) _# defaults to GP8/GP9_\n\n"
+        "## 3.3. Interrupts & REPL\n"
+        "1 from machine import Pin<br>2<br>3 p2 = Pin(2, Pin.IN, Pin.PULL_UP)<br>"
+        '4 p2.irq(lambda pin: print("IRQ"), Pin.IRQ_FALLING)<br><!-- End of picture text -->\n\n'
+        ">>> print('Hello Pico!')<br>Hello Pico!<br>>>><br><!-- End of picture text -->\n\n"
+        "## Appendix A: SH1106 Driver\n"
+        "25 _# THE SOFTWARE._ 26 _#_ 27 _# Sample code sections_ 28 _# SPI Pin Map_\n\n"
+        "89     def __init__(self, width, height, external_vcc): "
+        "90         self.width = width 91         self.height = height "
+        "92         self.external_vcc = external_vcc\n\n"
+        "Install tools:\n"
+        "$ sudo apt update $ sudo apt install cmake gcc-arm-none-eabi\n"
+    )
+
+    features = analyzer.analyze(
+        raw_text=pdf_text,
+        filename="RP-008355-DS-1-raspberry-pi-pico-python-sdk.pdf",
+        content_type="application/pdf",
+        page_count=54,
+    )
+
+    assert features.code_ratio >= 0.25
+    assert features.code_block_count >= 5
+    assert features.max_code_block_tokens > 0
+    assert features.has_mixed_code_and_prose is True
+    assert "code_hotspot" in features.sample_zones
+
+
+def test_analyzer_detects_repl_shell_backtick_and_unnumbered_multi_statements() -> None:
+    """REPL prompts, shell commands, backtick lines, and multi-statement code lines count."""
+    analyzer = DocumentStructureAnalyzer()
+
+    text = (
+        "# Quickstart\n"
+        "Follow these steps to clone the repository:\n\n"
+        "$ git clone https://github.com/micropython/micropython.git --branch master\n\n"
+        "Then test the board in the MicroPython REPL:\n\n"
+        '>>> from machine import Pin >>> led = Pin("LED", Pin.OUT) >>> led.value(1)\n\n'
+        "Read the internal and external ADC inputs:\n\n"
+        "adc = machine.ADC(4) _# internal temp_ adc = machine.ADC(0) _# channel 0_\n\n"
+        "Or compile a small C helper:\n\n"
+        '`int main() { int x = 1; printf("%d", x); return 0; }`\n\n'
+        "Full numbered listing:\n\n"
+        "1 import time\n"
+        "2 import rp2\n"
+        "3 from machine import Pin\n"
+    )
+
+    features = analyzer.analyze(
+        raw_text=text,
+        filename="quickstart.pdf",
+        content_type="application/pdf",
+        page_count=2,
+    )
+
+    assert features.code_block_count == 5
+    assert features.code_ratio >= 0.35
+    assert features.max_code_block_tokens > 0
+
+
+def test_analyzer_avoids_false_positives_on_prose_lists_tables_and_single_lines() -> None:
+    """Numbered lists, TOC pipe tables with <br>, inline numbers, currency, and prose stay 0%."""
+    analyzer = DocumentStructureAnalyzer()
+
+    prose = (
+        "# Overview\n\n"
+        "| Section | Page |\n"
+        "| :--- | ---: |\n"
+        "|<br>1. Overview . . . . . . . . . . . . . . . . . . . . . . . 4|\n"
+        "|2. Getting Started . . . . . . . . . . . . . . . . . . . . . 8<br>|\n\n"
+        "In 1 section we discuss 2 topics and 3 methods for embedded systems.\n"
+        "Axis ticks: 1 2 3 4 5\n\n"
+        "1. First numbered list item.\n"
+        "2. Second numbered list item.\n"
+        "3. Third numbered list item.\n\n"
+        "The budget was $ 100 or $50 depending on the hardware kit.\n"
+        "Refer to the machine.Pin documentation for pinout details.\n\n"
+        "led = Pin(25, Pin.OUT)\n\n"
+        "Final concluding paragraph with no code listings at all.\n"
+    )
+
+    features = analyzer.analyze(
+        raw_text=prose,
+        filename="guide.pdf",
+        content_type="application/pdf",
+        page_count=1,
+    )
+
+    assert features.code_block_count == 0
+    assert features.code_ratio == 0.0
+    assert features.max_code_block_tokens == 0
+    assert features.late_code_ratio == 0.0

@@ -104,6 +104,9 @@ class ArenaStreamRequest(BaseModel):
     run_eval: bool = True
     config_a: SidePipelineConfig | None = None
     config_b: SidePipelineConfig | None = None
+    batch_id: str | None = Field(default=None, max_length=64)
+    batch_index: int | None = Field(default=None, ge=0, le=1000)
+    batch_size: int | None = Field(default=None, ge=1, le=1000)
 
     def resolved_configs(self) -> tuple[SidePipelineConfig, SidePipelineConfig]:
         """Return concrete ``(config_a, config_b)`` falling back to top-level defaults."""
@@ -262,6 +265,9 @@ class ArenaRunRead(BaseModel):
     eval_result: ArenaEvalResult | None = None
     config_a: SidePipelineConfig | None = None
     config_b: SidePipelineConfig | None = None
+    batch_id: str | None = Field(default=None, max_length=64)
+    batch_index: int | None = Field(default=None, ge=0, le=1000)
+    batch_size: int | None = Field(default=None, ge=1, le=1000)
     langfuse_trace_id: str | None = None
     langfuse_trace_url: str | None = None
     created_at: datetime

@@ -14,6 +14,14 @@ function formatCompactTokens(tokens: number): string {
   return String(tokens);
 }
 
+function formatCodePercentage(ratio: number): string {
+  if (ratio <= 0) {
+    return "0%";
+  }
+  const pct = Math.round(ratio * 100);
+  return pct === 0 ? "<1%" : `${pct}%`;
+}
+
 interface ProfilerCardProps {
   features: DocumentFeatures;
   recommendation?: ProfilerRecommendation | null;
@@ -65,7 +73,7 @@ export function ProfilerCard({ features, recommendation }: ProfilerCardProps) {
 
   const p95Tokens = features.paragraph_token_p95 ?? 0;
   const maxCodeTokens = features.max_code_block_tokens ?? 0;
-  const lateCodePct = Math.round((features.late_code_ratio ?? 0) * 100);
+  const lateCodeRatio = features.late_code_ratio ?? 0;
   const tokensExtras: string[] = [];
   if (p95Tokens > 0) {
     tokensExtras.push(`P95 paragraph: ${Math.round(p95Tokens)} tok.`);
@@ -78,8 +86,8 @@ export function ProfilerCard({ features, recommendation }: ProfilerCardProps) {
   if (maxCodeTokens > 0) {
     codeExtras.push(`Longest listing: ${maxCodeTokens} tok.`);
   }
-  if (lateCodePct > 0) {
-    codeExtras.push(`Second-half code share: ${lateCodePct}%.`);
+  if (lateCodeRatio > 0) {
+    codeExtras.push(`Second-half code share: ${formatCodePercentage(lateCodeRatio)}.`);
   }
 
   const stats: Array<{
@@ -111,7 +119,7 @@ export function ProfilerCard({ features, recommendation }: ProfilerCardProps) {
     },
     {
       label: "Code",
-      value: `${Math.round(features.code_ratio * 100)}%`,
+      value: formatCodePercentage(features.code_ratio),
       align: "center",
       tooltip: codeExtras.length > 0 ? codeExtras.join(" ") : undefined,
     },

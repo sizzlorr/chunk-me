@@ -219,6 +219,9 @@ export interface ArenaStreamRequest {
   run_eval?: boolean;
   config_a?: SidePipelineConfig | null;
   config_b?: SidePipelineConfig | null;
+  batch_id?: string | null;
+  batch_index?: number | null;
+  batch_size?: number | null;
 }
 
 export interface ArenaRetrySideRequest {
