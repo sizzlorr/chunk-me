@@ -704,3 +704,44 @@ cd frontend && npm run build
 
 ### 6. Future Improvements
 - **Per-Run Provenance Diff Highlighting:** Highlight parameter differences directly inside `ArenaRunCard` headers when comparing legacy runs against newly benchmarked Clean Baseline runs.
+
+
+
+---
+
+## Milestone 16: Configurable Reranker Selection & Table-Aware Reranking
+
+### 1. Architectural Decisions & Trade-offs
+- **Curated Allowlist & Foundational `core/model_catalog.py` Layering:** Extracted pure, zero-I/O catalog data (`ModelSpec`, `MODEL_CATALOG`, `get_model_spec`, `calculate_cost_usd`, `FlashRankModel`, `RerankerModel`, `CURATED_FLASHRANK_MODELS`, `CURATED_RERANKER_MODELS`) into `src/chunk_me/core/model_catalog.py` (with re-exports in `services/llm/base.py`, `services/llm/catalog.py`, `schemas/retrieval.py`, and `services/reranker.py`). This keeps `Settings` validation fail-fast for both `flashrank_model_name` and `llm_reranker_model` while maintaining strict top-down dependency direction without upward `core/` -> `services/` imports. Heavy ~4 GB GGUF models (e.g., `rank_zephyr_7b_v1_full`) are explicitly excluded to protect `$0/mo` container RAM and disk limits.
+- **Thread-Safe Lazy LRU `RerankerRegistry`:** Built `RerankerRegistry` over an `OrderedDict[str, FlashRankReranker]` guarded by `threading.Lock` and capped at `flashrank_max_loaded_models=2` (`1..5`). FastAPI lifespan pre-warms strictly `default_model` (`ms-marco-MiniLM-L-12-v2`) and avoids holding external strong references (`app.state.reranker = None`, `HybridRetrievalService(reranker=None, reranker_registry=...)`) so evicted ONNX sessions are cleanly garbage-collected.
+- **Table-Aware `LLMListwiseReranker` (`llm_listwise`):** Implemented an optional structured-output listwise reranker (`ListwiseRerankResponse(ranked_ids)`) using `LLMProvider.generate_structured(...)` (default `gemini-3.5-flash-lite`) with `1500`-token candidate truncation (`cl100k_base`) instead of MiniLM's 512-token prose-biased cutoff. Protected against prompt injection via `<untrusted_context>` / `<passage>` boundary framing and closing-tag escaping, bounded concurrency with `asyncio.Semaphore`, tracked spend via `DailyBudgetTracker` reserve/reconcile, instrumented Langfuse `generation` spans (attaching to Arena traces or opening standalone traces on `/retrieve`), and handled `asyncio.CancelledError` on timeout so budget settles to `0.0` and spans close with `level="ERROR"`.
+- **Uniform Protocol & Baseline-First Configurability:** Kept `use_reranker=False` as Clean Baseline and `reranker_model=None` defaulting to `ms-marco-MiniLM-L-12-v2` with zero database migrations. Added `TraceableReranker` (`@runtime_checkable` protocol) and `RerankerError` (`LLMRerankerBudgetError(RerankerError)`) so `HybridRetrievalService` stays decoupled from concrete LLM/provider types and degrades cleanly to RRF order on timeout, resolution failure, or lazy ONNX/LLM errors. Included `reranker_model` in `SidePipelineConfig.retrieval_key()` so Arena `ablation` runs comparing two rerankers execute independent parallel `retrieval_a` and `retrieval_b` spans.
+
+### 2. File Structure & Data Flow Walkthrough
+- **Specs, Plans & Reference Docs:** [spec.md](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/docs/features/m16-configurable-reranker/spec.md), [plan.md](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/docs/features/m16-configurable-reranker/plan.md), [RAG_CONFIG_SPEC.md](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/docs/RAG_CONFIG_SPEC.md), [.env.example](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/.env.example).
+- **Backend Core, Schemas, Services & Routes:** [model_catalog.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/core/model_catalog.py), [config.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/core/config.py), [base.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/services/llm/base.py), [catalog.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/services/llm/catalog.py), [retrieval.py (schemas)](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/schemas/retrieval.py), [arena.py (schemas)](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/schemas/arena.py), [reranker.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/services/reranker.py), [retrieval.py (service)](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/services/retrieval.py), [arena.py (service)](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/services/arena.py), [retrieval.py (API)](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/api/v1/retrieval.py), and [main.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/src/chunk_me/main.py).
+- **Frontend UI & Types:** [types.ts](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/api/types.ts), [pipelineConfig.ts](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/utils/pipelineConfig.ts), [PipelineConfigDrawer.tsx](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/components/center-pane/PipelineConfigDrawer.tsx), [ArenaControls.tsx](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/components/center-pane/ArenaControls.tsx), [CenterArenaPane.tsx](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/components/center-pane/CenterArenaPane.tsx), and [LatencyBreakdown.tsx](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/frontend/src/components/right-pane/LatencyBreakdown.tsx).
+- **Unit Tests:** [test_reranker_registry.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/tests/unit/test_reranker_registry.py), [test_llm_reranker.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/tests/unit/test_llm_reranker.py), and [test_arena_reranker_ablation.py](file:///Users/ihorvedmedenko/Documents/Projects/chunk_me/tests/unit/test_arena_reranker_ablation.py).
+
+### 3. Applied Python & Frontend Patterns
+- **`@runtime_checkable` `TraceableReranker` Protocol Extension:** Keeps standard `Reranker` implementations (`FlashRankReranker` and test stubs) minimal while enabling Langfuse span propagation when `TraceableReranker` is present.
+- **Deterministic Tail Append Scoring (`1.0 / (rank + 1)`):** `LLMListwiseReranker._score_ranked_ids` filters unknown/duplicate IDs from structured LLM output and deterministically appends omitted candidate IDs in incoming RRF order so candidate counts and `near_miss_chunks` stay invariant.
+- **`asyncio.CancelledError` Budget & Span Settlement:** Catches `asyncio.CancelledError` explicitly alongside `Exception` inside `LLMListwiseReranker.rerank` so `asyncio.timeout` cancellation reconciles reserved spend back to `0.0` and closes Langfuse spans with `ERROR` status before re-raising.
+
+### 4. Verification Steps
+```bash
+uv run pytest tests/unit/test_config.py tests/unit/test_reranker.py tests/unit/test_reranker_registry.py tests/unit/test_llm_reranker.py tests/unit/test_retrieval_api.py tests/unit/test_arena.py tests/unit/test_arena_reranker_ablation.py tests/unit/test_hydration.py tests/integration/test_hybrid_retrieval.py -v
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy .
+uv run pytest -v
+cd frontend && npm run build
+```
+
+### 5. Agent's Critical Reflection & Trade-offs
+- **Single-Prompt Listwise Ranking vs. Sliding Window:** Sending `rerank_pool_size` passages (default `20`, max `1500` tokens each) in one structured call minimizes latency and avoids pairwise quadratic LLM calls, at the trade-off that very large `rerank_pool_size` values (`> 40` long parent passages) increase prompt size and output JSON list length.
+- **Offline Verification vs. Live BLS PDF Benchmark:** Automated unit, Postgres/Redis integration, and Playwright E2E smoke checks are verified; live 8-query BLS Employment Situation A/B runs (`data-tests/test-15-12/source.pdf`) remain a manual Arena benchmark action when running against live Gemini/OpenRouter quotas.
+
+### 6. Future Improvements
+- **Per-Reranker Cost & Latency Breakdown in `SessionBenchmarks`:** Group Arena `ablation` leaderboard rows by `(strategy, reranker_model)` so `rank-T5-flan` vs `llm_listwise` vs `ms-marco-MiniLM-L-12-v2` relevancy and cost deltas aggregate automatically across batch suites.
+- **Adaptive Sliding-Window Listwise Fallback:** Automatically chunk oversized `rerank_pool_size > 30` pools into overlapping listwise tournament windows when `rerank_target="parent"` is paired with large parent sizes.

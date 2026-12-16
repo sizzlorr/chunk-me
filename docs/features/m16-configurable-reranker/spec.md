@@ -58,9 +58,9 @@ Address the empirically observed bias of lightweight MS MARCO cross-encoders (`m
 - LRU cache contention across concurrent requests -> `OrderedDict` access and eviction protected by `threading.Lock`.
 
 ## 7. Acceptance Criteria
-- [ ] `RerankerModel` allowlist and settings validation pass with 0 errors and reject non-curated models.
-- [ ] `RerankerRegistry` lazy-loads ONNX models, enforces LRU eviction at `max_loaded_models`, and pre-warms only `default_model`.
-- [ ] `LLMListwiseReranker` ranks passages using `LLMProvider.generate_structured`, enforces `<untrusted_context>` isolation, token truncation, budget reserve/reconcile, semaphore bounds, Langfuse spans, and deterministic RRF tail append.
-- [ ] `HybridRetrievalService` and `ArenaService` resolve per-side `reranker_model`, run parallel retrievals when `reranker_model` differs in `ablation`, and emit `reranker_model` telemetry & Langfuse metadata.
-- [ ] Frontend builds cleanly (`npm run build`) with full TypeScript parity and UI controls.
-- [ ] `ruff check`, `ruff format --check`, `mypy --strict`, and `pytest` pass with 0 errors.
+- [x] `RerankerModel` allowlist and settings validation pass with 0 errors and reject non-curated models.
+- [x] `RerankerRegistry` lazy-loads ONNX models, enforces LRU eviction at `max_loaded_models`, and pre-warms only `default_model`.
+- [x] `LLMListwiseReranker` ranks passages using `LLMProvider.generate_structured`, enforces `<untrusted_context>` isolation, token truncation, budget reserve/reconcile, semaphore bounds, Langfuse spans, and deterministic RRF tail append.
+- [x] `HybridRetrievalService` and `ArenaService` resolve per-side `reranker_model`, run parallel retrievals when `reranker_model` differs in `ablation`, and emit `reranker_model` telemetry & Langfuse metadata.
+- [x] Frontend builds cleanly (`npm run build`) with full TypeScript parity and UI controls.
+- [x] `ruff check`, `ruff format --check`, `mypy --strict`, and `pytest` pass with 0 errors.
