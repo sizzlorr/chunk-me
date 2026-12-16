@@ -281,7 +281,7 @@ export function ExportEvalModal({
                 Expected Output (seed from Arena side)
               </span>
               <div className="flex flex-wrap items-center gap-3">
-                <label className="inline-flex cursor-pointer items-center gap-1.5 text-slate-300">
+                <label className="inline-flex w-fit cursor-pointer select-none items-center gap-1.5 text-slate-300">
                   <input
                     type="checkbox"
                     checked={stripCitations}

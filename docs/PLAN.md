@@ -1,4 +1,4 @@
-# IMPLEMENTATION PLAN: ChunkMe — Master Index & Architecture (Milestones 1–15)
+# IMPLEMENTATION PLAN: ChunkMe — Master Index & Architecture (Milestones 1–17)
 
 This document is the master index and cross-cutting architecture reference for **ChunkMe**, aligned with [SPEC.md](SPEC.md) and [AGENTS.md](../AGENTS.md). Detailed per-milestone blueprints live under [docs/plan/](plan/).
 
@@ -28,7 +28,7 @@ chunk_me/
 │   ├── DEV_LOG.md
 │   ├── ENGINEERING_CHALLENGES.md
 │   ├── PLAN.md                   # Master index & cross-cutting contracts (this file)
-│   └── plan/                     # Per-milestone blueprints (milestone-01..15)
+│   └── plan/                     # Per-milestone blueprints (milestone-01..17)
 ├── scripts/
 │   └── seed_demo.py              # Pre-seeded read-only demo docs (M4+)
 ├── src/
@@ -52,7 +52,7 @@ chunk_me/
 ```
 
 ### 0.2 Core PostgreSQL Schema Summary
-Introduced cleanly via Alembic in Milestone 2 (extended with `arena_runs` in Milestone 5, `documents.custom_instructions` in Milestone 9, `documents.cleaned_raw_text` / `cleaned_page_map` in Milestone 14, and `document_figures` in Milestone 15; Milestones 8, 10, 11, 12, and 13 require zero new database tables):
+Introduced cleanly via Alembic in Milestone 2 (extended with `arena_runs` in Milestone 5, `documents.custom_instructions` in Milestone 9, `documents.cleaned_raw_text` / `cleaned_page_map` in Milestone 14, and `document_figures` in Milestone 15; Milestones 8, 10, 11, 12, 13, and 16 require zero new database tables):
 
 | Table | Purpose | Key Columns & Indexes |
 | :--- | :--- | :--- |
@@ -104,5 +104,7 @@ Introduced cleanly via Alembic in Milestone 2 (extended with `arena_runs` in Mil
 | **Milestone 11** | Done | Synthetic Test Query Generator & Batch Evaluation Suite Runner | [milestone-11-query-gen-batch-runner.md](plan/milestone-11-query-gen-batch-runner.md) |
 | **Milestone 12** | Planned | Client-Side Chunk Highlighting in ChunksInspector | [milestone-12-chunk-highlighting.md](plan/milestone-12-chunk-highlighting.md) |
 | **Milestone 13** | Done | Profiler Agent Audit, Calibration & Risk-Aware HITL Hardening | [milestone-13-profiler-calibration-hardening.md](plan/milestone-13-profiler-calibration-hardening.md) |
-| **Milestone 14** | Planned | Spatial PDF Cleanup (10-Page DBSCAN) & Key-Value Table Compression | [milestone-14-spatial-pdf-tables.md](plan/milestone-14-spatial-pdf-tables.md) |
+| **Milestone 14** | Planned | Spatial PDF Cleanup (10-Page DBSCAN), Dot-Leader Normalization & Key-Value Table Compression | [milestone-14-spatial-pdf-tables.md](plan/milestone-14-spatial-pdf-tables.md) |
 | **Milestone 15** | Planned | PDF Figure Extraction & Cached Multimodal Vision Indexing | [milestone-15-figure-vision-indexing.md](plan/milestone-15-figure-vision-indexing.md) |
+| **Milestone 16** | Planned | Configurable Reranker Selection (Lazy LRU ONNX Registry & Table-Aware LLM Listwise Reranker) | [milestone-16-configurable-reranker.md](plan/milestone-16-configurable-reranker.md) |
+| **Milestone 17** | Needs Discussion | Permission-Aware RAG (RBAC & Pre-Retrieval Metadata Filtering — high risk / open design decisions) | [milestone-17-permission-aware-rag.md](plan/milestone-17-permission-aware-rag.md) |

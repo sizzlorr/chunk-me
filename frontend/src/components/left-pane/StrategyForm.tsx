@@ -552,7 +552,7 @@ export function StrategyForm({
                 className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm text-slate-100"
               />
             </label>
-            <label className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm text-slate-300">
+            <label className="inline-flex w-fit justify-self-start cursor-pointer select-none items-center gap-2 py-1.5 text-sm text-slate-300">
               <input
                 type="checkbox"
                 checked={config.strip_headers}
@@ -581,7 +581,7 @@ export function StrategyForm({
         </div>
       )}
 
-      <label className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-slate-300">
+      <label className="flex w-fit cursor-pointer select-none items-center gap-2 py-1.5 text-xs text-slate-300">
         <input
           type="checkbox"
           checked={config.contextual_prefix ?? false}
@@ -667,7 +667,11 @@ export function StrategyForm({
 
           {showAdvanced && config.strategy === "markdown" && (
             <div className="space-y-2 pt-1">
-              <label className="flex items-center gap-2 text-xs text-slate-300">
+              <label
+                className={`flex w-fit select-none items-center gap-2 text-xs text-slate-300 ${
+                  config.strip_headers ? "cursor-not-allowed opacity-50" : "cursor-pointer"
+                }`}
+              >
                 <input
                   type="checkbox"
                   checked={config.repeat_section_header ?? false}

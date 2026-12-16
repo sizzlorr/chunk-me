@@ -136,7 +136,7 @@ function CheckboxRow({
   return (
     <label
       htmlFor={checkboxId}
-      className={`group inline-flex h-8 select-none items-center gap-2 ${
+      className={`group inline-flex h-8 w-fit justify-self-start select-none items-center gap-2 ${
         disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer"
       }`}
     >

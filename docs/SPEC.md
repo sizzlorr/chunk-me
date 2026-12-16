@@ -1,6 +1,6 @@
 # PROJECT SPECIFICATION: ChunkMe — Adaptive RAG & Model Arena Workbench
 
-> **Status:** Living System Specification (Aligned with Milestones 1–15, [PLAN.md](PLAN.md), and [AGENTS.md](../AGENTS.md))
+> **Status:** Living System Specification (Aligned with Milestones 1–17, [PLAN.md](PLAN.md), and [AGENTS.md](../AGENTS.md))
 
 ---
 
@@ -76,7 +76,7 @@
 
 ---
 
-## 5. Milestone Status & Roadmap (Milestones 1–15)
+## 5. Milestone Status & Roadmap (Milestones 1–17)
 
 | Milestone | Status | Scope | Blueprint |
 | :--- | :--- | :--- | :--- |
@@ -93,7 +93,9 @@
 | **M11** | Done | Synthetic Test Query Generator & Batch Evaluation Suite Runner | [milestone-11-query-gen-batch-runner.md](plan/milestone-11-query-gen-batch-runner.md) |
 | **M12** | Planned | Client-Side Chunk Highlighting in ChunksInspector | [milestone-12-chunk-highlighting.md](plan/milestone-12-chunk-highlighting.md) |
 | **M13** | Done | Profiler Agent Audit, Calibration & Risk-Aware HITL Hardening | [milestone-13-profiler-calibration-hardening.md](plan/milestone-13-profiler-calibration-hardening.md) |
-| **M14** | Planned | Spatial PDF Cleanup (10-Page DBSCAN) & Key-Value Table Compression | [milestone-14-spatial-pdf-tables.md](plan/milestone-14-spatial-pdf-tables.md) |
+| **M14** | Planned | Spatial PDF Cleanup (10-Page DBSCAN), Dot-Leader Normalization & Key-Value Table Compression | [milestone-14-spatial-pdf-tables.md](plan/milestone-14-spatial-pdf-tables.md) |
 | **M15** | Planned | PDF Figure Extraction & Cached Multimodal Vision Indexing | [milestone-15-figure-vision-indexing.md](plan/milestone-15-figure-vision-indexing.md) |
+| **M16** | Planned | Configurable Reranker Selection (Lazy LRU ONNX Registry & Table-Aware LLM Listwise Reranker) | [milestone-16-configurable-reranker.md](plan/milestone-16-configurable-reranker.md) |
+| **M17** | Needs Discussion | Permission-Aware RAG (RBAC & Pre-Retrieval Metadata Filtering — high risk / open design decisions) | [milestone-17-permission-aware-rag.md](plan/milestone-17-permission-aware-rag.md) |
 
 For full database schemas, API contracts, and architectural gotchas, see [PLAN.md](PLAN.md).
