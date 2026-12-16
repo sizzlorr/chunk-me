@@ -1,11 +1,13 @@
-import type {
-  ArenaMode,
-  ChunkingConfig,
-  ContextOrder,
-  FtsMode,
-  ParentScoreAggregation,
-  RetrievalMode,
-  SidePipelineConfig,
+import {
+  RERANKER_MODELS,
+  type ArenaMode,
+  type ChunkingConfig,
+  type ContextOrder,
+  type FtsMode,
+  type ParentScoreAggregation,
+  type RerankerModel,
+  type RetrievalMode,
+  type SidePipelineConfig,
 } from "../api/types";
 
 const DEFAULT_RECURSIVE_SEPARATORS_JSON = JSON.stringify(["\n\n", "\n", ". ", " ", ""]);
@@ -45,9 +47,12 @@ export function formatChunkingAdvancedTags(config: ChunkingConfig): string[] {
   return tags;
 }
 
+export const DEFAULT_RERANKER_MODEL: RerankerModel = "ms-marco-MiniLM-L-12-v2";
+
 export const DEFAULT_SIDE_PIPELINE_CONFIG: SidePipelineConfig = {
   retrieval_mode: "hybrid_rrf",
   use_reranker: true,
+  reranker_model: null,
   top_k: 5,
   max_context_tokens: null,
   hydrate_parents: true,
@@ -87,6 +92,19 @@ export function createCleanBaselineSideConfig(): SidePipelineConfig {
   });
 }
 
+function normalizeRerankerModel(model: RerankerModel | null | undefined): RerankerModel | null {
+  if (!model || model === DEFAULT_RERANKER_MODEL) {
+    return null;
+  }
+  return model;
+}
+
+export function formatRerankerModelShort(model: string | null | undefined): string {
+  const effective = model || DEFAULT_RERANKER_MODEL;
+  const matched = RERANKER_MODELS.find((item) => item.id === effective);
+  return matched ? matched.shortLabel : effective;
+}
+
 export function areSideConfigsEqual(
   a: SidePipelineConfig,
   b: SidePipelineConfig
@@ -94,6 +112,7 @@ export function areSideConfigsEqual(
   return (
     a.retrieval_mode === b.retrieval_mode &&
     a.use_reranker === b.use_reranker &&
+    normalizeRerankerModel(a.reranker_model) === normalizeRerankerModel(b.reranker_model) &&
     a.top_k === b.top_k &&
     a.max_context_tokens === b.max_context_tokens &&
     a.hydrate_parents === b.hydrate_parents &&
@@ -119,6 +138,7 @@ export function countNonDefaultFields(cfg: SidePipelineConfig): number {
   let count = 0;
   if (cfg.retrieval_mode !== DEFAULT_SIDE_PIPELINE_CONFIG.retrieval_mode) count += 1;
   if (cfg.use_reranker !== DEFAULT_SIDE_PIPELINE_CONFIG.use_reranker) count += 1;
+  if (normalizeRerankerModel(cfg.reranker_model) !== null) count += 1;
   if (cfg.top_k !== DEFAULT_SIDE_PIPELINE_CONFIG.top_k) count += 1;
   if (cfg.max_context_tokens !== DEFAULT_SIDE_PIPELINE_CONFIG.max_context_tokens) count += 1;
   if (cfg.hydrate_parents !== DEFAULT_SIDE_PIPELINE_CONFIG.hydrate_parents) count += 1;
@@ -205,6 +225,13 @@ export function describePipelineDiffs(
   }
   if (rawA.use_reranker !== rawB.use_reranker) {
     diffs.push(`Rerank ${rawA.use_reranker ? "ON" : "OFF"} vs ${rawB.use_reranker ? "ON" : "OFF"}`);
+  } else if (
+    rawA.use_reranker &&
+    normalizeRerankerModel(rawA.reranker_model) !== normalizeRerankerModel(rawB.reranker_model)
+  ) {
+    diffs.push(
+      `Reranker: ${formatRerankerModelShort(rawA.reranker_model)} vs ${formatRerankerModelShort(rawB.reranker_model)}`
+    );
   }
   if (rawA.top_k !== rawB.top_k) {
     diffs.push(`Top-K ${rawA.top_k} vs ${rawB.top_k}`);
@@ -294,6 +321,13 @@ export function describeActiveCustomizations(
   }
   if (a.use_reranker === b.use_reranker && !a.use_reranker) {
     pills.push("Rerank OFF");
+  } else if (
+    a.use_reranker &&
+    b.use_reranker &&
+    normalizeRerankerModel(a.reranker_model) === normalizeRerankerModel(b.reranker_model) &&
+    normalizeRerankerModel(a.reranker_model) !== null
+  ) {
+    pills.push(`Reranker: ${formatRerankerModelShort(a.reranker_model)}`);
   }
   if (a.top_k === b.top_k && a.top_k !== DEFAULT_SIDE_PIPELINE_CONFIG.top_k) {
     pills.push(`Top-K ${a.top_k}`);

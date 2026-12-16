@@ -43,7 +43,7 @@ from chunk_me.services.indexing import IndexingService
 from chunk_me.services.llm.gemini import GeminiProvider
 from chunk_me.services.llm.openrouter import OpenRouterProvider
 from chunk_me.services.query_generator import QueryGeneratorService
-from chunk_me.services.reranker import FlashRankReranker
+from chunk_me.services.reranker import LLMListwiseReranker, RerankerRegistry
 from chunk_me.services.retrieval import HybridRetrievalService
 
 
@@ -139,14 +139,26 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         "gemini": embedding_provider,
         "openrouter": openrouter_embedding_provider,
     }
-    reranker = FlashRankReranker(
-        model_name=settings.flashrank_model_name,
-        cache_dir=settings.flashrank_cache_dir,
-        max_length=settings.flashrank_max_length,
-    )
     llm_provider = GeminiProvider(settings)
     openrouter_provider = OpenRouterProvider(settings)
     observability = ObservabilityClient.from_settings(settings)
+    llm_reranker = LLMListwiseReranker(
+        providers={"gemini": llm_provider, "openrouter": openrouter_provider},
+        model_id=settings.llm_reranker_model,
+        budget_tracker=budget_tracker,
+        observability=observability,
+        max_candidate_tokens=settings.llm_reranker_max_candidate_tokens,
+        concurrency=settings.llm_reranker_concurrency,
+        timeout_seconds=settings.llm_reranker_timeout_seconds,
+    )
+    reranker_registry = RerankerRegistry(
+        default_model=settings.flashrank_model_name,
+        cache_dir=settings.flashrank_cache_dir,
+        max_length=settings.flashrank_max_length,
+        max_loaded_models=settings.flashrank_max_loaded_models,
+        llm_reranker=llm_reranker,
+    )
+    reranker = reranker_registry.get_flashrank_reranker(settings.flashrank_model_name)
     evaluator = ArenaEvaluator(
         llm_provider=llm_provider,
         providers={"gemini": llm_provider, "openrouter": openrouter_provider},
@@ -163,6 +175,7 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         embedding_provider=embedding_provider,
         embedding_providers=embedding_providers,
         reranker=reranker,
+        reranker_registry=reranker_registry,
         candidate_multiplier=settings.retrieval_candidate_multiplier,
         min_candidates=settings.retrieval_min_candidates,
         rerank_pool_multiplier=settings.retrieval_rerank_pool_multiplier,
@@ -219,7 +232,7 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
                 asyncio.create_task(
                     _run_startup_task(
                         "flashrank_prewarm_failed",
-                        reranker.warmup(),
+                        reranker_registry.warmup(),
                         logger,
                     ),
                     name="startup-flashrank-prewarm",
@@ -253,6 +266,7 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.embedding_provider = embedding_provider
     app.state.embedding_providers = embedding_providers
     app.state.reranker = reranker
+    app.state.reranker_registry = reranker_registry
     app.state.llm_provider = llm_provider
     app.state.openrouter_provider = openrouter_provider
     app.state.observability = observability

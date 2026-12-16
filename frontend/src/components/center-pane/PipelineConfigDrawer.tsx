@@ -9,21 +9,24 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import { useId, useState, type SelectHTMLAttributes } from "react";
-import type {
-  ArenaMode,
-  ChunkingConfig,
-  ContextOrder,
-  FtsMode,
-  IndexJobStatus,
-  ModelCatalogItem,
-  ParentScoreAggregation,
-  RerankTarget,
-  RetrievalMode,
-  SidePipelineConfig,
+import {
+  RERANKER_MODELS,
+  type ArenaMode,
+  type ChunkingConfig,
+  type ContextOrder,
+  type FtsMode,
+  type IndexJobStatus,
+  type ModelCatalogItem,
+  type ParentScoreAggregation,
+  type RerankerModel,
+  type RerankTarget,
+  type RetrievalMode,
+  type SidePipelineConfig,
 } from "../../api/types";
 import {
   createCleanBaselineSideConfig,
   createSideConfig,
+  DEFAULT_RERANKER_MODEL,
   formatChunkingAdvancedTags,
 } from "../../utils/pipelineConfig";
 import { Tooltip } from "../ui/Tooltip";
@@ -332,11 +335,11 @@ function PipelineSettingsPanel({
         <div className="pt-0.5">
           <div className="grid grid-cols-2 gap-2">
             <CheckboxRow
-              label="FlashRank Rerank"
-              tooltip="Double-check initial search matches with FlashRank to push the strongest passages to the top."
+              label="Rerank Passages"
+              tooltip="Re-score initial search matches with a cross-encoder or LLM listwise reranker to push the strongest passages to the top."
               tooltipAlign="left"
               value={config.use_reranker}
-              ariaLabel="Toggle FlashRank Rerank"
+              ariaLabel="Toggle Reranker"
               disabled={disabled}
               accent={accent}
               onChange={(next) => onChange({ ...config, use_reranker: next })}
@@ -352,6 +355,45 @@ function PipelineSettingsPanel({
               onChange={(next) => onChange({ ...config, hydrate_parents: next })}
             />
           </div>
+        </div>
+
+        <div className="space-y-1">
+          <label className="space-y-1 text-xs text-slate-400">
+            <Tooltip
+              align="left"
+              position="top"
+              focusable={false}
+              content="Choose the local FlashRank ONNX model (512-token cap) or the table-aware LLM Listwise reranker (1500 tokens/passage)."
+            >
+              <span className="cursor-help transition-colors hover:text-slate-200">
+                Reranker Model
+              </span>
+            </Tooltip>
+            <StyledSelect
+              focusCls={focusCls}
+              aria-label={sideLabel ? `${sideLabel} Reranker Model` : "Reranker Model"}
+              value={config.reranker_model ?? DEFAULT_RERANKER_MODEL}
+              disabled={disabled || !config.use_reranker}
+              onChange={(event) => {
+                const selected = event.target.value as RerankerModel;
+                onChange({
+                  ...config,
+                  reranker_model: selected === DEFAULT_RERANKER_MODEL ? null : selected,
+                });
+              }}
+            >
+              {RERANKER_MODELS.map((opt) => (
+                <option key={opt.id} value={opt.id} title={opt.hint}>
+                  {opt.label}
+                </option>
+              ))}
+            </StyledSelect>
+          </label>
+          {config.use_reranker && config.reranker_model === "llm_listwise" && (
+            <p className="text-[11px] text-amber-300/85">
+              Table-aware listwise ranking via fast LLM (up to 1500 tok/passage; incurs AI spend).
+            </p>
+          )}
         </div>
       </div>
 

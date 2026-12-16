@@ -116,7 +116,8 @@ Every index is deduplicated per `(document_id, config_hash)` via SHA-256 over ca
 | `retrieval_mode` | Search Mode | `"hybrid_rrf"` \| `"dense_only"` \| `"sparse_only"` | `"hybrid_rrf"` | `"hybrid_rrf"` | `hybrid_rrf` fuses vector similarity + keyword FTS via RRF; `dense_only` uses embeddings only; `sparse_only` uses PostgreSQL FTS only. |
 | `top_k` | Top-K | `int`, `1..25` | `5` | `5` | Maximum passages passed to the LLM (subject to `max_context_tokens` if set). |
 | `max_context_tokens` | Max Context Tokens | `int \| null`, `64..128000` | `null` | `null` | Optional token budget across retrieved chunks; enables equal-volume comparisons across different chunk sizes. **Top-1 chunk (`idx == 0`) is always kept** even if it exceeds the budget; dropped passages appear in `near_miss_chunks`. |
-| `use_reranker` | FlashRank Rerank | `bool` | `true` | `false` | Re-scores candidates using local ONNX cross-encoder (`ms-marco-MiniLM-L-12-v2`, `max_length=512`, `timeout=8.0s`). |
+| `use_reranker` | Rerank Passages | `bool` | `true` | `false` | Re-scores candidates using the selected `reranker_model` (default `ms-marco-MiniLM-L-12-v2`, `max_length=512`, `timeout=8.0s`). |
+| `reranker_model` | Reranker Model | `RerankerModel \| null` | `null` (`ms-marco-MiniLM-L-12-v2`) | `null` | **Requires `use_reranker=true`.** Selects a lazy-loaded local FlashRank ONNX model (`ms-marco-MiniLM-L-12-v2`, `ms-marco-TinyBERT-L-2-v2`, `rank-T5-flan`, `ce-esci-MiniLM-L12-v2`, `ms-marco-MultiBERT-L-12`) or table-aware `llm_listwise`. |
 | `hydrate_parents` | Parent Hydration | `bool` | `true` | `false` | **Parent-Child only:** Expands matched child snippets to their full parent passage before prompt assembly. |
 | `rerank_target` | Rerank Target | `"child"` \| `"parent"` | `"child"` | `"child"` | **Requires Parent-Child + `use_reranker=true` + `hydrate_parents=true`:** `child` scores concise snippets before hydrating parents; `parent` hydrates first and scores full parent passages. |
 
@@ -135,6 +136,20 @@ Every index is deduplicated per `(document_id, config_hash)` via SHA-256 over ca
 | `fts_mode` | Keyword Mode | `"strict_with_or_fallback"` \| `"strict_only"` \| `"always_or"` | `"strict_with_or_fallback"` | `"strict_only"` | **Hybrid RRF / Sparse Only.** `strict_only` requires all query terms (pure PG FTS baseline); `strict_with_or_fallback` widens empty strict hits to relaxed `OR`; `always_or` matches any query term. |
 | `fts_length_norm` | Length Norm | `bool` | `false` | `false` | **Hybrid RRF / Sparse Only.** Normalizes `ts_rank_cd` by document length so long chunks do not dominate solely due to length. |
 | `parent_score_aggregation` | Parent Aggregation | `"max"` \| `"sum"` \| `"rrf_bonus"` | `"max"` | `"max"` | **Parent-Child + `hydrate_parents=true` only.** Controls how multiple matched child chunks for the same parent combine: `max` keeps the strongest child (MaxP); `rrf_bonus` adds a damped reciprocal-rank boost for extra child hits (`+0.5 / (rrf_k + rank)` pre-rerank, `+score / (5 + rank)` post-rerank); `sum` sums all matched child scores (SumP). Multi-hit counts are reported on `RetrievedChunk.matched_child_count`. |
+
+### Curated Reranker Catalog (`RerankerModel`, Milestone 16)
+
+- **Local FlashRank ONNX Registry (`RerankerRegistry`)**: Extra ONNX models load lazily on first request inside a thread-safe LRU cache capped by `FLASHRANK_MAX_LOADED_MODELS=2` (`1..5`); only `FLASHRANK_MODEL_NAME` is pre-warmed at startup. Heavy ~4 GB GGUF models (e.g., `rank_zephyr_7b_v1_full`) are explicitly excluded.
+- **Table-Aware LLM Listwise (`llm_listwise`)**: Uses `LLM_RERANKER_MODEL` (default `gemini-3.5-flash-lite`), `LLM_RERANKER_MAX_CANDIDATE_TOKENS=1500`, `LLM_RERANKER_TIMEOUT_SECONDS=15.0`, `asyncio.Semaphore`, `<untrusted_context>` isolation, `DailyBudgetTracker` reserve/reconcile accounting, Langfuse generation spans, and automatic RRF fallback on timeout/error.
+
+| Reranker ID | UI Label | Backend | Passage Cap | Best For & Trade-offs |
+| :--- | :--- | :--- | :---: | :--- |
+| `ms-marco-MiniLM-L-12-v2` | MiniLM-L12 (Fast Default) | Local ONNX (~34 MB) | `512` tok | Fast default prose cross-encoder; pre-baked in Docker. |
+| `ms-marco-TinyBERT-L-2-v2` | TinyBERT-L2 (Ultra-Fast) | Local ONNX (~4 MB) | `512` tok | Ultra-low-latency ONNX baseline. |
+| `rank-T5-flan` | Flan-T5 (Zero-Shot) | Local ONNX (~110 MB) | `512` tok | Stronger zero-shot generalization on non-prose passages. |
+| `ce-esci-MiniLM-L12-v2` | ESCI-MiniLM (Structured) | Local ONNX | `512` tok | Trained on structured attribute & product matching. |
+| `ms-marco-MultiBERT-L-12` | MultiBERT (Multilingual) | Local ONNX | `512` tok | Multilingual ONNX cross-encoder for non-English documents. |
+| `llm_listwise` | LLM Listwise (Table-Aware) | `LLMProvider` (`gemini-3.5-flash-lite`) | `1500` tok | Eliminates 512-token truncation and prose-only bias on dense PDF tables; incurs AI spend. |
 
 ### Applicability Matrix
 
@@ -194,7 +209,7 @@ Models allowed for `model_a`, `model_b`, and `judge_model` ([catalog.py](../src/
 | `strategy_comparison` | Strategy A vs B | `index_a_id` vs `index_b_id` | `model_a == model_b`, `config_a == config_b` | Requires `index_b_id != index_a_id`; `model_b` must match `model_a`; differing configs rejected. |
 | `ablation` | Pipeline Ablation | `config_a` vs `config_b` | `index_a_id == index_b_id`, `model_a == model_b` | Shared index & shared model; retrieval runs twice only if `config_a.retrieval_key() != config_b.retrieval_key()`. |
 
-### 7 Built-In Experiment Presets (`ArenaControls.tsx`)
+### 8 Built-In Experiment Presets (`ArenaControls.tsx`)
 
 | Preset ID | UI Label | Mode Set | Side A vs Side B Delta |
 | :--- | :--- | :--- | :--- |
@@ -203,6 +218,7 @@ Models allowed for `model_a`, `model_b`, and `judge_model` ([catalog.py](../src/
 | `clean_baseline` | Clean Baseline | *(keeps current mode)* | Applies `createCleanBaselineSideConfig()` to both sides. |
 | `hybrid_vs_dense` | Hybrid vs Dense | `ablation` | `retrieval_mode: "hybrid_rrf"` vs `"dense_only"`. |
 | `rerank_on_vs_off` | FlashRank ON vs OFF | `ablation` | `use_reranker: true` vs `false`. |
+| `rerank_minilm_vs_llm` | MiniLM vs LLM Rerank | `ablation` | `reranker_model: null` (`ms-marco-MiniLM-L-12-v2`) vs `"llm_listwise"`. |
 | `hydration_on_vs_off` | Hydration ON vs OFF | `ablation` | `hydrate_parents: true` vs `false` *(auto-selects `parent_child` index if present)*. |
 | `citations_strict_vs_free` | Strict vs Free Citations | `ablation` | `strict_citations: true` vs `false`. |
 
@@ -252,6 +268,7 @@ Use this section when designing controlled RAG hypotheses, writing synthetic tes
 | **H9: Context ordering mitigates "Lost in the Middle"** | `ablation`: `context_order="relevance"` vs `"document_order"` vs `"lost_in_middle"` with `top_k=10..15` | `multi_chunk_synthesis` requiring facts from ranks 3–7. | `faithfulness`, `answer_relevancy`, `missing_details` / `unsupported_claims`. |
 | **H10: Strict citations reduce hallucinations (or hurt fluency)** | `ablation` (`citations_strict_vs_free`): `strict_citations=true` vs `false` | `abstention_probe` + `multi_chunk_synthesis`. | `citation_check` (`invalid_indices`, `syntax_accuracy`), `faithfulness` under `no_citations` rubric. |
 | **H11: Multi-child parent aggregation boosts `multi_chunk_synthesis` (MaxP vs RRF Bonus vs SumP)** | `ablation` on `parent_child` index (`hydrate_parents=true`): `parent_score_aggregation="rrf_bonus"` (or `"sum"`) vs `"max"` *(optionally with `rerank_pool_size=40`)* | `multi_chunk_synthesis` spanning multiple steps/details inside a long section vs `fact_lookup` (to check for overlap/length inflation). | `chunks[].matched_child_count`, `rerank_score` / `rrf_score` rank shifts, `answer_relevancy`, `missing_details` in Judge notes. |
+| **H12: Table-aware or zero-shot reranking rescues dense PDF tables penalized by MiniLM** | `ablation` (`rerank_minilm_vs_llm`): `reranker_model=null` (`ms-marco-MiniLM-L-12-v2`) vs `"llm_listwise"` or `"rank-T5-flan"` | `fact_lookup` or `comparison` targeting numeric/Markdown tables or passages exceeding 512 tokens. | `telemetry.reranker_model`, `rerank_ms`, rank shifts between `chunks` and `near_miss_chunks`, `Expected Facts %`, `answer_relevancy`. |
 
 ---
 
@@ -285,6 +302,7 @@ Use this section when designing controlled RAG hypotheses, writing synthetic tes
   "config_a": {
     "retrieval_mode": "hybrid_rrf",
     "use_reranker": false,
+    "reranker_model": null,
     "top_k": 5,
     "max_context_tokens": null,
     "hydrate_parents": false,
@@ -307,6 +325,7 @@ Use this section when designing controlled RAG hypotheses, writing synthetic tes
   "config_b": {
     "retrieval_mode": "hybrid_rrf",
     "use_reranker": true,
+    "reranker_model": null,
     "top_k": 5,
     "max_context_tokens": null,
     "hydrate_parents": true,

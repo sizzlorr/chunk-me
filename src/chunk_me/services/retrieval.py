@@ -14,9 +14,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from chunk_me.core.logging import get_logger
 from chunk_me.db.models import Chunk, Document, DocumentIndex
+from chunk_me.observability import TraceHandle
 from chunk_me.schemas.retrieval import (
     FtsMode,
     ParentScoreAggregation,
+    RerankerModel,
     RerankTarget,
     RetrievalMode,
     RetrievalTelemetry,
@@ -24,7 +26,14 @@ from chunk_me.schemas.retrieval import (
     RetrieveResponse,
 )
 from chunk_me.services.embeddings import EmbeddingProvider, EmbeddingServiceError
-from chunk_me.services.reranker import RerankCandidate, Reranker, RerankScore
+from chunk_me.services.llm.base import LLMProviderError
+from chunk_me.services.reranker import (
+    LLMListwiseReranker,
+    RerankCandidate,
+    Reranker,
+    RerankerRegistry,
+    RerankScore,
+)
 
 ChunkLevel = Literal["standard", "parent", "child"]
 _SPARSE_OPERATORS = frozenset({"and", "or", "not"})
@@ -486,6 +495,7 @@ class HybridRetrievalService:
         embedding_provider: EmbeddingProvider,
         embedding_providers: Mapping[str, EmbeddingProvider] | None = None,
         reranker: Reranker | None = None,
+        reranker_registry: RerankerRegistry | None = None,
         candidate_multiplier: int = 4,
         min_candidates: int = 30,
         rerank_pool_multiplier: int = 3,
@@ -498,12 +508,36 @@ class HybridRetrievalService:
             **(dict(embedding_providers) if embedding_providers is not None else {}),
         }
         self._reranker = reranker
+        self._reranker_registry = reranker_registry
         self._candidate_multiplier = max(1, candidate_multiplier)
         self._min_candidates = max(1, min_candidates)
         self._rerank_pool_multiplier = max(1, rerank_pool_multiplier)
         self._min_rerank_pool = max(1, min_rerank_pool)
         self._rerank_timeout_seconds = max(0.01, rerank_timeout_seconds)
         self._logger = get_logger(__name__)
+
+    def resolve_default_reranker_model(self) -> str | None:
+        """Return the configured default reranker model name, if any."""
+        if self._reranker_registry is not None:
+            return self._reranker_registry.default_model
+        if self._reranker is not None:
+            raw_model = getattr(self._reranker, "model_name", None)
+            if isinstance(raw_model, str):
+                return raw_model
+        return None
+
+    def _resolve_reranker(self, reranker_model: RerankerModel | None) -> Reranker | None:
+        if self._reranker_registry is not None:
+            try:
+                return self._reranker_registry.resolve(reranker_model)
+            except ValueError as exc:
+                self._logger.warning(
+                    "reranker_resolve_failed",
+                    reranker_model=reranker_model,
+                    error=str(exc),
+                )
+                return self._reranker
+        return self._reranker
 
     async def retrieve(
         self,
@@ -514,6 +548,7 @@ class HybridRetrievalService:
         query: str,
         top_k: int = 5,
         use_reranker: bool = True,
+        reranker_model: RerankerModel | None = None,
         rrf_k: int = 60,
         retrieval_mode: RetrievalMode = "hybrid_rrf",
         dense_weight: float = 1.0,
@@ -529,6 +564,8 @@ class HybridRetrievalService:
         max_context_tokens: int | None = None,
         near_miss_k: int = 3,
         session_id: str | None = None,
+        trace: TraceHandle | None = None,
+        rerank_span_name: str = "rerank_llm",
     ) -> RetrieveResponse:
         """Execute hybrid/dense/sparse retrieval, parent hydration, and optional reranking."""
         total_started = time.perf_counter()
@@ -587,7 +624,8 @@ class HybridRetrievalService:
         )
         db_search_ms = (time.perf_counter() - db_started) * 1000.0
 
-        reranker_active = bool(use_reranker and self._reranker is not None)
+        active_reranker = self._resolve_reranker(reranker_model) if use_reranker else None
+        reranker_active = bool(use_reranker and active_reranker is not None)
         rerank_started = time.perf_counter()
         if reranker_active and hydrate_parents and parents_by_id and rerank_target == "child":
             rerank_outcome = await self._apply_child_rerank_then_hydrate(
@@ -597,9 +635,12 @@ class HybridRetrievalService:
                 pre_rerank_hydrated=hydrated,
                 top_k=top_k,
                 return_k=fetch_k,
+                reranker=active_reranker,
                 rerank_pool_size=rerank_pool_size,
                 parent_score_aggregation=parent_score_aggregation,
                 rrf_k=rrf_k,
+                trace=trace,
+                rerank_span_name=rerank_span_name,
             )
         else:
             rerank_outcome = await self._apply_reranking(
@@ -608,7 +649,10 @@ class HybridRetrievalService:
                 top_k=top_k,
                 return_k=fetch_k,
                 use_reranker=reranker_active,
+                reranker=active_reranker,
                 rerank_pool_size=rerank_pool_size,
+                trace=trace,
+                rerank_span_name=rerank_span_name,
             )
         ranked_chunks = rerank_outcome.chunks
         rerank_ms = (
@@ -634,8 +678,8 @@ class HybridRetrievalService:
         dense_count = sum(1 for item in fused_candidates if item.dense_score is not None)
         sparse_count = sum(1 for item in fused_candidates if item.sparse_score is not None)
         context_tokens = sum(chunk.token_count for chunk in final_chunks)
-        reranker_model, reranker_max_length = (
-            self._get_reranker_metadata()
+        eff_reranker_model, reranker_max_length = (
+            self._get_reranker_metadata(active_reranker)
             if reranker_active and rerank_outcome.candidates_scored > 0
             else (None, None)
         )
@@ -652,7 +696,7 @@ class HybridRetrievalService:
             hydrated_candidates=len(hydrated),
             reranker_enabled=rerank_outcome.applied,
             rerank_candidates=rerank_outcome.candidates_scored,
-            reranker_model=reranker_model,
+            reranker_model=eff_reranker_model,
             reranker_max_length=reranker_max_length,
             rerank_timed_out=rerank_outcome.timed_out,
             strategy=index_row.strategy,
@@ -890,11 +934,15 @@ class HybridRetrievalService:
             return max(1, rerank_pool_size)
         return max(top_k * self._rerank_pool_multiplier, self._min_rerank_pool)
 
-    def _get_reranker_metadata(self) -> tuple[str | None, int | None]:
-        if self._reranker is None:
+    def _get_reranker_metadata(
+        self,
+        reranker: Reranker | None = None,
+    ) -> tuple[str | None, int | None]:
+        target = reranker if reranker is not None else self._reranker
+        if target is None:
             return None, None
-        raw_model = getattr(self._reranker, "model_name", None)
-        raw_max_len = getattr(self._reranker, "max_length", None)
+        raw_model = getattr(target, "model_name", None)
+        raw_max_len = getattr(target, "max_length", None)
         model_name = raw_model if isinstance(raw_model, str) else None
         max_length = (
             raw_max_len
@@ -902,6 +950,32 @@ class HybridRetrievalService:
             else None
         )
         return model_name, max_length
+
+    def _resolve_rerank_timeout(self, reranker: Reranker) -> float:
+        raw_timeout = getattr(reranker, "timeout_seconds", None)
+        if isinstance(raw_timeout, int | float) and not isinstance(raw_timeout, bool):
+            return max(0.01, float(raw_timeout))
+        return self._rerank_timeout_seconds
+
+    async def _invoke_reranker(
+        self,
+        reranker: Reranker,
+        *,
+        query: str,
+        candidates: Sequence[RerankCandidate],
+        top_k: int,
+        trace: TraceHandle | None,
+        span_name: str,
+    ) -> list[RerankScore]:
+        if isinstance(reranker, LLMListwiseReranker):
+            return await reranker.rerank(
+                query,
+                candidates,
+                top_k=top_k,
+                trace=trace,
+                span_name=span_name,
+            )
+        return await reranker.rerank(query, candidates, top_k=top_k)
 
     async def _apply_child_rerank_then_hydrate(
         self,
@@ -912,12 +986,16 @@ class HybridRetrievalService:
         pre_rerank_hydrated: Sequence[HydratedCandidate],
         top_k: int,
         return_k: int | None = None,
+        reranker: Reranker | None = None,
         rerank_pool_size: int | None = None,
         parent_score_aggregation: ParentScoreAggregation = "max",
         rrf_k: int = 60,
+        trace: TraceHandle | None = None,
+        rerank_span_name: str = "rerank_llm",
     ) -> _RerankOutcome:
         limit = return_k if return_k is not None else top_k
-        if not fused_candidates or self._reranker is None:
+        active_reranker = reranker if reranker is not None else self._reranker
+        if not fused_candidates or active_reranker is None:
             return _RerankOutcome(
                 chunks=self._rrf_fallback(pre_rerank_hydrated, limit),
                 applied=False,
@@ -930,20 +1008,25 @@ class HybridRetrievalService:
             rerank_pool_size=rerank_pool_size,
         )
         child_pool = list(fused_candidates[:pool_size])
+        eff_timeout = self._resolve_rerank_timeout(active_reranker)
         try:
-            async with asyncio.timeout(self._rerank_timeout_seconds):
-                reranked = await self._reranker.rerank(
-                    query,
-                    [
+            async with asyncio.timeout(eff_timeout):
+                reranked = await self._invoke_reranker(
+                    active_reranker,
+                    query=query,
+                    candidates=[
                         RerankCandidate(id=str(item.chunk_id), text=item.content)
                         for item in child_pool
                     ],
                     top_k=len(child_pool),
+                    trace=trace,
+                    span_name=rerank_span_name,
                 )
         except TimeoutError:
             self._logger.warning(
                 "reranker_timeout_fallback",
-                timeout_seconds=self._rerank_timeout_seconds,
+                reranker_model=getattr(active_reranker, "model_name", None),
+                timeout_seconds=eff_timeout,
                 pool_size=len(child_pool),
             )
             return _RerankOutcome(
@@ -951,6 +1034,19 @@ class HybridRetrievalService:
                 applied=False,
                 candidates_scored=len(child_pool),
                 timed_out=True,
+            )
+        except (LLMProviderError, ValueError) as exc:
+            self._logger.warning(
+                "reranker_error_fallback",
+                reranker_model=getattr(active_reranker, "model_name", None),
+                pool_size=len(child_pool),
+                error=str(exc),
+            )
+            return _RerankOutcome(
+                chunks=self._rrf_fallback(pre_rerank_hydrated, limit),
+                applied=False,
+                candidates_scored=len(child_pool),
+                timed_out=False,
             )
 
         pre_rerank_by_id = {item.chunk_id: item for item in pre_rerank_hydrated}
@@ -1081,10 +1177,14 @@ class HybridRetrievalService:
         hydrated: list[HydratedCandidate],
         top_k: int,
         use_reranker: bool,
+        reranker: Reranker | None = None,
         return_k: int | None = None,
         rerank_pool_size: int | None = None,
+        trace: TraceHandle | None = None,
+        rerank_span_name: str = "rerank_llm",
     ) -> _RerankOutcome:
         limit = return_k if return_k is not None else top_k
+        active_reranker = reranker if reranker is not None else self._reranker
         if not hydrated:
             return _RerankOutcome(
                 chunks=[],
@@ -1093,7 +1193,7 @@ class HybridRetrievalService:
                 timed_out=False,
             )
 
-        if not use_reranker or self._reranker is None:
+        if not use_reranker or active_reranker is None:
             return _RerankOutcome(
                 chunks=self._rrf_fallback(hydrated, limit),
                 applied=False,
@@ -1106,17 +1206,24 @@ class HybridRetrievalService:
             rerank_pool_size=rerank_pool_size,
         )
         pool = hydrated[:pool_size]
+        eff_timeout = self._resolve_rerank_timeout(active_reranker)
         try:
-            async with asyncio.timeout(self._rerank_timeout_seconds):
-                reranked = await self._reranker.rerank(
-                    query,
-                    [RerankCandidate(id=str(item.chunk_id), text=item.content) for item in pool],
+            async with asyncio.timeout(eff_timeout):
+                reranked = await self._invoke_reranker(
+                    active_reranker,
+                    query=query,
+                    candidates=[
+                        RerankCandidate(id=str(item.chunk_id), text=item.content) for item in pool
+                    ],
                     top_k=min(limit, len(pool)),
+                    trace=trace,
+                    span_name=rerank_span_name,
                 )
         except TimeoutError:
             self._logger.warning(
                 "reranker_timeout_fallback",
-                timeout_seconds=self._rerank_timeout_seconds,
+                reranker_model=getattr(active_reranker, "model_name", None),
+                timeout_seconds=eff_timeout,
                 pool_size=len(pool),
             )
             return _RerankOutcome(
@@ -1124,6 +1231,19 @@ class HybridRetrievalService:
                 applied=False,
                 candidates_scored=len(pool),
                 timed_out=True,
+            )
+        except (LLMProviderError, ValueError) as exc:
+            self._logger.warning(
+                "reranker_error_fallback",
+                reranker_model=getattr(active_reranker, "model_name", None),
+                pool_size=len(pool),
+                error=str(exc),
+            )
+            return _RerankOutcome(
+                chunks=self._rrf_fallback(hydrated, limit),
+                applied=False,
+                candidates_scored=len(pool),
+                timed_out=False,
             )
 
         by_id = {str(item.chunk_id): item for item in pool}

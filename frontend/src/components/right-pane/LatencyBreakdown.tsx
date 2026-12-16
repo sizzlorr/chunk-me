@@ -2,7 +2,7 @@ import { ChevronDown, Gauge } from "lucide-react";
 import { useState } from "react";
 import type { ArenaRunRead, RetrievalTelemetry } from "../../api/types";
 import { formatDurationMs } from "../../utils/format";
-import { formatRetrievalModeShort } from "../../utils/pipelineConfig";
+import { formatRerankerModelShort, formatRetrievalModeShort } from "../../utils/pipelineConfig";
 import { Tooltip } from "../ui/Tooltip";
 
 interface LatencyBreakdownProps {
@@ -176,12 +176,18 @@ function RetrievalWaterfallRow({
             <span className="inline-flex cursor-help items-center gap-1 hover:text-slate-200">
               <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
               Rerank {formatDurationMs(telemetry.rerank_ms)}
+              {telemetry.reranker_model && (
+                <span className="rounded border border-amber-500/30 bg-amber-500/10 px-1 py-0.5 text-[10px] font-medium text-amber-200">
+                  {formatRerankerModelShort(telemetry.reranker_model)}
+                </span>
+              )}
             </span>
           </Tooltip>
         )}
         {telemetry.rerank_timed_out && (
           <span className="rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-medium text-amber-200">
-            Rerank timed out ({formatDurationMs(telemetry.rerank_ms)}) · RRF fallback
+            Rerank timed out ({formatDurationMs(telemetry.rerank_ms)})
+            {telemetry.reranker_model ? ` · ${formatRerankerModelShort(telemetry.reranker_model)}` : ""} · RRF fallback
           </span>
         )}
       </div>

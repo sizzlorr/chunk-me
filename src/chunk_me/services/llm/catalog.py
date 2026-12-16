@@ -1,7 +1,13 @@
 """Curated allowlist of Arena models and USD token pricing."""
 
-from chunk_me.core.config import Settings
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 from chunk_me.services.llm.base import ModelSpec
+
+if TYPE_CHECKING:
+    from chunk_me.core.config import Settings
 
 MODEL_CATALOG: tuple[ModelSpec, ...] = (
     ModelSpec(

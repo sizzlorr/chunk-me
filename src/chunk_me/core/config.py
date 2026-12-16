@@ -69,12 +69,17 @@ class Settings(BaseSettings):
     embedding_cache_ttl_seconds: int = Field(default=60 * 60 * 24 * 7, ge=60)
     embedding_timeout_seconds: float = Field(default=30.0, gt=0.0)
 
-    # Hybrid Retrieval & FlashRank Reranking (Milestone 3)
+    # Hybrid Retrieval & FlashRank Reranking (Milestone 3 & Milestone 16)
     flashrank_model_name: str = "ms-marco-MiniLM-L-12-v2"
     flashrank_cache_dir: str = ".cache/flashrank"
     flashrank_max_length: int = Field(default=512, ge=64, le=2048)
     flashrank_timeout_seconds: float = Field(default=8.0, gt=0.0)
     flashrank_prewarm: bool = True
+    flashrank_max_loaded_models: int = Field(default=2, ge=1, le=5)
+    llm_reranker_model: str = "gemini-3.5-flash-lite"
+    llm_reranker_timeout_seconds: float = Field(default=15.0, gt=0.0)
+    llm_reranker_max_candidate_tokens: int = Field(default=1500, ge=128, le=8192)
+    llm_reranker_concurrency: int = Field(default=4, ge=1, le=32)
     retrieval_candidate_multiplier: int = Field(default=4, ge=1, le=20)
     retrieval_min_candidates: int = Field(default=30, ge=5, le=200)
     retrieval_rerank_pool_multiplier: int = Field(default=3, ge=1, le=20)
@@ -147,6 +152,16 @@ class Settings(BaseSettings):
             except ValueError as exc:
                 raise ValueError(f"Invalid trusted proxy CIDR '{entry}'") from exc
         return items
+
+    @field_validator("llm_reranker_model")
+    @classmethod
+    def validate_llm_reranker_model(cls, value: str) -> str:
+        """Validate that the configured LLM listwise reranker belongs to ``MODEL_CATALOG``."""
+        from chunk_me.services.llm.catalog import get_model_spec
+
+        if get_model_spec(value) is None:
+            raise ValueError(f"Unsupported llm_reranker_model '{value}'.")
+        return value
 
     @field_validator("database_url")
     @classmethod
