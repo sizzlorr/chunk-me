@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from chunk_me.core.model_catalog import FlashRankModel as FlashRankModel
 from chunk_me.core.model_catalog import RerankerModel as RerankerModel
+from chunk_me.core.model_catalog import get_model_spec
 
 RetrievalMode = Literal["hybrid_rrf", "dense_only", "sparse_only"]
 FtsMode = Literal["strict_only", "strict_with_or_fallback", "always_or"]
@@ -24,6 +25,7 @@ class RetrieveRequest(BaseModel):
     top_k: int = Field(default=5, ge=1, le=25)
     use_reranker: bool = True
     reranker_model: RerankerModel | None = None
+    llm_reranker_model: str | None = Field(default=None, max_length=128)
     rrf_k: int = Field(default=60, ge=1, le=1000)
     retrieval_mode: RetrievalMode = "hybrid_rrf"
     dense_weight: float = Field(default=1.0, ge=0.0, le=10.0)
@@ -46,6 +48,14 @@ class RetrieveRequest(BaseModel):
         if not stripped:
             raise ValueError("query must not be blank")
         return stripped
+
+    @field_validator("llm_reranker_model")
+    @classmethod
+    def validate_llm_reranker_model(cls, value: str | None) -> str | None:
+        """Ensure an explicit LLM reranker model belongs to ``MODEL_CATALOG``."""
+        if value is not None and get_model_spec(value) is None:
+            raise ValueError(f"Unsupported llm_reranker_model '{value}'.")
+        return value
 
 
 class RetrievedChunk(BaseModel):
@@ -88,6 +98,7 @@ class RetrievalTelemetry(BaseModel):
     reranker_enabled: bool
     rerank_candidates: int = 0
     reranker_model: str | None = None
+    llm_reranker_model: str | None = None
     reranker_max_length: int | None = None
     rerank_timed_out: bool = False
     strategy: str

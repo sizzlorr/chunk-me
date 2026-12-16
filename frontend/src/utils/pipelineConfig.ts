@@ -48,11 +48,13 @@ export function formatChunkingAdvancedTags(config: ChunkingConfig): string[] {
 }
 
 export const DEFAULT_RERANKER_MODEL: RerankerModel = "ms-marco-MiniLM-L-12-v2";
+export const DEFAULT_LLM_RERANKER_MODEL = "gemini-3.5-flash-lite";
 
 export const DEFAULT_SIDE_PIPELINE_CONFIG: SidePipelineConfig = {
   retrieval_mode: "hybrid_rrf",
   use_reranker: true,
   reranker_model: null,
+  llm_reranker_model: null,
   top_k: 5,
   max_context_tokens: null,
   hydrate_parents: true,
@@ -99,8 +101,32 @@ function normalizeRerankerModel(model: RerankerModel | null | undefined): Rerank
   return model;
 }
 
-export function formatRerankerModelShort(model: string | null | undefined): string {
+function normalizeLlmRerankerModel(
+  rerankerModel: RerankerModel | null | undefined,
+  llmModel: string | null | undefined
+): string | null {
+  if (rerankerModel !== "llm_listwise") {
+    return null;
+  }
+  if (!llmModel || llmModel === DEFAULT_LLM_RERANKER_MODEL) {
+    return null;
+  }
+  return llmModel;
+}
+
+function shortLlmModelId(modelId: string): string {
+  const slashIdx = modelId.indexOf("/");
+  return slashIdx >= 0 ? modelId.slice(slashIdx + 1) : modelId;
+}
+
+export function formatRerankerModelShort(
+  model: string | null | undefined,
+  llmModel?: string | null
+): string {
   const effective = model || DEFAULT_RERANKER_MODEL;
+  if (effective === "llm_listwise" && llmModel) {
+    return `LLM (${shortLlmModelId(llmModel)})`;
+  }
   const matched = RERANKER_MODELS.find((item) => item.id === effective);
   return matched ? matched.shortLabel : effective;
 }
@@ -113,6 +139,8 @@ export function areSideConfigsEqual(
     a.retrieval_mode === b.retrieval_mode &&
     a.use_reranker === b.use_reranker &&
     normalizeRerankerModel(a.reranker_model) === normalizeRerankerModel(b.reranker_model) &&
+    normalizeLlmRerankerModel(a.reranker_model, a.llm_reranker_model) ===
+      normalizeLlmRerankerModel(b.reranker_model, b.llm_reranker_model) &&
     a.top_k === b.top_k &&
     a.max_context_tokens === b.max_context_tokens &&
     a.hydrate_parents === b.hydrate_parents &&
@@ -139,6 +167,7 @@ export function countNonDefaultFields(cfg: SidePipelineConfig): number {
   if (cfg.retrieval_mode !== DEFAULT_SIDE_PIPELINE_CONFIG.retrieval_mode) count += 1;
   if (cfg.use_reranker !== DEFAULT_SIDE_PIPELINE_CONFIG.use_reranker) count += 1;
   if (normalizeRerankerModel(cfg.reranker_model) !== null) count += 1;
+  if (normalizeLlmRerankerModel(cfg.reranker_model, cfg.llm_reranker_model) !== null) count += 1;
   if (cfg.top_k !== DEFAULT_SIDE_PIPELINE_CONFIG.top_k) count += 1;
   if (cfg.max_context_tokens !== DEFAULT_SIDE_PIPELINE_CONFIG.max_context_tokens) count += 1;
   if (cfg.hydrate_parents !== DEFAULT_SIDE_PIPELINE_CONFIG.hydrate_parents) count += 1;
@@ -227,10 +256,20 @@ export function describePipelineDiffs(
     diffs.push(`Rerank ${rawA.use_reranker ? "ON" : "OFF"} vs ${rawB.use_reranker ? "ON" : "OFF"}`);
   } else if (
     rawA.use_reranker &&
-    normalizeRerankerModel(rawA.reranker_model) !== normalizeRerankerModel(rawB.reranker_model)
+    (normalizeRerankerModel(rawA.reranker_model) !== normalizeRerankerModel(rawB.reranker_model) ||
+      normalizeLlmRerankerModel(rawA.reranker_model, rawA.llm_reranker_model) !==
+        normalizeLlmRerankerModel(rawB.reranker_model, rawB.llm_reranker_model))
   ) {
+    const bothLlm =
+      rawA.reranker_model === "llm_listwise" && rawB.reranker_model === "llm_listwise";
+    const llmA = bothLlm
+      ? (rawA.llm_reranker_model ?? DEFAULT_LLM_RERANKER_MODEL)
+      : normalizeLlmRerankerModel(rawA.reranker_model, rawA.llm_reranker_model);
+    const llmB = bothLlm
+      ? (rawB.llm_reranker_model ?? DEFAULT_LLM_RERANKER_MODEL)
+      : normalizeLlmRerankerModel(rawB.reranker_model, rawB.llm_reranker_model);
     diffs.push(
-      `Reranker: ${formatRerankerModelShort(rawA.reranker_model)} vs ${formatRerankerModelShort(rawB.reranker_model)}`
+      `Reranker: ${formatRerankerModelShort(rawA.reranker_model, llmA)} vs ${formatRerankerModelShort(rawB.reranker_model, llmB)}`
     );
   }
   if (rawA.top_k !== rawB.top_k) {
@@ -325,9 +364,16 @@ export function describeActiveCustomizations(
     a.use_reranker &&
     b.use_reranker &&
     normalizeRerankerModel(a.reranker_model) === normalizeRerankerModel(b.reranker_model) &&
+    normalizeLlmRerankerModel(a.reranker_model, a.llm_reranker_model) ===
+      normalizeLlmRerankerModel(b.reranker_model, b.llm_reranker_model) &&
     normalizeRerankerModel(a.reranker_model) !== null
   ) {
-    pills.push(`Reranker: ${formatRerankerModelShort(a.reranker_model)}`);
+    pills.push(
+      `Reranker: ${formatRerankerModelShort(
+        a.reranker_model,
+        normalizeLlmRerankerModel(a.reranker_model, a.llm_reranker_model)
+      )}`
+    );
   }
   if (a.top_k === b.top_k && a.top_k !== DEFAULT_SIDE_PIPELINE_CONFIG.top_k) {
     pills.push(`Top-K ${a.top_k}`);

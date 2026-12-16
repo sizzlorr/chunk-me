@@ -8,7 +8,7 @@ from collections import OrderedDict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol, runtime_checkable
+from typing import Any, Protocol, cast, runtime_checkable
 
 from flashrank import Ranker, RerankRequest
 from pydantic import BaseModel, ConfigDict, Field
@@ -224,15 +224,34 @@ class LLMListwiseReranker:
         max_candidate_tokens: int = 1500,
         concurrency: int = 4,
         timeout_seconds: float = 15.0,
+        semaphore: asyncio.Semaphore | None = None,
     ) -> None:
         self._providers = providers
         self._model_id = model_id
         self._budget_tracker = budget_tracker
         self._observability = observability
         self._max_candidate_tokens = max(64, max_candidate_tokens)
-        self._semaphore = asyncio.Semaphore(max(1, concurrency))
+        self._semaphore = (
+            semaphore if semaphore is not None else asyncio.Semaphore(max(1, concurrency))
+        )
         self._timeout_seconds = max(0.1, timeout_seconds)
         self._logger = get_logger(__name__)
+
+    def with_model(self, model_id: str) -> "LLMListwiseReranker":
+        """Return a sibling ``LLMListwiseReranker`` targeting ``model_id`` and sharing state."""
+        if model_id == self._model_id:
+            return self
+        if get_model_spec(model_id) is None:
+            raise ValueError(f"Unsupported LLM reranker model '{model_id}'.")
+        return LLMListwiseReranker(
+            providers=self._providers,
+            model_id=model_id,
+            budget_tracker=self._budget_tracker,
+            observability=self._observability,
+            max_candidate_tokens=self._max_candidate_tokens,
+            timeout_seconds=self._timeout_seconds,
+            semaphore=self._semaphore,
+        )
 
     @property
     def model_name(self) -> str:
@@ -483,6 +502,12 @@ class RerankerRegistry:
         """Default FlashRank ONNX model identifier used when ``reranker_model`` is ``None``."""
         return self._default_model
 
+    @property
+    def default_llm_reranker_model(self) -> str | None:
+        """Default LLM model identifier configured on ``llm_listwise``, if any."""
+        raw = getattr(self._llm_reranker, "llm_model_id", None)
+        return raw if isinstance(raw, str) else None
+
     def loaded_models(self) -> list[str]:
         """Return currently cached ONNX model names ordered from LRU to MRU."""
         with self._lock:
@@ -517,7 +542,12 @@ class RerankerRegistry:
                 self._logger.debug("flashrank_registry_evicted", model_name=evicted_name)
             return created
 
-    def resolve(self, model_name: str | None = None) -> Reranker:
+    def resolve(
+        self,
+        model_name: str | None = None,
+        *,
+        llm_model_id: str | None = None,
+    ) -> Reranker:
         """Resolve a curated ONNX or ``llm_listwise`` reranker instance."""
         target = model_name or self._default_model
         if target not in CURATED_RERANKER_MODELS:
@@ -528,6 +558,14 @@ class RerankerRegistry:
         if target == "llm_listwise":
             if self._llm_reranker is None:
                 raise ValueError("LLM listwise reranker is not configured.")
+            if llm_model_id is not None:
+                if get_model_spec(llm_model_id) is None:
+                    raise ValueError(f"Unsupported LLM reranker model '{llm_model_id}'.")
+                if isinstance(self._llm_reranker, LLMListwiseReranker):
+                    return self._llm_reranker.with_model(llm_model_id)
+                with_model_fn = getattr(self._llm_reranker, "with_model", None)
+                if callable(with_model_fn):
+                    return cast(Reranker, with_model_fn(llm_model_id))
             return self._llm_reranker
         return self.get_flashrank_reranker(target)
 

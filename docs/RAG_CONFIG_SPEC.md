@@ -118,6 +118,7 @@ Every index is deduplicated per `(document_id, config_hash)` via SHA-256 over ca
 | `max_context_tokens` | Max Context Tokens | `int \| null`, `64..128000` | `null` | `null` | Optional token budget across retrieved chunks; enables equal-volume comparisons across different chunk sizes. **Top-1 chunk (`idx == 0`) is always kept** even if it exceeds the budget; dropped passages appear in `near_miss_chunks`. |
 | `use_reranker` | Rerank Passages | `bool` | `true` | `false` | Re-scores candidates using the selected `reranker_model` (default `ms-marco-MiniLM-L-12-v2`, `max_length=512`, `timeout=8.0s`). |
 | `reranker_model` | Reranker Model | `RerankerModel \| null` | `null` (`ms-marco-MiniLM-L-12-v2`) | `null` | **Requires `use_reranker=true`.** Selects a lazy-loaded local FlashRank ONNX model (`ms-marco-MiniLM-L-12-v2`, `ms-marco-TinyBERT-L-2-v2`, `rank-T5-flan`, `ce-esci-MiniLM-L12-v2`, `ms-marco-MultiBERT-L-12`) or table-aware `llm_listwise`. |
+| `llm_reranker_model` | Reranker LLM | `str \| null` (`MODEL_CATALOG`) | `null` (`gemini-3.5-flash-lite`) | `null` | **Requires `use_reranker=true` and `reranker_model="llm_listwise"`.** Overrides the catalog LLM used for listwise reranking (`Settings.llm_reranker_model` when `null`). |
 | `hydrate_parents` | Parent Hydration | `bool` | `true` | `false` | **Parent-Child only:** Expands matched child snippets to their full parent passage before prompt assembly. |
 | `rerank_target` | Rerank Target | `"child"` \| `"parent"` | `"child"` | `"child"` | **Requires Parent-Child + `use_reranker=true` + `hydrate_parents=true`:** `child` scores concise snippets before hydrating parents; `parent` hydrates first and scores full parent passages. |
 
@@ -303,6 +304,7 @@ Use this section when designing controlled RAG hypotheses, writing synthetic tes
     "retrieval_mode": "hybrid_rrf",
     "use_reranker": false,
     "reranker_model": null,
+    "llm_reranker_model": null,
     "top_k": 5,
     "max_context_tokens": null,
     "hydrate_parents": false,
@@ -326,6 +328,7 @@ Use this section when designing controlled RAG hypotheses, writing synthetic tes
     "retrieval_mode": "hybrid_rrf",
     "use_reranker": true,
     "reranker_model": null,
+    "llm_reranker_model": null,
     "top_k": 5,
     "max_context_tokens": null,
     "hydrate_parents": true,

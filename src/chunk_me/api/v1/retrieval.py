@@ -90,6 +90,7 @@ async def retrieve_document_chunks(
             top_k=payload.top_k,
             use_reranker=payload.use_reranker,
             reranker_model=payload.reranker_model,
+            llm_reranker_model=payload.llm_reranker_model,
             rrf_k=payload.rrf_k,
             retrieval_mode=payload.retrieval_mode,
             dense_weight=payload.dense_weight,

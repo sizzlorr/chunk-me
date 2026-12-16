@@ -27,6 +27,7 @@ from chunk_me.schemas.retrieval import (
 )
 from chunk_me.services.embeddings import EmbeddingProvider, EmbeddingServiceError
 from chunk_me.services.reranker import (
+    LLMListwiseReranker,
     RerankCandidate,
     Reranker,
     RerankerRegistry,
@@ -525,14 +526,48 @@ class HybridRetrievalService:
                 return raw_model
         return None
 
-    def _resolve_reranker(self, reranker_model: RerankerModel | None) -> Reranker | None:
+    def resolve_default_llm_reranker_model(self) -> str | None:
+        """Return the configured default LLM reranker model identifier, if any."""
+        if self._reranker_registry is not None:
+            return self._reranker_registry.default_llm_reranker_model
+        if self._reranker is not None:
+            raw_llm = getattr(self._reranker, "llm_model_id", None)
+            if isinstance(raw_llm, str):
+                return raw_llm
+        return None
+
+    def _resolve_reranker(
+        self,
+        reranker_model: RerankerModel | None,
+        *,
+        llm_reranker_model: str | None = None,
+    ) -> Reranker | None:
         if self._reranker_registry is not None:
             try:
-                return self._reranker_registry.resolve(reranker_model)
+                return self._reranker_registry.resolve(
+                    reranker_model,
+                    llm_model_id=llm_reranker_model,
+                )
             except ValueError as exc:
                 self._logger.warning(
                     "reranker_resolve_failed",
                     reranker_model=reranker_model,
+                    llm_reranker_model=llm_reranker_model,
+                    error=str(exc),
+                )
+                return None
+        if (
+            self._reranker is not None
+            and llm_reranker_model is not None
+            and isinstance(self._reranker, LLMListwiseReranker)
+        ):
+            try:
+                return self._reranker.with_model(llm_reranker_model)
+            except ValueError as exc:
+                self._logger.warning(
+                    "reranker_resolve_failed",
+                    reranker_model=reranker_model,
+                    llm_reranker_model=llm_reranker_model,
                     error=str(exc),
                 )
                 return None
@@ -548,6 +583,7 @@ class HybridRetrievalService:
         top_k: int = 5,
         use_reranker: bool = True,
         reranker_model: RerankerModel | None = None,
+        llm_reranker_model: str | None = None,
         rrf_k: int = 60,
         retrieval_mode: RetrievalMode = "hybrid_rrf",
         dense_weight: float = 1.0,
@@ -623,7 +659,14 @@ class HybridRetrievalService:
         )
         db_search_ms = (time.perf_counter() - db_started) * 1000.0
 
-        active_reranker = self._resolve_reranker(reranker_model) if use_reranker else None
+        active_reranker = (
+            self._resolve_reranker(
+                reranker_model,
+                llm_reranker_model=llm_reranker_model,
+            )
+            if use_reranker
+            else None
+        )
         reranker_active = bool(use_reranker and active_reranker is not None)
         rerank_started = time.perf_counter()
         if reranker_active and hydrate_parents and parents_by_id and rerank_target == "child":
@@ -677,10 +720,10 @@ class HybridRetrievalService:
         dense_count = sum(1 for item in fused_candidates if item.dense_score is not None)
         sparse_count = sum(1 for item in fused_candidates if item.sparse_score is not None)
         context_tokens = sum(chunk.token_count for chunk in final_chunks)
-        eff_reranker_model, reranker_max_length = (
+        eff_reranker_model, reranker_max_length, eff_llm_reranker_model = (
             self._get_reranker_metadata(active_reranker)
             if reranker_active and rerank_outcome.candidates_scored > 0
-            else (None, None)
+            else (None, None, None)
         )
         hydration_enabled = bool(hydrate_parents and index_row.strategy == "parent_child")
 
@@ -696,6 +739,7 @@ class HybridRetrievalService:
             reranker_enabled=rerank_outcome.applied,
             rerank_candidates=rerank_outcome.candidates_scored,
             reranker_model=eff_reranker_model,
+            llm_reranker_model=eff_llm_reranker_model,
             reranker_max_length=reranker_max_length,
             rerank_timed_out=rerank_outcome.timed_out,
             strategy=index_row.strategy,
@@ -936,19 +980,21 @@ class HybridRetrievalService:
     def _get_reranker_metadata(
         self,
         reranker: Reranker | None = None,
-    ) -> tuple[str | None, int | None]:
+    ) -> tuple[str | None, int | None, str | None]:
         target = reranker if reranker is not None else self._reranker
         if target is None:
-            return None, None
+            return None, None, None
         raw_model = getattr(target, "model_name", None)
         raw_max_len = getattr(target, "max_length", None)
+        raw_llm_model = getattr(target, "llm_model_id", None)
         model_name = raw_model if isinstance(raw_model, str) else None
         max_length = (
             raw_max_len
             if isinstance(raw_max_len, int) and not isinstance(raw_max_len, bool)
             else None
         )
-        return model_name, max_length
+        llm_model_id = raw_llm_model if isinstance(raw_llm_model, str) else None
+        return model_name, max_length, llm_model_id
 
     def _resolve_rerank_timeout(self, reranker: Reranker) -> float:
         raw_timeout = getattr(reranker, "timeout_seconds", None)

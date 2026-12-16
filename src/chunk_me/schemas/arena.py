@@ -46,6 +46,7 @@ class SidePipelineConfig(BaseModel):
     retrieval_mode: RetrievalMode = "hybrid_rrf"
     use_reranker: bool = True
     reranker_model: RerankerModel | None = None
+    llm_reranker_model: str | None = Field(default=None, max_length=128)
     top_k: int = Field(default=5, ge=1, le=25)
     max_context_tokens: int | None = Field(default=None, ge=64, le=128_000)
     hydrate_parents: bool = True
@@ -67,12 +68,21 @@ class SidePipelineConfig(BaseModel):
     temperature: float = Field(default=0.2, ge=0.0, le=1.5)
     max_tokens: int = Field(default=2048, ge=64, le=8192)
 
+    @field_validator("llm_reranker_model")
+    @classmethod
+    def validate_llm_reranker_model(cls, value: str | None) -> str | None:
+        """Ensure an explicit LLM reranker model belongs to ``MODEL_CATALOG``."""
+        if value is not None and get_model_spec(value) is None:
+            raise ValueError(f"Unsupported llm_reranker_model '{value}'.")
+        return value
+
     def retrieval_key(self) -> tuple[object, ...]:
         """Return an equality key covering all retrieval and context-ordering fields."""
         return (
             self.retrieval_mode,
             self.use_reranker,
             self.reranker_model,
+            self.llm_reranker_model if self.reranker_model == "llm_listwise" else None,
             self.top_k,
             self.max_context_tokens,
             self.hydrate_parents,

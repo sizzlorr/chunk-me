@@ -14,6 +14,7 @@ from chunk_me.services.reranker import (
     CURATED_FLASHRANK_MODELS,
     CURATED_RERANKER_MODELS,
     FlashRankReranker,
+    LLMListwiseReranker,
     RerankCandidate,
     RerankerRegistry,
     RerankScore,
@@ -302,3 +303,30 @@ async def test_retrieval_resolution_failure_falls_back_to_rrf_without_substituti
     assert res.telemetry.reranker_enabled is False
     assert res.telemetry.reranker_model is None
     assert default_spy.rerank_calls == 0
+
+
+def test_registry_resolves_custom_llm_reranker_model_without_mutating_singleton() -> None:
+    class _DummyLLMProvider:
+        async def generate_structured(self, **_kwargs: Any) -> Any:
+            raise AssertionError("not called in resolution test")
+
+    base_llm = LLMListwiseReranker(
+        providers={"gemini": _DummyLLMProvider(), "openrouter": _DummyLLMProvider()},
+        model_id="gemini-3.5-flash-lite",
+        concurrency=3,
+    )
+    registry = RerankerRegistry(llm_reranker=base_llm)
+    assert registry.default_llm_reranker_model == "gemini-3.5-flash-lite"
+
+    same = registry.resolve("llm_listwise")
+    assert same is base_llm
+
+    custom = registry.resolve("llm_listwise", llm_model_id="qwen/qwen3.7-flash")
+    assert isinstance(custom, LLMListwiseReranker)
+    assert custom is not base_llm
+    assert custom.llm_model_id == "qwen/qwen3.7-flash"
+    assert base_llm.llm_model_id == "gemini-3.5-flash-lite"
+    assert custom._semaphore is base_llm._semaphore
+
+    with pytest.raises(ValueError, match="Unsupported LLM reranker model"):
+        registry.resolve("llm_listwise", llm_model_id="not-in-catalog/model")

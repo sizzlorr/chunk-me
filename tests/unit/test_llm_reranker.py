@@ -563,3 +563,111 @@ async def test_parent_child_llm_rerank_and_onnx_load_error_fallback() -> None:
     assert res_onnx_fail.telemetry.rerank_timed_out is False
     assert res_onnx_fail.telemetry.reranker_model == "rank-T5-flan"
     assert [c.chunk_id for c in res_onnx_fail.chunks] == [p1_id, p2_id]
+
+
+async def test_llm_reranker_with_model_routes_provider_and_records_telemetry_and_trace() -> None:
+    c1 = FusedCandidate(
+        chunk_id=uuid4(),
+        parent_chunk_id=None,
+        chunk_level="standard",
+        chunk_index=0,
+        content="Prose passage",
+        token_count=3,
+        page_number=1,
+        section_path="S1",
+        dense_score=0.9,
+        sparse_score=0.4,
+        rrf_score=0.032,
+    )
+    c2 = FusedCandidate(
+        chunk_id=uuid4(),
+        parent_chunk_id=None,
+        chunk_level="standard",
+        chunk_index=1,
+        content="Table | 2026 | 4.1%",
+        token_count=5,
+        page_number=2,
+        section_path="S2",
+        dense_score=0.8,
+        sparse_score=0.4,
+        rrf_score=0.025,
+    )
+    gemini_provider = _FakeLLMProvider(ranked_ids=[str(c1.chunk_id), str(c2.chunk_id)])
+    openrouter_provider = _FakeLLMProvider(ranked_ids=[str(c2.chunk_id), str(c1.chunk_id)])
+    base_llm = LLMListwiseReranker(
+        providers={"gemini": gemini_provider, "openrouter": openrouter_provider},
+        model_id="gemini-3.5-flash-lite",
+    )
+    registry = RerankerRegistry(llm_reranker=base_llm)
+    trace = _RecordingTrace()
+
+    class _SimpleStubService(HybridRetrievalService):
+        async def _load_authorized_index(
+            self,
+            session: AsyncSession,
+            *,
+            document_id: Any,
+            index_id: Any,
+            session_id: str | None,
+        ) -> DocumentIndex:
+            _ = (session, session_id)
+            return DocumentIndex(
+                id=index_id,
+                document_id=document_id,
+                config_hash="e" * 64,
+                strategy="recursive",
+                config={"strategy": "recursive", "chunk_size": 512, "chunk_overlap": 64},
+                status="ready",
+                total_chunks=2,
+                embedded_chunks=2,
+            )
+
+        async def _execute_retrieval_query(
+            self,
+            session: AsyncSession,
+            *,
+            index_id: Any,
+            query_text: str,
+            query_vec: list[float] | None,
+            candidate_k: int,
+            rrf_k: int,
+            **_kwargs: Any,
+        ) -> list[FusedCandidate]:
+            _ = (session, index_id, query_text, query_vec, candidate_k, rrf_k)
+            return [c1, c2]
+
+        async def _fetch_parents(
+            self,
+            session: AsyncSession,
+            parent_ids: set[Any],
+        ) -> dict[Any, ParentChunkData]:
+            _ = (session, parent_ids)
+            return {}
+
+    service = _SimpleStubService(
+        embedding_provider=_DummyEmbeddingProvider(),
+        reranker_registry=registry,
+    )
+    res = await service.retrieve(
+        None,  # type: ignore[arg-type]
+        document_id=uuid4(),
+        index_id=uuid4(),
+        query="table 2026",
+        top_k=2,
+        use_reranker=True,
+        reranker_model="llm_listwise",
+        llm_reranker_model="qwen/qwen3.7-flash",
+        trace=trace,
+        rerank_span_name="rerank_llm_custom",
+    )
+
+    assert len(gemini_provider.calls) == 0
+    assert len(openrouter_provider.calls) == 1
+    assert openrouter_provider.calls[0]["model"] == "qwen/qwen3.7-flash"
+    assert base_llm.llm_model_id == "gemini-3.5-flash-lite"
+    assert [c.chunk_id for c in res.chunks] == [c2.chunk_id, c1.chunk_id]
+    assert res.telemetry.reranker_model == "llm_listwise"
+    assert res.telemetry.llm_reranker_model == "qwen/qwen3.7-flash"
+    assert len(trace.generations) == 1
+    assert trace.generations[0].model == "qwen/qwen3.7-flash"
+    assert trace.generations[0].metadata["llm_model"] == "qwen/qwen3.7-flash"

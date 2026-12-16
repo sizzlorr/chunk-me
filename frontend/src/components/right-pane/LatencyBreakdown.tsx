@@ -173,6 +173,8 @@ function RetrievalWaterfallRow({
               "Time spent double-checking the top search matches to put the best passages first.",
               telemetry.reranker_model
                 ? `Model: ${telemetry.reranker_model}${
+                    telemetry.llm_reranker_model ? ` (${telemetry.llm_reranker_model})` : ""
+                  }${
                     telemetry.reranker_max_length ? ` (max ${telemetry.reranker_max_length} tok)` : ""
                   }.`
                 : "",
@@ -185,7 +187,7 @@ function RetrievalWaterfallRow({
               Rerank {formatDurationMs(telemetry.rerank_ms)}
               {telemetry.reranker_model && (
                 <span className="rounded border border-amber-500/30 bg-amber-500/10 px-1 py-0.5 text-[10px] font-medium text-amber-200">
-                  {formatRerankerModelShort(telemetry.reranker_model)}
+                  {formatRerankerModelShort(telemetry.reranker_model, telemetry.llm_reranker_model)}
                 </span>
               )}
             </span>
@@ -194,12 +196,15 @@ function RetrievalWaterfallRow({
         {telemetry.rerank_timed_out && (
           <span className="rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-medium text-amber-200">
             Rerank timed out ({formatDurationMs(telemetry.rerank_ms)})
-            {telemetry.reranker_model ? ` · ${formatRerankerModelShort(telemetry.reranker_model)}` : ""} · RRF fallback
+            {telemetry.reranker_model
+              ? ` · ${formatRerankerModelShort(telemetry.reranker_model, telemetry.llm_reranker_model)}`
+              : ""}{" "}
+            · RRF fallback
           </span>
         )}
         {rerankFallbackError && (
           <span className="rounded border border-rose-500/40 bg-rose-500/15 px-1.5 py-0.5 text-[11px] font-medium text-rose-200">
-            Rerank fallback ({formatRerankerModelShort(telemetry.reranker_model)}) · RRF
+            Rerank fallback ({formatRerankerModelShort(telemetry.reranker_model, telemetry.llm_reranker_model)}) · RRF
           </span>
         )}
       </div>

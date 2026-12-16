@@ -26,6 +26,7 @@ import {
 import {
   createCleanBaselineSideConfig,
   createSideConfig,
+  DEFAULT_LLM_RERANKER_MODEL,
   DEFAULT_RERANKER_MODEL,
   formatChunkingAdvancedTags,
 } from "../../utils/pipelineConfig";
@@ -174,6 +175,7 @@ function PipelineSettingsPanel({
   accent,
   config,
   onChange,
+  models,
   isParentChild,
   modelSupportsTemp,
   tempHelperText,
@@ -184,6 +186,7 @@ function PipelineSettingsPanel({
   accent: "cyan" | "indigo";
   config: SidePipelineConfig;
   onChange: (next: SidePipelineConfig) => void;
+  models: ModelCatalogItem[];
   isParentChild: boolean;
   modelSupportsTemp: boolean;
   tempHelperText?: string;
@@ -379,6 +382,8 @@ function PipelineSettingsPanel({
                 onChange({
                   ...config,
                   reranker_model: selected === DEFAULT_RERANKER_MODEL ? null : selected,
+                  llm_reranker_model:
+                    selected === "llm_listwise" ? (config.llm_reranker_model ?? null) : null,
                 });
               }}
             >
@@ -390,9 +395,37 @@ function PipelineSettingsPanel({
             </StyledSelect>
           </label>
           {config.use_reranker && config.reranker_model === "llm_listwise" && (
-            <p className="text-[11px] text-amber-300/85">
-              Table-aware listwise ranking via fast LLM (up to 1500 tok/passage; incurs AI spend).
-            </p>
+            <div className="space-y-1.5 pt-1">
+              <div className="space-y-1 text-xs text-slate-400">
+                <Tooltip
+                  align="left"
+                  position="top"
+                  focusable={false}
+                  content="Choose which LLM ranks candidate passages when LLM Listwise is active."
+                >
+                  <span className="cursor-help transition-colors hover:text-slate-200">
+                    Reranker LLM
+                  </span>
+                </Tooltip>
+                <ModelSelect
+                  models={models}
+                  value={config.llm_reranker_model ?? DEFAULT_LLM_RERANKER_MODEL}
+                  disabled={disabled || !config.use_reranker}
+                  accent={accent}
+                  size="sm"
+                  ariaLabel={sideLabel ? `${sideLabel} Reranker LLM` : "Reranker LLM"}
+                  onChange={(modelId) =>
+                    onChange({
+                      ...config,
+                      llm_reranker_model: modelId === DEFAULT_LLM_RERANKER_MODEL ? null : modelId,
+                    })
+                  }
+                />
+              </div>
+              <p className="text-[11px] text-amber-300/85">
+                Table-aware listwise ranking via selected LLM (up to 1500 tok/passage; incurs AI spend).
+              </p>
+            </div>
           )}
         </div>
       </div>
@@ -1007,6 +1040,7 @@ export function PipelineConfigDrawer({
                 accent="cyan"
                 config={configA}
                 onChange={onChangeA}
+                models={models}
                 isParentChild={sharedIsParentChild}
                 modelSupportsTemp={modelASupportsTemp}
                 tempHelperText={sharedTempHelperText}
@@ -1018,6 +1052,7 @@ export function PipelineConfigDrawer({
                 accent="indigo"
                 config={configB}
                 onChange={onChangeB}
+                models={models}
                 isParentChild={sharedIsParentChild}
                 modelSupportsTemp={modelASupportsTemp}
                 tempHelperText={sharedTempHelperText}
@@ -1102,6 +1137,7 @@ export function PipelineConfigDrawer({
                 accent="cyan"
                 config={configA}
                 onChange={onChangeA}
+                models={models}
                 isParentChild={sharedIsParentChild}
                 modelSupportsTemp={sharedTempSupported}
                 tempHelperText={sharedTempHelperText}
@@ -1194,6 +1230,7 @@ export function PipelineConfigDrawer({
                 accent="cyan"
                 config={configA}
                 onChange={onChangeA}
+                models={models}
                 isParentChild={strategyIsParentChild}
                 modelSupportsTemp={modelASupportsTemp}
                 tempHelperText={sharedTempHelperText}

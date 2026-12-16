@@ -247,6 +247,7 @@ export interface SidePipelineConfig {
   retrieval_mode: RetrievalMode;
   use_reranker: boolean;
   reranker_model: RerankerModel | null;
+  llm_reranker_model?: string | null;
   top_k: number;
   max_context_tokens: number | null;
   hydrate_parents: boolean;
@@ -329,6 +330,7 @@ export interface RetrievalTelemetry {
   reranker_enabled: boolean;
   rerank_candidates?: number;
   reranker_model?: string | null;
+  llm_reranker_model?: string | null;
   reranker_max_length?: number | null;
   rerank_timed_out?: boolean;
   strategy: string;

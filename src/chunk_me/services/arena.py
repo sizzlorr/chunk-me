@@ -169,6 +169,10 @@ def _ablation_diff_label(cfg_a: SidePipelineConfig, cfg_b: SidePipelineConfig) -
             return f"rerank({'on' if val_a else 'off'}_vs_{'on' if val_b else 'off'})"
         if key == "reranker_model":
             return f"reranker({val_a or 'default'}_vs_{val_b or 'default'})"
+        if key == "llm_reranker_model":
+            lbl_a = _short_model_name(str(val_a)) if val_a else "default"
+            lbl_b = _short_model_name(str(val_b)) if val_b else "default"
+            return f"reranker_llm({lbl_a}_vs_{lbl_b})"
         if key == "retrieval_mode":
             return f"retrieval({val_a}_vs_{val_b})"
         if key == "hydrate_parents":
@@ -231,6 +235,7 @@ def _resolve_effective_retrieval_params(
     min_cand = cfg.min_candidates if cfg.min_candidates is not None else default_min_cand
     rerank_pool: int | None = None
     effective_reranker_model: str | None = None
+    effective_llm_reranker_model: str | None = None
     if cfg.use_reranker:
         rerank_pool = (
             cfg.rerank_pool_size
@@ -242,11 +247,18 @@ def _resolve_effective_retrieval_params(
         effective_reranker_model = cfg.reranker_model or (
             default_reranker if isinstance(default_reranker, str) else "ms-marco-MiniLM-L-12-v2"
         )
+        if effective_reranker_model == "llm_listwise":
+            llm_resolver = getattr(retrieval_service, "resolve_default_llm_reranker_model", None)
+            default_llm_reranker = llm_resolver() if callable(llm_resolver) else None
+            effective_llm_reranker_model = cfg.llm_reranker_model or (
+                default_llm_reranker if isinstance(default_llm_reranker, str) else None
+            )
     return {
         "candidate_multiplier": cand_mult,
         "min_candidates": min_cand,
         "rerank_pool_size": rerank_pool,
         "reranker_model": effective_reranker_model,
+        "llm_reranker_model": effective_llm_reranker_model,
     }
 
 
@@ -307,6 +319,9 @@ def _flatten_side_config_metadata(
     dumped = cfg.model_dump(mode="json")
     if not cfg.use_reranker:
         dumped.pop("reranker_model", None)
+        dumped.pop("llm_reranker_model", None)
+    elif effective_retrieval.get("reranker_model") != "llm_listwise":
+        dumped.pop("llm_reranker_model", None)
     for key, val in effective_retrieval.items():
         if val is not None:
             dumped[key] = val
@@ -328,6 +343,7 @@ def _build_retrieval_span_input(
         "retrieval_mode": side_cfg.retrieval_mode,
         "use_reranker": side_cfg.use_reranker,
         "reranker_model": side_cfg.reranker_model,
+        "llm_reranker_model": side_cfg.llm_reranker_model,
         "max_context_tokens": side_cfg.max_context_tokens,
         "hydrate_parents": side_cfg.hydrate_parents,
         "rerank_target": side_cfg.rerank_target,
@@ -417,6 +433,7 @@ class ArenaService:
                 top_k=side_config.top_k,
                 use_reranker=side_config.use_reranker,
                 reranker_model=side_config.reranker_model,
+                llm_reranker_model=side_config.llm_reranker_model,
                 rrf_k=side_config.rrf_k,
                 retrieval_mode=side_config.retrieval_mode,
                 dense_weight=side_config.dense_weight,
