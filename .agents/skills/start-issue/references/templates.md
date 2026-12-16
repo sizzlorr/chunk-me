@@ -1,6 +1,6 @@
 # Feature Spec & Plan Templates
 
-Use these templates when creating `docs/features/<id>-<slug>/spec.md` and `docs/features/<id>-<slug>/plan.md` inside the feature worktree.
+Use these templates when creating `docs/features/<id>-<slug>/spec.md` and `docs/features/<id>-<slug>/plan.md` on the feature branch.
 
 ---
 

@@ -14,7 +14,7 @@ Adversarial dual-agent review workflow for `chunk_me`. Runs a Spec & Code Review
 
 ## Step 1 — Gather Review Context
 
-1. Confirm you are in the target feature worktree/branch (not `main`, unless reviewing uncommitted changes intentionally).
+1. Confirm you are on the target feature branch (not `main`, unless reviewing uncommitted changes intentionally).
 2. Inspect working tree state and branch diff:
    ```bash
    git status -sb
@@ -39,7 +39,7 @@ Define two read-only subagent types via `define_subagent` (both with `EnableWrit
 In **each round** (`round = 1..3`), launch **fresh** instances of **both** subagents **simultaneously** in the same turn using two parallel `invoke_subagent` calls (fresh instances ensure the updated diff is evaluated without anchoring on prior rounds).
 
 Provide each subagent with:
-- The worktree root path and branch name
+- The repository root path and branch name
 - Exact diff commands/files (`git diff main...HEAD`, plus any uncommitted files)
 - Paths to `spec.md`, `plan.md`, `AGENTS.md`, and (for `architecture-critic`) `.agents/skills/review/references/critic-rubric.md`
 - Required output schema per finding:
@@ -75,7 +75,7 @@ Once both `spec-code-reviewer` and `architecture-critic` report back:
   - If `round == 3`: **STOP** and escalate to the user with a structured unresolved-issues report (exact remaining findings, why they persisted after 3 rounds, and concrete options to resolve or waive). Do not loop past 3 rounds.
   - Otherwise (`round < 3`):
     1. Apply minimal, targeted fixes for all confirmed blocking issues, preserving existing docstrings/comments and avoiding speculative refactors.
-    2. Re-run **all** `AGENTS.md` quality gates inside the worktree:
+    2. Re-run **all** `AGENTS.md` quality gates in the repository root:
        ```bash
        uv run ruff check .
        uv run ruff format --check .

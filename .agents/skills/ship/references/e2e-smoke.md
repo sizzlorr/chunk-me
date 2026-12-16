@@ -1,6 +1,6 @@
 # Local E2E Smoke Suite (`chunk_me`)
 
-Run this procedure during `ship` Step 3 inside the feature worktree.
+Run this procedure during `ship` Step 3 from the repository root.
 
 ---
 
@@ -56,7 +56,7 @@ Do **not** assume ports `8000` or `5173` are free (developer dev servers may alr
        raise SystemExit('No free port in 8010..8099')
    "
    ```
-2. Apply migrations in the worktree:
+2. Apply migrations:
    ```bash
    uv run alembic upgrade head
    ```

@@ -16,7 +16,7 @@ Brings a completed feature branch (`feat/<id>-<slug>`) to the Pull Request stage
 
 ## Step 1 — Verify Plan Completeness & Branch Hygiene
 
-1. Confirm the active worktree/branch is a feature branch (never `main` or `staging`):
+1. Confirm the active branch is a feature branch (never `main` or `staging`):
    ```bash
    git branch --show-current
    git status -sb
@@ -88,29 +88,34 @@ git commit -m "docs(<id>): update DEV_LOG for ship"
 
 ## Step 5 — Merge into `staging` Safely
 
-Never force-push (`--force`) and never disturb a dirty primary checkout.
+Never force-push (`--force`) and never switch branches with a dirty working tree.
 
-1. Fetch remote state if `origin` is reachable:
+1. Confirm the working tree is clean (`git status --porcelain` is empty; Step 4 just committed `docs/DEV_LOG.md`).
+2. Fetch remote state if `origin` is reachable:
    ```bash
    git fetch origin
    ```
-2. Ensure a local `staging` branch exists:
-   - If `origin/staging` exists, create/update local `staging` from `origin/staging`.
-   - If neither local `staging` nor `origin/staging` exists, create `staging` from `main`:
+3. Check out `staging`:
+   - If local `staging` exists:
      ```bash
-     git branch staging main
+     git checkout staging
      ```
-3. Perform the merge inside a temporary sibling worktree so the primary checkout stays untouched:
-   ```bash
-   git worktree add ../chunk_me-worktrees/_staging-merge staging
-   ```
-   Inside `../chunk_me-worktrees/_staging-merge`:
+     (and fast-forward from `origin/staging` if reachable: `git merge --ff-only origin/staging`).
+   - Else if `origin/staging` exists:
+     ```bash
+     git checkout -b staging origin/staging
+     ```
+   - Else:
+     ```bash
+     git checkout -b staging main
+     ```
+4. Merge the feature branch into `staging`:
    ```bash
    git merge --no-ff "feat/<id>-<slug>" -m "chore(staging): merge feat/<id>-<slug>"
    ```
-4. Handle result:
-   - **On clean merge:** push `staging` (`git push -u origin staging`), then remove the temporary worktree (`git worktree remove ../chunk_me-worktrees/_staging-merge`).
-   - **On merge conflict:** immediately run `git merge --abort`, remove `../chunk_me-worktrees/_staging-merge`, do **not** push `staging`, record the conflicting files as a high-priority Remaining Action Item, and continue to Step 6.
+5. Handle result:
+   - **On clean merge:** push `staging` (`git push -u origin staging`), then switch back to the feature branch (`git checkout "feat/<id>-<slug>"`).
+   - **On merge conflict:** immediately run `git merge --abort`, switch back (`git checkout "feat/<id>-<slug>"`), do **not** push `staging`, record the conflicting files as a high-priority Remaining Action Item, and continue to Step 6.
 
 ---
 
@@ -140,7 +145,7 @@ Output a concise, factual report with three sections:
 
 1. **Where Everything Lives**
    - PR URL (or compare URL + ready-to-paste title/body)
-   - Feature branch (`feat/<id>-<slug>`) & worktree path (`../chunk_me-worktrees/<id>-<slug>`)
+   - Feature branch (`feat/<id>-<slug>`)
    - `staging` merge status (`merged & pushed`, `conflict aborted`, etc.)
    - Spec, plan, and dev log links (`spec.md`, `plan.md`, `docs/DEV_LOG.md`)
    - Summary of modified/added files
@@ -152,7 +157,7 @@ Output a concise, factual report with three sections:
    - Review and merge PR into `main` (if opened) or open PR via compare URL (if `gh` unavailable)
    - Any skipped E2E / `staging` conflict / `gh auth` setup steps
    - Any Alembic migrations (`alembic upgrade head`) or production env var updates needed before deploying
-   - Post-merge worktree cleanup command:
+   - Post-merge branch cleanup command:
      ```bash
-     git worktree remove ../chunk_me-worktrees/<id>-<slug>
+     git checkout main && git pull --ff-only && git branch -d "feat/<id>-<slug>"
      ```

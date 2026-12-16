@@ -2,7 +2,7 @@
 name: start-issue
 description: >-
   Starts a new feature or milestone in chunk_me by resolving a GitHub issue or
-  local milestone, creating an isolated sibling git worktree, confirming the
+  local milestone, creating an in-place feature git branch, confirming the
   objective in a single message, drafting committed spec and plan docs, and
   implementing through all quality gates without pausing between phases.
 ---
@@ -15,7 +15,7 @@ End-to-end feature kickoff and implementation workflow for `chunk_me`. Supports 
 
 - **Continuous execution:** Ask at most **one** upfront clarifying message (Step 3), then proceed continuously through Spec -> Plan -> Implementation -> Quality Gates -> Commit without pausing between phases.
 - **No feature flags:** Do **not** ask about, design, or introduce feature flags.
-- **Worktree isolation:** Do all feature reads, edits, tests, and commits inside the sibling worktree (`../chunk_me-worktrees/<id>-<slug>`), leaving the primary checkout clean on `main`.
+- **In-place branch workflow:** Do all feature reads, edits, tests, and commits directly in the repository checkout on branch `feat/<id>-<slug>` (do not create sibling worktrees). Ensure the working tree is clean before switching branches.
 - **Defer `docs/DEV_LOG.md`:** Do **not** edit `docs/DEV_LOG.md` during `start-issue`; that happens in `ship`.
 
 ---
@@ -44,26 +44,26 @@ Determine whether the user passed a **GitHub issue** or a **local milestone**:
 
 ---
 
-## Step 2 — Create Sibling Git Worktree & Bootstrap
+## Step 2 — Create Feature Branch & Verify Environment
 
-1. Compute:
-   - Branch: `feat/<id>-<slug>`
-   - Worktree path: `../chunk_me-worktrees/<id>-<slug>` (resolved relative to the primary repo root).
-2. Sync `main` safely if `origin` is reachable:
+1. Compute branch: `feat/<id>-<slug>`.
+2. Check working tree cleanliness first:
+   ```bash
+   git status -sb
+   ```
+   If unrelated uncommitted changes exist, halt and ask the user before switching branches.
+3. Sync `main` safely if `origin` is reachable:
    ```bash
    git fetch origin main
    ```
-3. Create the worktree and branch from `main` (or reuse if `../chunk_me-worktrees/<id>-<slug>` already exists on `feat/<id>-<slug>`):
+4. Create and check out the branch from `main` (or check out `feat/<id>-<slug>` if it already exists):
    ```bash
-   mkdir -p ../chunk_me-worktrees
-   git worktree add -b "feat/<id>-<slug>" "../chunk_me-worktrees/<id>-<slug>" main
+   git checkout -b "feat/<id>-<slug>" main
    ```
-4. Bootstrap the worktree so tests and builds work immediately:
-   - Copy `.env` from the primary checkout if present (never stage or commit `.env`).
-   - Copy `.cache/` from the primary checkout if present (avoids re-downloading FlashRank/tiktoken caches).
-   - Run `uv sync --frozen` inside the worktree.
-   - If `frontend/node_modules` is missing in the worktree and frontend changes or `npm run build` will run, run `npm ci` inside `<worktree>/frontend` (or symlink/install cleanly).
-5. Execute **all** remaining steps inside `<worktree>`.
+5. Verify the environment is ready:
+   - Ensure `.venv` is synced (`uv sync --frozen` if needed).
+   - If `frontend/node_modules` is missing and frontend changes or `npm run build` will run, run `npm ci` inside `frontend/`.
+6. Execute **all** remaining steps in the repository root on `feat/<id>-<slug>`.
 
 ---
 
@@ -82,7 +82,7 @@ Once the user responds, **do not pause again** until Step 6 finishes.
 
 ## Step 4 — Draft Committed Spec & Plan
 
-Inside `<worktree>`, create:
+In the repository root on `feat/<id>-<slug>`, create:
 - `docs/features/<id>-<slug>/spec.md`
 - `docs/features/<id>-<slug>/plan.md`
 
@@ -101,7 +101,7 @@ Use the structures in [references/templates.md](./references/templates.md). Ensu
 
 1. Implement every item in `docs/features/<id>-<slug>/plan.md` in order, writing unit and/or integration tests alongside the code.
 2. Check off completed items (`[x]`) in `docs/features/<id>-<slug>/plan.md` as you finish them.
-3. Run **all** `AGENTS.md` quality gates inside `<worktree>`:
+3. Run **all** `AGENTS.md` quality gates in the repository root:
    ```bash
    uv run ruff check .
    uv run ruff format --check .
@@ -115,14 +115,14 @@ Use the structures in [references/templates.md](./references/templates.md). Ensu
 
 ## Step 6 — Commit & Handoff
 
-1. Inspect `git status` inside `<worktree>` to verify no `.env`, caches, or stray files are staged.
+1. Inspect `git status` in the repository root to verify no `.env`, caches, or stray files are staged.
 2. Stage and commit `docs/features/<id>-<slug>/` and all implementation + test files on `feat/<id>-<slug>`:
    ```bash
    git add -A
    git commit -m "feat(<id>): <concise summary>"
    ```
 3. Report to the user:
-   - Worktree path and branch (`feat/<id>-<slug>`)
+   - Active branch (`feat/<id>-<slug>`)
    - Links to `spec.md` and `plan.md`
    - Exact verification commands run and their observed results
-   - Next step recommendation: run the `review` skill inside the worktree.
+   - Next step recommendation: run the `review` skill on `feat/<id>-<slug>`.
