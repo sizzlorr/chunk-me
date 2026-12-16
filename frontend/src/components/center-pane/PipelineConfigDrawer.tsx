@@ -97,11 +97,12 @@ function StyledSelect({
   children,
   ...props
 }: SelectHTMLAttributes<HTMLSelectElement> & { focusCls: string; diffCls?: string }) {
+  const borderCls = diffCls || "border-slate-800";
   return (
     <div className="relative">
       <select
         {...props}
-        className={`h-8 w-full appearance-none rounded-lg border border-slate-800 bg-slate-900 pl-2.5 pr-7 text-xs text-slate-100 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 ${focusCls} ${diffCls} ${className}`}
+        className={`h-8 w-full appearance-none rounded-lg border bg-slate-900 pl-2.5 pr-7 text-xs text-slate-100 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 ${borderCls} ${focusCls} ${className}`}
       >
         {children}
       </select>
@@ -245,26 +246,30 @@ function PipelineSettingsPanel({
   const badgeCls = isSideB
     ? "border-indigo-500/35 bg-indigo-500/15 text-indigo-200"
     : "border-cyan-500/35 bg-cyan-500/15 text-cyan-200";
-  const inputCls = `h-8 w-full rounded-lg border border-slate-800 bg-slate-900 px-2.5 text-xs text-slate-100 placeholder:text-slate-600 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 ${focusCls}`;
+  const headerRuleCls = isSideB ? "bg-indigo-500/25" : "bg-cyan-500/25";
+  const inputCls = `h-8 w-full rounded-lg border bg-slate-900 px-2.5 text-xs text-slate-100 placeholder:text-slate-600 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 ${focusCls}`;
+  const sectionCardCls = `rounded-xl border bg-slate-950/70 p-2.5 ${borderCls}`;
 
-  const diff = (changed: boolean) => diffRingClass(Boolean(otherConfig && changed), accent);
+  const diff = (changed: boolean) =>
+    diffRingClass(Boolean(otherConfig && changed), accent) || "border-slate-800";
   const advModifiedCount = countAdvancedOverrides(config, isParentChild);
 
   return (
-    <div className={`space-y-3 rounded-xl border bg-slate-950/70 p-2.5 ${borderCls}`}>
+    <div className="space-y-2.5">
       {sideLabel && (
-        <div className="flex items-center justify-between gap-2 border-b border-slate-800/80 pb-2">
+        <div className="flex items-center gap-2 px-0.5">
           <span
-            className={`rounded border px-1.5 py-0.5 font-mono text-[11px] font-semibold uppercase ${badgeCls}`}
+            className={`shrink-0 rounded border px-1.5 py-0.5 font-mono text-[11px] font-semibold uppercase ${badgeCls}`}
           >
             {sideLabel}
           </span>
+          <span aria-hidden="true" className={`h-px flex-1 ${headerRuleCls}`} />
         </div>
       )}
 
       {/* Group 1: Retrieval */}
-      <div className="space-y-2">
-        <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+      <div className={`space-y-2.5 ${sectionCardCls}`}>
+        <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
           Retrieval
         </div>
 
@@ -323,7 +328,7 @@ function PipelineSettingsPanel({
           </label>
         </div>
 
-        <div className="space-y-2 pt-0.5">
+        <div className="space-y-2 border-t border-dashed border-slate-800/90 pt-2.5">
           <CheckboxRow
             label="Rerank Passages"
             tooltip="Re-score initial search matches with a cross-encoder or LLM listwise reranker to push the strongest passages to the top."
@@ -336,7 +341,7 @@ function PipelineSettingsPanel({
             onChange={(next) => onChange({ ...config, use_reranker: next })}
           />
 
-          <div className="grid grid-cols-1 gap-2 border-l-2 border-slate-800 pl-3 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             <label className="block space-y-1 text-xs text-slate-400">
               <Tooltip
                 align="left"
@@ -404,55 +409,55 @@ function PipelineSettingsPanel({
               />
             </div>
           </div>
+        </div>
 
-          <div className="grid grid-cols-1 gap-2 rounded-lg border border-slate-800/80 bg-slate-900/40 p-2 sm:grid-cols-2 sm:items-end">
-            <CheckboxRow
-              label="Parent Hydration"
-              tooltip={`Expand matched child snippets to their full parent passage before sending to the AI.${!isParentChild ? " Requires a Parent-Child index." : ""}`}
-              tooltipAlign="left"
-              value={config.hydrate_parents}
-              ariaLabel="Toggle Parent Hydration"
-              disabled={disabled || !isParentChild}
-              accent={accent}
-              highlighted={
-                otherConfig !== undefined && config.hydrate_parents !== otherConfig.hydrate_parents
+        <div className="grid grid-cols-1 gap-2 border-t border-dashed border-slate-800/90 pt-2.5 sm:grid-cols-2 sm:items-end">
+          <CheckboxRow
+            label="Parent Hydration"
+            tooltip={`Expand matched child snippets to their full parent passage before sending to the AI.${!isParentChild ? " Requires a Parent-Child index." : ""}`}
+            tooltipAlign="left"
+            value={config.hydrate_parents}
+            ariaLabel="Toggle Parent Hydration"
+            disabled={disabled || !isParentChild}
+            accent={accent}
+            highlighted={
+              otherConfig !== undefined && config.hydrate_parents !== otherConfig.hydrate_parents
+            }
+            onChange={(next) => onChange({ ...config, hydrate_parents: next })}
+          />
+
+          <label className="space-y-1 text-xs text-slate-400">
+            <Tooltip
+              align="right"
+              position="top"
+              focusable={false}
+              content={`Whether FlashRank scores concise child snippets before hydration (recommended) or full parent passages.${!isParentChild ? " Requires a Parent-Child index." : ""}`}
+            >
+              <span className="cursor-help transition-colors hover:text-slate-200">
+                Rerank Target
+              </span>
+            </Tooltip>
+            <StyledSelect
+              focusCls={focusCls}
+              diffCls={diff(
+                otherConfig !== undefined && config.rerank_target !== otherConfig.rerank_target
+              )}
+              value={config.rerank_target}
+              disabled={disabled || !isParentChild || !config.use_reranker || !config.hydrate_parents}
+              onChange={(event) =>
+                onChange({ ...config, rerank_target: event.target.value as RerankTarget })
               }
-              onChange={(next) => onChange({ ...config, hydrate_parents: next })}
-            />
-
-            <label className="space-y-1 text-xs text-slate-400">
-              <Tooltip
-                align="right"
-                position="top"
-                focusable={false}
-                content={`Whether FlashRank scores concise child snippets before hydration (recommended) or full parent passages.${!isParentChild ? " Requires a Parent-Child index." : ""}`}
-              >
-                <span className="cursor-help transition-colors hover:text-slate-200">
-                  Rerank Target
-                </span>
-              </Tooltip>
-              <StyledSelect
-                focusCls={focusCls}
-                diffCls={diff(
-                  otherConfig !== undefined && config.rerank_target !== otherConfig.rerank_target
-                )}
-                value={config.rerank_target}
-                disabled={disabled || !isParentChild || !config.use_reranker || !config.hydrate_parents}
-                onChange={(event) =>
-                  onChange({ ...config, rerank_target: event.target.value as RerankTarget })
-                }
-              >
-                <option value="child">Child → Parent</option>
-                <option value="parent">Parent Passage</option>
-              </StyledSelect>
-            </label>
-          </div>
+            >
+              <option value="child">Child → Parent</option>
+              <option value="parent">Parent Passage</option>
+            </StyledSelect>
+          </label>
         </div>
       </div>
 
       {/* Group 2: Prompt & Context */}
-      <div className="space-y-2 border-t border-slate-800/70 pt-2.5">
-        <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+      <div className={`space-y-2.5 ${sectionCardCls}`}>
+        <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
           Prompt &amp; Context
         </div>
 
@@ -525,7 +530,7 @@ function PipelineSettingsPanel({
           </label>
         </div>
 
-        <div className="grid grid-cols-2 gap-2 pt-0.5">
+        <div className="grid grid-cols-2 gap-2 border-t border-dashed border-slate-800/90 pt-2">
           <CheckboxRow
             label="Strict Citations"
             tooltip="Require inline [1] citations on every claim. Turn off to let the model write freely without citation markers."
@@ -557,8 +562,8 @@ function PipelineSettingsPanel({
       </div>
 
       {/* Group 3: Generation */}
-      <div className="space-y-2 border-t border-slate-800/70 pt-2.5">
-        <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+      <div className={`space-y-2.5 ${sectionCardCls}`}>
+        <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
           Generation
         </div>
 
@@ -631,12 +636,12 @@ function PipelineSettingsPanel({
       </div>
 
       {/* Group 4: Inline Collapsible Advanced Search Tuning */}
-      <div className="border-t border-slate-800/70 pt-2">
+      <div className={sectionCardCls}>
         <button
           type="button"
           aria-expanded={showAdvanced}
           onClick={onToggleAdvanced}
-          className="flex w-full items-center justify-between gap-2 rounded-lg px-1 py-1 text-left text-xs font-medium text-slate-400 transition hover:bg-slate-900/70 hover:text-slate-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500/60"
+          className="flex w-full items-center justify-between gap-2 rounded-md py-0.5 text-left text-xs font-medium text-slate-400 transition hover:text-slate-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500/60"
         >
           <span className="inline-flex items-center gap-1.5">
             <ChevronDown
@@ -654,7 +659,7 @@ function PipelineSettingsPanel({
         </button>
 
         {showAdvanced && (
-          <div className="mt-2 space-y-2.5">
+          <div className="mt-2.5 space-y-2.5 border-t border-dashed border-slate-800/90 pt-2.5">
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
               <label className="space-y-1 text-xs text-slate-400">
                 <Tooltip
@@ -867,7 +872,7 @@ function PipelineSettingsPanel({
               </label>
             </div>
 
-            <div className="grid grid-cols-2 items-end gap-2">
+            <div className="grid grid-cols-2 items-end gap-2 border-t border-dashed border-slate-800/90 pt-2.5">
               <label className="space-y-1 text-xs text-slate-400">
                 <Tooltip
                   align="left"
@@ -912,7 +917,7 @@ function PipelineSettingsPanel({
               />
             </div>
 
-            <div className="space-y-1 pt-0.5">
+            <div className="space-y-1 border-t border-dashed border-slate-800/90 pt-2.5">
               <label className="space-y-1 text-xs text-slate-400">
                 <Tooltip
                   align="left"
@@ -1254,7 +1259,7 @@ export function PipelineConfigDrawer({
               )}
             </div>
 
-            <div className="grid grid-cols-1 gap-2.5 xl:grid-cols-2">
+            <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
               <PipelineSettingsPanel
                 sideLabel="Side A"
                 accent="cyan"
@@ -1289,7 +1294,7 @@ export function PipelineConfigDrawer({
 
         {mode === "model_comparison" && (
           <>
-            <div className="grid grid-cols-1 gap-2.5 xl:grid-cols-2">
+            <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
               <div className="space-y-2 rounded-xl border border-cyan-500/25 bg-slate-950/70 p-2.5">
                 <div className="flex items-center justify-between gap-2 border-b border-slate-800/80 pb-1.5">
                   <span className="rounded border border-cyan-500/35 bg-cyan-500/15 px-1.5 py-0.5 font-mono text-[11px] font-semibold uppercase text-cyan-200">
@@ -1331,11 +1336,15 @@ export function PipelineConfigDrawer({
               </div>
             </div>
 
-            <div className="space-y-2 rounded-xl border border-slate-800/90 bg-slate-950/50 p-2.5">
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+            <div className="flex items-center gap-2 px-0.5 pt-0.5">
+              <div className="inline-flex shrink-0 items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
                 <Lock className="h-3 w-3 text-cyan-400" />
                 <span>Shared Baseline &amp; Pipeline Settings</span>
               </div>
+              <span aria-hidden="true" className="h-px flex-1 bg-slate-800/90" />
+            </div>
+
+            <div className="rounded-xl border border-slate-800/80 bg-slate-950/70 p-2.5">
               <label className="block space-y-1 text-xs text-slate-400">
                 <span className="block">Shared Chunking Index</span>
                 <StyledSelect
@@ -1356,26 +1365,26 @@ export function PipelineConfigDrawer({
                   )}
                 </StyledSelect>
               </label>
-
-              <PipelineSettingsPanel
-                accent="cyan"
-                config={configA}
-                onChange={onChangeA}
-                models={models}
-                isParentChild={sharedIsParentChild}
-                modelSupportsTemp={sharedTempSupported}
-                tempHelperText={sharedTempHelperText}
-                disabled={disabled}
-                showAdvanced={showAdvanced}
-                onToggleAdvanced={() => setShowAdvanced((prev) => !prev)}
-              />
             </div>
+
+            <PipelineSettingsPanel
+              accent="cyan"
+              config={configA}
+              onChange={onChangeA}
+              models={models}
+              isParentChild={sharedIsParentChild}
+              modelSupportsTemp={sharedTempSupported}
+              tempHelperText={sharedTempHelperText}
+              disabled={disabled}
+              showAdvanced={showAdvanced}
+              onToggleAdvanced={() => setShowAdvanced((prev) => !prev)}
+            />
           </>
         )}
 
         {mode === "strategy_comparison" && (
           <>
-            <div className="grid grid-cols-1 gap-2.5 xl:grid-cols-2">
+            <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
               <div className="space-y-2 rounded-xl border border-cyan-500/25 bg-slate-950/70 p-2.5">
                 <div className="flex items-center justify-between gap-2 border-b border-slate-800/80 pb-1.5">
                   <span className="rounded border border-cyan-500/35 bg-cyan-500/15 px-1.5 py-0.5 font-mono text-[11px] font-semibold uppercase text-cyan-200">
@@ -1433,11 +1442,15 @@ export function PipelineConfigDrawer({
               </div>
             </div>
 
-            <div className="space-y-2 rounded-xl border border-slate-800/90 bg-slate-950/50 p-2.5">
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+            <div className="flex items-center gap-2 px-0.5 pt-0.5">
+              <div className="inline-flex shrink-0 items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
                 <Lock className="h-3 w-3 text-cyan-400" />
                 <span>Shared Baseline &amp; Pipeline Settings</span>
               </div>
+              <span aria-hidden="true" className="h-px flex-1 bg-slate-800/90" />
+            </div>
+
+            <div className="rounded-xl border border-slate-800/80 bg-slate-950/70 p-2.5">
               <div className="space-y-1 text-xs text-slate-400">
                 <span className="block">Shared Model</span>
                 <ModelSelect
@@ -1450,20 +1463,20 @@ export function PipelineConfigDrawer({
                   onChange={onModelAChange}
                 />
               </div>
-
-              <PipelineSettingsPanel
-                accent="cyan"
-                config={configA}
-                onChange={onChangeA}
-                models={models}
-                isParentChild={strategyIsParentChild}
-                modelSupportsTemp={modelASupportsTemp}
-                tempHelperText={sharedTempHelperText}
-                disabled={disabled}
-                showAdvanced={showAdvanced}
-                onToggleAdvanced={() => setShowAdvanced((prev) => !prev)}
-              />
             </div>
+
+            <PipelineSettingsPanel
+              accent="cyan"
+              config={configA}
+              onChange={onChangeA}
+              models={models}
+              isParentChild={strategyIsParentChild}
+              modelSupportsTemp={modelASupportsTemp}
+              tempHelperText={sharedTempHelperText}
+              disabled={disabled}
+              showAdvanced={showAdvanced}
+              onToggleAdvanced={() => setShowAdvanced((prev) => !prev)}
+            />
           </>
         )}
       </div>
