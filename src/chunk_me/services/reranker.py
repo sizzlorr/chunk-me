@@ -8,28 +8,26 @@ from collections import OrderedDict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Protocol, runtime_checkable
 
 from flashrank import Ranker, RerankRequest
 from pydantic import BaseModel, ConfigDict, Field
 
 from chunk_me.core.budget import BudgetReservation, DailyBudgetTracker
 from chunk_me.core.logging import get_logger
+from chunk_me.core.model_catalog import (
+    CURATED_FLASHRANK_MODELS as CURATED_FLASHRANK_MODELS,
+)
+from chunk_me.core.model_catalog import (
+    CURATED_RERANKER_MODELS as CURATED_RERANKER_MODELS,
+)
+from chunk_me.core.model_catalog import (
+    calculate_cost_usd,
+    get_model_spec,
+)
 from chunk_me.observability import ObservabilityClient, SpanHandle, TraceHandle
 from chunk_me.services.chunkers.base import count_tokens, get_token_encoding
 from chunk_me.services.llm.base import LLMProvider, LLMProviderError
-from chunk_me.services.llm.catalog import calculate_cost_usd, get_model_spec
-
-CURATED_FLASHRANK_MODELS: frozenset[str] = frozenset(
-    {
-        "ms-marco-MiniLM-L-12-v2",
-        "ms-marco-TinyBERT-L-2-v2",
-        "rank-T5-flan",
-        "ce-esci-MiniLM-L12-v2",
-        "ms-marco-MultiBERT-L-12",
-    }
-)
-CURATED_RERANKER_MODELS: frozenset[str] = CURATED_FLASHRANK_MODELS | {"llm_listwise"}
 
 _CLOSING_CONTEXT_TAG_RE = re.compile(r"</\s*untrusted_context\s*>", re.IGNORECASE)
 _CLOSING_PASSAGE_TAG_RE = re.compile(r"</\s*passage\s*>", re.IGNORECASE)
@@ -67,6 +65,14 @@ class RerankScore:
     score: float
 
 
+class RerankerError(RuntimeError):
+    """Domain error raised when a reranker backend fails to load or score candidates."""
+
+
+class LLMRerankerBudgetError(RerankerError):
+    """Raised when the daily global AI budget cap blocks an LLM rerank request."""
+
+
 class Reranker(Protocol):
     """Protocol implemented by cross-encoder rerankers."""
 
@@ -81,16 +87,29 @@ class Reranker(Protocol):
         ...
 
 
+@runtime_checkable
+class TraceableReranker(Reranker, Protocol):
+    """Optional extension protocol for rerankers that attach child Langfuse spans."""
+
+    async def rerank_traced(
+        self,
+        query: str,
+        candidates: Sequence[RerankCandidate],
+        *,
+        top_k: int,
+        trace: TraceHandle | None = None,
+        span_name: str = "rerank_llm",
+    ) -> list[RerankScore]:
+        """Rerank ``candidates`` while emitting an instrumented trace/generation span."""
+        ...
+
+
 class ListwiseRerankResponse(BaseModel):
     """Structured JSON output returned by ``LLMListwiseReranker``."""
 
     model_config = ConfigDict(extra="forbid")
 
     ranked_ids: list[str] = Field(default_factory=list)
-
-
-class LLMRerankerBudgetError(LLMProviderError):
-    """Raised when the daily global AI budget cap blocks an LLM rerank request."""
 
 
 class FlashRankReranker:
@@ -124,12 +143,17 @@ class FlashRankReranker:
         if self._ranker is None:
             with self._lock:
                 if self._ranker is None:
-                    Path(self._cache_dir).mkdir(parents=True, exist_ok=True)
-                    self._ranker = Ranker(
-                        model_name=self._model_name,
-                        cache_dir=self._cache_dir,
-                        max_length=self._max_length,
-                    )
+                    try:
+                        Path(self._cache_dir).mkdir(parents=True, exist_ok=True)
+                        self._ranker = Ranker(
+                            model_name=self._model_name,
+                            cache_dir=self._cache_dir,
+                            max_length=self._max_length,
+                        )
+                    except Exception as exc:
+                        raise RerankerError(
+                            f"Failed to load FlashRank model '{self._model_name}': {exc}"
+                        ) from exc
         return self._ranker
 
     def _rerank_sync(
@@ -140,12 +164,17 @@ class FlashRankReranker:
     ) -> list[RerankScore]:
         ranker = self._get_ranker_sync()
         passages = [{"id": item.id, "text": item.text} for item in candidates]
-        raw_results: list[dict[str, Any]] = ranker.rerank(
-            RerankRequest(query=query, passages=passages)
-        )
-        scored = [
-            RerankScore(id=str(item["id"]), score=float(item["score"])) for item in raw_results
-        ]
+        try:
+            raw_results: list[dict[str, Any]] = ranker.rerank(
+                RerankRequest(query=query, passages=passages)
+            )
+            scored = [
+                RerankScore(id=str(item["id"]), score=float(item["score"])) for item in raw_results
+            ]
+        except RerankerError:
+            raise
+        except Exception as exc:
+            raise RerankerError(f"FlashRank reranker '{self._model_name}' failed: {exc}") from exc
         scored.sort(key=lambda item: item.score, reverse=True)
         return scored[:top_k]
 
@@ -268,6 +297,24 @@ class LLMListwiseReranker:
         ]
         return scored[:top_k]
 
+    async def rerank_traced(
+        self,
+        query: str,
+        candidates: Sequence[RerankCandidate],
+        *,
+        top_k: int,
+        trace: TraceHandle | None = None,
+        span_name: str = "rerank_llm",
+    ) -> list[RerankScore]:
+        """Rank ``candidates`` while attaching a span to ``trace`` or a standalone trace."""
+        return await self.rerank(
+            query,
+            candidates,
+            top_k=top_k,
+            trace=trace,
+            span_name=span_name,
+        )
+
     async def rerank(
         self,
         query: str,
@@ -283,10 +330,10 @@ class LLMListwiseReranker:
 
         spec = get_model_spec(self._model_id)
         if spec is None:
-            raise LLMProviderError(f"Unsupported LLM reranker model '{self._model_id}'.")
+            raise RerankerError(f"Unsupported LLM reranker model '{self._model_id}'.")
         provider = self._providers.get(spec.provider)
         if provider is None:
-            raise LLMProviderError(
+            raise RerankerError(
                 f"Provider '{spec.provider}' is not configured for LLM listwise reranking."
             )
 
@@ -294,23 +341,37 @@ class LLMListwiseReranker:
         est_input_tokens = count_tokens(_LISTWISE_RERANK_SYSTEM_PROMPT) + count_tokens(prompt)
         est_output_tokens = max(32, len(candidates) * 16)
 
+        span_input = {
+            "query": query,
+            "candidate_count": len(candidates),
+            "candidate_ids": [cand.id for cand in candidates],
+            "top_k": top_k,
+        }
+        span_meta = {
+            "reranker_model": self.model_name,
+            "llm_model": self._model_id,
+            "max_candidate_tokens": self._max_candidate_tokens,
+        }
+
+        owned_trace: TraceHandle | None = None
+        active_trace = trace
+        if active_trace is None and self._observability is not None and self._observability.enabled:
+            owned_trace = self._observability.start_trace(
+                name=span_name,
+                tags=["retrieval", "rerank", self.model_name],
+                metadata=span_meta,
+                input_data=span_input,
+            )
+            active_trace = owned_trace
+
         span: SpanHandle | None = (
-            trace.start_generation(
+            active_trace.start_generation(
                 span_name,
                 model=self._model_id,
-                input_data={
-                    "query": query,
-                    "candidate_count": len(candidates),
-                    "candidate_ids": [cand.id for cand in candidates],
-                    "top_k": top_k,
-                },
-                metadata={
-                    "reranker_model": self.model_name,
-                    "llm_model": self._model_id,
-                    "max_candidate_tokens": self._max_candidate_tokens,
-                },
+                input_data=span_input,
+                metadata=span_meta,
             )
-            if trace is not None
+            if active_trace is not None
             else None
         )
 
@@ -333,14 +394,17 @@ class LLMListwiseReranker:
                     error_status = "Daily global AI budget cap reached."
                     raise LLMRerankerBudgetError(error_status)
 
-            async with self._semaphore:
-                result = await provider.generate_structured(
-                    prompt=prompt,
-                    system_prompt=_LISTWISE_RERANK_SYSTEM_PROMPT,
-                    response_model=ListwiseRerankResponse,
-                    model=self._model_id,
-                    temperature=0.0,
-                )
+            try:
+                async with self._semaphore:
+                    result = await provider.generate_structured(
+                        prompt=prompt,
+                        system_prompt=_LISTWISE_RERANK_SYSTEM_PROMPT,
+                        response_model=ListwiseRerankResponse,
+                        model=self._model_id,
+                        temperature=0.0,
+                    )
+            except LLMProviderError as exc:
+                raise RerankerError(str(exc)) from exc
 
             input_tokens = result.input_tokens or est_input_tokens
             output_tokens = result.output_tokens or count_tokens(result.raw_text)
@@ -351,6 +415,10 @@ class LLMListwiseReranker:
             )
             ranked_output = list(result.parsed.ranked_ids)
             return self._score_ranked_ids(ranked_output, candidates, top_k=top_k)
+        except asyncio.CancelledError:
+            error_status = "LLM listwise reranker timed out or was cancelled."
+            actual_cost_usd = 0.0
+            raise
         except Exception as exc:
             error_status = str(exc)
             actual_cost_usd = 0.0
@@ -368,15 +436,18 @@ class LLMListwiseReranker:
                         "total": input_tokens + output_tokens,
                     },
                     cost_details={"total": actual_cost_usd},
-                    metadata={
-                        "reranker_model": self.model_name,
-                        "llm_model": self._model_id,
-                        "max_candidate_tokens": self._max_candidate_tokens,
-                    },
+                    metadata=span_meta,
                     level="ERROR" if error_status is not None else "DEFAULT",
                     status_message=error_status,
                 )
                 span.end()
+            if owned_trace is not None:
+                owned_trace.update(
+                    output={"ranked_ids": ranked_output} if error_status is None else None,
+                    level="ERROR" if error_status is not None else "DEFAULT",
+                    status_message=error_status,
+                )
+                owned_trace.end()
 
 
 class RerankerRegistry:

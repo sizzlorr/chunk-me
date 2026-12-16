@@ -92,7 +92,12 @@ function RetrievalWaterfallRow({
 }) {
   const safeMax = Math.max(1, maxTotalMs);
   const barScalePct = Math.min(100, Math.max(8, (telemetry.total_ms / safeMax) * 100));
-  const showRerankStage = telemetry.reranker_enabled || Boolean(telemetry.rerank_timed_out);
+  const rerankFallbackError =
+    !telemetry.reranker_enabled &&
+    !telemetry.rerank_timed_out &&
+    (telemetry.rerank_candidates ?? 0) > 0;
+  const showRerankStage =
+    telemetry.reranker_enabled || Boolean(telemetry.rerank_timed_out) || rerankFallbackError;
   const stageSum = Math.max(
     1,
     telemetry.embed_ms +
@@ -129,7 +134,9 @@ function RetrievalWaterfallRow({
           {showRerankStage && telemetry.rerank_ms > 0 && (
             <div
               className={`h-full border-l border-slate-950/60 ${
-                telemetry.rerank_timed_out ? "bg-rose-400/80" : "bg-amber-400"
+                telemetry.rerank_timed_out || rerankFallbackError
+                  ? "bg-rose-400/80"
+                  : "bg-amber-400"
               }`}
               style={{ width: `${rerankPct}%`, minWidth: "3px" }}
             />
@@ -190,6 +197,11 @@ function RetrievalWaterfallRow({
             {telemetry.reranker_model ? ` · ${formatRerankerModelShort(telemetry.reranker_model)}` : ""} · RRF fallback
           </span>
         )}
+        {rerankFallbackError && (
+          <span className="rounded border border-rose-500/40 bg-rose-500/15 px-1.5 py-0.5 text-[11px] font-medium text-rose-200">
+            Rerank fallback ({formatRerankerModelShort(telemetry.reranker_model)}) · RRF
+          </span>
+        )}
       </div>
 
       <Tooltip
@@ -205,7 +217,9 @@ function RetrievalWaterfallRow({
             ? ` → Reranked ${telemetry.rerank_candidates}`
             : telemetry.rerank_timed_out && (telemetry.rerank_candidates ?? 0) > 0
               ? ` → Rerank timeout (${telemetry.rerank_candidates} pool)`
-              : ""}
+              : rerankFallbackError
+                ? ` → Rerank fallback (${telemetry.rerank_candidates} pool)`
+                : ""}
           {telemetry.context_tokens && telemetry.context_tokens > 0
             ? ` · ${telemetry.context_tokens} tok`
             : ""}

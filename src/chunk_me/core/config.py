@@ -10,6 +10,8 @@ from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 from sqlalchemy.engine.url import make_url
 
+from chunk_me.core.model_catalog import FlashRankModel, get_model_spec
+
 
 class Settings(BaseSettings):
     """Typed runtime configuration validated at application startup."""
@@ -70,7 +72,7 @@ class Settings(BaseSettings):
     embedding_timeout_seconds: float = Field(default=30.0, gt=0.0)
 
     # Hybrid Retrieval & FlashRank Reranking (Milestone 3 & Milestone 16)
-    flashrank_model_name: str = "ms-marco-MiniLM-L-12-v2"
+    flashrank_model_name: FlashRankModel = "ms-marco-MiniLM-L-12-v2"
     flashrank_cache_dir: str = ".cache/flashrank"
     flashrank_max_length: int = Field(default=512, ge=64, le=2048)
     flashrank_timeout_seconds: float = Field(default=8.0, gt=0.0)
@@ -157,8 +159,6 @@ class Settings(BaseSettings):
     @classmethod
     def validate_llm_reranker_model(cls, value: str) -> str:
         """Validate that the configured LLM listwise reranker belongs to ``MODEL_CATALOG``."""
-        from chunk_me.services.llm.catalog import get_model_spec
-
         if get_model_spec(value) is None:
             raise ValueError(f"Unsupported llm_reranker_model '{value}'.")
         return value

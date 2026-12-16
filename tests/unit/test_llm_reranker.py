@@ -14,13 +14,18 @@ from chunk_me.db.models import DocumentIndex
 from chunk_me.observability import ObservabilityClient, SpanHandle, TraceHandle
 from chunk_me.services.llm.base import LLMProviderError, LLMResult
 from chunk_me.services.reranker import (
+    FlashRankReranker,
     ListwiseRerankResponse,
     LLMListwiseReranker,
     LLMRerankerBudgetError,
     RerankCandidate,
     RerankerRegistry,
 )
-from chunk_me.services.retrieval import FusedCandidate, HybridRetrievalService
+from chunk_me.services.retrieval import (
+    FusedCandidate,
+    HybridRetrievalService,
+    ParentChunkData,
+)
 from tests.conftest import FakeRedis
 
 
@@ -100,6 +105,8 @@ class _RecordingTrace(TraceHandle):
     def __init__(self) -> None:
         super().__init__(None, None)
         self.generations: list[_RecordingSpan] = []
+        self.updates: list[dict[str, Any]] = []
+        self.ended = False
 
     def start_generation(
         self,
@@ -112,6 +119,37 @@ class _RecordingTrace(TraceHandle):
         span = _RecordingSpan(name, model, input_data, metadata)
         self.generations.append(span)
         return span
+
+    def update(self, **kwargs: Any) -> None:
+        self.updates.append(kwargs)
+
+    def end(self) -> None:
+        self.ended = True
+
+
+class _SpyObservability(ObservabilityClient):
+    def __init__(self) -> None:
+        super().__init__(None)
+        self.traces: list[_RecordingTrace] = []
+
+    @property
+    def enabled(self) -> bool:
+        return True
+
+    def start_trace(
+        self,
+        *,
+        name: str,
+        session_id: str | None = None,
+        user_id: str | None = None,
+        tags: list[str] | None = None,
+        metadata: dict[str, Any] | None = None,
+        input_data: Any = None,
+    ) -> TraceHandle:
+        _ = (name, session_id, user_id, tags, metadata, input_data)
+        trace = _RecordingTrace()
+        self.traces.append(trace)
+        return trace
 
 
 class _DummyEmbeddingProvider:
@@ -227,6 +265,31 @@ async def test_llm_reranker_budget_reserve_reconcile_and_langfuse_span(
     assert trace.generations[-1].updates[-1]["level"] == "ERROR"
 
 
+async def test_llm_reranker_creates_standalone_trace_when_trace_is_none() -> None:
+    obs = _SpyObservability()
+    provider = _FakeLLMProvider(ranked_ids=["c2", "c1"], input_tokens=200, output_tokens=30)
+    reranker = LLMListwiseReranker(
+        providers={"gemini": provider},
+        model_id="gemini-3.5-flash-lite",
+        observability=obs,
+    )
+
+    scores = await reranker.rerank(
+        "standalone /retrieve query",
+        [RerankCandidate(id="c1", text="alpha"), RerankCandidate(id="c2", text="beta")],
+        top_k=2,
+    )
+
+    assert [s.id for s in scores] == ["c2", "c1"]
+    assert len(obs.traces) == 1
+    owned = obs.traces[0]
+    assert owned.ended is True
+    assert owned.updates[-1]["level"] == "DEFAULT"
+    assert len(owned.generations) == 1
+    assert owned.generations[0].ended is True
+    assert owned.generations[0].updates[-1]["level"] == "DEFAULT"
+
+
 async def test_llm_reranker_enforces_semaphore_concurrency() -> None:
     provider = _FakeLLMProvider(ranked_ids=["c1"], delay_seconds=0.03)
     reranker = LLMListwiseReranker(providers={"gemini": provider}, concurrency=2)
@@ -238,9 +301,16 @@ async def test_llm_reranker_enforces_semaphore_concurrency() -> None:
 
 
 class _StubRetrievalService(HybridRetrievalService):
-    def __init__(self, pool: list[FusedCandidate], **kwargs: Any) -> None:
+    def __init__(
+        self,
+        pool: list[FusedCandidate],
+        *,
+        parents: dict[Any, ParentChunkData] | None = None,
+        **kwargs: Any,
+    ) -> None:
         super().__init__(**kwargs)
         self._pool = pool
+        self._parents = parents or {}
 
     async def _load_authorized_index(
         self,
@@ -255,8 +325,17 @@ class _StubRetrievalService(HybridRetrievalService):
             id=index_id,
             document_id=document_id,
             config_hash="c" * 64,
-            strategy="recursive",
-            config={"strategy": "recursive", "chunk_size": 512, "chunk_overlap": 64},
+            strategy="parent_child" if self._parents else "recursive",
+            config=(
+                {
+                    "strategy": "parent_child",
+                    "parent_chunk_size": 1000,
+                    "child_chunk_size": 250,
+                    "child_overlap": 25,
+                }
+                if self._parents
+                else {"strategy": "recursive", "chunk_size": 512, "chunk_overlap": 64}
+            ),
             status="ready",
             total_chunks=len(self._pool),
             embedded_chunks=len(self._pool),
@@ -277,11 +356,13 @@ class _StubRetrievalService(HybridRetrievalService):
         return self._pool[:candidate_k]
 
     async def _fetch_parents(self, session: AsyncSession, parent_ids: set[Any]) -> dict[Any, Any]:
-        _ = (session, parent_ids)
-        return {}
+        _ = session
+        return {pid: self._parents[pid] for pid in parent_ids if pid in self._parents}
 
 
-async def test_retrieval_falls_back_to_rrf_on_llm_reranker_timeout_and_error() -> None:
+async def test_retrieval_falls_back_to_rrf_on_llm_reranker_timeout_and_error(
+    fake_redis: FakeRedis,
+) -> None:
     c1 = FusedCandidate(
         chunk_id=uuid4(),
         parent_chunk_id=None,
@@ -309,18 +390,20 @@ async def test_retrieval_falls_back_to_rrf_on_llm_reranker_timeout_and_error() -
         rrf_score=0.025,
     )
 
+    tracker_timeout = DailyBudgetTracker(cast(Redis, fake_redis), daily_cap_usd=1.0)
+    trace_timeout = _RecordingTrace()
     slow_llm = LLMListwiseReranker(
         providers={"gemini": _FakeLLMProvider(ranked_ids=[str(c2.chunk_id)], delay_seconds=0.25)},
+        budget_tracker=tracker_timeout,
         timeout_seconds=0.1,
     )
+    slow_llm._timeout_seconds = 0.02
     registry_timeout = RerankerRegistry(llm_reranker=slow_llm)
     service_timeout = _StubRetrievalService(
         [c1, c2],
         embedding_provider=_DummyEmbeddingProvider(),
         reranker_registry=registry_timeout,
     )
-    # Override timeout attribute directly to verify fast timeout fallback.
-    slow_llm._timeout_seconds = 0.02
     res_timeout = await service_timeout.retrieve(
         None,  # type: ignore[arg-type]
         document_id=uuid4(),
@@ -329,14 +412,24 @@ async def test_retrieval_falls_back_to_rrf_on_llm_reranker_timeout_and_error() -
         top_k=2,
         use_reranker=True,
         reranker_model="llm_listwise",
+        trace=trace_timeout,
+        rerank_span_name="rerank_llm_timeout",
     )
     assert res_timeout.telemetry.reranker_enabled is False
     assert res_timeout.telemetry.rerank_timed_out is True
     assert res_timeout.telemetry.reranker_model == "llm_listwise"
     assert [c.chunk_id for c in res_timeout.chunks] == [c1.chunk_id, c2.chunk_id]
+    assert (await tracker_timeout.get_status()).spent_usd == 0.0
+    assert len(trace_timeout.generations) == 1
+    assert trace_timeout.generations[0].ended is True
+    assert trace_timeout.generations[0].updates[-1]["output"] is None
+    assert trace_timeout.generations[0].updates[-1]["level"] == "ERROR"
 
+    tracker_err = DailyBudgetTracker(cast(Redis, fake_redis), daily_cap_usd=1.0)
+    trace_err = _RecordingTrace()
     error_llm = LLMListwiseReranker(
         providers={"gemini": _FakeLLMProvider(error=LLMProviderError("provider 503"))},
+        budget_tracker=tracker_err,
     )
     registry_err = RerankerRegistry(llm_reranker=error_llm)
     service_err = _StubRetrievalService(
@@ -352,10 +445,121 @@ async def test_retrieval_falls_back_to_rrf_on_llm_reranker_timeout_and_error() -
         top_k=2,
         use_reranker=True,
         reranker_model="llm_listwise",
+        trace=trace_err,
     )
     assert res_err.telemetry.reranker_enabled is False
     assert res_err.telemetry.rerank_timed_out is False
     assert res_err.telemetry.reranker_model == "llm_listwise"
     assert [c.chunk_id for c in res_err.chunks] == [c1.chunk_id, c2.chunk_id]
+    assert (await tracker_err.get_status()).spent_usd == 0.0
+    assert trace_err.generations[0].ended is True
+    assert trace_err.generations[0].updates[-1]["level"] == "ERROR"
 
     _ = ListwiseRerankResponse(ranked_ids=[])
+
+
+async def test_parent_child_llm_rerank_and_onnx_load_error_fallback() -> None:
+    p1_id = uuid4()
+    p2_id = uuid4()
+    c1 = FusedCandidate(
+        chunk_id=uuid4(),
+        parent_chunk_id=p1_id,
+        chunk_level="child",
+        chunk_index=0,
+        content="Child 1 prose",
+        token_count=4,
+        page_number=1,
+        section_path="S1",
+        dense_score=0.9,
+        sparse_score=0.4,
+        rrf_score=0.032,
+    )
+    c2 = FusedCandidate(
+        chunk_id=uuid4(),
+        parent_chunk_id=p2_id,
+        chunk_level="child",
+        chunk_index=1,
+        content="Child 2 numeric table",
+        token_count=4,
+        page_number=2,
+        section_path="S2",
+        dense_score=0.8,
+        sparse_score=0.4,
+        rrf_score=0.025,
+    )
+    parents = {
+        p1_id: ParentChunkData(
+            id=p1_id,
+            chunk_index=0,
+            content="Parent 1 full prose",
+            token_count=10,
+            page_number=1,
+            section_path="S1",
+        ),
+        p2_id: ParentChunkData(
+            id=p2_id,
+            chunk_index=1,
+            content="Parent 2 full table",
+            token_count=10,
+            page_number=2,
+            section_path="S2",
+        ),
+    }
+
+    pc_trace = _RecordingTrace()
+    pc_llm = LLMListwiseReranker(
+        providers={"gemini": _FakeLLMProvider(ranked_ids=[str(c2.chunk_id), str(c1.chunk_id)])}
+    )
+    pc_service = _StubRetrievalService(
+        [c1, c2],
+        parents=parents,
+        embedding_provider=_DummyEmbeddingProvider(),
+        reranker_registry=RerankerRegistry(llm_reranker=pc_llm),
+    )
+    res_pc = await pc_service.retrieve(
+        None,  # type: ignore[arg-type]
+        document_id=uuid4(),
+        index_id=uuid4(),
+        query="numeric table",
+        top_k=2,
+        use_reranker=True,
+        hydrate_parents=True,
+        rerank_target="child",
+        reranker_model="llm_listwise",
+        trace=pc_trace,
+        rerank_span_name="rerank_child_llm",
+    )
+    assert res_pc.telemetry.reranker_enabled is True
+    assert res_pc.telemetry.reranker_model == "llm_listwise"
+    assert [c.chunk_id for c in res_pc.chunks] == [p2_id, p1_id]
+    assert len(pc_trace.generations) == 1
+    assert pc_trace.generations[0].name == "rerank_child_llm"
+
+    class _BrokenRanker:
+        def rerank(self, _request: Any) -> list[dict[str, Any]]:
+            raise OSError("missing ONNX artifact")
+
+    onnx_fail_registry = RerankerRegistry(
+        factory=lambda name: FlashRankReranker(model_name=name, ranker=_BrokenRanker())
+    )
+    onnx_fail_service = _StubRetrievalService(
+        [c1, c2],
+        parents=parents,
+        embedding_provider=_DummyEmbeddingProvider(),
+        reranker_registry=onnx_fail_registry,
+    )
+    res_onnx_fail = await onnx_fail_service.retrieve(
+        None,  # type: ignore[arg-type]
+        document_id=uuid4(),
+        index_id=uuid4(),
+        query="numeric table",
+        top_k=2,
+        use_reranker=True,
+        hydrate_parents=True,
+        rerank_target="child",
+        reranker_model="rank-T5-flan",
+    )
+    assert res_onnx_fail.telemetry.reranker_enabled is False
+    assert res_onnx_fail.telemetry.rerank_timed_out is False
+    assert res_onnx_fail.telemetry.reranker_model == "rank-T5-flan"
+    assert [c.chunk_id for c in res_onnx_fail.chunks] == [p1_id, p2_id]

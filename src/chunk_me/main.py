@@ -158,7 +158,6 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         max_loaded_models=settings.flashrank_max_loaded_models,
         llm_reranker=llm_reranker,
     )
-    reranker = reranker_registry.get_flashrank_reranker(settings.flashrank_model_name)
     evaluator = ArenaEvaluator(
         llm_provider=llm_provider,
         providers={"gemini": llm_provider, "openrouter": openrouter_provider},
@@ -174,7 +173,7 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     retrieval_service = HybridRetrievalService(
         embedding_provider=embedding_provider,
         embedding_providers=embedding_providers,
-        reranker=reranker,
+        reranker=None,
         reranker_registry=reranker_registry,
         candidate_multiplier=settings.retrieval_candidate_multiplier,
         min_candidates=settings.retrieval_min_candidates,
@@ -265,7 +264,7 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.cleanup_worker = cleanup_worker
     app.state.embedding_provider = embedding_provider
     app.state.embedding_providers = embedding_providers
-    app.state.reranker = reranker
+    app.state.reranker = None
     app.state.reranker_registry = reranker_registry
     app.state.llm_provider = llm_provider
     app.state.openrouter_provider = openrouter_provider

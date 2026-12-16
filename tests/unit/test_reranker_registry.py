@@ -2,11 +2,14 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
+from uuid import uuid4
 
 import pytest
 from pydantic import ValidationError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from chunk_me.core.config import Settings
+from chunk_me.db.models import DocumentIndex
 from chunk_me.services.reranker import (
     CURATED_FLASHRANK_MODELS,
     CURATED_RERANKER_MODELS,
@@ -15,6 +18,7 @@ from chunk_me.services.reranker import (
     RerankerRegistry,
     RerankScore,
 )
+from chunk_me.services.retrieval import FusedCandidate, HybridRetrievalService
 
 
 class _SpyRanker:
@@ -198,3 +202,103 @@ def test_settings_validates_flashrank_max_loaded_models_and_llm_reranker_model()
         Settings(flashrank_max_loaded_models=6)
     with pytest.raises(ValidationError):
         Settings(llm_reranker_model="not-in-catalog/model")
+    with pytest.raises(ValidationError):
+        Settings(flashrank_model_name="rank_zephyr_7b_v1_full")  # type: ignore[arg-type]
+
+
+async def test_retrieval_resolution_failure_falls_back_to_rrf_without_substituting() -> None:
+    class _DummyEmbedder:
+        model_name = "dummy"
+        dimensions = 768
+
+        async def embed_texts(
+            self, texts: Any, *, task_type: str = "RETRIEVAL_DOCUMENT"
+        ) -> list[list[float]]:
+            _ = (texts, task_type)
+            return []
+
+        async def embed_query(self, query: str) -> list[float]:
+            _ = query
+            return [0.1] * 768
+
+    class _StubService(HybridRetrievalService):
+        async def _load_authorized_index(
+            self,
+            session: AsyncSession,
+            *,
+            document_id: Any,
+            index_id: Any,
+            session_id: str | None,
+        ) -> DocumentIndex:
+            _ = (session, session_id)
+            return DocumentIndex(
+                id=index_id,
+                document_id=document_id,
+                config_hash="d" * 64,
+                strategy="recursive",
+                config={"strategy": "recursive", "chunk_size": 512, "chunk_overlap": 64},
+                status="ready",
+                total_chunks=1,
+                embedded_chunks=1,
+            )
+
+        async def _execute_retrieval_query(
+            self,
+            session: AsyncSession,
+            *,
+            index_id: Any,
+            query_text: str,
+            query_vec: list[float] | None,
+            candidate_k: int,
+            rrf_k: int,
+            **_kwargs: Any,
+        ) -> list[FusedCandidate]:
+            _ = (session, index_id, query_text, query_vec, candidate_k, rrf_k)
+            return [
+                FusedCandidate(
+                    chunk_id=uuid4(),
+                    parent_chunk_id=None,
+                    chunk_level="standard",
+                    chunk_index=0,
+                    content="RRF passage",
+                    token_count=3,
+                    page_number=1,
+                    section_path=None,
+                    dense_score=0.9,
+                    sparse_score=0.4,
+                    rrf_score=0.03,
+                )
+            ]
+
+        async def _fetch_parents(
+            self,
+            session: AsyncSession,
+            parent_ids: set[Any],
+        ) -> dict[Any, Any]:
+            _ = (session, parent_ids)
+            return {}
+
+    default_spy = _SpyRanker("ms-marco-MiniLM-L-12-v2")
+    fallback_reranker = FlashRankReranker(model_name="ms-marco-MiniLM-L-12-v2", ranker=default_spy)
+    registry_no_llm = RerankerRegistry(
+        llm_reranker=None,
+        factory=lambda name: FlashRankReranker(model_name=name, ranker=_SpyRanker(name)),
+    )
+    service = _StubService(
+        embedding_provider=_DummyEmbedder(),
+        reranker=fallback_reranker,
+        reranker_registry=registry_no_llm,
+    )
+
+    res = await service.retrieve(
+        None,  # type: ignore[arg-type]
+        document_id=uuid4(),
+        index_id=uuid4(),
+        query="test",
+        top_k=1,
+        use_reranker=True,
+        reranker_model="llm_listwise",
+    )
+    assert res.telemetry.reranker_enabled is False
+    assert res.telemetry.reranker_model is None
+    assert default_spy.rerank_calls == 0

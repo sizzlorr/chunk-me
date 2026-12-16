@@ -409,12 +409,6 @@ class ArenaService:
         rerank_span_name: str = "rerank_llm",
     ) -> RetrieveResponse:
         async with self._session_factory() as session:
-            extra_kwargs: dict[str, object] = {}
-            if side_config.reranker_model is not None:
-                extra_kwargs["reranker_model"] = side_config.reranker_model
-            if trace is not None:
-                extra_kwargs["trace"] = trace
-                extra_kwargs["rerank_span_name"] = rerank_span_name
             result = await self._retrieval_service.retrieve(
                 session,
                 document_id=document_id,
@@ -422,6 +416,7 @@ class ArenaService:
                 query=query,
                 top_k=side_config.top_k,
                 use_reranker=side_config.use_reranker,
+                reranker_model=side_config.reranker_model,
                 rrf_k=side_config.rrf_k,
                 retrieval_mode=side_config.retrieval_mode,
                 dense_weight=side_config.dense_weight,
@@ -436,7 +431,8 @@ class ArenaService:
                 rerank_pool_size=side_config.rerank_pool_size,
                 max_context_tokens=side_config.max_context_tokens,
                 session_id=session_id,
-                **extra_kwargs,  # type: ignore[arg-type]
+                trace=trace,
+                rerank_span_name=rerank_span_name,
             )
         ordered_chunks = order_chunks_for_context(result.chunks, side_config.context_order)
         if ordered_chunks != result.chunks:

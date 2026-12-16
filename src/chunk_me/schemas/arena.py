@@ -6,6 +6,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from chunk_me.core.model_catalog import get_model_spec
 from chunk_me.schemas.evals import ArenaEvalResult
 from chunk_me.schemas.retrieval import (
     FtsMode,
@@ -16,7 +17,6 @@ from chunk_me.schemas.retrieval import (
     RetrievalTelemetry,
     RetrievedChunk,
 )
-from chunk_me.services.llm.catalog import get_model_spec
 
 ArenaMode = Literal["model_comparison", "strategy_comparison", "ablation"]
 ArenaSide = Literal["a", "b"]

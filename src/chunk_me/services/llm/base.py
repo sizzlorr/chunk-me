@@ -2,9 +2,11 @@
 
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
-from typing import Literal, Protocol
+from typing import Protocol
 
 from pydantic import BaseModel
+
+from chunk_me.core.model_catalog import ModelSpec as ModelSpec
 
 
 class LLMProviderError(RuntimeError):
@@ -13,20 +15,6 @@ class LLMProviderError(RuntimeError):
 
 class MissingLLMApiKeyError(LLMProviderError):
     """Raised when an LLM request is attempted without the required provider API key."""
-
-
-@dataclass(frozen=True, slots=True)
-class ModelSpec:
-    """Catalog metadata and token pricing for a supported LLM model."""
-
-    id: str
-    label: str
-    provider: Literal["gemini", "openrouter"]
-    input_cost_per_1m: float
-    output_cost_per_1m: float
-    context_window: int = 128_000
-    supports_temperature: bool = True
-    openrouter_reasoning: tuple[tuple[str, str | bool | int], ...] | None = None
 
 
 @dataclass(frozen=True, slots=True)

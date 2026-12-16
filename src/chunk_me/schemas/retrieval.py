@@ -5,25 +5,13 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from chunk_me.core.model_catalog import FlashRankModel as FlashRankModel
+from chunk_me.core.model_catalog import RerankerModel as RerankerModel
+
 RetrievalMode = Literal["hybrid_rrf", "dense_only", "sparse_only"]
 FtsMode = Literal["strict_only", "strict_with_or_fallback", "always_or"]
 RerankTarget = Literal["child", "parent"]
 ParentScoreAggregation = Literal["max", "sum", "rrf_bonus"]
-FlashRankModel = Literal[
-    "ms-marco-MiniLM-L-12-v2",
-    "ms-marco-TinyBERT-L-2-v2",
-    "rank-T5-flan",
-    "ce-esci-MiniLM-L12-v2",
-    "ms-marco-MultiBERT-L-12",
-]
-RerankerModel = Literal[
-    "ms-marco-MiniLM-L-12-v2",
-    "ms-marco-TinyBERT-L-2-v2",
-    "rank-T5-flan",
-    "ce-esci-MiniLM-L12-v2",
-    "ms-marco-MultiBERT-L-12",
-    "llm_listwise",
-]
 
 
 class RetrieveRequest(BaseModel):

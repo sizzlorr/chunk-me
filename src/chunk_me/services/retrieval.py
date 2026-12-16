@@ -26,13 +26,12 @@ from chunk_me.schemas.retrieval import (
     RetrieveResponse,
 )
 from chunk_me.services.embeddings import EmbeddingProvider, EmbeddingServiceError
-from chunk_me.services.llm.base import LLMProviderError
 from chunk_me.services.reranker import (
-    LLMListwiseReranker,
     RerankCandidate,
     Reranker,
     RerankerRegistry,
     RerankScore,
+    TraceableReranker,
 )
 
 ChunkLevel = Literal["standard", "parent", "child"]
@@ -536,7 +535,7 @@ class HybridRetrievalService:
                     reranker_model=reranker_model,
                     error=str(exc),
                 )
-                return self._reranker
+                return None
         return self._reranker
 
     async def retrieve(
@@ -967,8 +966,8 @@ class HybridRetrievalService:
         trace: TraceHandle | None,
         span_name: str,
     ) -> list[RerankScore]:
-        if isinstance(reranker, LLMListwiseReranker):
-            return await reranker.rerank(
+        if isinstance(reranker, TraceableReranker):
+            return await reranker.rerank_traced(
                 query,
                 candidates,
                 top_k=top_k,
@@ -1035,7 +1034,7 @@ class HybridRetrievalService:
                 candidates_scored=len(child_pool),
                 timed_out=True,
             )
-        except (LLMProviderError, ValueError) as exc:
+        except Exception as exc:
             self._logger.warning(
                 "reranker_error_fallback",
                 reranker_model=getattr(active_reranker, "model_name", None),
@@ -1232,7 +1231,7 @@ class HybridRetrievalService:
                 candidates_scored=len(pool),
                 timed_out=True,
             )
-        except (LLMProviderError, ValueError) as exc:
+        except Exception as exc:
             self._logger.warning(
                 "reranker_error_fallback",
                 reranker_model=getattr(active_reranker, "model_name", None),
