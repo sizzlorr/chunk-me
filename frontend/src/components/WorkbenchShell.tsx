@@ -20,7 +20,7 @@ function loadSelectedDocumentId(): string | null {
   }
 }
 
-function loadPanelOpen(key: string): boolean {
+function loadPanelOpen(key: string, defaultMinWidth: number): boolean {
   try {
     const saved = window.localStorage.getItem(key);
     if (saved === "true") {
@@ -32,7 +32,7 @@ function loadPanelOpen(key: string): boolean {
   } catch {
     // Ignore storage read failures (e.g. sandboxed iframe privacy settings).
   }
-  return typeof window !== "undefined" ? window.innerWidth >= 1024 : true;
+  return typeof window !== "undefined" ? window.innerWidth >= defaultMinWidth : true;
 }
 
 interface WorkbenchShellProps {
@@ -42,8 +42,12 @@ interface WorkbenchShellProps {
 }
 
 export function WorkbenchShell({ auth, onLogout, onOpenResults }: WorkbenchShellProps) {
-  const [leftOpen, setLeftOpen] = useState<boolean>(() => loadPanelOpen(LEFT_PANEL_STORAGE_KEY));
-  const [rightOpen, setRightOpen] = useState<boolean>(() => loadPanelOpen(RIGHT_PANEL_STORAGE_KEY));
+  const [leftOpen, setLeftOpen] = useState<boolean>(() =>
+    loadPanelOpen(LEFT_PANEL_STORAGE_KEY, 1024)
+  );
+  const [rightOpen, setRightOpen] = useState<boolean>(() =>
+    loadPanelOpen(RIGHT_PANEL_STORAGE_KEY, 1280)
+  );
   const [selectedDocumentId, setSelectedDocumentId] = useState<string | null>(() =>
     loadSelectedDocumentId()
   );
@@ -160,7 +164,7 @@ export function WorkbenchShell({ auth, onLogout, onOpenResults }: WorkbenchShell
           </div>
         </div>
 
-        <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
+        <div className="relative z-10 min-h-0 min-w-0 flex-1 overflow-hidden lg:z-auto">
           {!leftOpen && arenaDrawer === "none" && (
             <div className="absolute left-0 top-1/2 z-30 -translate-y-1/2">
               <Tooltip

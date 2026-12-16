@@ -34,30 +34,44 @@ export class ApiError extends Error {
   }
 }
 
+let inMemoryAuth: StoredAuth | null = null;
+
 export function loadStoredAuth(): StoredAuth | null {
   try {
     const token = sessionStorage.getItem(TOKEN_KEY);
     const sessionId = sessionStorage.getItem(SESSION_KEY);
     const role = sessionStorage.getItem(ROLE_KEY) as SessionRole | null;
     if (!token || !sessionId || (role !== "demo" && role !== "admin")) {
-      return null;
+      return inMemoryAuth;
     }
-    return { token, sessionId, role };
+    const stored = { token, sessionId, role };
+    inMemoryAuth = stored;
+    return stored;
   } catch {
-    return null;
+    return inMemoryAuth;
   }
 }
 
 export function saveStoredAuth(auth: StoredAuth): void {
-  sessionStorage.setItem(TOKEN_KEY, auth.token);
-  sessionStorage.setItem(SESSION_KEY, auth.sessionId);
-  sessionStorage.setItem(ROLE_KEY, auth.role);
+  inMemoryAuth = auth;
+  try {
+    sessionStorage.setItem(TOKEN_KEY, auth.token);
+    sessionStorage.setItem(SESSION_KEY, auth.sessionId);
+    sessionStorage.setItem(ROLE_KEY, auth.role);
+  } catch {
+    // Ignore storage write failures (e.g. sandboxed iframe privacy settings).
+  }
 }
 
 export function clearStoredAuth(): void {
-  sessionStorage.removeItem(TOKEN_KEY);
-  sessionStorage.removeItem(SESSION_KEY);
-  sessionStorage.removeItem(ROLE_KEY);
+  inMemoryAuth = null;
+  try {
+    sessionStorage.removeItem(TOKEN_KEY);
+    sessionStorage.removeItem(SESSION_KEY);
+    sessionStorage.removeItem(ROLE_KEY);
+  } catch {
+    // Ignore storage removal failures.
+  }
 }
 
 let unauthorizedHandler: (() => void) | null = null;

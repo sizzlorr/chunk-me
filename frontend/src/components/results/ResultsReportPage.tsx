@@ -62,17 +62,29 @@ function WinnerBadge({
   sideALabel: string;
   sideBLabel: string;
 }) {
+  const firstWordA = sideALabel.split(" ")[0];
+  const firstWordB = sideBLabel.split(" ")[0];
+  const sharesFirstWord = Boolean(firstWordA && firstWordA === firstWordB);
+
   if (winner === "a") {
+    const text = sharesFirstWord ? "Side A" : `${firstWordA} (A)`;
     return (
-      <span className="inline-flex items-center gap-1 rounded-full border border-cyan-500/40 bg-cyan-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-cyan-200">
-        {sideALabel.split(" ")[0]} (A)
+      <span
+        title={sideALabel}
+        className="inline-flex max-w-[140px] items-center gap-1 truncate rounded-full border border-cyan-500/40 bg-cyan-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-cyan-200"
+      >
+        {text}
       </span>
     );
   }
   if (winner === "b") {
+    const text = sharesFirstWord ? "Side B" : `${firstWordB} (B)`;
     return (
-      <span className="inline-flex items-center gap-1 rounded-full border border-indigo-500/40 bg-indigo-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-indigo-200">
-        {sideBLabel.split(" ")[0]} (B)
+      <span
+        title={sideBLabel}
+        className="inline-flex max-w-[140px] items-center gap-1 truncate rounded-full border border-indigo-500/40 bg-indigo-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-indigo-200"
+      >
+        {text}
       </span>
     );
   }
@@ -830,8 +842,8 @@ export function ResultsReportPage({ onOpenWorkbench }: ResultsReportPageProps) {
 
                           {isExpanded && (
                             <tr className="bg-slate-950/75">
-                              <td colSpan={9} className="p-4">
-                                <div className="space-y-3">
+                              <td colSpan={9} className="p-3 sm:p-4">
+                                <div className="sticky left-0 max-w-[calc(100vw-3rem)] space-y-3 md:static md:max-w-none">
                                   {run.reasoning && (
                                     <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-500/30 bg-indigo-950/25 px-3.5 py-2 text-xs">
                                       <div className="text-slate-200">
@@ -860,7 +872,7 @@ export function ResultsReportPage({ onOpenWorkbench }: ResultsReportPageProps) {
                                           {run.metricsA.inputTokens}→{run.metricsA.outputTokens} tok
                                         </span>
                                       </div>
-                                      <div className="prose prose-invert prose-xs max-w-none leading-relaxed text-slate-200">
+                                      <div className="prose prose-invert prose-sm max-w-none text-xs leading-relaxed text-slate-200">
                                         <ReactMarkdown remarkPlugins={[remarkGfm]}>
                                           {run.responseA || "_(No response captured in export)_"}
                                         </ReactMarkdown>
@@ -890,7 +902,7 @@ export function ResultsReportPage({ onOpenWorkbench }: ResultsReportPageProps) {
                                           {run.metricsB.inputTokens}→{run.metricsB.outputTokens} tok
                                         </span>
                                       </div>
-                                      <div className="prose prose-invert prose-xs max-w-none leading-relaxed text-slate-200">
+                                      <div className="prose prose-invert prose-sm max-w-none text-xs leading-relaxed text-slate-200">
                                         <ReactMarkdown remarkPlugins={[remarkGfm]}>
                                           {run.responseB || "_(No response captured in export)_"}
                                         </ReactMarkdown>

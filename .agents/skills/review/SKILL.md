@@ -1,14 +1,15 @@
 ---
 name: review
 description: >-
-  Runs simultaneous integrated code and spec review alongside a separate SOLID
-  and architectural-layering critic subagent, confirms real findings, applies
-  fixes, and iterates through up to three review rounds until a clean pass.
+  Runs simultaneous integrated code and spec review alongside a SOLID
+  architecture critic and a conditional hybrid UI/UX reviewer (when frontend
+  files change), confirms real findings, applies fixes, and iterates through up
+  to three review rounds until a clean pass.
 ---
 
 # Review (`chunk_me`)
 
-Adversarial dual-agent review workflow for `chunk_me`. Runs a Spec & Code Reviewer and an Architecture Critic simultaneously in read-only isolation, triages findings, fixes confirmed blocking issues, re-runs quality gates, and loops up to 3 rounds until clean.
+Adversarial multi-agent review workflow for `chunk_me`. Runs a Spec & Code Reviewer, an Architecture Critic, and (when `frontend/**` changes or explicitly requested) a hybrid UI/UX Reviewer simultaneously in read-only isolation, triages findings, fixes confirmed blocking issues, re-runs quality gates, and loops up to 3 rounds until clean.
 
 ---
 
@@ -23,44 +24,73 @@ Adversarial dual-agent review workflow for `chunk_me`. Runs a Spec & Code Review
    Include any uncommitted changes (`git diff` / `git diff --cached`) in the review scope if present.
 3. Locate the active feature spec and plan:
    - Check `docs/features/*/spec.md` and `docs/features/*/plan.md` added on this branch (or the relevant `docs/plan/milestone-*.md` if working from a milestone).
-4. Read [AGENTS.md](../../../AGENTS.md) so both review criteria and fixes respect all project guardrails.
+4. Detect whether frontend changes are in scope:
+   ```bash
+   git diff --name-only main...HEAD
+   git status --porcelain
+   ```
+   - Set `has_frontend_changes = true` if any changed, staged, or untracked file is under `frontend/` **or** the user explicitly requested a UI/UX review.
+   - Otherwise set `has_frontend_changes = false` and record `ui-ux-reviewer` as `SKIPPED (no frontend changes)`.
+5. Read [AGENTS.md](../../../AGENTS.md) so both review criteria and fixes respect all project guardrails.
 
 ---
 
-## Step 2 — Define & Launch Dual Read-Only Reviewers (Parallel)
+## Step 2 — Define & Launch Read-Only Reviewers (Parallel)
 
-Define two read-only subagent types via `define_subagent` (both with `EnableWriteTools: false` and `EnableSubagentTools: false`):
+Define the read-only subagent types via `define_subagent` (all with `EnableWriteTools: false` and `EnableSubagentTools: false`):
 
-1. **`spec-code-reviewer`**
+1. **`spec-code-reviewer`** (`EnableMCPTools: false`)
    - **Focus:** Functional correctness, spec & plan completeness, edge cases, bug hunting, test quality, and `AGENTS.md` invariants (baseline-first & opt-in configurability so default settings stay clean and features are toggleable, async discipline with `asyncio.to_thread` / `asyncio.Semaphore`, Bearer JWT iframe-safe auth, `is_demo=True` OR `session_id` isolation, read-only demo protection, per-side SSE `error` isolation in `asyncio.TaskGroup`, `frontend/src/api/types.ts` parity, `fetch()` + `ReadableStream` SSE).
-2. **`architecture-critic`**
+2. **`architecture-critic`** (`EnableMCPTools: false`)
    - **Focus:** Strict SOLID principles (SRP, OCP, LSP, ISP, DIP) and `chunk_me` architectural layering (`api/v1` -> `services`/`agents` -> `db`/`schemas`/`core`, plus `observability`), checking [references/critic-rubric.md](./references/critic-rubric.md).
+3. **`ui-ux-reviewer`** (`EnableMCPTools: true`, defined and launched **only when active for this round**)
+   - **Focus:** Visual consistency & layout integrity, responsive & HF Spaces iframe ergonomics (`1440x900`, `1024x768`, `390x844`), baseline-first progressive disclosure, and microcopy/cognitive load, checking [references/ui-ux-rubric.md](./references/ui-ux-rubric.md) via static frontend review plus live Playwright MCP inspection when available.
 
-In **each round** (`round = 1..3`), launch **fresh** instances of **both** subagents **simultaneously** in the same turn using two parallel `invoke_subagent` calls (fresh instances ensure the updated diff is evaluated without anchoring on prior rounds).
+### Parent-Owned Live Preview Setup (Only When `ui-ux-reviewer` Runs This Round)
+
+Before launching `ui-ux-reviewer`, set up an isolated built-SPA preview using the same safety rules as [../ship/references/e2e-smoke.md](../ship/references/e2e-smoke.md):
+
+1. Probe local Postgres and Redis TCP connectivity (resolved via `get_settings()`). If either is unreachable, skip daemon startup and pass `live_mode: STATIC_ONLY (Postgres/Redis not running locally)` to `ui-ux-reviewer`.
+2. If reachable:
+   - Run `cd frontend && npm run build` (skip a redundant rebuild in Round `N + 1` if Step 4 just built `frontend/dist` with no subsequent edits).
+   - Pick an unbound localhost port in `8010..8099` (never touch `:8000` or `:5173`).
+   - Start **one** isolated FastAPI daemon serving the built SPA (`SERVE_STATIC=true STATIC_DIR=frontend/dist FLASHRANK_PREWARM=false uv run uvicorn chunk_me.main:app --host 127.0.0.1 --port <PORT>`, `IsDaemon: true`, `WaitMsBeforeAsync: 1000`).
+   - Run bounded `curl --max-time 5 -fsS` pre-flight checks on `/api/v1/health`, `/`, and `/results`, and mint one ephemeral localhost `demo` session via `POST /api/v1/auth/login` reading `DEMO_PASSCODE` from `.env` without printing the passcode.
+   - If pre-flight or login fails, kill the daemon immediately via `manage_task` and pass `live_mode: STATIC_ONLY (local server pre-flight failed: <reason>)` to `ui-ux-reviewer`.
+3. Create a per-round scratch directory outside the git repository (`<appDataDir>/brain/<conversation-id>/scratch/ui-review-r<N>/`) for any Playwright screenshots.
+
+### Parallel Invocation
+
+In **each round** (`round = 1..3`), launch **fresh** instances of all active reviewers **simultaneously** in the same turn using parallel `invoke_subagent` calls (2 reviewers on backend/docs-only diffs; 3 reviewers when `ui-ux-reviewer` is active). Fresh instances ensure the updated diff is evaluated without anchoring on prior rounds.
 
 Provide each subagent with:
 - The repository root path and branch name
 - Exact diff commands/files (`git diff main...HEAD`, plus any uncommitted files)
-- Paths to `spec.md`, `plan.md`, `AGENTS.md`, and (for `architecture-critic`) `.agents/skills/review/references/critic-rubric.md`
+- Paths to `spec.md`, `plan.md`, `AGENTS.md`, plus `.agents/skills/review/references/critic-rubric.md` (for `architecture-critic`) and `.agents/skills/review/references/ui-ux-rubric.md` (for `ui-ux-reviewer`)
+- For `ui-ux-reviewer`: the list of changed `frontend/` files, `live_mode`, and (when live) `http://127.0.0.1:<PORT>`, the ephemeral `demo` auth payload (`token`, `sessionId`, `role`), and the per-round scratch screenshot directory
 - Required output schema per finding:
   - `severity`: `CRITICAL | HIGH | MEDIUM | LOW`
-  - `category`: (e.g., `SPEC_GAP`, `BUG`, `SECURITY`, `ASYNC`, `SOLID_SRP`, `SOLID_DIP`, `LAYERING`, `TEST_GAP`)
-  - `location`: `relative/path.py:line`
-  - `evidence`: concise factual description of what the code does and why it violates the spec, invariant, or SOLID/layering rule
+  - `category`: (e.g., `SPEC_GAP`, `BUG`, `SECURITY`, `ASYNC`, `SOLID_SRP`, `SOLID_DIP`, `LAYERING`, `TEST_GAP`, `UI_LAYOUT`, `UI_CONSISTENCY`, `UI_RESPONSIVE`, `UI_DISCLOSURE`, `UI_COPY`, `UI_STATE`)
+  - `location`: `relative/path.py:line` or `frontend/src/...:line`
+  - `evidence`: concise factual description of what the code/UI does (including viewport, DOM check, or scratch screenshot path for live UI findings) and why it violates the spec, invariant, SOLID/layering rule, or UI/UX rubric
   - `recommended_fix`: concrete minimal change
 
-Stop calling tools and wait for both subagent messages to arrive (never poll).
+Stop calling tools and wait for all active subagent messages to arrive (never poll).
+
+### Mandatory Per-Round Teardown
+
+Immediately after all active subagents report back — and **before** applying edits or running Step 4 quality gates — if an isolated FastAPI daemon was started for the round, call `browser_close` (best-effort) and `manage_task` (`Action: "kill"`) on the FastAPI daemon task ID.
 
 ---
 
 ## Step 3 — Triage & Confirm Findings
 
-Once both `spec-code-reviewer` and `architecture-critic` report back:
+Once all active reviewers (`spec-code-reviewer`, `architecture-critic`, and `ui-ux-reviewer` when active) report back:
 
-1. Deduplicate overlapping findings across both reviewers.
-2. **Verify every finding directly** by reading the cited files/lines yourself:
-   - Mark as **CONFIRMED** only if the issue actually exists in the current code and is a real defect, spec gap, security/isolation flaw, or material SOLID/layering violation.
-   - Mark as **DISMISSED** if it is a false positive, misread symbol, or over-engineered abstraction that would violate `AGENTS.md` simplicity. Record a 1-line rationale for each dismissed item.
+1. Deduplicate overlapping findings across all active reviewers.
+2. **Verify every finding directly** by reading the cited files/lines yourself (and inspecting any cited scratch screenshots via `read_file` for live UI/UX findings):
+   - Mark as **CONFIRMED** only if the issue actually exists in the current code/rendered UI and is a real defect, spec gap, security/isolation flaw, material SOLID/layering violation, or objective UI/UX rubric violation.
+   - Mark as **DISMISSED** if it is a false positive, misread symbol, over-engineered abstraction that would violate `AGENTS.md` simplicity, purely subjective aesthetic preference, or out-of-scope legacy UI. Record a 1-line rationale for each dismissed item.
 3. Classify by blocking threshold:
    - **Blocking:** `CRITICAL`, `HIGH`, `MEDIUM`
    - **Non-blocking:** `LOW` / Nits (record in the final report without blocking or looping)
@@ -88,7 +118,11 @@ Once both `spec-code-reviewer` and `architecture-critic` report back:
        git add -A
        git commit -m "review(round-<N>): address confirmed review and critic findings"
        ```
-    4. Start Round `N + 1` at Step 2 with fresh subagent instances reviewing the updated `git diff main...HEAD`.
+    4. **Round `N + 1` Activation Check for `ui-ux-reviewer`:**
+       - Always launch fresh `spec-code-reviewer` and `architecture-critic` in Round `N + 1`.
+       - Re-launch fresh `ui-ux-reviewer` (with fresh Step 2 live preview setup if available) in Round `N + 1` **only if** Round `N` had 1+ UI/UX findings **OR** the Round `N` fix commit touched any file under `frontend/`.
+       - Otherwise, skip `ui-ux-reviewer` in Round `N + 1` and record its status as `CARRIED_FORWARD (CLEAN PASS from Round <prev>; no frontend changes in Round <N> fixes)`.
+    5. Start Round `N + 1` at Step 2 with fresh active subagent instances reviewing the updated `git diff main...HEAD`.
 
 ---
 
@@ -96,8 +130,9 @@ Once both `spec-code-reviewer` and `architecture-critic` report back:
 
 Present a concise, factual summary:
 1. **Verdict:** `CLEAN PASS` (or `ESCALATED AFTER 3 ROUNDS`)
-2. **Round-by-Round Tally:** findings raised, confirmed, dismissed, and fixed per round
-3. **Confirmed Fixes Applied:** bullet list with `file:line` links
-4. **Non-Blocking Nits (`LOW`):** optional polish items logged for awareness
-5. **Post-Fix Verification:** exact commands run after the final edit and observed pass/fail counts
-6. **Next Step:** ready for the `ship` skill when `CLEAN PASS`.
+2. **UI/UX Review Status (Per Round):** `LIVE_PLAYWRIGHT (<surfaces/viewports>)`, `STATIC_ONLY (<reason>)`, `CARRIED_FORWARD`, or `SKIPPED (no frontend changes)`
+3. **Round-by-Round Tally:** findings raised, confirmed, dismissed, and fixed per round
+4. **Confirmed Fixes Applied:** bullet list with `file:line` links
+5. **Non-Blocking Nits (`LOW`):** optional polish items logged for awareness
+6. **Post-Fix Verification:** exact commands run after the final edit and observed pass/fail counts
+7. **Next Step:** ready for the `ship` skill when `CLEAN PASS`.

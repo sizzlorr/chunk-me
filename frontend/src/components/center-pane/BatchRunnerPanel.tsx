@@ -251,7 +251,7 @@ export function BatchRunnerPanel({
   }
 
   return (
-    <div className="max-h-[calc(100vh-11.5rem)] space-y-2.5 overflow-y-auto rounded-xl border border-indigo-500/35 bg-slate-900/95 p-3 shadow-xl">
+    <div className="max-h-full space-y-2.5 overflow-y-auto rounded-xl border border-indigo-500/35 bg-slate-900/95 p-3 shadow-xl">
       <input
         ref={fileInputRef}
         type="file"

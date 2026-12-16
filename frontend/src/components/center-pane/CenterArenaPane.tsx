@@ -25,12 +25,9 @@ import type {
   SidePipelineConfig,
   SuggestQuestionsResponse,
 } from "../../api/types";
-import {
-  createCleanBaselineSideConfig,
-  createSideConfig,
-} from "../../utils/pipelineConfig";
+import { createSideConfig } from "../../utils/pipelineConfig";
 import { ConfirmModal } from "../ui/ConfirmModal";
-import { ArenaControls, type ExperimentPresetId } from "./ArenaControls";
+import { ArenaControls } from "./ArenaControls";
 import { ArenaRunCard, type RetryModelOverride } from "./ArenaRunCard";
 import {
   BatchRunnerPanel,
@@ -40,6 +37,7 @@ import {
 } from "./BatchRunnerPanel";
 import { BatchScorecard } from "./BatchScorecard";
 import { resolveModelDisplay } from "./ModelSelect";
+import { PipelineConfigDrawer } from "./PipelineConfigDrawer";
 import { useArenaStream } from "./useArenaStream";
 
 const ARENA_PAGE_SIZE = 10;
@@ -137,7 +135,6 @@ export function CenterArenaPane({
   const [runEval, setRunEval] = useState(true);
   const [configA, setConfigA] = useState<SidePipelineConfig>(() => createSideConfig());
   const [configB, setConfigB] = useState<SidePipelineConfig>(() => createSideConfig());
-  const [activePreset, setActivePreset] = useState<ExperimentPresetId | null>("models");
   const [query, setQuery] = useState("");
   const [deletingRunId, setDeletingRunId] = useState<string | null>(null);
   const [pendingConfirm, setPendingConfirm] = useState<PendingArenaConfirm | null>(null);
@@ -488,7 +485,6 @@ export function CenterArenaPane({
   }, [activeRun, streaming]);
 
   function handleModeChange(nextMode: ArenaMode) {
-    setActivePreset(null);
     const availableModels = models.filter((m) => m.available);
 
     switch (nextMode) {
@@ -521,96 +517,6 @@ export function CenterArenaPane({
         setMode("ablation");
         setIndexBId(indexAId);
         setModelB(modelA);
-        break;
-      }
-    }
-  }
-
-  function handleSelectPreset(preset: ExperimentPresetId) {
-    if (preset === "strategies" && readyIndexes.length < 2) {
-      return;
-    }
-    setActivePreset(preset);
-    const primaryIdx = indexAId || readyIndexes[0]?.id || "";
-    const availableModels = models.filter((m) => m.available);
-
-    switch (preset) {
-      case "models": {
-        setMode("model_comparison");
-        setIndexAId(primaryIdx);
-        setIndexBId(primaryIdx);
-        if (modelA && modelB === modelA) {
-          const alt = availableModels.find((m) => m.id !== modelA);
-          if (alt) {
-            setModelB(alt.id);
-          }
-        }
-        setConfigA(createSideConfig());
-        setConfigB(createSideConfig());
-        break;
-      }
-      case "strategies": {
-        setMode("strategy_comparison");
-        const first = readyIndexes[0].id;
-        const second = readyIndexes.find((idx) => idx.id !== first)?.id ?? first;
-        setIndexAId(first);
-        setIndexBId(second);
-        setModelB(modelA);
-        setConfigA(createSideConfig());
-        setConfigB(createSideConfig());
-        break;
-      }
-      case "clean_baseline": {
-        const baseline = createCleanBaselineSideConfig();
-        setConfigA(baseline);
-        setConfigB(baseline);
-        break;
-      }
-      case "hybrid_vs_dense": {
-        setMode("ablation");
-        setIndexAId(primaryIdx);
-        setIndexBId(primaryIdx);
-        setModelB(modelA);
-        setConfigA(createSideConfig({ retrieval_mode: "hybrid_rrf" }));
-        setConfigB(createSideConfig({ retrieval_mode: "dense_only" }));
-        break;
-      }
-      case "rerank_on_vs_off": {
-        setMode("ablation");
-        setIndexAId(primaryIdx);
-        setIndexBId(primaryIdx);
-        setModelB(modelA);
-        setConfigA(createSideConfig({ use_reranker: true }));
-        setConfigB(createSideConfig({ use_reranker: false }));
-        break;
-      }
-      case "rerank_minilm_vs_llm": {
-        setMode("ablation");
-        setIndexAId(primaryIdx);
-        setIndexBId(primaryIdx);
-        setModelB(modelA);
-        setConfigA(createSideConfig({ use_reranker: true, reranker_model: null }));
-        setConfigB(createSideConfig({ use_reranker: true, reranker_model: "llm_listwise" }));
-        break;
-      }
-      case "hydration_on_vs_off": {
-        setMode("ablation");
-        const pcIndex = readyIndexes.find((idx) => idx.strategy === "parent_child");
-        const targetIdx = pcIndex?.id ?? primaryIdx;
-        setIndexAId(targetIdx);
-        setIndexBId(targetIdx);
-        setModelB(modelA);
-        setConfigA(createSideConfig({ hydrate_parents: true }));
-        setConfigB(createSideConfig({ hydrate_parents: false }));
-        break;
-      }
-      case "citations_strict_vs_free": {
-        setMode("ablation");
-        setIndexAId(primaryIdx);
-        setIndexBId(primaryIdx);
-        setModelB(modelA);
-        setConfigA(createSideConfig({ strict_citations: true }));
-        setConfigB(createSideConfig({ strict_citations: false }));
         break;
       }
     }
@@ -1246,11 +1152,8 @@ export function CenterArenaPane({
         indexBId={indexBId}
         modelA={modelA}
         modelB={modelB}
-        judgeModel={judgeModel}
-        runEval={runEval}
         configA={configA}
         configB={configB}
-        activePreset={activePreset}
         disabled={streaming || isBatchBusy}
         runCount={runs.length}
         clearingHistory={clearingHistory}
@@ -1261,66 +1164,6 @@ export function CenterArenaPane({
         batchOpen={batchOpen}
         batchBadge={batchBadge}
         onToggleBatch={() => setOpenDrawer((prev) => (prev === "batch" ? "none" : "batch"))}
-        onModeChange={handleModeChange}
-        onIndexAChange={(id) => {
-          if (mode === "strategy_comparison") {
-            if (id === indexBId) {
-              setIndexBId(indexAId);
-            }
-            setIndexAId(id);
-          } else {
-            setIndexAId(id);
-            setIndexBId(id);
-          }
-          setActivePreset(null);
-        }}
-        onIndexBChange={(id) => {
-          if (mode === "strategy_comparison") {
-            if (id === indexAId) {
-              setIndexAId(indexBId);
-            }
-            setIndexBId(id);
-          } else {
-            setIndexAId(id);
-            setIndexBId(id);
-          }
-          setActivePreset(null);
-        }}
-        onModelAChange={(id) => {
-          setModelA(id);
-          if (mode !== "model_comparison") {
-            setModelB(id);
-          }
-          setActivePreset(null);
-        }}
-        onModelBChange={(id) => {
-          if (mode === "model_comparison") {
-            setModelB(id);
-          } else {
-            setModelA(id);
-            setModelB(id);
-          }
-          setActivePreset(null);
-        }}
-        onJudgeModelChange={setJudgeModel}
-        onRunEvalChange={setRunEval}
-        onConfigAChange={(next) => {
-          setConfigA(next);
-          if (mode !== "ablation") {
-            setConfigB({ ...next });
-          }
-          setActivePreset(null);
-        }}
-        onConfigBChange={(next) => {
-          if (mode === "ablation") {
-            setConfigB(next);
-          } else {
-            setConfigA({ ...next });
-            setConfigB(next);
-          }
-          setActivePreset(null);
-        }}
-        onSelectPreset={handleSelectPreset}
         onClearHistory={() => {
           if (!selectedDocument || runs.length === 0) {
             return;
@@ -1331,45 +1174,121 @@ export function CenterArenaPane({
             runCount: runs.length,
           });
         }}
-        batchContent={
-          <BatchRunnerPanel
-            documentFilename={selectedDocument.filename}
-            items={batchItems}
-            batchStatus={batchStatus}
-            currentIndex={batchCurrentIndex}
-            pacingSeconds={batchPacing}
-            countdownSeconds={batchCountdown}
-            runEval={runEval}
-            pauseReason={batchPauseReason}
-            isConfigValid={isConfigValid}
-            hasReadyIndex={readyIndexes.length > 0}
-            suggestLoading={suggestLoading}
-            onReplaceItems={(next) => {
-              setBatchItems(next);
-              if (batchStatus === "completed") {
-                setBatchStatus("idle");
-              }
-            }}
-            onPacingChange={setBatchPacing}
-            onRunEvalChange={setRunEval}
-            onUseSuggestions={() => void handleLoadSuggestionsIntoBatch()}
-            onStartBatch={handleStartBatch}
-            onPauseBatch={handlePauseBatch}
-            onResumeBatch={handleResumeBatch}
-            onSkipCurrent={handleSkipCurrentBatchItem}
-            onStopBatch={handleStopBatch}
-            onClose={() => setOpenDrawer((prev) => (prev === "batch" ? "none" : prev))}
-          />
-        }
       />
 
       <div className="relative flex min-h-0 flex-1 flex-col">
         {openDrawer !== "none" && (
-          <div
-            aria-hidden="true"
-            onClick={() => setOpenDrawer("none")}
-            className="absolute inset-0 z-20 bg-slate-950/60 backdrop-blur-[2px]"
-          />
+          <>
+            <div
+              aria-hidden="true"
+              onClick={() => setOpenDrawer("none")}
+              className="absolute inset-0 z-20 bg-slate-950/60 backdrop-blur-[2px]"
+            />
+            <div className="pointer-events-none absolute inset-0 z-[25] flex flex-col px-4 py-2.5 lg:px-6">
+              <div className="pointer-events-auto mx-auto flex min-h-0 w-full max-w-7xl flex-1 flex-col">
+                {configOpen && (
+                  <PipelineConfigDrawer
+                    mode={mode}
+                    onModeChange={handleModeChange}
+                    configA={configA}
+                    configB={configB}
+                    onChangeA={(next) => {
+                      setConfigA(next);
+                      if (mode !== "ablation") {
+                        setConfigB({ ...next });
+                      }
+                    }}
+                    onChangeB={(next) => {
+                      if (mode === "ablation") {
+                        setConfigB(next);
+                      } else {
+                        setConfigA({ ...next });
+                        setConfigB(next);
+                      }
+                    }}
+                    readyIndexes={readyIndexes}
+                    indexAId={indexAId}
+                    indexBId={indexBId}
+                    onIndexAChange={(id) => {
+                      if (mode === "strategy_comparison") {
+                        if (id === indexBId) {
+                          setIndexBId(indexAId);
+                        }
+                        setIndexAId(id);
+                      } else {
+                        setIndexAId(id);
+                        setIndexBId(id);
+                      }
+                    }}
+                    onIndexBChange={(id) => {
+                      if (mode === "strategy_comparison") {
+                        if (id === indexAId) {
+                          setIndexAId(indexBId);
+                        }
+                        setIndexBId(id);
+                      } else {
+                        setIndexAId(id);
+                        setIndexBId(id);
+                      }
+                    }}
+                    models={models}
+                    modelA={modelA}
+                    modelB={modelB}
+                    judgeModel={judgeModel}
+                    runEval={runEval}
+                    onModelAChange={(id) => {
+                      setModelA(id);
+                      if (mode !== "model_comparison") {
+                        setModelB(id);
+                      }
+                    }}
+                    onModelBChange={(id) => {
+                      if (mode === "model_comparison") {
+                        setModelB(id);
+                      } else {
+                        setModelA(id);
+                        setModelB(id);
+                      }
+                    }}
+                    onJudgeModelChange={setJudgeModel}
+                    onRunEvalChange={setRunEval}
+                    disabled={streaming || isBatchBusy}
+                    onClose={() => setOpenDrawer("none")}
+                  />
+                )}
+                {batchOpen && (
+                  <BatchRunnerPanel
+                    documentFilename={selectedDocument.filename}
+                    items={batchItems}
+                    batchStatus={batchStatus}
+                    currentIndex={batchCurrentIndex}
+                    pacingSeconds={batchPacing}
+                    countdownSeconds={batchCountdown}
+                    runEval={runEval}
+                    pauseReason={batchPauseReason}
+                    isConfigValid={isConfigValid}
+                    hasReadyIndex={readyIndexes.length > 0}
+                    suggestLoading={suggestLoading}
+                    onReplaceItems={(next) => {
+                      setBatchItems(next);
+                      if (batchStatus === "completed") {
+                        setBatchStatus("idle");
+                      }
+                    }}
+                    onPacingChange={setBatchPacing}
+                    onRunEvalChange={setRunEval}
+                    onUseSuggestions={() => void handleLoadSuggestionsIntoBatch()}
+                    onStartBatch={handleStartBatch}
+                    onPauseBatch={handlePauseBatch}
+                    onResumeBatch={handleResumeBatch}
+                    onSkipCurrent={handleSkipCurrentBatchItem}
+                    onStopBatch={handleStopBatch}
+                    onClose={() => setOpenDrawer((prev) => (prev === "batch" ? "none" : prev))}
+                  />
+                )}
+              </div>
+            </div>
+          </>
         )}
 
         <div
@@ -1661,12 +1580,12 @@ export function CenterArenaPane({
               onKeyDown={handleKeyDown}
               placeholder={
                 isBatchBusy
-                  ? "Batch evaluation running — use Batch controls above to pause or stop..."
+                  ? "Batch running — use Batch controls above to pause or stop..."
                   : readyIndexes.length > 0
-                    ? `Ask ${selectedDocument.filename} (Enter to run both sides, Shift+Enter for newline)...`
+                    ? `Ask ${selectedDocument.filename} (Enter to compare)...`
                     : "Index a strategy first to enable Arena queries..."
               }
-              className="min-h-[48px] max-h-36 flex-1 resize-none rounded-xl border border-slate-800 bg-slate-900 px-3.5 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 focus:border-cyan-500 focus:outline-none disabled:opacity-50"
+              className="min-h-[54px] max-h-36 flex-1 resize-none rounded-xl border border-slate-800 bg-slate-900 px-3.5 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 focus:border-cyan-500 focus:outline-none disabled:opacity-50"
             />
 
             {streaming ? (
