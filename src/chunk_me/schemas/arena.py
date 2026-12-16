@@ -6,16 +6,17 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from chunk_me.core.model_catalog import get_model_spec
 from chunk_me.schemas.evals import ArenaEvalResult
 from chunk_me.schemas.retrieval import (
     FtsMode,
     ParentScoreAggregation,
+    RerankerModel,
     RerankTarget,
     RetrievalMode,
     RetrievalTelemetry,
     RetrievedChunk,
 )
-from chunk_me.services.llm.catalog import get_model_spec
 
 ArenaMode = Literal["model_comparison", "strategy_comparison", "ablation"]
 ArenaSide = Literal["a", "b"]
@@ -44,6 +45,7 @@ class SidePipelineConfig(BaseModel):
 
     retrieval_mode: RetrievalMode = "hybrid_rrf"
     use_reranker: bool = True
+    reranker_model: RerankerModel | None = None
     top_k: int = Field(default=5, ge=1, le=25)
     max_context_tokens: int | None = Field(default=None, ge=64, le=128_000)
     hydrate_parents: bool = True
@@ -70,6 +72,7 @@ class SidePipelineConfig(BaseModel):
         return (
             self.retrieval_mode,
             self.use_reranker,
+            self.reranker_model,
             self.top_k,
             self.max_context_tokens,
             self.hydrate_parents,

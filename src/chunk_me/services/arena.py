@@ -167,6 +167,8 @@ def _ablation_diff_label(cfg_a: SidePipelineConfig, cfg_b: SidePipelineConfig) -
         val_b = dump_b[key]
         if key == "use_reranker":
             return f"rerank({'on' if val_a else 'off'}_vs_{'on' if val_b else 'off'})"
+        if key == "reranker_model":
+            return f"reranker({val_a or 'default'}_vs_{val_b or 'default'})"
         if key == "retrieval_mode":
             return f"retrieval({val_a}_vs_{val_b})"
         if key == "hydrate_parents":
@@ -228,16 +230,23 @@ def _resolve_effective_retrieval_params(
     cand_mult = cfg.candidate_multiplier if cfg.candidate_multiplier is not None else default_mult
     min_cand = cfg.min_candidates if cfg.min_candidates is not None else default_min_cand
     rerank_pool: int | None = None
+    effective_reranker_model: str | None = None
     if cfg.use_reranker:
         rerank_pool = (
             cfg.rerank_pool_size
             if cfg.rerank_pool_size is not None
             else max(cfg.top_k * int(default_pool_mult), int(default_min_pool))
         )
+        resolver = getattr(retrieval_service, "resolve_default_reranker_model", None)
+        default_reranker = resolver() if callable(resolver) else None
+        effective_reranker_model = cfg.reranker_model or (
+            default_reranker if isinstance(default_reranker, str) else "ms-marco-MiniLM-L-12-v2"
+        )
     return {
         "candidate_multiplier": cand_mult,
         "min_candidates": min_cand,
         "rerank_pool_size": rerank_pool,
+        "reranker_model": effective_reranker_model,
     }
 
 
@@ -296,6 +305,8 @@ def _flatten_side_config_metadata(
     effective_retrieval: Mapping[str, object],
 ) -> dict[str, object]:
     dumped = cfg.model_dump(mode="json")
+    if not cfg.use_reranker:
+        dumped.pop("reranker_model", None)
     for key, val in effective_retrieval.items():
         if val is not None:
             dumped[key] = val
@@ -316,6 +327,7 @@ def _build_retrieval_span_input(
         "top_k": side_cfg.top_k,
         "retrieval_mode": side_cfg.retrieval_mode,
         "use_reranker": side_cfg.use_reranker,
+        "reranker_model": side_cfg.reranker_model,
         "max_context_tokens": side_cfg.max_context_tokens,
         "hydrate_parents": side_cfg.hydrate_parents,
         "rerank_target": side_cfg.rerank_target,
@@ -393,6 +405,8 @@ class ArenaService:
         query: str,
         side_config: SidePipelineConfig,
         session_id: str,
+        trace: TraceHandle | None = None,
+        rerank_span_name: str = "rerank_llm",
     ) -> RetrieveResponse:
         async with self._session_factory() as session:
             result = await self._retrieval_service.retrieve(
@@ -402,6 +416,7 @@ class ArenaService:
                 query=query,
                 top_k=side_config.top_k,
                 use_reranker=side_config.use_reranker,
+                reranker_model=side_config.reranker_model,
                 rrf_k=side_config.rrf_k,
                 retrieval_mode=side_config.retrieval_mode,
                 dense_weight=side_config.dense_weight,
@@ -416,6 +431,8 @@ class ArenaService:
                 rerank_pool_size=side_config.rerank_pool_size,
                 max_context_tokens=side_config.max_context_tokens,
                 session_id=session_id,
+                trace=trace,
+                rerank_span_name=rerank_span_name,
             )
         ordered_chunks = order_chunks_for_context(result.chunks, side_config.context_order)
         if ordered_chunks != result.chunks:
@@ -923,6 +940,8 @@ class ArenaService:
                         query=request.query,
                         side_config=cfg_a,
                         session_id=session_id,
+                        trace=trace,
+                        rerank_span_name="rerank_llm",
                     )
                     ret_span.update(
                         output=_retrieval_trace_output(retrieval_a),
@@ -946,6 +965,7 @@ class ArenaService:
                     side_cfg: SidePipelineConfig,
                     effective_ret: Mapping[str, object],
                     index_meta: Mapping[str, object] | None,
+                    rerank_span_name: str,
                 ) -> RetrieveResponse:
                     span_base_meta: dict[str, object] = {
                         "index_id": str(index_id),
@@ -969,6 +989,8 @@ class ArenaService:
                             query=request.query,
                             side_config=side_cfg,
                             session_id=session_id,
+                            trace=trace,
+                            rerank_span_name=rerank_span_name,
                         )
                         span.update(
                             output=_retrieval_trace_output(res),
@@ -986,6 +1008,7 @@ class ArenaService:
                             side_cfg=cfg_a,
                             effective_ret=effective_a,
                             index_meta=index_meta_a,
+                            rerank_span_name="rerank_llm_a",
                         )
                     )
                     ret_task_b = ret_tg.create_task(
@@ -995,6 +1018,7 @@ class ArenaService:
                             side_cfg=cfg_b,
                             effective_ret=effective_b,
                             index_meta=index_meta_b or index_meta_a,
+                            rerank_span_name="rerank_llm_b",
                         )
                     )
                 retrieval_a = ret_task_a.result()

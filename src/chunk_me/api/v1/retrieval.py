@@ -15,7 +15,7 @@ from chunk_me.core.security import get_app_settings, get_current_session
 from chunk_me.schemas.auth import SessionClaims
 from chunk_me.schemas.retrieval import RetrieveRequest, RetrieveResponse
 from chunk_me.services.embeddings import EmbeddingProvider, MissingEmbeddingApiKeyError
-from chunk_me.services.reranker import Reranker
+from chunk_me.services.reranker import Reranker, RerankerRegistry
 from chunk_me.services.retrieval import (
     HybridRetrievalService,
     IndexNotFoundError,
@@ -43,6 +43,11 @@ def get_reranker(request: Request) -> Reranker | None:
     return cast(Reranker | None, getattr(request.app.state, "reranker", None))
 
 
+def get_reranker_registry(request: Request) -> RerankerRegistry | None:
+    """Retrieve the optional ``RerankerRegistry`` singleton from FastAPI application state."""
+    return cast(RerankerRegistry | None, getattr(request.app.state, "reranker_registry", None))
+
+
 def get_retrieval_service(
     request: Request,
     settings: Settings = Depends(get_app_settings),
@@ -55,6 +60,7 @@ def get_retrieval_service(
         embedding_provider=get_embedding_provider(request),
         embedding_providers=get_embedding_providers(request),
         reranker=get_reranker(request),
+        reranker_registry=get_reranker_registry(request),
         candidate_multiplier=settings.retrieval_candidate_multiplier,
         min_candidates=settings.retrieval_min_candidates,
         rerank_pool_multiplier=settings.retrieval_rerank_pool_multiplier,
@@ -83,6 +89,7 @@ async def retrieve_document_chunks(
             query=payload.query,
             top_k=payload.top_k,
             use_reranker=payload.use_reranker,
+            reranker_model=payload.reranker_model,
             rrf_k=payload.rrf_k,
             retrieval_mode=payload.retrieval_mode,
             dense_weight=payload.dense_weight,

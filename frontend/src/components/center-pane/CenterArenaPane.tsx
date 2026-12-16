@@ -584,6 +584,15 @@ export function CenterArenaPane({
         setConfigB(createSideConfig({ use_reranker: false }));
         break;
       }
+      case "rerank_minilm_vs_llm": {
+        setMode("ablation");
+        setIndexAId(primaryIdx);
+        setIndexBId(primaryIdx);
+        setModelB(modelA);
+        setConfigA(createSideConfig({ use_reranker: true, reranker_model: null }));
+        setConfigB(createSideConfig({ use_reranker: true, reranker_model: "llm_listwise" }));
+        break;
+      }
       case "hydration_on_vs_off": {
         setMode("ablation");
         const pcIndex = readyIndexes.find((idx) => idx.strategy === "parent_child");

@@ -168,6 +168,67 @@ export type RetrievalMode = "hybrid_rrf" | "dense_only" | "sparse_only";
 export type FtsMode = "strict_only" | "strict_with_or_fallback" | "always_or";
 export type RerankTarget = "child" | "parent";
 export type ParentScoreAggregation = "max" | "sum" | "rrf_bonus";
+export type RerankerModel =
+  | "ms-marco-MiniLM-L-12-v2"
+  | "ms-marco-TinyBERT-L-2-v2"
+  | "rank-T5-flan"
+  | "ce-esci-MiniLM-L12-v2"
+  | "ms-marco-MultiBERT-L-12"
+  | "llm_listwise";
+
+export interface RerankerModelOption {
+  id: RerankerModel;
+  label: string;
+  shortLabel: string;
+  kind: "onnx" | "llm";
+  hint: string;
+}
+
+export const RERANKER_MODELS: readonly RerankerModelOption[] = [
+  {
+    id: "ms-marco-MiniLM-L-12-v2",
+    label: "MiniLM-L12 (Fast Default)",
+    shortLabel: "MiniLM-L12",
+    kind: "onnx",
+    hint: "Fast 512-token ONNX prose cross-encoder (~34 MB, pre-baked).",
+  },
+  {
+    id: "ms-marco-TinyBERT-L-2-v2",
+    label: "TinyBERT-L2 (Ultra-Fast)",
+    shortLabel: "TinyBERT-L2",
+    kind: "onnx",
+    hint: "Ultra-lightweight 512-token ONNX latency baseline (~4 MB).",
+  },
+  {
+    id: "rank-T5-flan",
+    label: "Flan-T5 (Zero-Shot)",
+    shortLabel: "Flan-T5",
+    kind: "onnx",
+    hint: "Stronger zero-shot ONNX generalization on non-prose passages (~110 MB).",
+  },
+  {
+    id: "ce-esci-MiniLM-L12-v2",
+    label: "ESCI-MiniLM (Structured)",
+    shortLabel: "ESCI-MiniLM",
+    kind: "onnx",
+    hint: "ONNX model trained on structured attribute and product matching.",
+  },
+  {
+    id: "ms-marco-MultiBERT-L-12",
+    label: "MultiBERT (Multilingual)",
+    shortLabel: "MultiBERT",
+    kind: "onnx",
+    hint: "Multilingual ONNX cross-encoder for non-English documents.",
+  },
+  {
+    id: "llm_listwise",
+    label: "LLM Listwise (Table-Aware)",
+    shortLabel: "LLM Listwise",
+    kind: "llm",
+    hint: "Structured LLM listwise ranking (1500 tok/passage, table-aware, uses AI budget).",
+  },
+];
+
 export type ContextOrder = "relevance" | "document_order" | "lost_in_middle";
 export type EvalRubric = "standard" | "no_citations";
 
@@ -185,6 +246,7 @@ export interface ModelCatalogItem {
 export interface SidePipelineConfig {
   retrieval_mode: RetrievalMode;
   use_reranker: boolean;
+  reranker_model: RerankerModel | null;
   top_k: number;
   max_context_tokens: number | null;
   hydrate_parents: boolean;

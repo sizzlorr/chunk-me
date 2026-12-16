@@ -26,6 +26,7 @@ export type ExperimentPresetId =
   | "clean_baseline"
   | "hybrid_vs_dense"
   | "rerank_on_vs_off"
+  | "rerank_minilm_vs_llm"
   | "hydration_on_vs_off"
   | "citations_strict_vs_free";
 
@@ -202,6 +203,11 @@ export function ArenaControls({
       id: "rerank_on_vs_off",
       label: "FlashRank ON vs OFF",
       tooltip: "Test whether smart cross-encoder reranking improves answer quality on your document.",
+    },
+    {
+      id: "rerank_minilm_vs_llm",
+      label: "MiniLM vs LLM Rerank",
+      tooltip: "Compare fast local MiniLM-L12 ONNX reranking against table-aware LLM listwise reranking.",
     },
     {
       id: "hydration_on_vs_off",
