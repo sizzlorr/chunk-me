@@ -90,6 +90,26 @@ export function ProfilerCard({ features, recommendation }: ProfilerCardProps) {
     codeExtras.push(`Second-half code share: ${formatCodePercentage(lateCodeRatio)}.`);
   }
 
+  const strippedCount = features.header_footer_blocks_stripped ?? 0;
+  const headerSamples = features.header_footer_samples ?? [];
+  const pagesExtras: string[] = [];
+  if (strippedCount > 0) {
+    pagesExtras.push(
+      `Detected ${strippedCount} repeating header/footer block${strippedCount === 1 ? "" : "s"} for optional cleanup.${
+        headerSamples.length > 0 ? ` Samples: "${headerSamples.slice(0, 2).join('", "')}"` : ""
+      }`
+    );
+  }
+
+  const dotLeaderLines = features.dot_leader_line_count ?? 0;
+  const dotLeaderRatio = features.dot_leader_char_ratio ?? 0;
+  const tablesExtras: string[] = [];
+  if (dotLeaderLines > 0) {
+    tablesExtras.push(
+      `Dot-leader bloat: ${dotLeaderLines} lines (${formatCodePercentage(dotLeaderRatio)} of chars).`
+    );
+  }
+
   const stats: Array<{
     label: string;
     value: string;
@@ -111,6 +131,7 @@ export function ProfilerCard({ features, recommendation }: ProfilerCardProps) {
       label: "Pages",
       value: String(features.page_count),
       align: "right",
+      tooltip: pagesExtras.length > 0 ? pagesExtras.join(" ") : undefined,
     },
     {
       label: "Headers",
@@ -127,6 +148,7 @@ export function ProfilerCard({ features, recommendation }: ProfilerCardProps) {
       label: "Tables",
       value: `${features.table_line_count} lines`,
       align: "right",
+      tooltip: tablesExtras.length > 0 ? tablesExtras.join(" ") : undefined,
     },
   ];
 

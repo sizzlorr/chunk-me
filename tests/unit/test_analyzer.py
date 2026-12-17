@@ -377,3 +377,48 @@ def test_analyzer_avoids_false_positives_on_prose_lists_tables_and_single_lines(
     assert features.code_ratio == 0.0
     assert features.max_code_block_tokens == 0
     assert features.late_code_ratio == 0.0
+    assert features.dot_leader_line_count == 2
+    assert features.dot_leader_char_ratio > 0.0
+
+
+def test_analyzer_recommends_m14_flags_when_thresholds_trigger() -> None:
+    """Profiler heuristic enables strip_headers_footers, normalize_dot_leaders, and key_value."""
+    analyzer = DocumentStructureAnalyzer()
+    table_lines = "\n".join(f"Row {i} . . . . . . . . . . . {i}.0" for i in range(18))
+    md_table = "\n".join(
+        ["| ColA | ColB |", "| :--- | :--- |", *[f"| A{i} | B{i} |" for i in range(26)]]
+    )
+    text = f"# Report\n\n{table_lines}\n\n{md_table}\n"
+
+    features = analyzer.analyze(
+        raw_text=text,
+        filename="bls.pdf",
+        content_type="application/pdf",
+        page_count=10,
+        header_footer_blocks_stripped=10,
+        header_footer_samples=["BLS Report Header"],
+    )
+    assert features.header_footer_blocks_stripped == 10
+    assert features.header_footer_samples == ["BLS Report Header"]
+    assert features.dot_leader_line_count == 18
+    assert features.dot_leader_char_ratio >= 0.05
+
+    rec = analyzer.recommend_heuristic(features)
+    assert rec.recommended_config.strip_headers_footers is True
+    assert rec.recommended_config.normalize_dot_leaders is True
+    assert rec.recommended_config.table_format == "key_value"
+    assert "strip_headers_footers" in rec.reasoning
+    assert "normalize_dot_leaders" in rec.reasoning
+    assert "Key-Value" in rec.reasoning
+
+    # Clean prose document keeps all M14 opt-in flags disabled.
+    clean_features = analyzer.analyze(
+        raw_text="Simple prose paragraph.\n\nAnother clean prose paragraph.",
+        filename="clean.txt",
+        content_type="text/plain",
+        page_count=1,
+    )
+    clean_rec = analyzer.recommend_heuristic(clean_features)
+    assert clean_rec.recommended_config.strip_headers_footers is False
+    assert clean_rec.recommended_config.normalize_dot_leaders is False
+    assert clean_rec.recommended_config.table_format == "markdown"

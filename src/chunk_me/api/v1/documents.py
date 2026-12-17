@@ -267,7 +267,13 @@ async def upload_document(
         byte_size=parsed.byte_size,
         sha256=parsed.sha256,
         raw_text=parsed.raw_text,
+        cleaned_raw_text=parsed.cleaned_raw_text,
         page_map=[span.model_dump(mode="json") for span in parsed.page_map],
+        cleaned_page_map=(
+            [span.model_dump(mode="json") for span in parsed.cleaned_page_map]
+            if parsed.cleaned_page_map is not None
+            else None
+        ),
         expires_at=(
             None
             if session.role == "admin"
@@ -283,6 +289,8 @@ async def upload_document(
         content_type=parsed.content_type,
         page_count=parsed.page_count,
         raw_text=parsed.raw_text,
+        header_footer_blocks_stripped=parsed.header_footer_blocks_stripped,
+        header_footer_samples=parsed.header_footer_samples,
     )
     doc.features = features.model_dump(mode="json")
     doc.profiler_thread_id = thread_id
@@ -296,6 +304,7 @@ async def upload_document(
         sha256=doc.sha256,
         is_demo=doc.is_demo,
         session_id=doc.session_id,
+        has_cleaned_text=doc.has_cleaned_text,
         features=doc.features,
         profiler_thread_id=doc.profiler_thread_id,
         created_at=doc.created_at,

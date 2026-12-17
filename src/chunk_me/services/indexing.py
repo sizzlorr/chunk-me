@@ -16,6 +16,11 @@ from chunk_me.schemas.chunking import ChunkingConfig, ChunkingConfigAdapter, com
 from chunk_me.schemas.documents import PageSpan
 from chunk_me.services.chunkers import ChunkDraft, count_tokens, create_chunker
 from chunk_me.services.embeddings import EmbeddingProvider, EmbeddingServiceError
+from chunk_me.services.table_compressor import (
+    chunk_with_kv_tables,
+    compress_markdown_tables,
+    normalize_dot_leaders,
+)
 
 
 def _apply_contextual_prefix(draft: ChunkDraft, *, filename: str) -> ChunkDraft:
@@ -160,8 +165,18 @@ class IndexingService:
             config = ChunkingConfigAdapter.validate_python(index.config)
             document_id = document.id
             filename = document.filename
-            raw_text = document.raw_text
-            page_map = [PageSpan.model_validate(span) for span in document.page_map]
+            use_cleaned = bool(config.strip_headers_footers and document.cleaned_raw_text)
+            raw_text = (
+                document.cleaned_raw_text
+                if use_cleaned and document.cleaned_raw_text is not None
+                else document.raw_text
+            )
+            raw_page_spans = (
+                document.cleaned_page_map
+                if use_cleaned and document.cleaned_page_map is not None
+                else document.page_map
+            )
+            page_map = [PageSpan.model_validate(span) for span in raw_page_spans]
 
             index.status = "running"
             await session.commit()
@@ -169,7 +184,22 @@ class IndexingService:
             try:
                 provider = self._resolve_embedding_provider(config.embedding_provider)
                 chunker = create_chunker(config, embedding_provider=provider)
-                drafts = await chunker.chunk(raw_text, page_map=page_map)
+                working_text = raw_text
+                working_page_map = page_map
+                if config.normalize_dot_leaders:
+                    working_text, working_page_map = normalize_dot_leaders(
+                        working_text,
+                        working_page_map,
+                    )
+                if config.table_format == "key_value":
+                    compressed = compress_markdown_tables(working_text, working_page_map)
+                    drafts = await chunk_with_kv_tables(
+                        compressed,
+                        config=config,
+                        chunker=chunker,
+                    )
+                else:
+                    drafts = await chunker.chunk(working_text, page_map=working_page_map)
                 if config.contextual_prefix:
                     drafts = [_apply_contextual_prefix(d, filename=filename) for d in drafts]
 

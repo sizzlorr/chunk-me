@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator,
 
 _VALID_ATX_HEADERS = frozenset({"#", "##", "###", "####", "#####", "######"})
 EmbeddingProviderName = Literal["gemini", "openrouter"]
+TableFormat = Literal["markdown", "key_value"]
 
 
 class RecursiveConfig(BaseModel):
@@ -21,6 +22,9 @@ class RecursiveConfig(BaseModel):
     separators: list[str] = Field(default_factory=lambda: ["\n\n", "\n", ". ", " ", ""])
     contextual_prefix: bool = False
     embedding_provider: EmbeddingProviderName = "gemini"
+    strip_headers_footers: bool = False
+    normalize_dot_leaders: bool = False
+    table_format: TableFormat = "markdown"
 
     @field_validator("separators")
     @classmethod
@@ -50,6 +54,9 @@ class ParentChildConfig(BaseModel):
     child_overlap: int = Field(default=32, ge=0, le=2048)
     contextual_prefix: bool = False
     embedding_provider: EmbeddingProviderName = "gemini"
+    strip_headers_footers: bool = False
+    normalize_dot_leaders: bool = False
+    table_format: TableFormat = "markdown"
 
     @model_validator(mode="after")
     def validate_hierarchy(self) -> "ParentChildConfig":
@@ -77,6 +84,9 @@ class SemanticConfig(BaseModel):
     chunk_overlap: int | None = Field(default=None, ge=0, le=4096)
     contextual_prefix: bool = False
     embedding_provider: EmbeddingProviderName = "gemini"
+    strip_headers_footers: bool = False
+    normalize_dot_leaders: bool = False
+    table_format: TableFormat = "markdown"
 
     @model_validator(mode="after")
     def validate_size_bounds(self) -> "SemanticConfig":
@@ -105,6 +115,9 @@ class MarkdownConfig(BaseModel):
     repeat_section_header: bool = False
     contextual_prefix: bool = False
     embedding_provider: EmbeddingProviderName = "gemini"
+    strip_headers_footers: bool = False
+    normalize_dot_leaders: bool = False
+    table_format: TableFormat = "markdown"
 
     @model_validator(mode="after")
     def validate_overlap_lt_max_size(self) -> "MarkdownConfig":
@@ -149,6 +162,12 @@ def compute_config_hash(config: ChunkingConfig) -> str:
     # Omit default "gemini" and default-off optional fields to keep canonical hashes stable.
     if payload.get("embedding_provider") == "gemini":
         payload.pop("embedding_provider", None)
+    if payload.get("strip_headers_footers") is False:
+        payload.pop("strip_headers_footers", None)
+    if payload.get("normalize_dot_leaders") is False:
+        payload.pop("normalize_dot_leaders", None)
+    if payload.get("table_format") == "markdown":
+        payload.pop("table_format", None)
     if payload.get("strategy") == "markdown":
         if payload.get("repeat_section_header") is False or payload.get("strip_headers") is True:
             payload.pop("repeat_section_header", None)

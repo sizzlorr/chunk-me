@@ -8,7 +8,16 @@ from typing import Any, Final, cast
 import pymupdf
 import pymupdf4llm
 
+from chunk_me.core.logging import get_logger
 from chunk_me.schemas.documents import PageSpan, ParseResult
+from chunk_me.services.pdf_spatial import (
+    SpatialCleanupResult,
+    assemble_pdf_pages,
+    extract_spatial_cleaned_pdf,
+    normalize_pdf_page_text,
+)
+
+_logger = get_logger(__name__)
 
 _SUPPORTED_EXTENSIONS: Final[dict[str, str]] = {
     ".pdf": "application/pdf",
@@ -94,11 +103,15 @@ class PdfParseTimeoutError(DocumentParseError):
 
 def _normalize_text(text: str) -> str:
     """Normalize line endings and strip null bytes while preserving document structure."""
-    return text.replace("\x00", "").replace("\r\n", "\n").replace("\r", "\n").strip()
+    return normalize_pdf_page_text(text)
 
 
-def _parse_pdf_sync(content: bytes, *, max_pages: int = 250) -> tuple[str, list[PageSpan], int]:
-    """Extract normalized per-page Markdown and character offsets from a PDF payload."""
+def _parse_pdf_sync(
+    content: bytes,
+    *,
+    max_pages: int = 250,
+) -> tuple[str, list[PageSpan], int, SpatialCleanupResult]:
+    """Extract normalized per-page Markdown, page offsets, and optional spatial cleanup."""
     try:
         doc: Any = cast(Any, pymupdf).open(stream=content, filetype="pdf")
     except Exception as exc:
@@ -126,44 +139,22 @@ def _parse_pdf_sync(content: bytes, *, max_pages: int = 250) -> tuple[str, list[
     finally:
         doc.close()
 
-    parts: list[str] = []
-    page_map: list[PageSpan] = []
-    cursor = 0
-
-    for idx, chunk in enumerate(raw_chunks, start=1):
-        metadata = chunk.get("metadata")
-        page_number = idx
-        if isinstance(metadata, dict):
-            raw_page_num = metadata.get("page_number")
-            if isinstance(raw_page_num, int) and raw_page_num >= 1:
-                page_number = raw_page_num
-
-        raw_page_text = chunk.get("text")
-        if not isinstance(raw_page_text, str):
-            continue
-        page_text = _normalize_text(raw_page_text)
-        if not page_text:
-            continue
-
-        if parts:
-            cursor += 2  # separator "\n\n"
-        start_char = cursor
-        end_char = start_char + len(page_text)
-        parts.append(page_text)
-        page_map.append(
-            PageSpan(
-                page_number=page_number,
-                start_char=start_char,
-                end_char=end_char,
-            )
-        )
-        cursor = end_char
-
-    joined = "\n\n".join(parts)
+    joined, page_map = assemble_pdf_pages(raw_chunks)
     if not joined:
         raise ScannedPdfNotSupportedError()
 
-    return joined, page_map, page_count
+    try:
+        spatial = extract_spatial_cleaned_pdf(content, page_count=page_count)
+    except Exception as exc:
+        _logger.warning("pdf_spatial_cleanup_skipped", error=str(exc))
+        spatial = SpatialCleanupResult(
+            cleaned_raw_text=None,
+            cleaned_page_map=None,
+            header_footer_blocks_stripped=0,
+            header_footer_samples=[],
+        )
+
+    return joined, page_map, page_count, spatial
 
 
 class DocumentParser:
@@ -209,14 +200,23 @@ class DocumentParser:
             else default_content_type
         )
 
+        cleaned_raw_text: str | None = None
+        cleaned_page_map: list[PageSpan] | None = None
+        header_footer_blocks_stripped = 0
+        header_footer_samples: list[str] = []
+
         if extension == ".pdf":
             try:
                 async with asyncio.timeout(self._parse_timeout_seconds):
-                    raw_text, page_map, page_count = await asyncio.to_thread(
+                    raw_text, page_map, page_count, spatial = await asyncio.to_thread(
                         _parse_pdf_sync,
                         content,
                         max_pages=self._max_pages,
                     )
+                cleaned_raw_text = spatial.cleaned_raw_text
+                cleaned_page_map = spatial.cleaned_page_map
+                header_footer_blocks_stripped = spatial.header_footer_blocks_stripped
+                header_footer_samples = spatial.header_footer_samples
             except TimeoutError as exc:
                 raise PdfParseTimeoutError() from exc
         else:
@@ -238,6 +238,10 @@ class DocumentParser:
             byte_size=byte_size,
             sha256=digest,
             raw_text=raw_text,
+            cleaned_raw_text=cleaned_raw_text,
             page_map=page_map,
+            cleaned_page_map=cleaned_page_map,
             page_count=page_count,
+            header_footer_blocks_stripped=header_footer_blocks_stripped,
+            header_footer_samples=header_footer_samples,
         )

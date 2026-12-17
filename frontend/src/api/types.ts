@@ -9,6 +9,7 @@ export interface TokenResponse {
 }
 
 export type EmbeddingProvider = "gemini" | "openrouter";
+export type TableFormat = "markdown" | "key_value";
 
 export interface RecursiveConfig {
   strategy: "recursive";
@@ -17,6 +18,9 @@ export interface RecursiveConfig {
   separators: string[];
   contextual_prefix?: boolean;
   embedding_provider?: EmbeddingProvider;
+  strip_headers_footers?: boolean;
+  normalize_dot_leaders?: boolean;
+  table_format?: TableFormat;
 }
 
 export interface ParentChildConfig {
@@ -27,6 +31,9 @@ export interface ParentChildConfig {
   child_overlap: number;
   contextual_prefix?: boolean;
   embedding_provider?: EmbeddingProvider;
+  strip_headers_footers?: boolean;
+  normalize_dot_leaders?: boolean;
+  table_format?: TableFormat;
 }
 
 export interface SemanticConfig {
@@ -39,6 +46,9 @@ export interface SemanticConfig {
   chunk_overlap?: number | null;
   contextual_prefix?: boolean;
   embedding_provider?: EmbeddingProvider;
+  strip_headers_footers?: boolean;
+  normalize_dot_leaders?: boolean;
+  table_format?: TableFormat;
 }
 
 export interface MarkdownConfig {
@@ -50,6 +60,9 @@ export interface MarkdownConfig {
   repeat_section_header?: boolean;
   contextual_prefix?: boolean;
   embedding_provider?: EmbeddingProvider;
+  strip_headers_footers?: boolean;
+  normalize_dot_leaders?: boolean;
+  table_format?: TableFormat;
 }
 
 export type ChunkingConfig =
@@ -98,6 +111,10 @@ export interface DocumentFeatures {
   paragraph_token_p95?: number;
   late_code_ratio?: number;
   has_mixed_code_and_prose?: boolean;
+  header_footer_blocks_stripped?: number;
+  header_footer_samples?: string[];
+  dot_leader_line_count?: number;
+  dot_leader_char_ratio?: number;
   sample_zones?: string[];
   detected_format: "pdf" | "markdown" | "text";
   sample_excerpts: string[];
@@ -142,6 +159,7 @@ export interface DocumentSummary {
   sha256: string;
   is_demo: boolean;
   session_id: string | null;
+  has_cleaned_text?: boolean;
   features: DocumentFeatures | null;
   profiler_thread_id: string | null;
   created_at: string;

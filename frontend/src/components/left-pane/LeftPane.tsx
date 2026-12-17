@@ -31,6 +31,9 @@ const CLEAN_BASELINE_CHUNKING_CONFIG: ChunkingConfig = {
   separators: ["\n\n", "\n", ". ", " ", ""],
   contextual_prefix: false,
   embedding_provider: "gemini",
+  strip_headers_footers: false,
+  normalize_dot_leaders: false,
+  table_format: "markdown",
 };
 
 function formatStrategyLabel(strategy: ChunkingConfig["strategy"]): string {
@@ -561,6 +564,7 @@ export function LeftPane({
                   }
                   submitLabel="Approve & Index"
                   submitting={approving}
+                  hasCleanedText={selectedDocument.has_cleaned_text ?? false}
                   providerAvailability={providerAvailability}
                   onSubmit={(cfg) => void handleApprove(selectedDocument.id, cfg)}
                 />

@@ -2,6 +2,7 @@
 
 import math
 import re
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Literal
 
@@ -11,9 +12,11 @@ from chunk_me.schemas.chunking import (
     ParentChildConfig,
     RecursiveConfig,
     SemanticConfig,
+    TableFormat,
 )
 from chunk_me.schemas.profiler import ConfidenceTier, DocumentFeatures, ProfilerRecommendation
 from chunk_me.services.chunkers.base import count_tokens
+from chunk_me.services.table_compressor import count_dot_leader_stats
 
 _ATX_HEADER_RE = re.compile(r"^(#{1,6})\s+\S")
 _BOLD_SUBHEADING_RE = re.compile(r"^\s*\*\*[^*\n]{2,120}\*\*\s*$")
@@ -493,14 +496,68 @@ def calibrate_recommendation(
     if not factors:
         factors.append("Uniform low-variance document structure")
 
+    # 3. Deterministic M14 PDF preprocessing & KV table opt-in recommendations.
+    m14_updates: dict[str, object] = {}
+    m14_reasoning_notes: list[str] = []
+    if features.header_footer_blocks_stripped > 0:
+        m14_updates["strip_headers_footers"] = True
+        factors.append(
+            f"Repeating headers/footers ({features.header_footer_blocks_stripped} blocks)"
+        )
+        m14_reasoning_notes.append(
+            f"Enabled strip_headers_footers ({features.header_footer_blocks_stripped} "
+            "repeating margin blocks removed)."
+        )
+    if features.dot_leader_char_ratio >= 0.05 or features.dot_leader_line_count >= 15:
+        m14_updates["normalize_dot_leaders"] = True
+        factors.append(f"Dot-leader table bloat ({features.dot_leader_line_count} lines)")
+        m14_reasoning_notes.append(
+            f"Enabled normalize_dot_leaders ({features.dot_leader_line_count} dot-leader lines)."
+        )
+    if features.table_line_count >= 25 or features.table_ratio >= 0.05:
+        kv_format: TableFormat = "key_value"
+        m14_updates["table_format"] = kv_format
+        factors.append("Key-value table compression enabled")
+        m14_reasoning_notes.append(
+            "Enabled Key-Value table compression for dense Markdown/pipe tables."
+        )
+
+    if m14_updates:
+        config = config.model_copy(update=m14_updates)
+        if alternative_config is not None:
+            alternative_config = alternative_config.model_copy(update=m14_updates)
+
     calibrated_conf = round(max(0.45, min(0.88, calibrated_conf)), 2)
     confidence_tier: ConfidenceTier = (
         "high" if calibrated_conf >= 0.80 else ("medium" if calibrated_conf >= 0.65 else "low")
     )
+    reasoning = recommendation.reasoning
+    if m14_reasoning_notes:
+        existing_lower = reasoning.lower()
+        unmentioned = [
+            note
+            for note in m14_reasoning_notes
+            if (
+                (
+                    "strip_headers_footers" in note
+                    and "strip_headers_footers" not in existing_lower
+                    and "running header" not in existing_lower
+                )
+                or ("normalize_dot_leaders" in note and "dot" not in existing_lower)
+                or (
+                    "Key-Value" in note
+                    and "key-value" not in existing_lower
+                    and "table_format" not in existing_lower
+                )
+            )
+        ]
+        if unmentioned:
+            reasoning = f"{reasoning.rstrip()} {' '.join(unmentioned)}"
 
     return recommendation.model_copy(
         update={
             "recommended_config": config,
+            "reasoning": reasoning,
             "confidence": calibrated_conf,
             "confidence_tier": confidence_tier,
             "calibration_factors": _dedupe_preserve_order(factors),
@@ -520,6 +577,8 @@ class DocumentStructureAnalyzer:
         filename: str,
         content_type: str,
         page_count: int = 1,
+        header_footer_blocks_stripped: int = 0,
+        header_footer_samples: Sequence[str] | None = None,
     ) -> DocumentFeatures:
         """Compute structural metrics, late-section skew, and 5-zone stratified excerpts."""
         char_count = len(raw_text)
@@ -721,6 +780,11 @@ class DocumentStructureAnalyzer:
             and (char_count - code_char_count) >= 200
         )
 
+        dot_leader_line_count, dot_leader_char_ratio = count_dot_leader_stats(raw_text)
+        clean_samples = [str(s).strip() for s in (header_footer_samples or ()) if str(s).strip()][
+            :6
+        ]
+
         hotspot_text: str | None = best_code_block or best_table_block or None
         hotspot_label = "code_hotspot" if best_code_block else "table_hotspot"
         sample_excerpts, sample_zones = _extract_stratified_samples(
@@ -751,6 +815,10 @@ class DocumentStructureAnalyzer:
             paragraph_token_p95=paragraph_token_p95,
             late_code_ratio=late_code_ratio,
             has_mixed_code_and_prose=has_mixed_code_and_prose,
+            header_footer_blocks_stripped=max(0, header_footer_blocks_stripped),
+            header_footer_samples=clean_samples,
+            dot_leader_line_count=dot_leader_line_count,
+            dot_leader_char_ratio=dot_leader_char_ratio,
             sample_zones=sample_zones,
             sample_excerpts=sample_excerpts,
         )

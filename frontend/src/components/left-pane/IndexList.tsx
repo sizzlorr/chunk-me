@@ -210,6 +210,7 @@ export function IndexList({
             initialConfig={DEFAULT_SECOND_STRATEGY}
             submitLabel="Create & Index"
             submitting={addingStrategy}
+            hasCleanedText={document.has_cleaned_text ?? false}
             providerAvailability={providerAvailability}
             onSubmit={async (cfg) => {
               await onAddStrategy(cfg);

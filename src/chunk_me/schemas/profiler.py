@@ -37,6 +37,10 @@ class DocumentFeatures(BaseModel):
     paragraph_token_p95: float = Field(default=0.0, ge=0.0)
     late_code_ratio: float = Field(default=0.0, ge=0.0, le=1.0)
     has_mixed_code_and_prose: bool = False
+    header_footer_blocks_stripped: int = Field(default=0, ge=0)
+    header_footer_samples: list[str] = Field(default_factory=list)
+    dot_leader_line_count: int = Field(default=0, ge=0)
+    dot_leader_char_ratio: float = Field(default=0.0, ge=0.0, le=1.0)
     sample_zones: list[str] = Field(default_factory=list)
     sample_excerpts: list[str] = Field(default_factory=list)
 
