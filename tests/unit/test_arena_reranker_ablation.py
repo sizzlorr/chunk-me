@@ -61,6 +61,10 @@ class _SpyTrace(TraceHandle):
         self.metadata = metadata or {}
         self.input_data = input_data
         self.spans: list[_SpySpan] = []
+        self.updates: list[dict[str, Any]] = []
+
+    def update(self, **kwargs: Any) -> None:
+        self.updates.append(kwargs)
 
     def start_span(
         self,
@@ -97,21 +101,21 @@ class _SpyObservability(ObservabilityClient):
 
 def test_side_pipeline_config_retrieval_key_diverges_on_reranker_model() -> None:
     cfg_default = SidePipelineConfig()
-    cfg_t5 = SidePipelineConfig(reranker_model="rank-T5-flan")
+    cfg_esci = SidePipelineConfig(reranker_model="ce-esci-MiniLM-L12-v2")
     cfg_llm = SidePipelineConfig(reranker_model="llm_listwise")
     cfg_llm_qwen = SidePipelineConfig(
         reranker_model="llm_listwise",
         llm_reranker_model="qwen/qwen3.7-flash",
     )
-    cfg_t5_stray_llm = SidePipelineConfig(
-        reranker_model="rank-T5-flan",
+    cfg_esci_stray_llm = SidePipelineConfig(
+        reranker_model="ce-esci-MiniLM-L12-v2",
         llm_reranker_model="qwen/qwen3.7-flash",
     )
 
-    assert cfg_default.retrieval_key() != cfg_t5.retrieval_key()
-    assert cfg_t5.retrieval_key() != cfg_llm.retrieval_key()
+    assert cfg_default.retrieval_key() != cfg_esci.retrieval_key()
+    assert cfg_esci.retrieval_key() != cfg_llm.retrieval_key()
     assert cfg_llm.retrieval_key() != cfg_llm_qwen.retrieval_key()
-    assert cfg_t5.retrieval_key() == cfg_t5_stray_llm.retrieval_key()
+    assert cfg_esci.retrieval_key() == cfg_esci_stray_llm.retrieval_key()
 
     try:
         SidePipelineConfig(llm_reranker_model="not-in-catalog/model")
@@ -307,7 +311,7 @@ async def test_retrieve_endpoint_validates_and_forwards_reranker_model(
         )
         assert bad_resp.status_code == 422
 
-        for model_id in ("rank-T5-flan", "llm_listwise"):
+        for model_id in ("ce-esci-MiniLM-L12-v2", "llm_listwise"):
             ok_resp = await async_client.post(
                 f"/api/v1/documents/{doc_id}/retrieve",
                 headers=headers,
@@ -320,7 +324,7 @@ async def test_retrieve_endpoint_validates_and_forwards_reranker_model(
             assert ok_resp.status_code == 200
             assert ok_resp.json()["telemetry"]["reranker_model"] == model_id
 
-        assert seen_models == ["rank-T5-flan", "llm_listwise"]
+        assert seen_models == ["ce-esci-MiniLM-L12-v2", "llm_listwise"]
     finally:
         test_app.dependency_overrides.clear()
 
@@ -392,6 +396,9 @@ async def test_arena_ablation_divergent_llm_reranker_models_runs_parallel_and_lo
                     reranker_model="llm_listwise",
                     llm_reranker_model=eff_llm,
                     reranker_max_length=1500,
+                    rerank_input_tokens=1200,
+                    rerank_output_tokens=40,
+                    rerank_cost_usd=0.0005 if eff_llm == "qwen/qwen3.7-flash" else 0.0002,
                     strategy="recursive",
                 ),
             )
@@ -447,6 +454,8 @@ async def test_arena_ablation_divergent_llm_reranker_models_runs_parallel_and_lo
     by_side = {frame["side"]: frame["telemetry"] for frame in retrieval_frames}
     assert by_side["a"]["llm_reranker_model"] == "gemini-3.5-flash-lite"
     assert by_side["b"]["llm_reranker_model"] == "qwen/qwen3.7-flash"
+    assert by_side["a"]["rerank_cost_usd"] == 0.0002
+    assert by_side["b"]["rerank_cost_usd"] == 0.0005
     assert ("llm_listwise", None, "rerank_llm_a") in seen_calls
     assert ("llm_listwise", "qwen/qwen3.7-flash", "rerank_llm_b") in seen_calls
 
@@ -455,8 +464,36 @@ async def test_arena_ablation_divergent_llm_reranker_models_runs_parallel_and_lo
     assert trace.metadata["shared_retrieval"] is False
     assert trace.metadata["llm_reranker_model_a"] == "gemini-3.5-flash-lite"
     assert trace.metadata["llm_reranker_model_b"] == "qwen/qwen3.7-flash"
+    assert trace.updates[-1]["output"]["rerank_cost_usd_a"] == 0.0002
+    assert trace.updates[-1]["output"]["rerank_cost_usd_b"] == 0.0005
     assert "reranker_llm(default_vs_qwen3.7-flash)" in trace.name
     assert [s.name for s in trace.spans] == ["retrieval_a", "retrieval_b"]
+
+    # Shared retrieval (model_comparison) records rerank_cost_usd_a once and rerank_cost_usd_b=0.0
+    shared_request = ArenaStreamRequest(
+        document_id=doc_id,
+        mode="model_comparison",
+        query="Shared retrieval rerank cost",
+        index_a_id=idx_id,
+        model_a="gemini-3.5-flash-lite",
+        model_b="gemini-3.5-flash",
+        run_eval=False,
+        config_a=SidePipelineConfig(
+            use_reranker=True,
+            reranker_model="llm_listwise",
+            llm_reranker_model="qwen/qwen3.7-flash",
+        ),
+    )
+    shared_sse = "".join(
+        [chunk async for chunk in arena.stream_run(shared_request, session_id="sess-llm-shared")]
+    )
+    shared_frames = _parse_sse_frames(shared_sse)
+    shared_ret = [payload for event, payload in shared_frames if event == "retrieval"]
+    assert len(shared_ret) == 1
+    assert shared_ret[0]["side"] == "shared"
+    assert shared_ret[0]["telemetry"]["rerank_cost_usd"] == 0.0005
+    assert obs.traces[1].updates[-1]["output"]["rerank_cost_usd_a"] == 0.0005
+    assert obs.traces[1].updates[-1]["output"]["rerank_cost_usd_b"] == 0.0
 
 
 async def test_retrieve_endpoint_validates_and_forwards_llm_reranker_model(

@@ -101,6 +101,9 @@ class RetrievalTelemetry(BaseModel):
     llm_reranker_model: str | None = None
     reranker_max_length: int | None = None
     rerank_timed_out: bool = False
+    rerank_input_tokens: int = 0
+    rerank_output_tokens: int = 0
+    rerank_cost_usd: float = 0.0
     strategy: str
     retrieval_mode: RetrievalMode = "hybrid_rrf"
     hydration_enabled: bool = True

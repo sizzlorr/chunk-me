@@ -10,6 +10,7 @@ from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from chunk_me.core.budget import DailyBudgetTracker
+from chunk_me.core.model_catalog import calculate_cost_usd
 from chunk_me.db.models import DocumentIndex
 from chunk_me.observability import ObservabilityClient, SpanHandle, TraceHandle
 from chunk_me.services.llm.base import LLMProviderError, LLMResult
@@ -20,6 +21,8 @@ from chunk_me.services.reranker import (
     LLMRerankerBudgetError,
     RerankCandidate,
     RerankerRegistry,
+    RerankResult,
+    RerankScore,
 )
 from chunk_me.services.retrieval import (
     FusedCandidate,
@@ -417,6 +420,9 @@ async def test_retrieval_falls_back_to_rrf_on_llm_reranker_timeout_and_error(
     )
     assert res_timeout.telemetry.reranker_enabled is False
     assert res_timeout.telemetry.rerank_timed_out is True
+    assert res_timeout.telemetry.rerank_cost_usd == 0.0
+    assert res_timeout.telemetry.rerank_input_tokens == 0
+    assert res_timeout.telemetry.rerank_output_tokens == 0
     assert res_timeout.telemetry.reranker_model == "llm_listwise"
     assert [c.chunk_id for c in res_timeout.chunks] == [c1.chunk_id, c2.chunk_id]
     assert (await tracker_timeout.get_status()).spent_usd == 0.0
@@ -449,6 +455,9 @@ async def test_retrieval_falls_back_to_rrf_on_llm_reranker_timeout_and_error(
     )
     assert res_err.telemetry.reranker_enabled is False
     assert res_err.telemetry.rerank_timed_out is False
+    assert res_err.telemetry.rerank_cost_usd == 0.0
+    assert res_err.telemetry.rerank_input_tokens == 0
+    assert res_err.telemetry.rerank_output_tokens == 0
     assert res_err.telemetry.reranker_model == "llm_listwise"
     assert [c.chunk_id for c in res_err.chunks] == [c1.chunk_id, c2.chunk_id]
     assert (await tracker_err.get_status()).spent_usd == 0.0
@@ -531,6 +540,9 @@ async def test_parent_child_llm_rerank_and_onnx_load_error_fallback() -> None:
     )
     assert res_pc.telemetry.reranker_enabled is True
     assert res_pc.telemetry.reranker_model == "llm_listwise"
+    assert res_pc.telemetry.rerank_cost_usd > 0.0
+    assert res_pc.telemetry.rerank_input_tokens == 120
+    assert res_pc.telemetry.rerank_output_tokens == 24
     assert [c.chunk_id for c in res_pc.chunks] == [p2_id, p1_id]
     assert len(pc_trace.generations) == 1
     assert pc_trace.generations[0].name == "rerank_child_llm"
@@ -557,11 +569,12 @@ async def test_parent_child_llm_rerank_and_onnx_load_error_fallback() -> None:
         use_reranker=True,
         hydrate_parents=True,
         rerank_target="child",
-        reranker_model="rank-T5-flan",
+        reranker_model="ce-esci-MiniLM-L12-v2",
     )
     assert res_onnx_fail.telemetry.reranker_enabled is False
     assert res_onnx_fail.telemetry.rerank_timed_out is False
-    assert res_onnx_fail.telemetry.reranker_model == "rank-T5-flan"
+    assert res_onnx_fail.telemetry.rerank_cost_usd == 0.0
+    assert res_onnx_fail.telemetry.reranker_model == "ce-esci-MiniLM-L12-v2"
     assert [c.chunk_id for c in res_onnx_fail.chunks] == [p1_id, p2_id]
 
 
@@ -671,3 +684,109 @@ async def test_llm_reranker_with_model_routes_provider_and_records_telemetry_and
     assert len(trace.generations) == 1
     assert trace.generations[0].model == "qwen/qwen3.7-flash"
     assert trace.generations[0].metadata["llm_model"] == "qwen/qwen3.7-flash"
+
+
+async def test_llm_reranker_returns_result_with_openrouter_cost_and_telemetry() -> None:
+    c1 = FusedCandidate(
+        chunk_id=uuid4(),
+        parent_chunk_id=None,
+        chunk_level="standard",
+        chunk_index=0,
+        content="Prose passage",
+        token_count=3,
+        page_number=1,
+        section_path="S1",
+        dense_score=0.9,
+        sparse_score=0.4,
+        rrf_score=0.032,
+    )
+    c2 = FusedCandidate(
+        chunk_id=uuid4(),
+        parent_chunk_id=None,
+        chunk_level="standard",
+        chunk_index=1,
+        content="Table | 2026 | 4.1%",
+        token_count=5,
+        page_number=2,
+        section_path="S2",
+        dense_score=0.8,
+        sparse_score=0.4,
+        rrf_score=0.025,
+    )
+    openrouter_provider = _FakeLLMProvider(
+        ranked_ids=[str(c2.chunk_id), str(c1.chunk_id)],
+        input_tokens=2000,
+        output_tokens=100,
+    )
+    reranker = LLMListwiseReranker(
+        providers={"openrouter": openrouter_provider},
+        model_id="openai/gpt-4.1-mini",
+    )
+    expected_cost = calculate_cost_usd(
+        "openai/gpt-4.1-mini",
+        input_tokens=2000,
+        output_tokens=100,
+    )
+
+    traced_result = await reranker.rerank_traced(
+        "table 2026",
+        [
+            RerankCandidate(id=str(c1.chunk_id), text=c1.content),
+            RerankCandidate(id=str(c2.chunk_id), text=c2.content),
+        ],
+        top_k=2,
+    )
+    assert isinstance(traced_result, RerankResult)
+    assert [s.id for s in traced_result.scores] == [str(c2.chunk_id), str(c1.chunk_id)]
+    assert traced_result.input_tokens == 2000
+    assert traced_result.output_tokens == 100
+    assert traced_result.cost_usd == pytest.approx(expected_cost)
+
+    plain_scores = await reranker.rerank(
+        "table 2026",
+        [RerankCandidate(id=str(c1.chunk_id), text=c1.content)],
+        top_k=1,
+    )
+    assert isinstance(plain_scores, list)
+    assert isinstance(plain_scores[0], RerankScore)
+
+    class _FakeFlashRank:
+        def rerank(self, request: Any) -> list[dict[str, Any]]:
+            return [{"id": p["id"], "score": 0.9} for p in request.passages]
+
+    registry = RerankerRegistry(
+        llm_reranker=reranker,
+        factory=lambda name: FlashRankReranker(model_name=name, ranker=_FakeFlashRank()),
+    )
+    service = _StubRetrievalService(
+        [c1, c2],
+        embedding_provider=_DummyEmbeddingProvider(),
+        reranker_registry=registry,
+    )
+
+    res_llm = await service.retrieve(
+        None,  # type: ignore[arg-type]
+        document_id=uuid4(),
+        index_id=uuid4(),
+        query="table 2026",
+        top_k=2,
+        use_reranker=True,
+        reranker_model="llm_listwise",
+        llm_reranker_model="openai/gpt-4.1-mini",
+    )
+    assert res_llm.telemetry.rerank_input_tokens == 2000
+    assert res_llm.telemetry.rerank_output_tokens == 100
+    assert res_llm.telemetry.rerank_cost_usd == pytest.approx(expected_cost)
+
+    res_onnx = await service.retrieve(
+        None,  # type: ignore[arg-type]
+        document_id=uuid4(),
+        index_id=uuid4(),
+        query="table 2026",
+        top_k=2,
+        use_reranker=True,
+        reranker_model="ms-marco-MiniLM-L-12-v2",
+    )
+    assert res_onnx.telemetry.rerank_input_tokens == 0
+    assert res_onnx.telemetry.rerank_output_tokens == 0
+    assert res_onnx.telemetry.rerank_cost_usd == 0.0

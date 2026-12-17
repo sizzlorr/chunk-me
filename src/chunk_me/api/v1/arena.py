@@ -60,14 +60,32 @@ async def list_models(
     ]
 
 
-def _build_leaderboard_sql(*, label_a_expr: str, label_b_expr: str, mode: str) -> str:
+def _build_leaderboard_sql(
+    *,
+    label_a_expr: str,
+    label_b_expr: str,
+    mode: str,
+    include_rerank_cost: bool = False,
+) -> str:
+    cost_a_expr = (
+        "COALESCE((ar.metrics_a->>'cost_usd')::double precision, 0.0)"
+        " + COALESCE((ar.retrieval_a->'telemetry'->>'rerank_cost_usd')::double precision, 0.0)"
+        if include_rerank_cost
+        else "COALESCE((ar.metrics_a->>'cost_usd')::double precision, 0.0)"
+    )
+    cost_b_expr = (
+        "COALESCE((ar.metrics_b->>'cost_usd')::double precision, 0.0)"
+        " + COALESCE((ar.retrieval_b->'telemetry'->>'rerank_cost_usd')::double precision, 0.0)"
+        if include_rerank_cost
+        else "COALESCE((ar.metrics_b->>'cost_usd')::double precision, 0.0)"
+    )
     return f"""
     WITH sides AS (
         SELECT
             {label_a_expr} AS label,
             (ar.metrics_a->>'ttft_ms')::double precision AS ttft_ms,
             COALESCE((ar.metrics_a->>'total_ms')::double precision, 0.0) AS total_ms,
-            COALESCE((ar.metrics_a->>'cost_usd')::double precision, 0.0) AS cost_usd,
+            {cost_a_expr} AS cost_usd,
             CASE
                 WHEN ar.eval_result IS NOT NULL AND jsonb_typeof(ar.eval_result) = 'object'
                 THEN (ar.eval_result->'side_a'->>'faithfulness')::double precision
@@ -94,7 +112,7 @@ def _build_leaderboard_sql(*, label_a_expr: str, label_b_expr: str, mode: str) -
             {label_b_expr} AS label,
             (ar.metrics_b->>'ttft_ms')::double precision AS ttft_ms,
             COALESCE((ar.metrics_b->>'total_ms')::double precision, 0.0) AS total_ms,
-            COALESCE((ar.metrics_b->>'cost_usd')::double precision, 0.0) AS cost_usd,
+            {cost_b_expr} AS cost_usd,
             CASE
                 WHEN ar.eval_result IS NOT NULL AND jsonb_typeof(ar.eval_result) = 'object'
                 THEN (ar.eval_result->'side_b'->>'faithfulness')::double precision
@@ -177,6 +195,14 @@ async def _query_arena_benchmarks(
                 SUM(
                     COALESCE((ar.metrics_a->>'cost_usd')::double precision, 0.0)
                     + COALESCE((ar.metrics_b->>'cost_usd')::double precision, 0.0)
+                    + COALESCE(
+                        (ar.retrieval_a->'telemetry'->>'rerank_cost_usd')::double precision,
+                        0.0
+                    )
+                    + COALESCE(
+                        (ar.retrieval_b->'telemetry'->>'rerank_cost_usd')::double precision,
+                        0.0
+                    )
                 ),
                 0.0
             ) AS total_cost_usd,
@@ -197,6 +223,7 @@ async def _query_arena_benchmarks(
             label_a_expr="ar.model_a",
             label_b_expr="ar.model_b",
             mode="model_comparison",
+            include_rerank_cost=False,
         )
     )
     strategies_stmt = text(
@@ -208,6 +235,7 @@ async def _query_arena_benchmarks(
                 "COALESCE(NULLIF(ar.retrieval_b->'telemetry'->>'strategy', ''), 'unknown')"
             ),
             mode="strategy_comparison",
+            include_rerank_cost=True,
         )
     )
     model_rows = (await db.execute(models_stmt, params)).mappings().all()

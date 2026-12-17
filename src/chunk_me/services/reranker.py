@@ -65,6 +65,16 @@ class RerankScore:
     score: float
 
 
+@dataclass(frozen=True, slots=True)
+class RerankResult:
+    """Ranked candidates together with optional LLM reranker usage and cost."""
+
+    scores: list[RerankScore]
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cost_usd: float = 0.0
+
+
 class RerankerError(RuntimeError):
     """Domain error raised when a reranker backend fails to load or score candidates."""
 
@@ -99,7 +109,7 @@ class TraceableReranker(Reranker, Protocol):
         top_k: int,
         trace: TraceHandle | None = None,
         span_name: str = "rerank_llm",
-    ) -> list[RerankScore]:
+    ) -> RerankResult:
         """Rerank ``candidates`` while emitting an instrumented trace/generation span."""
         ...
 
@@ -324,9 +334,9 @@ class LLMListwiseReranker:
         top_k: int,
         trace: TraceHandle | None = None,
         span_name: str = "rerank_llm",
-    ) -> list[RerankScore]:
+    ) -> RerankResult:
         """Rank ``candidates`` while attaching a span to ``trace`` or a standalone trace."""
-        return await self.rerank(
+        return await self._rerank_with_usage(
             query,
             candidates,
             top_k=top_k,
@@ -344,8 +354,27 @@ class LLMListwiseReranker:
         span_name: str = "rerank_llm",
     ) -> list[RerankScore]:
         """Rank ``candidates`` via structured LLM output with budget & Langfuse tracking."""
+        result = await self._rerank_with_usage(
+            query,
+            candidates,
+            top_k=top_k,
+            trace=trace,
+            span_name=span_name,
+        )
+        return result.scores
+
+    async def _rerank_with_usage(
+        self,
+        query: str,
+        candidates: Sequence[RerankCandidate],
+        *,
+        top_k: int,
+        trace: TraceHandle | None = None,
+        span_name: str = "rerank_llm",
+    ) -> RerankResult:
+        """Rank ``candidates`` via structured LLM output and return scores with usage/cost."""
         if not candidates or not query.strip() or top_k <= 0:
-            return []
+            return RerankResult(scores=[])
 
         spec = get_model_spec(self._model_id)
         if spec is None:
@@ -433,7 +462,12 @@ class LLMListwiseReranker:
                 output_tokens=output_tokens,
             )
             ranked_output = list(result.parsed.ranked_ids)
-            return self._score_ranked_ids(ranked_output, candidates, top_k=top_k)
+            return RerankResult(
+                scores=self._score_ranked_ids(ranked_output, candidates, top_k=top_k),
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+                cost_usd=actual_cost_usd,
+            )
         except asyncio.CancelledError:
             error_status = "LLM listwise reranker timed out or was cancelled."
             actual_cost_usd = 0.0

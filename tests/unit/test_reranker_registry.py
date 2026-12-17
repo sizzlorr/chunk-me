@@ -54,13 +54,13 @@ def test_curated_reranker_catalog_allows_onnx_and_llm_and_excludes_gguf() -> Non
     expected_onnx = {
         "ms-marco-MiniLM-L-12-v2",
         "ms-marco-TinyBERT-L-2-v2",
-        "rank-T5-flan",
         "ce-esci-MiniLM-L12-v2",
         "ms-marco-MultiBERT-L-12",
     }
     assert expected_onnx == CURATED_FLASHRANK_MODELS
     assert expected_onnx | {"llm_listwise"} == CURATED_RERANKER_MODELS
     assert "rank_zephyr_7b_v1_full" not in CURATED_RERANKER_MODELS
+    assert "rank-T5-flan" not in CURATED_RERANKER_MODELS
 
 
 def test_registry_rejects_unallowlisted_models_and_missing_llm_adapter() -> None:
@@ -131,24 +131,24 @@ def test_registry_lru_eviction_order() -> None:
     ]
 
     # Adding a 3rd model evicts TinyBERT.
-    m3 = registry.get_flashrank_reranker("rank-T5-flan")
-    assert m3.model_name == "rank-T5-flan"
+    m3 = registry.get_flashrank_reranker("ce-esci-MiniLM-L12-v2")
+    assert m3.model_name == "ce-esci-MiniLM-L12-v2"
     assert registry.loaded_models() == [
         "ms-marco-MiniLM-L-12-v2",
-        "rank-T5-flan",
+        "ce-esci-MiniLM-L12-v2",
     ]
 
     # Requesting TinyBERT again recreates it and evicts MiniLM.
     m2_reloaded = registry.get_flashrank_reranker("ms-marco-TinyBERT-L-2-v2")
     assert m2_reloaded is not m2
     assert registry.loaded_models() == [
-        "rank-T5-flan",
+        "ce-esci-MiniLM-L12-v2",
         "ms-marco-TinyBERT-L-2-v2",
     ]
     assert created == [
         "ms-marco-MiniLM-L-12-v2",
         "ms-marco-TinyBERT-L-2-v2",
-        "rank-T5-flan",
+        "ce-esci-MiniLM-L12-v2",
         "ms-marco-TinyBERT-L-2-v2",
     ]
 
@@ -161,7 +161,7 @@ async def test_registry_thread_safety_under_concurrent_access() -> None:
     models = [
         "ms-marco-MiniLM-L-12-v2",
         "ms-marco-TinyBERT-L-2-v2",
-        "rank-T5-flan",
+        "ms-marco-MultiBERT-L-12",
         "ce-esci-MiniLM-L12-v2",
     ]
 
@@ -175,7 +175,7 @@ async def test_registry_thread_safety_under_concurrent_access() -> None:
     assert len(results) == 40
     assert len(registry.loaded_models()) <= 2
 
-    selected = registry.resolve("rank-T5-flan")
+    selected = registry.resolve("ce-esci-MiniLM-L12-v2")
     scores = await selected.rerank(
         "query",
         [RerankCandidate(id="a", text="alpha"), RerankCandidate(id="b", text="beta")],

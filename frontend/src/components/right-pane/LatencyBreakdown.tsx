@@ -178,6 +178,9 @@ function RetrievalWaterfallRow({
                     telemetry.reranker_max_length ? ` (max ${telemetry.reranker_max_length} tok)` : ""
                   }.`
                 : "",
+              telemetry.rerank_cost_usd && telemetry.rerank_cost_usd > 0
+                ? `Cost: $${telemetry.rerank_cost_usd.toFixed(telemetry.rerank_cost_usd < 0.0001 ? 6 : 4)} (${telemetry.rerank_input_tokens ?? 0}→${telemetry.rerank_output_tokens ?? 0} tok).`
+                : "",
             ]
               .filter(Boolean)
               .join(" ")}

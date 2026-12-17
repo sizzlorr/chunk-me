@@ -1130,6 +1130,12 @@ class ArenaService:
                         "winner": eval_result.winner if eval_result is not None else None,
                         "total_ms_a": metrics_a.total_ms,
                         "total_ms_b": metrics_b.total_ms,
+                        "rerank_cost_usd_a": retrieval_a.telemetry.rerank_cost_usd,
+                        "rerank_cost_usd_b": (
+                            retrieval_b.telemetry.rerank_cost_usd
+                            if retrieval_b is not None
+                            else 0.0
+                        ),
                         "response_a": response_a,
                         "response_b": response_b,
                         "metrics_a": metrics_a.model_dump(mode="json"),

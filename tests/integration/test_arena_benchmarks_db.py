@@ -50,7 +50,7 @@ async def pg_session_factory() -> AsyncIterator[async_sessionmaker[AsyncSession]
         await engine.dispose()
 
 
-def _retrieval_snapshot(strategy: str) -> dict[str, object]:
+def _retrieval_snapshot(strategy: str, *, rerank_cost_usd: float = 0.0) -> dict[str, object]:
     return {
         "chunks": [],
         "telemetry": {
@@ -63,6 +63,7 @@ def _retrieval_snapshot(strategy: str) -> dict[str, object]:
             "fused_candidates": 5,
             "hydrated_candidates": 5,
             "reranker_enabled": True,
+            "rerank_cost_usd": rerank_cost_usd,
             "strategy": strategy,
         },
     }
@@ -190,7 +191,7 @@ async def test_query_arena_benchmarks_separates_modes_and_enforces_session_scope
                     index_b_id=None,
                     model_a="model-alpha",
                     model_b="model-beta",
-                    retrieval_a=_retrieval_snapshot("recursive"),
+                    retrieval_a=_retrieval_snapshot("recursive", rerank_cost_usd=0.0005),
                     retrieval_b=None,
                     response_a="A1",
                     response_b="B1",
@@ -240,8 +241,8 @@ async def test_query_arena_benchmarks_separates_modes_and_enforces_session_scope
                     index_b_id=idx_pc,
                     model_a="model-alpha",
                     model_b="model-alpha",
-                    retrieval_a=_retrieval_snapshot("recursive"),
-                    retrieval_b=_retrieval_snapshot("parent_child"),
+                    retrieval_a=_retrieval_snapshot("recursive", rerank_cost_usd=0.0003),
+                    retrieval_b=_retrieval_snapshot("parent_child", rerank_cost_usd=0.0007),
                     response_a="A3",
                     response_b="B3",
                     metrics_a=_side_metrics(
@@ -315,7 +316,8 @@ async def test_query_arena_benchmarks_separates_modes_and_enforces_session_scope
         assert res.document_id == doc_id
         assert res.total_runs == 4
         assert res.judged_runs == 3
-        assert res.total_cost_usd == pytest.approx(0.011)
+        # Gen (0.011) + shared rerank (0.0005) + strategy reranks (0.0003 + 0.0007)
+        assert res.total_cost_usd == pytest.approx(0.0125)
         assert res.mode_counts.model_comparison == 2
         assert res.mode_counts.strategy_comparison == 1
         assert res.mode_counts.ablation == 1
@@ -341,11 +343,13 @@ async def test_query_arena_benchmarks_separates_modes_and_enforces_session_scope
         assert beta.avg_total_ms == pytest.approx(550.0)
         assert beta.total_cost_usd == pytest.approx(0.004)
 
-        # Strategy leaderboard strictly reflects the 1 strategy_comparison run.
+        # Strategy leaderboard reflects the 1 strategy_comparison run (with rerank cost).
         assert [s.label for s in res.strategies] == ["parent_child", "recursive"]
         pc, rec = res.strategies
         assert pc.wins == 1 and pc.losses == 0 and pc.trials == 1
+        assert pc.total_cost_usd == pytest.approx(0.0017)
         assert rec.wins == 0 and rec.losses == 1 and rec.trials == 1
+        assert rec.total_cost_usd == pytest.approx(0.0013)
     finally:
         async with pg_session_factory() as db:
             await db.execute(delete(Document).where(Document.id == doc_id))

@@ -1370,6 +1370,27 @@ async def test_arena_benchmarks_endpoint_auth_and_response(
         test_app.dependency_overrides.clear()
 
 
+def test_build_leaderboard_sql_includes_rerank_cost_only_when_requested() -> None:
+    from chunk_me.api.v1.arena import _build_leaderboard_sql
+
+    model_sql = _build_leaderboard_sql(
+        label_a_expr="ar.model_a",
+        label_b_expr="ar.model_b",
+        mode="model_comparison",
+        include_rerank_cost=False,
+    )
+    assert "rerank_cost_usd" not in model_sql
+
+    strategy_sql = _build_leaderboard_sql(
+        label_a_expr="ar.retrieval_a->'telemetry'->>'strategy'",
+        label_b_expr="ar.retrieval_b->'telemetry'->>'strategy'",
+        mode="strategy_comparison",
+        include_rerank_cost=True,
+    )
+    assert "ar.retrieval_a->'telemetry'->>'rerank_cost_usd'" in strategy_sql
+    assert "ar.retrieval_b->'telemetry'->>'rerank_cost_usd'" in strategy_sql
+
+
 async def test_retrieval_snapshot_backward_compatibility_and_near_miss_trace_enrichment() -> None:
     """RetrievalSnapshot defaults near_miss_chunks and Arena enriches Langfuse traces safely."""
     legacy_snapshot = RetrievalSnapshot.model_validate(

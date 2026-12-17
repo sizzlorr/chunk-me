@@ -113,14 +113,12 @@ _MODELS_BY_ID: dict[str, ModelSpec] = {spec.id: spec for spec in MODEL_CATALOG}
 FlashRankModel = Literal[
     "ms-marco-MiniLM-L-12-v2",
     "ms-marco-TinyBERT-L-2-v2",
-    "rank-T5-flan",
     "ce-esci-MiniLM-L12-v2",
     "ms-marco-MultiBERT-L-12",
 ]
 RerankerModel = Literal[
     "ms-marco-MiniLM-L-12-v2",
     "ms-marco-TinyBERT-L-2-v2",
-    "rank-T5-flan",
     "ce-esci-MiniLM-L12-v2",
     "ms-marco-MultiBERT-L-12",
     "llm_listwise",
@@ -130,7 +128,6 @@ CURATED_FLASHRANK_MODELS: frozenset[str] = frozenset(
     {
         "ms-marco-MiniLM-L-12-v2",
         "ms-marco-TinyBERT-L-2-v2",
-        "rank-T5-flan",
         "ce-esci-MiniLM-L12-v2",
         "ms-marco-MultiBERT-L-12",
     }

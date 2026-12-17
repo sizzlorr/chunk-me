@@ -31,6 +31,7 @@ from chunk_me.services.reranker import (
     RerankCandidate,
     Reranker,
     RerankerRegistry,
+    RerankResult,
     RerankScore,
     TraceableReranker,
 )
@@ -124,6 +125,9 @@ class _RerankOutcome:
     applied: bool
     candidates_scored: int
     timed_out: bool
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cost_usd: float = 0.0
 
 
 def _aggregate_parent_score(
@@ -742,6 +746,9 @@ class HybridRetrievalService:
             llm_reranker_model=eff_llm_reranker_model,
             reranker_max_length=reranker_max_length,
             rerank_timed_out=rerank_outcome.timed_out,
+            rerank_input_tokens=rerank_outcome.input_tokens,
+            rerank_output_tokens=rerank_outcome.output_tokens,
+            rerank_cost_usd=rerank_outcome.cost_usd,
             strategy=index_row.strategy,
             retrieval_mode=retrieval_mode,
             hydration_enabled=hydration_enabled,
@@ -1011,7 +1018,7 @@ class HybridRetrievalService:
         top_k: int,
         trace: TraceHandle | None,
         span_name: str,
-    ) -> list[RerankScore]:
+    ) -> RerankResult:
         if isinstance(reranker, TraceableReranker):
             return await reranker.rerank_traced(
                 query,
@@ -1020,7 +1027,8 @@ class HybridRetrievalService:
                 trace=trace,
                 span_name=span_name,
             )
-        return await reranker.rerank(query, candidates, top_k=top_k)
+        scores = await reranker.rerank(query, candidates, top_k=top_k)
+        return RerankResult(scores=scores)
 
     async def _apply_child_rerank_then_hydrate(
         self,
@@ -1056,7 +1064,7 @@ class HybridRetrievalService:
         eff_timeout = self._resolve_rerank_timeout(active_reranker)
         try:
             async with asyncio.timeout(eff_timeout):
-                reranked = await self._invoke_reranker(
+                rerank_result = await self._invoke_reranker(
                     active_reranker,
                     query=query,
                     candidates=[
@@ -1101,7 +1109,7 @@ class HybridRetrievalService:
         non_parent_entries: list[tuple[int, RerankScore, FusedCandidate]] = []
         seen_chunks: set[UUID] = set()
 
-        for child_rank, scored in enumerate(reranked, start=1):
+        for child_rank, scored in enumerate(rerank_result.scores, start=1):
             candidate = by_child_id.get(scored.id)
             if candidate is None:
                 continue
@@ -1213,6 +1221,9 @@ class HybridRetrievalService:
             applied=True,
             candidates_scored=len(child_pool),
             timed_out=False,
+            input_tokens=rerank_result.input_tokens,
+            output_tokens=rerank_result.output_tokens,
+            cost_usd=rerank_result.cost_usd,
         )
 
     async def _apply_reranking(
@@ -1254,7 +1265,7 @@ class HybridRetrievalService:
         eff_timeout = self._resolve_rerank_timeout(active_reranker)
         try:
             async with asyncio.timeout(eff_timeout):
-                reranked = await self._invoke_reranker(
+                rerank_result = await self._invoke_reranker(
                     active_reranker,
                     query=query,
                     candidates=[
@@ -1293,7 +1304,7 @@ class HybridRetrievalService:
 
         by_id = {str(item.chunk_id): item for item in pool}
         results: list[RetrievedChunk] = []
-        for final_rank, scored in enumerate(reranked, start=1):
+        for final_rank, scored in enumerate(rerank_result.scores, start=1):
             candidate = by_id.get(scored.id)
             if candidate is None:
                 continue
@@ -1323,4 +1334,7 @@ class HybridRetrievalService:
             applied=True,
             candidates_scored=len(pool),
             timed_out=False,
+            input_tokens=rerank_result.input_tokens,
+            output_tokens=rerank_result.output_tokens,
+            cost_usd=rerank_result.cost_usd,
         )

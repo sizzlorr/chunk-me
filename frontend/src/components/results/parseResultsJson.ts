@@ -47,6 +47,8 @@ export interface ParsedArenaResultRun {
   responseB: string;
   metricsA: ParsedSideMetrics;
   metricsB: ParsedSideMetrics;
+  rerankCostUsdA: number;
+  rerankCostUsdB: number;
   evalA: ParsedSideEval | null;
   evalB: ParsedSideEval | null;
 }
@@ -273,6 +275,8 @@ function parseLangfuseRow(row: Record<string, unknown>, idx: number): ParsedAren
     responseB: strVal(output.response_b, ""),
     metricsA: parseSideMetrics(metricsARaw, modelA),
     metricsB: parseSideMetrics(metricsBRaw, modelB),
+    rerankCostUsdA: numVal(output.rerank_cost_usd_a, 0),
+    rerankCostUsdB: numVal(output.rerank_cost_usd_b, 0),
     evalA: parseSideEval(asRecord(evalRaw?.side_a)),
     evalB: parseSideEval(asRecord(evalRaw?.side_b)),
   };
@@ -330,6 +334,8 @@ function parseBatchScorecardPayload(
       responseB: "",
       metricsA,
       metricsB,
+      rerankCostUsdA: numVal(rec.rerank_cost_usd_a, 0),
+      rerankCostUsdB: numVal(rec.rerank_cost_usd_b, 0),
       evalA: parseSideEval(asRecord(evalRaw?.side_a)),
       evalB: parseSideEval(asRecord(evalRaw?.side_b)),
     });
@@ -356,6 +362,10 @@ function sortSuites(a: SuiteSummary, b: SuiteSummary): number {
     return a.topK - b.topK;
   }
   return a.suiteLabel.localeCompare(b.suiteLabel);
+}
+
+export function runTotalCostUsd(run: ParsedArenaResultRun): number {
+  return run.metricsA.costUsd + run.metricsB.costUsd + run.rerankCostUsdA + run.rerankCostUsdB;
 }
 
 export function compositeScore(ev: ParsedSideEval | null): number | null {
@@ -414,7 +424,7 @@ export function summarizeRuns(
     if (run.metricsB.totalMs > 0) totalMsB.push(run.metricsB.totalMs);
     inTokA.push(run.metricsA.inputTokens);
     inTokB.push(run.metricsB.inputTokens);
-    totalCostUsd += run.metricsA.costUsd + run.metricsB.costUsd;
+    totalCostUsd += runTotalCostUsd(run);
   }
 
   return {
@@ -614,7 +624,7 @@ export function buildCsvExport(
     r.metricsB.totalMs,
     r.metricsA.inputTokens,
     r.metricsB.inputTokens,
-    (r.metricsA.costUsd + r.metricsB.costUsd).toFixed(6),
+    runTotalCostUsd(r).toFixed(6),
     r.traceId,
   ]);
 

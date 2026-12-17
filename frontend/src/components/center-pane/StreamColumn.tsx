@@ -17,6 +17,10 @@ interface StreamColumnProps {
   retrievalTooltip?: string;
   content: string;
   metrics: SideMetrics;
+  rerankCostUsd?: number;
+  rerankInputTokens?: number;
+  rerankOutputTokens?: number;
+  sharedRetrieval?: boolean;
   citationCheck?: CitationCheckResult | null;
   maxCitationIndex?: number;
   streaming: boolean;
@@ -176,6 +180,10 @@ export function StreamColumn({
   retrievalTooltip,
   content,
   metrics,
+  rerankCostUsd,
+  rerankInputTokens,
+  rerankOutputTokens,
+  sharedRetrieval = false,
   citationCheck = null,
   maxCitationIndex,
   streaming,
@@ -436,10 +444,26 @@ export function StreamColumn({
               </span>
             </Tooltip>
 
-            <span className="inline-flex items-center gap-1 text-emerald-300">
-              <Coins className="h-3.5 w-3.5" />
-              {formatCost(metrics.cost_usd)}
-            </span>
+            <Tooltip
+              align="right"
+              position="top"
+              content={(() => {
+                const safeRerankCost = rerankCostUsd ?? 0;
+                const totalCostUsd = metrics.cost_usd + safeRerankCost;
+                const rerankTokLabel =
+                  (rerankInputTokens ?? 0) + (rerankOutputTokens ?? 0) > 0
+                    ? ` (${rerankInputTokens ?? 0}→${rerankOutputTokens ?? 0} tok)`
+                    : "";
+                return safeRerankCost > 0
+                  ? `Total pipeline cost: ${formatCost(totalCostUsd)} — Answer ${formatCost(metrics.cost_usd)} + LLM Rerank ${formatCost(safeRerankCost)}${rerankTokLabel}${sharedRetrieval ? " (shared retrieval)" : ""}.`
+                  : "Estimated cost for generating this answer.";
+              })()}
+            >
+              <span className="inline-flex cursor-help items-center gap-1 text-emerald-300 transition-colors hover:text-emerald-200">
+                <Coins className="h-3.5 w-3.5" />
+                {formatCost(metrics.cost_usd + (rerankCostUsd ?? 0))}
+              </span>
+            </Tooltip>
 
             {isTruncated && (
               <Tooltip

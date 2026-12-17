@@ -77,7 +77,9 @@ export function BatchScorecard({
 
     for (const item of doneItems) {
       const run = item.run!;
-      totalCostUsd += run.metrics_a.cost_usd + run.metrics_b.cost_usd;
+      const rerankCostA = run.retrieval_a.telemetry.rerank_cost_usd ?? 0;
+      const rerankCostB = run.retrieval_b?.telemetry.rerank_cost_usd ?? 0;
+      totalCostUsd += run.metrics_a.cost_usd + run.metrics_b.cost_usd + rerankCostA + rerankCostB;
       if (run.metrics_a.ttft_ms !== null && run.metrics_a.ttft_ms > 0) {
         ttftA.push(run.metrics_a.ttft_ms);
       }
@@ -218,6 +220,8 @@ export function BatchScorecard({
         expected_facts: item.expectedFacts,
         run_id: item.run!.id,
         winner: item.run!.eval_result?.winner ?? null,
+        rerank_cost_usd_a: item.run!.retrieval_a.telemetry.rerank_cost_usd ?? 0,
+        rerank_cost_usd_b: item.run!.retrieval_b?.telemetry.rerank_cost_usd ?? 0,
         metrics_a: item.run!.metrics_a,
         metrics_b: item.run!.metrics_b,
         eval_result: item.run!.eval_result,

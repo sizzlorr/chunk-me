@@ -34,6 +34,7 @@ import {
 import {
   buildCsvExport,
   parseResultsPayload,
+  runTotalCostUsd,
   summarizeRuns,
   type ParsedResultsDataset,
 } from "./parseResultsJson";
@@ -264,10 +265,7 @@ export function ResultsReportPage({ onOpenWorkbench }: ResultsReportPageProps) {
       );
     }
     if (sortBy === "cost") {
-      return [...list].sort(
-        (a, b) =>
-          b.metricsB.costUsd + b.metricsA.costUsd - (a.metricsB.costUsd + a.metricsA.costUsd)
-      );
+      return [...list].sort((a, b) => runTotalCostUsd(b) - runTotalCostUsd(a));
     }
     return list;
   }, [searchQuery, sortBy, suiteScopedRuns, winnerFilter]);
@@ -836,7 +834,7 @@ export function ResultsReportPage({ onOpenWorkbench }: ResultsReportPageProps) {
                               {formatDurationMs(run.metricsB.totalMs)}
                             </td>
                             <td className="whitespace-nowrap px-4 py-2.5 text-right font-mono text-emerald-300">
-                              ${(run.metricsA.costUsd + run.metricsB.costUsd).toFixed(5)}
+                              ${runTotalCostUsd(run).toFixed(5)}
                             </td>
                           </tr>
 

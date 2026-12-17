@@ -171,7 +171,6 @@ export type ParentScoreAggregation = "max" | "sum" | "rrf_bonus";
 export type RerankerModel =
   | "ms-marco-MiniLM-L-12-v2"
   | "ms-marco-TinyBERT-L-2-v2"
-  | "rank-T5-flan"
   | "ce-esci-MiniLM-L12-v2"
   | "ms-marco-MultiBERT-L-12"
   | "llm_listwise";
@@ -198,13 +197,6 @@ export const RERANKER_MODELS: readonly RerankerModelOption[] = [
     shortLabel: "TinyBERT-L2",
     kind: "onnx",
     hint: "Ultra-lightweight 512-token ONNX latency baseline (~4 MB).",
-  },
-  {
-    id: "rank-T5-flan",
-    label: "Flan-T5 (Zero-Shot)",
-    shortLabel: "Flan-T5",
-    kind: "onnx",
-    hint: "Stronger zero-shot ONNX generalization on non-prose passages (~110 MB).",
   },
   {
     id: "ce-esci-MiniLM-L12-v2",
@@ -333,6 +325,9 @@ export interface RetrievalTelemetry {
   llm_reranker_model?: string | null;
   reranker_max_length?: number | null;
   rerank_timed_out?: boolean;
+  rerank_input_tokens?: number;
+  rerank_output_tokens?: number;
+  rerank_cost_usd?: number;
   strategy: string;
   retrieval_mode?: RetrievalMode;
   hydration_enabled?: boolean;

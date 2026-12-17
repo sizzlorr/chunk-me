@@ -32,8 +32,12 @@ import { StreamColumn } from "./StreamColumn";
 function formatRetrievalTooltip(snapshot: RetrievalSnapshot): string {
   const { telemetry } = snapshot;
   const modeLabel = formatRetrievalModeShort(telemetry.retrieval_mode ?? "hybrid_rrf");
+  const rerankCost =
+    telemetry.rerank_cost_usd && telemetry.rerank_cost_usd > 0
+      ? ` ($${telemetry.rerank_cost_usd.toFixed(telemetry.rerank_cost_usd < 0.0001 ? 6 : 4)})`
+      : "";
   const rerankPart = telemetry.reranker_enabled
-    ? ` + ${formatDurationMs(telemetry.rerank_ms)} reranking`
+    ? ` + ${formatDurationMs(telemetry.rerank_ms)} reranking${rerankCost}`
     : telemetry.rerank_timed_out
       ? ` + ${formatDurationMs(telemetry.rerank_ms)} rerank timed out`
       : " · reranking off";
@@ -393,6 +397,10 @@ export function ArenaRunCard({
           retrievalTooltip={formatRetrievalTooltip(run.retrieval_a)}
           content={run.response_a}
           metrics={run.metrics_a}
+          rerankCostUsd={run.retrieval_a.telemetry.rerank_cost_usd}
+          rerankInputTokens={run.retrieval_a.telemetry.rerank_input_tokens}
+          rerankOutputTokens={run.retrieval_a.telemetry.rerank_output_tokens}
+          sharedRetrieval={run.retrieval_b === null}
           citationCheck={run.eval_result?.side_a.citation_check ?? null}
           maxCitationIndex={run.retrieval_a.chunks.length}
           streaming={streaming}
@@ -411,6 +419,10 @@ export function ArenaRunCard({
           retrievalTooltip={formatRetrievalTooltip(snapshotB)}
           content={run.response_b}
           metrics={run.metrics_b}
+          rerankCostUsd={snapshotB.telemetry.rerank_cost_usd}
+          rerankInputTokens={snapshotB.telemetry.rerank_input_tokens}
+          rerankOutputTokens={snapshotB.telemetry.rerank_output_tokens}
+          sharedRetrieval={run.retrieval_b === null}
           citationCheck={run.eval_result?.side_b.citation_check ?? null}
           maxCitationIndex={snapshotB.chunks.length}
           streaming={streaming}
