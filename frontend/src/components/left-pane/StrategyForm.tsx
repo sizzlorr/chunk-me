@@ -13,6 +13,7 @@ interface StrategyFormProps {
   initialConfig: ChunkingConfig;
   submitLabel: string;
   submitting: boolean;
+  hasCleanedText?: boolean;
   providerAvailability?: EmbeddingProviderAvailability;
   onSubmit: (config: ChunkingConfig) => void;
   onCancel?: () => void;
@@ -164,6 +165,7 @@ export function StrategyForm({
   initialConfig,
   submitLabel,
   submitting,
+  hasCleanedText = false,
   providerAvailability = { gemini: true, openrouter: true },
   onSubmit,
   onCancel,
@@ -171,6 +173,9 @@ export function StrategyForm({
   const [config, setConfig] = useState<ChunkingConfig>(() => ({
     ...initialConfig,
     embedding_provider: initialConfig.embedding_provider ?? "gemini",
+    strip_headers_footers: hasCleanedText ? (initialConfig.strip_headers_footers ?? false) : false,
+    normalize_dot_leaders: initialConfig.normalize_dot_leaders ?? false,
+    table_format: initialConfig.table_format ?? "markdown",
   }));
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [separatorsText, setSeparatorsText] = useState(() =>
@@ -185,6 +190,9 @@ export function StrategyForm({
     setConfig({
       ...initialConfig,
       embedding_provider: initialConfig.embedding_provider ?? "gemini",
+      strip_headers_footers: hasCleanedText ? (initialConfig.strip_headers_footers ?? false) : false,
+      normalize_dot_leaders: initialConfig.normalize_dot_leaders ?? false,
+      table_format: initialConfig.table_format ?? "markdown",
     });
     if (initialConfig.strategy === "recursive") {
       setSeparatorsText(JSON.stringify(initialConfig.separators));
@@ -193,13 +201,16 @@ export function StrategyForm({
     }
     setSeparatorsError(null);
     setError(null);
-  }, [initialConfig]);
+  }, [hasCleanedText, initialConfig]);
 
   function handleStrategyChange(nextStrategy: ChunkingStrategy) {
     if (nextStrategy === config.strategy) {
       return;
     }
     const activeProvider = config.embedding_provider ?? "gemini";
+    const activeStripHeaders = hasCleanedText ? (config.strip_headers_footers ?? false) : false;
+    const activeNormalizeDotLeaders = config.normalize_dot_leaders ?? false;
+    const activeTableFormat = config.table_format ?? "markdown";
     const baseNext =
       nextStrategy === initialConfig.strategy
         ? initialConfig
@@ -213,6 +224,9 @@ export function StrategyForm({
     setConfig({
       ...baseNext,
       embedding_provider: activeProvider,
+      strip_headers_footers: activeStripHeaders,
+      normalize_dot_leaders: activeNormalizeDotLeaders,
+      table_format: activeTableFormat,
     });
     setError(null);
   }
@@ -581,24 +595,107 @@ export function StrategyForm({
         </div>
       )}
 
-      <label className="flex w-fit cursor-pointer select-none items-center gap-2 py-1.5 text-xs text-slate-300">
-        <input
-          type="checkbox"
-          checked={config.contextual_prefix ?? false}
-          onChange={(event) => setConfig({ ...config, contextual_prefix: event.target.checked })}
-          className="rounded text-cyan-500"
-        />
-        <Tooltip
-          align="left"
-          position="top"
-          focusable={false}
-          content="Prepend filename & section header to each passage before indexing so search knows where every snippet came from."
+      <div className="space-y-1 py-1">
+        <label className="flex w-fit cursor-pointer select-none items-center gap-2 text-xs text-slate-300">
+          <input
+            type="checkbox"
+            checked={config.contextual_prefix ?? false}
+            onChange={(event) => setConfig({ ...config, contextual_prefix: event.target.checked })}
+            className="rounded text-cyan-500"
+          />
+          <Tooltip
+            align="left"
+            position="top"
+            focusable={false}
+            content="Prepend filename & section header to each passage before indexing so search knows where every snippet came from."
+          >
+            <span className="cursor-help transition-colors hover:text-white">
+              Contextual Prefix
+            </span>
+          </Tooltip>
+        </label>
+
+        <label
+          className={`flex w-fit select-none items-center gap-2 text-xs ${
+            hasCleanedText ? "cursor-pointer text-slate-300" : "cursor-not-allowed text-slate-500"
+          }`}
         >
-          <span className="cursor-help transition-colors hover:text-white">
-            Contextual Prefix
-          </span>
-        </Tooltip>
-      </label>
+          <input
+            type="checkbox"
+            disabled={!hasCleanedText}
+            checked={hasCleanedText ? (config.strip_headers_footers ?? false) : false}
+            onChange={(event) =>
+              setConfig({ ...config, strip_headers_footers: event.target.checked })
+            }
+            className="rounded text-cyan-500 disabled:cursor-not-allowed disabled:opacity-50"
+          />
+          <Tooltip
+            align="left"
+            position="top"
+            focusable={false}
+            content={
+              hasCleanedText
+                ? "Index spatially cleaned PDF text with repeating margin headers/footers removed via 10-page DBSCAN."
+                : "No repeating headers/footers detected in this document."
+            }
+          >
+            <span
+              className={
+                hasCleanedText
+                  ? "cursor-help transition-colors hover:text-white"
+                  : "cursor-help transition-colors hover:text-slate-400"
+              }
+            >
+              Strip Headers &amp; Footers
+            </span>
+          </Tooltip>
+        </label>
+
+        <label className="flex w-fit cursor-pointer select-none items-center gap-2 text-xs text-slate-300">
+          <input
+            type="checkbox"
+            checked={config.normalize_dot_leaders ?? false}
+            onChange={(event) =>
+              setConfig({ ...config, normalize_dot_leaders: event.target.checked })
+            }
+            className="rounded text-cyan-500"
+          />
+          <Tooltip
+            align="left"
+            position="top"
+            focusable={false}
+            content="Collapse PDF table dot-leader runs (. . . . .) into compact ' | ' delimiters before chunking."
+          >
+            <span className="cursor-help transition-colors hover:text-white">
+              Normalize Dot Leaders
+            </span>
+          </Tooltip>
+        </label>
+
+        <label className="flex w-fit cursor-pointer select-none items-center gap-2 text-xs text-slate-300">
+          <input
+            type="checkbox"
+            checked={(config.table_format ?? "markdown") === "key_value"}
+            onChange={(event) =>
+              setConfig({
+                ...config,
+                table_format: event.target.checked ? "key_value" : "markdown",
+              })
+            }
+            className="rounded text-cyan-500"
+          />
+          <Tooltip
+            align="left"
+            position="top"
+            focusable={false}
+            content="Stitch page-split Markdown tables, serialize rows as 'Table: <caption/section>' with '- Col: Val' lines, and split strictly on row boundaries."
+          >
+            <span className="cursor-help transition-colors hover:text-white">
+              Compress Tables (Key-Value)
+            </span>
+          </Tooltip>
+        </label>
+      </div>
 
       {config.strategy !== "parent_child" && (
         <div className="space-y-2 rounded-lg border border-slate-800/80 bg-slate-950/50 px-2.5 py-2">

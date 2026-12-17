@@ -245,3 +245,142 @@ async def test_indexing_service_failed_index_can_be_retried(
             if row is not None:
                 await session.delete(row)
                 await session.commit()
+
+
+async def test_indexing_service_m14_cleaned_text_dot_leaders_and_kv_tables(
+    pg_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """Persist cleaned vs raw text and verify opt-in dot-leader & KV table indexing."""
+    doc_id = uuid4()
+    raw_text = (
+        "ACME Header\n\n"
+        "Health care . . . . . 45.2\n\n"
+        "**Pin Map**\n"
+        "| Pin | Function |\n"
+        "| :--- | :--- |\n"
+        "| GP0 | UART0_TX |\n"
+        "| GP1 | UART0_RX |"
+    )
+    cleaned_text = (
+        "Health care . . . . . 45.2\n\n"
+        "**Pin Map**\n"
+        "| Pin | Function |\n"
+        "| :--- | :--- |\n"
+        "| GP0 | UART0_TX |\n"
+        "| GP1 | UART0_RX |"
+    )
+    raw_pm = [PageSpan(page_number=1, start_char=0, end_char=len(raw_text)).model_dump(mode="json")]
+    clean_pm = [
+        PageSpan(page_number=1, start_char=0, end_char=len(cleaned_text)).model_dump(mode="json")
+    ]
+
+    async with pg_session_factory() as session:
+        session.add(
+            Document(
+                id=doc_id,
+                session_id="integration-m14",
+                is_demo=False,
+                filename="m14.pdf",
+                content_type="application/pdf",
+                byte_size=len(raw_text),
+                sha256="c" * 64,
+                raw_text=raw_text,
+                cleaned_raw_text=cleaned_text,
+                page_map=raw_pm,
+                cleaned_page_map=clean_pm,
+            )
+        )
+        await session.commit()
+
+    try:
+        provider = _Deterministic768Provider()
+        service = IndexingService(pg_session_factory, provider, batch_size=16)
+
+        baseline_idx = await service.index_document(
+            document_id=doc_id,
+            config=RecursiveConfig(chunk_size=256, chunk_overlap=32),
+        )
+        m14_idx = await service.index_document(
+            document_id=doc_id,
+            config=RecursiveConfig(
+                chunk_size=256,
+                chunk_overlap=32,
+                strip_headers_footers=True,
+                normalize_dot_leaders=True,
+                table_format="key_value",
+            ),
+        )
+        assert baseline_idx.id != m14_idx.id
+
+        async with pg_session_factory() as session:
+            base_chunks = list(
+                await session.scalars(
+                    select(Chunk)
+                    .where(Chunk.index_id == baseline_idx.id)
+                    .order_by(Chunk.chunk_index.asc())
+                )
+            )
+            m14_chunks = list(
+                await session.scalars(
+                    select(Chunk)
+                    .where(Chunk.index_id == m14_idx.id)
+                    .order_by(Chunk.chunk_index.asc())
+                )
+            )
+
+        base_joined = "\n".join(c.content for c in base_chunks)
+        m14_joined = "\n".join(c.content for c in m14_chunks)
+        assert "ACME Header" in base_joined
+        assert "ACME Header" not in m14_joined
+        assert "Health care | 45.2" in m14_joined
+        assert "Table: Pin Map" in m14_joined
+        assert "- Pin: GP0 | Function: UART0_TX" in m14_joined
+        assert any("raw_table_markdown" in c.metadata_json for c in m14_chunks)
+
+        # Verify strip_headers_footers=True normalizes to False when cleaned_raw_text is None
+        raw_only_doc_id = uuid4()
+        async with pg_session_factory() as session:
+            session.add(
+                Document(
+                    id=raw_only_doc_id,
+                    session_id="integration-m14-raw-only",
+                    is_demo=False,
+                    filename="raw-only.md",
+                    content_type="text/markdown",
+                    byte_size=32,
+                    sha256="d" * 64,
+                    raw_text="# Title\n\nSimple markdown body.",
+                    cleaned_raw_text=None,
+                    page_map=[],
+                    cleaned_page_map=None,
+                )
+            )
+            await session.commit()
+
+        try:
+            async with pg_session_factory() as session:
+                clean_req_idx, _ = await service.get_or_create_index(
+                    session,
+                    document_id=raw_only_doc_id,
+                    config=RecursiveConfig(strip_headers_footers=True),
+                )
+                baseline_raw_idx, _ = await service.get_or_create_index(
+                    session,
+                    document_id=raw_only_doc_id,
+                    config=RecursiveConfig(strip_headers_footers=False),
+                )
+                assert clean_req_idx.id == baseline_raw_idx.id
+                assert clean_req_idx.config["strip_headers_footers"] is False
+                await session.commit()
+        finally:
+            async with pg_session_factory() as session:
+                raw_doc = await session.get(Document, raw_only_doc_id)
+                if raw_doc is not None:
+                    await session.delete(raw_doc)
+                    await session.commit()
+    finally:
+        async with pg_session_factory() as session:
+            row = await session.get(Document, doc_id)
+            if row is not None:
+                await session.delete(row)
+                await session.commit()

@@ -6,8 +6,8 @@ from chunk_me.schemas.chunking import (
     RecursiveConfig,
     SemanticConfig,
 )
-from chunk_me.schemas.profiler import DocumentFeatures
-from chunk_me.services.analyzer import DocumentStructureAnalyzer
+from chunk_me.schemas.profiler import DocumentFeatures, ProfilerRecommendation
+from chunk_me.services.analyzer import DocumentStructureAnalyzer, calibrate_recommendation
 
 
 def test_analyzer_extracts_headers_ignores_fenced_comments_and_counts_tables() -> None:
@@ -377,3 +377,73 @@ def test_analyzer_avoids_false_positives_on_prose_lists_tables_and_single_lines(
     assert features.code_ratio == 0.0
     assert features.max_code_block_tokens == 0
     assert features.late_code_ratio == 0.0
+    assert features.dot_leader_line_count == 2
+    assert features.dot_leader_char_ratio > 0.0
+
+
+def test_analyzer_recommends_m14_flags_when_thresholds_trigger() -> None:
+    """Profiler heuristic enables strip_headers_footers, normalize_dot_leaders, and key_value."""
+    analyzer = DocumentStructureAnalyzer()
+    table_lines = "\n".join(f"Row {i} . . . . . . . . . . . {i}.0" for i in range(18))
+    md_table = "\n".join(
+        ["| ColA | ColB |", "| :--- | :--- |", *[f"| A{i} | B{i} |" for i in range(26)]]
+    )
+    text = f"# Report\n\n{table_lines}\n\n{md_table}\n"
+
+    features = analyzer.analyze(
+        raw_text=text,
+        filename="bls.pdf",
+        content_type="application/pdf",
+        page_count=10,
+        header_footer_blocks_stripped=10,
+        header_footer_samples=["BLS Report Header"],
+    )
+    assert features.header_footer_blocks_stripped == 10
+    assert features.header_footer_samples == ["BLS Report Header"]
+    assert features.dot_leader_line_count == 18
+    assert features.dot_leader_char_ratio >= 0.05
+
+    rec = analyzer.recommend_heuristic(features)
+    assert rec.recommended_config.strip_headers_footers is True
+    assert rec.recommended_config.normalize_dot_leaders is True
+    assert rec.recommended_config.table_format == "key_value"
+    assert "strip_headers_footers" in rec.reasoning
+    assert "normalize_dot_leaders" in rec.reasoning
+    assert "Key-Value" in rec.reasoning
+
+    # Clean prose document keeps all M14 opt-in flags disabled.
+    clean_features = analyzer.analyze(
+        raw_text="Simple prose paragraph.\n\nAnother clean prose paragraph.",
+        filename="clean.txt",
+        content_type="text/plain",
+        page_count=1,
+    )
+    clean_rec = analyzer.recommend_heuristic(clean_features)
+    assert clean_rec.recommended_config.strip_headers_footers is False
+    assert clean_rec.recommended_config.normalize_dot_leaders is False
+    assert clean_rec.recommended_config.table_format == "markdown"
+
+
+def test_calibrate_recommendation_clamps_unsupported_strip_headers_footers() -> None:
+    """calibrate_recommendation resets strip_headers_footers when zero margin blocks stripped."""
+    analyzer = DocumentStructureAnalyzer()
+    clean_features = analyzer.analyze(
+        raw_text="Simple prose paragraph.\n\nAnother clean prose paragraph.",
+        filename="clean.pdf",
+        content_type="application/pdf",
+        page_count=2,
+        header_footer_blocks_stripped=0,
+    )
+    raw_rec = ProfilerRecommendation(
+        recommended_config=RecursiveConfig(strip_headers_footers=True),
+        alternative_config=ParentChildConfig(strip_headers_footers=True),
+        reasoning="LLM mistakenly enabled header stripping.",
+        confidence=0.82,
+        confidence_tier="high",
+        used_fallback=False,
+    )
+
+    calibrated = calibrate_recommendation(raw_rec, clean_features)
+    assert calibrated.recommended_config.strip_headers_footers is False
+    assert calibrated.alternative_config is not None
+    assert calibrated.alternative_config.strip_headers_footers is False

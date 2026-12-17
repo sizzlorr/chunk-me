@@ -40,7 +40,9 @@ class Document(TimestampMixin, Base):
     byte_size: Mapped[int] = mapped_column(Integer, nullable=False)
     sha256: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     raw_text: Mapped[str] = mapped_column(Text, nullable=False)
+    cleaned_raw_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     page_map: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list, nullable=False)
+    cleaned_page_map: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB, nullable=True)
     features: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     profiler_thread_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     expires_at: Mapped[datetime | None] = mapped_column(
@@ -54,6 +56,11 @@ class Document(TimestampMixin, Base):
         cascade="all, delete-orphan",
         passive_deletes=True,
     )
+
+    @property
+    def has_cleaned_text(self) -> bool:
+        """Return ``True`` when spatial header/footer cleanup produced cleaned Markdown."""
+        return bool(self.cleaned_raw_text)
 
 
 class DocumentIndex(TimestampMixin, Base):

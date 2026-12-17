@@ -3,7 +3,7 @@
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
-from typing import Any, Literal, Protocol
+from typing import Any, Literal, Protocol, runtime_checkable
 
 import tiktoken
 
@@ -64,4 +64,19 @@ class Chunker(Protocol):
         page_map: Sequence[PageSpan] = (),
     ) -> list[ChunkDraft]:
         """Split ``text`` into ordered ``ChunkDraft`` items."""
+        ...
+
+
+@runtime_checkable
+class ContextAwareChunker(Chunker, Protocol):
+    """Optional protocol for chunkers that preserve hierarchical context across slices."""
+
+    async def chunk_with_context(
+        self,
+        text: str,
+        *,
+        preceding_text: str,
+        page_map: Sequence[PageSpan] = (),
+    ) -> list[ChunkDraft]:
+        """Split ``text`` while inheriting section context from ``preceding_text``."""
         ...

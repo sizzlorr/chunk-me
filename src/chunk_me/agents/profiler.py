@@ -48,7 +48,11 @@ _PROFILER_SYSTEM_PROMPT = (
     "3. Multi-section docs: set contextual_prefix=True when page_count >= 4 or header_count >= 3.\n"
     "4. Native Markdown or balanced short PDFs without bold subheading skew: use 'markdown'. Short "
     "uniform docs: use 'recursive'.\n"
-    "5. Calibrate confidence strictly: 0.80-0.88 ONLY for clean, uniform, single-format docs; "
+    "5. PDF cleanup & table formatting: set strip_headers_footers=True if "
+    "header_footer_blocks_stripped > 0, normalize_dot_leaders=True if "
+    "dot_leader_line_count >= 15 or dot_leader_char_ratio >= 0.05, and "
+    "table_format='key_value' if table_line_count >= 25 or table_ratio >= 0.05.\n"
+    "6. Calibrate confidence strictly: 0.80-0.88 ONLY for clean, uniform, single-format docs; "
     "0.65-0.79 for multi-page technical PDFs with mixed code/tables/late-section skew; "
     "0.45-0.64 for highly heterogeneous or ambiguous layouts. Include concise risk_warnings "
     "when chunk variance, late-section code, or 2-pass quota limits apply. Keep reasoning "
@@ -64,6 +68,8 @@ class ProfilerState(TypedDict, total=False):
     content_type: str
     page_count: int
     raw_text: str
+    header_footer_blocks_stripped: int
+    header_footer_samples: list[str]
     features: dict[str, Any]
     recommendation: dict[str, Any]
     approved_config: dict[str, Any]
@@ -90,6 +96,9 @@ class _ProfilerLLMOutput(BaseModel):
     max_chunk_size: int = 800
     strip_headers: bool = False
     contextual_prefix: bool = False
+    strip_headers_footers: bool = False
+    normalize_dot_leaders: bool = False
+    table_format: Literal["markdown", "key_value"] = "markdown"
     risk_warnings: list[str] = Field(default_factory=list)
 
 
@@ -106,7 +115,6 @@ def _llm_output_to_recommendation(
             config = RecursiveConfig(
                 chunk_size=chunk_size,
                 chunk_overlap=chunk_overlap,
-                contextual_prefix=output.contextual_prefix,
             )
         case "parent_child":
             parent_size = max(64, min(16384, output.parent_chunk_size))
@@ -118,7 +126,6 @@ def _llm_output_to_recommendation(
                 parent_overlap=parent_overlap,
                 child_chunk_size=child_size,
                 child_overlap=child_overlap,
-                contextual_prefix=output.contextual_prefix,
             )
         case "semantic":
             threshold = round(max(0.1, min(0.99, output.breakpoint_threshold)), 2)
@@ -132,7 +139,6 @@ def _llm_output_to_recommendation(
                 breakpoint_threshold=threshold,
                 min_chunk_size=min_size,
                 max_chunk_size=semantic_max_size,
-                contextual_prefix=output.contextual_prefix,
             )
         case "markdown":
             filtered_headers = [
@@ -145,8 +151,16 @@ def _llm_output_to_recommendation(
                 headers_to_split_on=filtered_headers,
                 max_chunk_size=max_size,
                 strip_headers=output.strip_headers,
-                contextual_prefix=output.contextual_prefix,
             )
+
+    config = config.model_copy(
+        update={
+            "contextual_prefix": output.contextual_prefix,
+            "strip_headers_footers": output.strip_headers_footers,
+            "normalize_dot_leaders": output.normalize_dot_leaders,
+            "table_format": output.table_format,
+        }
+    )
 
     raw_conf = float(max(0.0, min(1.0, output.confidence)))
     raw_tier: ConfidenceTier = (
@@ -222,6 +236,8 @@ class ProfilerAgent:
                 filename=state["filename"],
                 content_type=state["content_type"],
                 page_count=state["page_count"],
+                header_footer_blocks_stripped=int(state.get("header_footer_blocks_stripped", 0)),
+                header_footer_samples=list(state.get("header_footer_samples") or []),
             )
             payload = features.model_dump(mode="json")
             trace.update(output=payload)
@@ -351,6 +367,8 @@ class ProfilerAgent:
         content_type: str,
         page_count: int,
         raw_text: str,
+        header_footer_blocks_stripped: int = 0,
+        header_footer_samples: list[str] | None = None,
         thread_id: str | None = None,
     ) -> tuple[str, DocumentFeatures, ProfilerRecommendation]:
         """Run structural analysis and AI recommendation, pausing at HITL ``interrupt()``."""
@@ -363,6 +381,8 @@ class ProfilerAgent:
             "content_type": content_type,
             "page_count": page_count,
             "raw_text": raw_text,
+            "header_footer_blocks_stripped": header_footer_blocks_stripped,
+            "header_footer_samples": list(header_footer_samples or []),
         }
         result = cast(
             dict[str, Any],

@@ -90,6 +90,8 @@ class _StubProfilerAgent:
         content_type: str,
         page_count: int,
         raw_text: str,
+        header_footer_blocks_stripped: int = 0,
+        header_footer_samples: list[str] | None = None,
     ) -> tuple[str, DocumentFeatures, ProfilerRecommendation]:
         _ = document_id
         features = self.analyzer.analyze(
@@ -97,6 +99,8 @@ class _StubProfilerAgent:
             filename=filename,
             content_type=content_type,
             page_count=page_count,
+            header_footer_blocks_stripped=header_footer_blocks_stripped,
+            header_footer_samples=header_footer_samples,
         )
         rec = self.analyzer.recommend_heuristic(features)
         return "thread-hitl-1", features, rec

@@ -382,6 +382,10 @@ def test_profiler_schemas_deserialize_legacy_m4_payloads() -> None:
     assert legacy_features.late_code_ratio == 0.0
     assert legacy_features.has_mixed_code_and_prose is False
     assert legacy_features.sample_zones == []
+    assert legacy_features.header_footer_blocks_stripped == 0
+    assert legacy_features.header_footer_samples == []
+    assert legacy_features.dot_leader_line_count == 0
+    assert legacy_features.dot_leader_char_ratio == 0.0
 
     legacy_rec = ProfilerRecommendation.model_validate(
         {
@@ -485,3 +489,72 @@ async def test_lazy_checkpointer_initializer_opens_once_and_skips_unopened_close
     await initializer.aclose()
     await initializer.aclose()
     assert pool.close_calls == 1
+
+
+async def test_profiler_agent_forwards_spatial_stats_and_clamps_hallucinated_strip() -> None:
+    """ProfilerAgent forwards spatial stats and clamps unsupported strip_headers_footers."""
+
+    class _HallucinatingStripLLM:
+        async def generate_structured[T: BaseModel](
+            self,
+            *,
+            prompt: str,
+            system_prompt: str,
+            response_model: type[T],
+            model: str | None = None,
+            temperature: float = 0.0,
+        ) -> LLMResult[T]:
+            _ = (prompt, system_prompt, model, temperature)
+            parsed = response_model.model_validate(
+                {
+                    "strategy": "recursive",
+                    "reasoning": "Clean text.",
+                    "confidence": 0.84,
+                    "chunk_size": 512,
+                    "chunk_overlap": 64,
+                    "strip_headers_footers": True,
+                }
+            )
+            return LLMResult(parsed=parsed, raw_text="{}", model="gemini-3.5-flash-lite")
+
+    agent = ProfilerAgent(
+        session_factory=_fake_session_factory(),
+        indexing_service=_StubIndexingService(),  # type: ignore[arg-type]
+        llm_provider=_HallucinatingStripLLM(),
+        checkpointer=MemorySaver(),
+    )
+
+    _, no_strip_features, no_strip_rec = await agent.start_profile(
+        document_id=uuid4(),
+        filename="clean.pdf",
+        content_type="application/pdf",
+        page_count=2,
+        raw_text="Short clean document.",
+        header_footer_blocks_stripped=0,
+    )
+    assert no_strip_features.header_footer_blocks_stripped == 0
+    assert no_strip_rec.recommended_config.strip_headers_footers is False
+
+    _, strip_features, strip_rec = await agent.start_profile(
+        document_id=uuid4(),
+        filename="headers.pdf",
+        content_type="application/pdf",
+        page_count=6,
+        raw_text="Manual body text.",
+        header_footer_blocks_stripped=6,
+        header_footer_samples=["ACME Header"],
+    )
+    assert strip_features.header_footer_blocks_stripped == 6
+    assert strip_features.header_footer_samples == ["ACME Header"]
+    assert strip_rec.recommended_config.strip_headers_footers is True
+
+    direct_rec = _llm_output_to_recommendation(
+        _ProfilerLLMOutput(
+            strategy="recursive",
+            reasoning="Test",
+            normalize_dot_leaders=True,
+            table_format="key_value",
+        )
+    )
+    assert direct_rec.recommended_config.normalize_dot_leaders is True
+    assert direct_rec.recommended_config.table_format == "key_value"

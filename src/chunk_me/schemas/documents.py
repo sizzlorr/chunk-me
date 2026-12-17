@@ -38,8 +38,12 @@ class ParseResult(BaseModel):
     byte_size: int = Field(ge=1)
     sha256: str = Field(min_length=64, max_length=64)
     raw_text: str = Field(min_length=1)
+    cleaned_raw_text: str | None = None
     page_map: list[PageSpan] = Field(default_factory=list)
+    cleaned_page_map: list[PageSpan] | None = None
     page_count: int = Field(ge=1)
+    header_footer_blocks_stripped: int = Field(default=0, ge=0)
+    header_footer_samples: list[str] = Field(default_factory=list)
 
 
 class IndexJobStatus(BaseModel):
@@ -71,6 +75,7 @@ class DocumentSummary(BaseModel):
     sha256: str
     is_demo: bool
     session_id: str | None = None
+    has_cleaned_text: bool = False
     features: dict[str, object] | None = None
     profiler_thread_id: str | None = None
     created_at: datetime

@@ -44,6 +44,15 @@ export function formatChunkingAdvancedTags(config: ChunkingConfig): string[] {
       }
       break;
   }
+  if (config.strip_headers_footers) {
+    tags.push("+clean");
+  }
+  if (config.normalize_dot_leaders) {
+    tags.push("+dotclean");
+  }
+  if (config.table_format === "key_value") {
+    tags.push("+KV tables");
+  }
   return tags;
 }
 

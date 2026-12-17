@@ -194,3 +194,28 @@ def test_markdown_and_semantic_advanced_options_validation_and_backward_compatib
 
     with pytest.raises(ValidationError):
         SemanticConfig(max_chunk_size=128, chunk_overlap=128)
+
+
+def test_m14_preprocessing_options_preserve_default_hash_and_diverge_when_enabled() -> None:
+    """Default M14 flags match pre-M14 canonical hashes; enabling any flag produces a new hash."""
+    base = RecursiveConfig(chunk_size=512, chunk_overlap=64)
+    explicit_defaults = RecursiveConfig(
+        chunk_size=512,
+        chunk_overlap=64,
+        strip_headers_footers=False,
+        normalize_dot_leaders=False,
+        table_format="markdown",
+    )
+    assert compute_config_hash(base) == compute_config_hash(explicit_defaults)
+
+    h_base = compute_config_hash(base)
+    h_clean = compute_config_hash(
+        RecursiveConfig(chunk_size=512, chunk_overlap=64, strip_headers_footers=True)
+    )
+    h_dot = compute_config_hash(
+        RecursiveConfig(chunk_size=512, chunk_overlap=64, normalize_dot_leaders=True)
+    )
+    h_kv = compute_config_hash(
+        RecursiveConfig(chunk_size=512, chunk_overlap=64, table_format="key_value")
+    )
+    assert len({h_base, h_clean, h_dot, h_kv}) == 4
