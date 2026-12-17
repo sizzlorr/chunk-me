@@ -7,10 +7,9 @@ from chunk_me.schemas.chunking import (
     SemanticConfig,
 )
 from chunk_me.schemas.documents import PageSpan
-from chunk_me.services.chunkers import create_chunker
+from chunk_me.services.chunkers import chunk_with_kv_tables, create_chunker
 from chunk_me.services.embeddings import EmbeddingTaskType
 from chunk_me.services.table_compressor import (
-    chunk_with_kv_tables,
     compress_markdown_tables,
     count_dot_leader_stats,
     normalize_dot_leaders,
