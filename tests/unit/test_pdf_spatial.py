@@ -197,3 +197,43 @@ def test_extract_spatial_cleaned_pdf_returns_none_when_no_headers_detected() -> 
     res_clean = extract_spatial_cleaned_pdf(clean_pdf, page_count=5)
     assert res_clean.cleaned_raw_text is None
     assert res_clean.header_footer_blocks_stripped == 0
+
+
+def test_detect_repeating_margin_blocks_preserves_unique_body_lines_at_standard_margins() -> None:
+    """Unique short body paragraphs at standard 1-inch margins must never be mass-redacted."""
+    topics = [
+        "Introduction to asynchronous database migrations and index safety",
+        "Overview of pgvector cosine distance scaling across shards",
+        "Configuring structured telemetry spans with Langfuse tracers",
+        "Evaluating retrieval recall deltas across parent child windows",
+        "Handling backpressure inside bounded asyncio worker queues",
+        "Benchmarking quantized reranker throughput on CPU instances",
+    ]
+    blocks = [
+        MarginBlock(
+            page_index=idx,
+            x0=72.0,
+            y0=72.0,
+            x1=520.0,
+            y1=92.0,
+            page_width=612.0,
+            page_height=792.0,
+            text=topic,
+        )
+        for idx, topic in enumerate(topics)
+    ]
+    assert detect_repeating_margin_blocks(blocks, page_count=6) == []
+
+    doc: Any = cast(Any, pymupdf).open()
+    try:
+        for topic in topics:
+            page = doc.new_page(width=612, height=792)
+            page.insert_text((72, 72), topic, fontsize=11)
+        pdf_bytes = bytes(doc.tobytes())
+    finally:
+        doc.close()
+
+    res = extract_spatial_cleaned_pdf(pdf_bytes, page_count=6)
+    assert res.cleaned_raw_text is None
+    assert res.cleaned_page_map is None
+    assert res.header_footer_blocks_stripped == 0

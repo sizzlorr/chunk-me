@@ -11,20 +11,25 @@ EmbeddingProviderName = Literal["gemini", "openrouter"]
 TableFormat = Literal["markdown", "key_value"]
 
 
-class RecursiveConfig(BaseModel):
-    """Token-bounded recursive character splitting configuration."""
+class _BaseChunkingConfig(BaseModel):
+    """Shared ingestion & preprocessing parameters across all chunking strategies."""
 
     model_config = ConfigDict(extra="forbid")
 
-    strategy: Literal["recursive"] = "recursive"
-    chunk_size: int = Field(default=512, ge=32, le=8192)
-    chunk_overlap: int = Field(default=64, ge=0, le=4096)
-    separators: list[str] = Field(default_factory=lambda: ["\n\n", "\n", ". ", " ", ""])
     contextual_prefix: bool = False
     embedding_provider: EmbeddingProviderName = "gemini"
     strip_headers_footers: bool = False
     normalize_dot_leaders: bool = False
     table_format: TableFormat = "markdown"
+
+
+class RecursiveConfig(_BaseChunkingConfig):
+    """Token-bounded recursive character splitting configuration."""
+
+    strategy: Literal["recursive"] = "recursive"
+    chunk_size: int = Field(default=512, ge=32, le=8192)
+    chunk_overlap: int = Field(default=64, ge=0, le=4096)
+    separators: list[str] = Field(default_factory=lambda: ["\n\n", "\n", ". ", " ", ""])
 
     @field_validator("separators")
     @classmethod
@@ -42,21 +47,14 @@ class RecursiveConfig(BaseModel):
         return self
 
 
-class ParentChildConfig(BaseModel):
+class ParentChildConfig(_BaseChunkingConfig):
     """Two-tier hierarchical splitting: child chunks indexed, parent chunks hydrated."""
-
-    model_config = ConfigDict(extra="forbid")
 
     strategy: Literal["parent_child"] = "parent_child"
     parent_chunk_size: int = Field(default=1200, ge=64, le=16384)
     parent_overlap: int = Field(default=0, ge=0, le=4096)
     child_chunk_size: int = Field(default=256, ge=32, le=4096)
     child_overlap: int = Field(default=32, ge=0, le=2048)
-    contextual_prefix: bool = False
-    embedding_provider: EmbeddingProviderName = "gemini"
-    strip_headers_footers: bool = False
-    normalize_dot_leaders: bool = False
-    table_format: TableFormat = "markdown"
 
     @model_validator(mode="after")
     def validate_hierarchy(self) -> "ParentChildConfig":
@@ -70,10 +68,8 @@ class ParentChildConfig(BaseModel):
         return self
 
 
-class SemanticConfig(BaseModel):
+class SemanticConfig(_BaseChunkingConfig):
     """Embedding-similarity breakpoint splitting configuration."""
-
-    model_config = ConfigDict(extra="forbid")
 
     strategy: Literal["semantic"] = "semantic"
     breakpoint_threshold: float = Field(default=0.75, ge=0.1, le=0.99)
@@ -82,11 +78,6 @@ class SemanticConfig(BaseModel):
     probe_window_threshold: int | None = Field(default=None, ge=0, le=10_000)
     probe_window_tokens: int | None = Field(default=None, ge=16, le=512)
     chunk_overlap: int | None = Field(default=None, ge=0, le=4096)
-    contextual_prefix: bool = False
-    embedding_provider: EmbeddingProviderName = "gemini"
-    strip_headers_footers: bool = False
-    normalize_dot_leaders: bool = False
-    table_format: TableFormat = "markdown"
 
     @model_validator(mode="after")
     def validate_size_bounds(self) -> "SemanticConfig":
@@ -102,10 +93,8 @@ class SemanticConfig(BaseModel):
         return self
 
 
-class MarkdownConfig(BaseModel):
+class MarkdownConfig(_BaseChunkingConfig):
     """Markdown ATX-header-aware hierarchical splitting configuration."""
-
-    model_config = ConfigDict(extra="forbid")
 
     strategy: Literal["markdown"] = "markdown"
     headers_to_split_on: list[str] = Field(default_factory=lambda: ["#", "##", "###"])
@@ -113,11 +102,6 @@ class MarkdownConfig(BaseModel):
     chunk_overlap: int | None = Field(default=None, ge=0, le=4096)
     strip_headers: bool = False
     repeat_section_header: bool = False
-    contextual_prefix: bool = False
-    embedding_provider: EmbeddingProviderName = "gemini"
-    strip_headers_footers: bool = False
-    normalize_dot_leaders: bool = False
-    table_format: TableFormat = "markdown"
 
     @model_validator(mode="after")
     def validate_overlap_lt_max_size(self) -> "MarkdownConfig":

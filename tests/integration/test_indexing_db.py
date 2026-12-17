@@ -336,6 +336,48 @@ async def test_indexing_service_m14_cleaned_text_dot_leaders_and_kv_tables(
         assert "Table: Pin Map" in m14_joined
         assert "- Pin: GP0 | Function: UART0_TX" in m14_joined
         assert any("raw_table_markdown" in c.metadata_json for c in m14_chunks)
+
+        # Verify strip_headers_footers=True normalizes to False when cleaned_raw_text is None
+        raw_only_doc_id = uuid4()
+        async with pg_session_factory() as session:
+            session.add(
+                Document(
+                    id=raw_only_doc_id,
+                    session_id="integration-m14-raw-only",
+                    is_demo=False,
+                    filename="raw-only.md",
+                    content_type="text/markdown",
+                    byte_size=32,
+                    sha256="d" * 64,
+                    raw_text="# Title\n\nSimple markdown body.",
+                    cleaned_raw_text=None,
+                    page_map=[],
+                    cleaned_page_map=None,
+                )
+            )
+            await session.commit()
+
+        try:
+            async with pg_session_factory() as session:
+                clean_req_idx, _ = await service.get_or_create_index(
+                    session,
+                    document_id=raw_only_doc_id,
+                    config=RecursiveConfig(strip_headers_footers=True),
+                )
+                baseline_raw_idx, _ = await service.get_or_create_index(
+                    session,
+                    document_id=raw_only_doc_id,
+                    config=RecursiveConfig(strip_headers_footers=False),
+                )
+                assert clean_req_idx.id == baseline_raw_idx.id
+                assert clean_req_idx.config["strip_headers_footers"] is False
+                await session.commit()
+        finally:
+            async with pg_session_factory() as session:
+                raw_doc = await session.get(Document, raw_only_doc_id)
+                if raw_doc is not None:
+                    await session.delete(raw_doc)
+                    await session.commit()
     finally:
         async with pg_session_factory() as session:
             row = await session.get(Document, doc_id)

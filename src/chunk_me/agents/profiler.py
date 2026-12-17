@@ -115,10 +115,6 @@ def _llm_output_to_recommendation(
             config = RecursiveConfig(
                 chunk_size=chunk_size,
                 chunk_overlap=chunk_overlap,
-                contextual_prefix=output.contextual_prefix,
-                strip_headers_footers=output.strip_headers_footers,
-                normalize_dot_leaders=output.normalize_dot_leaders,
-                table_format=output.table_format,
             )
         case "parent_child":
             parent_size = max(64, min(16384, output.parent_chunk_size))
@@ -130,10 +126,6 @@ def _llm_output_to_recommendation(
                 parent_overlap=parent_overlap,
                 child_chunk_size=child_size,
                 child_overlap=child_overlap,
-                contextual_prefix=output.contextual_prefix,
-                strip_headers_footers=output.strip_headers_footers,
-                normalize_dot_leaders=output.normalize_dot_leaders,
-                table_format=output.table_format,
             )
         case "semantic":
             threshold = round(max(0.1, min(0.99, output.breakpoint_threshold)), 2)
@@ -147,10 +139,6 @@ def _llm_output_to_recommendation(
                 breakpoint_threshold=threshold,
                 min_chunk_size=min_size,
                 max_chunk_size=semantic_max_size,
-                contextual_prefix=output.contextual_prefix,
-                strip_headers_footers=output.strip_headers_footers,
-                normalize_dot_leaders=output.normalize_dot_leaders,
-                table_format=output.table_format,
             )
         case "markdown":
             filtered_headers = [
@@ -163,11 +151,16 @@ def _llm_output_to_recommendation(
                 headers_to_split_on=filtered_headers,
                 max_chunk_size=max_size,
                 strip_headers=output.strip_headers,
-                contextual_prefix=output.contextual_prefix,
-                strip_headers_footers=output.strip_headers_footers,
-                normalize_dot_leaders=output.normalize_dot_leaders,
-                table_format=output.table_format,
             )
+
+    config = config.model_copy(
+        update={
+            "contextual_prefix": output.contextual_prefix,
+            "strip_headers_footers": output.strip_headers_footers,
+            "normalize_dot_leaders": output.normalize_dot_leaders,
+            "table_format": output.table_format,
+        }
+    )
 
     raw_conf = float(max(0.0, min(1.0, output.confidence)))
     raw_tier: ConfidenceTier = (

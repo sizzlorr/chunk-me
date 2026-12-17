@@ -25,6 +25,11 @@ _TABLE_LINE_RE = re.compile(r"^\s*\|.+\|\s*$")
 _LIST_ITEM_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+\S")
 _BLOCKQUOTE_RE = re.compile(r"^\s*>(?!>>)")
 
+_DOT_LEADER_CHAR_RATIO_THRESHOLD = 0.05
+_DOT_LEADER_LINE_COUNT_THRESHOLD = 15
+_KV_TABLE_LINE_COUNT_THRESHOLD = 25
+_KV_TABLE_RATIO_THRESHOLD = 0.05
+
 _CODE_KEYWORD_RE = re.compile(
     r"^\s*(?:"
     r"(?:async\s+)?def\s+\w+\s*\(|"
@@ -360,6 +365,66 @@ def _dedupe_preserve_order(items: list[str]) -> list[str]:
     return result
 
 
+def _apply_m14_calibration(
+    config: ChunkingConfig,
+    alternative_config: ChunkingConfig | None,
+    features: DocumentFeatures,
+    reasoning: str,
+    factors: list[str],
+) -> tuple[ChunkingConfig, ChunkingConfig | None, str]:
+    """Apply deterministic M14 flags, clamp unsupported header stripping, and update notes."""
+    m14_updates: dict[str, object] = {}
+    notes: list[str] = []
+    existing_lower = reasoning.lower()
+
+    if features.header_footer_blocks_stripped > 0:
+        m14_updates["strip_headers_footers"] = True
+        factors.append(
+            f"Repeating headers/footers ({features.header_footer_blocks_stripped} blocks)"
+        )
+        if "strip_headers_footers" not in existing_lower and "running header" not in existing_lower:
+            notes.append(
+                f"Enabled strip_headers_footers ({features.header_footer_blocks_stripped} "
+                "repeating margin blocks removed)."
+            )
+    elif config.strip_headers_footers or (
+        alternative_config is not None and alternative_config.strip_headers_footers
+    ):
+        m14_updates["strip_headers_footers"] = False
+
+    if (
+        features.dot_leader_char_ratio >= _DOT_LEADER_CHAR_RATIO_THRESHOLD
+        or features.dot_leader_line_count >= _DOT_LEADER_LINE_COUNT_THRESHOLD
+    ):
+        m14_updates["normalize_dot_leaders"] = True
+        factors.append(f"Dot-leader table bloat ({features.dot_leader_line_count} lines)")
+        if "dot" not in existing_lower:
+            notes.append(
+                f"Enabled normalize_dot_leaders ({features.dot_leader_line_count} "
+                "dot-leader lines)."
+            )
+
+    if (
+        features.table_line_count >= _KV_TABLE_LINE_COUNT_THRESHOLD
+        or features.table_ratio >= _KV_TABLE_RATIO_THRESHOLD
+    ):
+        kv_format: TableFormat = "key_value"
+        m14_updates["table_format"] = kv_format
+        factors.append("Key-value table compression enabled")
+        if "key-value" not in existing_lower and "table_format" not in existing_lower:
+            notes.append("Enabled Key-Value table compression for dense Markdown/pipe tables.")
+
+    if m14_updates:
+        config = config.model_copy(update=m14_updates)
+        if alternative_config is not None:
+            alternative_config = alternative_config.model_copy(update=m14_updates)
+
+    if notes:
+        reasoning = f"{reasoning.rstrip()} {' '.join(notes)}"
+
+    return config, alternative_config, reasoning
+
+
 def calibrate_recommendation(
     recommendation: ProfilerRecommendation,
     features: DocumentFeatures,
@@ -497,62 +562,18 @@ def calibrate_recommendation(
         factors.append("Uniform low-variance document structure")
 
     # 3. Deterministic M14 PDF preprocessing & KV table opt-in recommendations.
-    m14_updates: dict[str, object] = {}
-    m14_reasoning_notes: list[str] = []
-    if features.header_footer_blocks_stripped > 0:
-        m14_updates["strip_headers_footers"] = True
-        factors.append(
-            f"Repeating headers/footers ({features.header_footer_blocks_stripped} blocks)"
-        )
-        m14_reasoning_notes.append(
-            f"Enabled strip_headers_footers ({features.header_footer_blocks_stripped} "
-            "repeating margin blocks removed)."
-        )
-    if features.dot_leader_char_ratio >= 0.05 or features.dot_leader_line_count >= 15:
-        m14_updates["normalize_dot_leaders"] = True
-        factors.append(f"Dot-leader table bloat ({features.dot_leader_line_count} lines)")
-        m14_reasoning_notes.append(
-            f"Enabled normalize_dot_leaders ({features.dot_leader_line_count} dot-leader lines)."
-        )
-    if features.table_line_count >= 25 or features.table_ratio >= 0.05:
-        kv_format: TableFormat = "key_value"
-        m14_updates["table_format"] = kv_format
-        factors.append("Key-value table compression enabled")
-        m14_reasoning_notes.append(
-            "Enabled Key-Value table compression for dense Markdown/pipe tables."
-        )
-
-    if m14_updates:
-        config = config.model_copy(update=m14_updates)
-        if alternative_config is not None:
-            alternative_config = alternative_config.model_copy(update=m14_updates)
+    config, alternative_config, reasoning = _apply_m14_calibration(
+        config,
+        alternative_config,
+        features,
+        recommendation.reasoning,
+        factors,
+    )
 
     calibrated_conf = round(max(0.45, min(0.88, calibrated_conf)), 2)
     confidence_tier: ConfidenceTier = (
         "high" if calibrated_conf >= 0.80 else ("medium" if calibrated_conf >= 0.65 else "low")
     )
-    reasoning = recommendation.reasoning
-    if m14_reasoning_notes:
-        existing_lower = reasoning.lower()
-        unmentioned = [
-            note
-            for note in m14_reasoning_notes
-            if (
-                (
-                    "strip_headers_footers" in note
-                    and "strip_headers_footers" not in existing_lower
-                    and "running header" not in existing_lower
-                )
-                or ("normalize_dot_leaders" in note and "dot" not in existing_lower)
-                or (
-                    "Key-Value" in note
-                    and "key-value" not in existing_lower
-                    and "table_format" not in existing_lower
-                )
-            )
-        ]
-        if unmentioned:
-            reasoning = f"{reasoning.rstrip()} {' '.join(unmentioned)}"
 
     return recommendation.model_copy(
         update={

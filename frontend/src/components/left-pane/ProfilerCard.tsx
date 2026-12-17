@@ -106,7 +106,7 @@ export function ProfilerCard({ features, recommendation }: ProfilerCardProps) {
   const tablesExtras: string[] = [];
   if (dotLeaderLines > 0) {
     tablesExtras.push(
-      `Dot-leader bloat: ${dotLeaderLines} lines (${formatCodePercentage(dotLeaderRatio)} of chars).`
+      `Dot-leader bloat: ${dotLeaderLines} line${dotLeaderLines === 1 ? "" : "s"} (${formatCodePercentage(dotLeaderRatio)} of chars).`
     );
   }
 

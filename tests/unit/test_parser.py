@@ -129,3 +129,24 @@ async def test_parse_pdf_rejects_excessive_page_count_and_timeout(
     with pytest.raises(PdfParseTimeoutError) as timeout_err:
         await timeout_parser.parse(filename="slow.pdf", content=pdf_bytes)
     assert timeout_err.value.status_code == 504
+
+
+async def test_parse_pdf_degrades_gracefully_when_spatial_cleanup_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Unexpected spatial redaction errors degrade cleanly to cleaned_raw_text=None."""
+    pdf_bytes = _build_digital_pdf([f"Page {i + 1} content." for i in range(4)])
+
+    def _boom(*_args: Any, **_kwargs: Any) -> Any:
+        raise RuntimeError("Simulated redaction failure")
+
+    monkeypatch.setattr("chunk_me.services.parser.extract_spatial_cleaned_pdf", _boom)
+    parser = DocumentParser()
+    result = await parser.parse(filename="guide.pdf", content=pdf_bytes)
+
+    assert result.page_count == 4
+    assert "Page 1 content." in result.raw_text
+    assert result.cleaned_raw_text is None
+    assert result.cleaned_page_map is None
+    assert result.header_footer_blocks_stripped == 0
+    assert result.header_footer_samples == []

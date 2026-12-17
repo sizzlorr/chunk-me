@@ -93,6 +93,12 @@ class IndexingService:
         an index for ``(document_id, config_hash)`` is already ``ready``, ``pending``,
         or ``running``. Failed indexes are reset and re-queued.
         """
+        if config.strip_headers_footers:
+            has_cleaned = await session.scalar(
+                select(Document.cleaned_raw_text.is_not(None)).where(Document.id == document_id)
+            )
+            if not has_cleaned:
+                config = config.model_copy(update={"strip_headers_footers": False})
         config_hash = compute_config_hash(config)
         stmt = select(DocumentIndex).where(
             DocumentIndex.document_id == document_id,

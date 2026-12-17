@@ -182,3 +182,101 @@ async def test_chunk_with_kv_tables_supports_all_four_strategies() -> None:
         assert len(table_drafts) >= 2
         assert all(d.content.startswith("Table: Pin Map\n- Pin:") for d in table_drafts)
         assert [d.chunk_index for d in drafts] == list(range(len(drafts)))
+
+
+def test_normalize_dot_leaders_and_kv_tables_preserve_pipe_columns_and_page_end_spans() -> None:
+    """Dot-leader pass keeps pipe columns, tilde fences, and exact PageSpan ends intact."""
+    page1 = (
+        "~~~\n"
+        "keep_tilde = 'a . . . . . b'\n"
+        "~~~\n\n"
+        "| Industry | Rate |\n"
+        "| :--- | ---: |\n"
+        "| Health care . . . . . | 45.2 |\n"
+        "Final summary row . . . . . 9.8"
+    )
+    page2 = "| Couriers . . . . . | -12.4 |"
+    raw = f"{page1}\n\n{page2}"
+    spans = [
+        PageSpan(page_number=1, start_char=0, end_char=len(page1)),
+        PageSpan(page_number=2, start_char=len(page1) + 2, end_char=len(raw)),
+    ]
+
+    normalized, new_spans = normalize_dot_leaders(raw, spans)
+    assert "keep_tilde = 'a . . . . . b'" in normalized
+    assert "| Health care | 45.2 |" in normalized
+    assert "| Couriers | -12.4 |" in normalized
+    assert normalized[new_spans[0].start_char : new_spans[0].end_char].endswith(
+        "Final summary row | 9.8"
+    )
+    assert not normalized[new_spans[0].start_char : new_spans[0].end_char].endswith("\n")
+
+    table_only = (
+        "## BLS Table\n\n"
+        "| Industry | Rate |\n"
+        "| :--- | ---: |\n"
+        "| Health care . . . . . | 45.2 |\n"
+        "| Couriers . . . . . | -12.4 |"
+    )
+    norm_tbl, _ = normalize_dot_leaders(table_only)
+    compressed = compress_markdown_tables(norm_tbl)
+    assert len(compressed.table_segments) == 1
+    assert compressed.table_segments[0].row_lines == [
+        "- Industry: Health care | Rate: 45.2",
+        "- Industry: Couriers | Rate: -12.4",
+    ]
+
+
+def test_compress_tables_keeps_same_page_separate_and_stitches_headerless_split() -> None:
+    """Same-page or unpaginated tables stay separate; headerless page-split continuations stitch."""
+    same_page = "| A | B |\n| :--- | :--- |\n| 1 | 2 |\n\n| A | B |\n| :--- | :--- |\n| 3 | 4 |"
+    assert len(compress_markdown_tables(same_page).table_segments) == 2
+
+    single_page_span = [PageSpan(page_number=1, start_char=0, end_char=len(same_page))]
+    assert len(compress_markdown_tables(same_page, single_page_span).table_segments) == 2
+
+    p1 = "| Pin | Function |\n| :--- | :--- |\n| GP0 | UART0_TX |"
+    p2 = "| GP1 | UART0_RX |"
+    split_raw = f"{p1}\n\n{p2}"
+    split_spans = [
+        PageSpan(page_number=1, start_char=0, end_char=len(p1)),
+        PageSpan(page_number=2, start_char=len(p1) + 2, end_char=len(split_raw)),
+    ]
+    stitched = compress_markdown_tables(split_raw, split_spans)
+    assert len(stitched.table_segments) == 1
+    assert stitched.table_segments[0].row_lines == [
+        "- Pin: GP0 | Function: UART0_TX",
+        "- Pin: GP1 | Function: UART0_RX",
+    ]
+
+
+def test_split_kv_table_rows_makes_progress_on_oversized_single_row() -> None:
+    """A single row exceeding max_tokens still emits cleanly without infinite loops."""
+    header = "Table: Wide Spec"
+    wide_row = "- Description: " + ("long_electrical_parameter_value " * 30)
+    chunks = split_kv_table_rows(header, [wide_row, "- Pin: GP0"], max_tokens=20)
+    assert len(chunks) == 2
+    assert chunks[0].startswith(f"{header}\n- Description:")
+    assert chunks[1] == f"{header}\n- Pin: GP0"
+
+
+async def test_markdown_chunker_with_kv_tables_preserves_post_table_section_paths() -> None:
+    """Prose and sub-headings following a KV table inherit the active ATX section hierarchy."""
+    doc = (
+        "# Hardware\n\n"
+        "## Pinout\n\n"
+        "| Pin | Role |\n"
+        "| :--- | :--- |\n"
+        "| GP0 | UART0_TX |\n\n"
+        "Notes on GP0 electrical drive.\n\n"
+        "### Pull-up Resistors\n\n"
+        "Internal 50k pull-ups are configurable."
+    )
+    compressed = compress_markdown_tables(doc)
+    cfg = MarkdownConfig(max_chunk_size=128, table_format="key_value")
+    drafts = await chunk_with_kv_tables(compressed, config=cfg, chunker=create_chunker(cfg))
+
+    gp0_notes = next(d for d in drafts if "Notes on GP0 electrical drive." in d.content)
+    pullup_chunk = next(d for d in drafts if "Internal 50k pull-ups" in d.content)
+    assert gp0_notes.section_path == "Hardware > Pinout"
+    assert pullup_chunk.section_path == "Hardware > Pinout > Pull-up Resistors"

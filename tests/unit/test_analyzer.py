@@ -6,8 +6,8 @@ from chunk_me.schemas.chunking import (
     RecursiveConfig,
     SemanticConfig,
 )
-from chunk_me.schemas.profiler import DocumentFeatures
-from chunk_me.services.analyzer import DocumentStructureAnalyzer
+from chunk_me.schemas.profiler import DocumentFeatures, ProfilerRecommendation
+from chunk_me.services.analyzer import DocumentStructureAnalyzer, calibrate_recommendation
 
 
 def test_analyzer_extracts_headers_ignores_fenced_comments_and_counts_tables() -> None:
@@ -422,3 +422,28 @@ def test_analyzer_recommends_m14_flags_when_thresholds_trigger() -> None:
     assert clean_rec.recommended_config.strip_headers_footers is False
     assert clean_rec.recommended_config.normalize_dot_leaders is False
     assert clean_rec.recommended_config.table_format == "markdown"
+
+
+def test_calibrate_recommendation_clamps_unsupported_strip_headers_footers() -> None:
+    """calibrate_recommendation resets strip_headers_footers when zero margin blocks stripped."""
+    analyzer = DocumentStructureAnalyzer()
+    clean_features = analyzer.analyze(
+        raw_text="Simple prose paragraph.\n\nAnother clean prose paragraph.",
+        filename="clean.pdf",
+        content_type="application/pdf",
+        page_count=2,
+        header_footer_blocks_stripped=0,
+    )
+    raw_rec = ProfilerRecommendation(
+        recommended_config=RecursiveConfig(strip_headers_footers=True),
+        alternative_config=ParentChildConfig(strip_headers_footers=True),
+        reasoning="LLM mistakenly enabled header stripping.",
+        confidence=0.82,
+        confidence_tier="high",
+        used_fallback=False,
+    )
+
+    calibrated = calibrate_recommendation(raw_rec, clean_features)
+    assert calibrated.recommended_config.strip_headers_footers is False
+    assert calibrated.alternative_config is not None
+    assert calibrated.alternative_config.strip_headers_footers is False

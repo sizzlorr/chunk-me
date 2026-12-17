@@ -29,6 +29,7 @@ class MarkdownHeaderChunker:
         text: str,
         *,
         page_map: Sequence[PageSpan] = (),
+        initial_header_stack: Sequence[tuple[int, str]] = (),
     ) -> list[ChunkDraft]:
         """Split ``text`` into header-scoped chunks capped by ``max_chunk_size``."""
         if not text.strip():
@@ -36,9 +37,11 @@ class MarkdownHeaderChunker:
 
         lines = text.splitlines(keepends=True)
         sections: list[tuple[str | None, int, int]] = []
-        header_stack: list[tuple[int, str]] = []
+        header_stack: list[tuple[int, str]] = list(initial_header_stack)
 
-        current_section_path: str | None = None
+        current_section_path: str | None = (
+            " > ".join(item[1] for item in header_stack) if header_stack else None
+        )
         section_start: int | None = None
         section_has_body = False
         pending_header_lines: list[tuple[int, int]] = []

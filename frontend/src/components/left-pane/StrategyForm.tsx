@@ -639,7 +639,13 @@ export function StrategyForm({
                 : "No repeating headers/footers detected in this document."
             }
           >
-            <span className="cursor-help transition-colors hover:text-white">
+            <span
+              className={
+                hasCleanedText
+                  ? "cursor-help transition-colors hover:text-white"
+                  : "cursor-help transition-colors hover:text-slate-400"
+              }
+            >
               Strip Headers &amp; Footers
             </span>
           </Tooltip>
@@ -682,7 +688,7 @@ export function StrategyForm({
             align="left"
             position="top"
             focusable={false}
-            content="Stitch page-split Markdown tables, serialize rows as 'Table: <caption/section>\\n- Col: Val', and split strictly on row boundaries."
+            content="Stitch page-split Markdown tables, serialize rows as 'Table: <caption/section>' with '- Col: Val' lines, and split strictly on row boundaries."
           >
             <span className="cursor-help transition-colors hover:text-white">
               Compress Tables (Key-Value)

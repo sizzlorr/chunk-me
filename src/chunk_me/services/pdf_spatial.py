@@ -222,11 +222,16 @@ def detect_repeating_margin_blocks(
                     norm = normalize_margin_text(blk.text)
                     norm_pages.setdefault(norm, set()).add(blk.page_index)
 
+                unguarded_min_pages = min(min_distinct_pages, 3)
                 for orig_idx, blk in cluster_items:
-                    if _is_guarded_heading_or_table(blk.text):
-                        norm = normalize_margin_text(blk.text)
-                        if len(norm_pages.get(norm, set())) < min_distinct_pages:
-                            continue
+                    norm = normalize_margin_text(blk.text)
+                    required_pages = (
+                        min_distinct_pages
+                        if _is_guarded_heading_or_table(blk.text)
+                        else unguarded_min_pages
+                    )
+                    if len(norm_pages.get(norm, set())) < required_pages:
+                        continue
                     matched_indices.add(orig_idx)
 
     return [blocks[idx] for idx in sorted(matched_indices)]
