@@ -235,3 +235,106 @@ async def test_gzip_compresses_static_assets_but_skips_sse(
         assert sse_resp.status_code == 200
         assert sse_resp.headers["content-type"].startswith("text/event-stream")
         assert "content-encoding" not in sse_resp.headers
+
+
+async def test_public_origin_pins_public_base_url_and_host_allowlist(
+    tmp_path: Path,
+    test_settings: Settings,
+    fake_redis: FakeRedis,
+    fake_db_engine: FakeAsyncEngine,
+) -> None:
+    dist_dir = tmp_path / "dist"
+    (dist_dir / "assets").mkdir(parents=True)
+    (dist_dir / "index.html").write_text(
+        "<!doctype html><html><head><!-- SEO_META_START --><!-- SEO_META_END --></head></html>",
+        encoding="utf-8",
+    )
+
+    pinned_settings = test_settings.model_copy(
+        update={
+            "serve_static": True,
+            "static_dir": str(dist_dir),
+            "public_base_url": "https://pinned.chunkme.dev",
+        }
+    )
+    pinned_app = create_app(pinned_settings)
+    pinned_app.state.redis_client = cast(Redis, fake_redis)
+    pinned_app.state.db_engine = cast(AsyncEngine, fake_db_engine)
+
+    spoof_headers = {
+        "Host": "evil.attacker.test",
+        "X-Forwarded-Host": "evil.attacker.test",
+        "X-Forwarded-Proto": "http",
+    }
+    async with AsyncClient(
+        transport=ASGITransport(app=pinned_app),
+        base_url="http://testserver",
+    ) as client:
+        robots_resp = await client.get("/robots.txt", headers=spoof_headers)
+        assert "Sitemap: https://pinned.chunkme.dev/sitemap.xml" in robots_resp.text
+        home_resp = await client.get("/", headers=spoof_headers)
+        assert '<link rel="canonical" href="https://pinned.chunkme.dev/" />' in home_resp.text
+
+    allowlist_settings = test_settings.model_copy(
+        update={
+            "serve_static": True,
+            "static_dir": str(dist_dir),
+            "allowed_public_hosts": ["chunkme.example.com"],
+        }
+    )
+    allowlist_app = create_app(allowlist_settings)
+    allowlist_app.state.redis_client = cast(Redis, fake_redis)
+    allowlist_app.state.db_engine = cast(AsyncEngine, fake_db_engine)
+
+    async with AsyncClient(
+        transport=ASGITransport(app=allowlist_app),
+        base_url="http://testserver",
+    ) as client:
+        spoofed = await client.get(
+            "/robots.txt",
+            headers={"Host": "evil.attacker.test", "X-Forwarded-Proto": "https"},
+        )
+        assert "Sitemap: https://chunkme.example.com/sitemap.xml" in spoofed.text
+
+        allowed = await client.get(
+            "/robots.txt",
+            headers={"Host": "chunkme.example.com", "X-Forwarded-Proto": "https"},
+        )
+        assert "Sitemap: https://chunkme.example.com/sitemap.xml" in allowed.text
+
+
+async def test_untrusted_proxy_peer_ignores_forwarded_headers(
+    tmp_path: Path,
+    test_settings: Settings,
+    fake_redis: FakeRedis,
+    fake_db_engine: FakeAsyncEngine,
+) -> None:
+    dist_dir = tmp_path / "dist"
+    (dist_dir / "assets").mkdir(parents=True)
+    (dist_dir / "index.html").write_text("<html><body>ChunkMe</body></html>", encoding="utf-8")
+
+    strict_settings = test_settings.model_copy(
+        update={
+            "serve_static": True,
+            "static_dir": str(dist_dir),
+            "trusted_proxy_cidrs": [],
+        }
+    )
+    app = create_app(strict_settings)
+    app.state.redis_client = cast(Redis, fake_redis)
+    app.state.db_engine = cast(AsyncEngine, fake_db_engine)
+
+    async with AsyncClient(
+        transport=ASGITransport(app=app, client=("198.51.100.10", 12345)),
+        base_url="http://testserver",
+    ) as client:
+        resp = await client.get(
+            "/robots.txt",
+            headers={
+                "Host": "direct.chunkme.dev",
+                "X-Forwarded-Host": "spoofed.proxy.test",
+                "X-Forwarded-Proto": "https",
+            },
+        )
+
+    assert "Sitemap: http://direct.chunkme.dev/sitemap.xml" in resp.text

@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from chunk_me.core.budget import BudgetReservation, DailyBudgetTracker
 from chunk_me.core.logging import get_logger
+from chunk_me.core.prompt_safety import UNTRUSTED_CONTEXT_RULE, wrap_untrusted_context
 from chunk_me.db.models import ArenaRun, Document, DocumentIndex
 from chunk_me.observability import ObservabilityClient, SpanHandle, TraceHandle
 from chunk_me.schemas.arena import (
@@ -39,14 +40,16 @@ _RAG_SYSTEM_PROMPT = (
     "Answer the user's question strictly using the numbered context passages below. "
     "Every factual claim MUST include inline numeric citations like [1] or [2] matching "
     "the passage numbers. Never invent citation numbers outside the provided range. "
-    "If the context does not contain enough information to answer, state clearly what is missing."
+    "If the context does not contain enough information to answer, state clearly what is missing.\n"
+    f"{UNTRUSTED_CONTEXT_RULE}"
 )
 
 _RAG_STANDARD_SYSTEM_PROMPT = (
     "You are a precise technical RAG assistant inside the ChunkMe Arena workbench. "
     "Answer the user's question strictly using the context passages below. "
     "Be clear, concise, and faithful to the provided text. "
-    "If the context does not contain enough information to answer, state clearly what is missing."
+    "If the context does not contain enough information to answer, state clearly what is missing.\n"
+    f"{UNTRUSTED_CONTEXT_RULE}"
 )
 
 
@@ -99,7 +102,8 @@ def build_grounded_rag_prompt(
                 formatted_passages.append(f"[{idx}]\n{chunk.content}")
         context_block = "\n\n".join(formatted_passages)
 
-    user_prompt = f"Context Passages:\n{context_block}\n\nQuestion:\n{query}"
+    wrapped_context = wrap_untrusted_context(context_block)
+    user_prompt = f"Context Passages:\n{wrapped_context}\n\nQuestion:\n{query}"
     return system_prompt, user_prompt
 
 

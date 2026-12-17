@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import html
 import json
+import re
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -34,6 +35,7 @@ from chunk_me.core.database import (
     create_session_factory,
 )
 from chunk_me.core.logging import configure_logging, get_logger
+from chunk_me.core.rate_limit import is_trusted_proxy
 from chunk_me.core.redis import create_redis_client
 from chunk_me.observability import ObservabilityClient
 from chunk_me.services.arena import ArenaService
@@ -306,6 +308,45 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         logger.info("chunkme_shutdown")
 
 
+def _build_csp_header(settings: Settings) -> str:
+    """Build Content-Security-Policy respecting ``allow_iframe_embedding``."""
+    directives = (
+        "default-src 'self'; "
+        "script-src 'self'; "
+        "style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data:; "
+        "font-src 'self' data:; "
+        "connect-src 'self'; "
+        "object-src 'none'; "
+        "base-uri 'self'; "
+        "form-action 'self'"
+    )
+    if not settings.allow_iframe_embedding:
+        return f"{directives}; frame-ancestors 'none'"
+    return directives
+
+
+def _apply_security_headers(
+    response: Response,
+    settings: Settings,
+    request_id: str,
+    path: str,
+) -> None:
+    """Attach standard HTTP security, iframe, and transport headers."""
+    response.headers["X-Request-ID"] = request_id
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Permissions-Policy"] = (
+        "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+    )
+    if not (settings.app_env != "production" and path in {"/docs", "/redoc"}):
+        response.headers["Content-Security-Policy"] = _build_csp_header(settings)
+    if not settings.allow_iframe_embedding:
+        response.headers["X-Frame-Options"] = "DENY"
+    if settings.app_env == "production":
+        response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     """Create and configure the ChunkMe FastAPI application."""
     resolved_settings = settings or get_settings()
@@ -365,20 +406,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                 )
                             },
                         )
-                        early_response.headers["X-Request-ID"] = request_id
-                        early_response.headers["X-Content-Type-Options"] = "nosniff"
-                        early_response.headers["Referrer-Policy"] = (
-                            "strict-origin-when-cross-origin"
+                        _apply_security_headers(
+                            early_response,
+                            resolved_settings,
+                            request_id,
+                            request.url.path,
                         )
-                        if not resolved_settings.allow_iframe_embedding:
-                            early_response.headers["X-Frame-Options"] = "DENY"
                         return early_response
             response = await call_next(request)
-            response.headers["X-Request-ID"] = request_id
-            response.headers["X-Content-Type-Options"] = "nosniff"
-            response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-            if not resolved_settings.allow_iframe_embedding:
-                response.headers["X-Frame-Options"] = "DENY"
+            _apply_security_headers(
+                response,
+                resolved_settings,
+                request_id,
+                request.url.path,
+            )
             rate_limit_headers = getattr(request.state, "rate_limit_headers", None)
             if isinstance(rate_limit_headers, dict):
                 for header_name, header_value in rate_limit_headers.items():
@@ -387,6 +428,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         finally:
             structlog.contextvars.clear_contextvars()
 
+    @application.get("/livez", include_in_schema=False)
+    async def root_liveness() -> dict[str, str]:
+        """Return process liveness without querying Postgres or Redis."""
+        return {"status": "ok", "version": resolved_settings.app_version}
+
     application.include_router(api_v1_router)
     _mount_static_spa(application, resolved_settings)
     return application
@@ -394,16 +440,49 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
 _SEO_META_START = "<!-- SEO_META_START -->"
 _SEO_META_END = "<!-- SEO_META_END -->"
+_SAFE_HOST_RE = re.compile(r"^[A-Za-z0-9.\-:\[\]]+$")
 
 
-def _resolve_public_origin(request: Request) -> str:
-    """Resolve the public ``scheme://host`` origin from proxy headers or request URL."""
-    forwarded_proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
-    scheme = forwarded_proto if forwarded_proto in {"http", "https"} else request.url.scheme
+def _extract_host_without_port(host: str) -> str:
+    lowered = host.lower()
+    if lowered.startswith("["):
+        end_bracket = lowered.find("]")
+        if end_bracket != -1:
+            return lowered[: end_bracket + 1]
+    if ":" in lowered:
+        return lowered.rsplit(":", 1)[0]
+    return lowered
 
-    forwarded_host = request.headers.get("x-forwarded-host", "").split(",")[0].strip()
-    raw_host = forwarded_host or request.headers.get("host", "").strip() or request.url.netloc
-    clean_host = raw_host.replace("\r", "").replace("\n", "")
+
+def _resolve_public_origin(request: Request, settings: Settings) -> str:
+    """Resolve the public ``scheme://host`` origin safely using config and trusted proxies."""
+    if settings.public_base_url:
+        return settings.public_base_url
+
+    peer_host = request.client.host if (request.client is not None and request.client.host) else ""
+    from_trusted_proxy = is_trusted_proxy(peer_host, settings.trusted_proxy_cidrs)
+
+    if from_trusted_proxy:
+        forwarded_proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
+        scheme = forwarded_proto if forwarded_proto in {"http", "https"} else request.url.scheme
+        forwarded_host = request.headers.get("x-forwarded-host", "").split(",")[0].strip()
+        raw_host = forwarded_host or request.headers.get("host", "").strip() or request.url.netloc
+    else:
+        scheme = request.url.scheme
+        raw_host = request.headers.get("host", "").strip() or request.url.netloc
+
+    fallback_host = settings.allowed_public_hosts[0] if settings.allowed_public_hosts else ""
+    clean_host = (
+        raw_host if _SAFE_HOST_RE.match(raw_host) else (fallback_host or request.url.netloc)
+    )
+
+    if settings.allowed_public_hosts:
+        allowed = set(settings.allowed_public_hosts)
+        host_lower = clean_host.lower()
+        host_only = _extract_host_without_port(clean_host)
+        if host_lower not in allowed and host_only not in allowed:
+            clean_host = settings.allowed_public_hosts[0]
+
     return f"{scheme}://{clean_host}".rstrip("/")
 
 
@@ -524,14 +603,14 @@ def _mount_static_spa(application: FastAPI, settings: Settings) -> None:
     @application.get("/robots.txt", include_in_schema=False)
     async def robots_txt(request: Request) -> PlainTextResponse:
         """Serve crawler directives pointing to the dynamic sitemap URL."""
-        origin = _resolve_public_origin(request)
+        origin = _resolve_public_origin(request, settings)
         body = f"User-agent: *\nAllow: /\nDisallow: /api/\nSitemap: {origin}/sitemap.xml\n"
         return PlainTextResponse(body)
 
     @application.get("/sitemap.xml", include_in_schema=False)
     async def sitemap_xml(request: Request) -> Response:
         """Serve XML sitemap for public ChunkMe entrypoints."""
-        origin = html.escape(_resolve_public_origin(request), quote=True)
+        origin = html.escape(_resolve_public_origin(request, settings), quote=True)
         xml_body = (
             '<?xml version="1.0" encoding="UTF-8"?>\n'
             '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
@@ -560,7 +639,9 @@ def _mount_static_spa(application: FastAPI, settings: Settings) -> None:
             if candidate.is_relative_to(static_root) and candidate.is_file():
                 return FileResponse(candidate, headers={"Cache-Control": "public, max-age=300"})
 
-        rendered = _inject_route_seo(index_template, full_path, _resolve_public_origin(request))
+        rendered = _inject_route_seo(
+            index_template, full_path, _resolve_public_origin(request, settings)
+        )
         if rendered is not None:
             return HTMLResponse(content=rendered, headers={"Cache-Control": "no-cache"})
         return FileResponse(index_html, headers={"Cache-Control": "no-cache"})

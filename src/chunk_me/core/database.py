@@ -19,7 +19,10 @@ from sqlalchemy.ext.asyncio import (
 )
 
 from chunk_me.core.config import Settings
+from chunk_me.core.logging import get_logger
 from chunk_me.schemas.common import DependencyStatus
+
+_logger = get_logger(__name__)
 
 _SSL_REQUIRED_MODES = frozenset({"require", "verify-ca", "verify-full"})
 
@@ -113,6 +116,8 @@ async def get_db_session(request: Request) -> AsyncIterator[AsyncSession]:
 async def check_database_health(
     engine: AsyncEngine,
     timeout_seconds: float = 3.0,
+    *,
+    sanitize_errors: bool = False,
 ) -> DependencyStatus:
     """Execute ``SELECT 1`` with a bounded timeout to verify Postgres connectivity."""
     started = time.perf_counter()
@@ -121,10 +126,14 @@ async def check_database_health(
             await conn.execute(text("SELECT 1"))
     except Exception as exc:
         elapsed_ms = round((time.perf_counter() - started) * 1000, 2)
+        detail = f"{type(exc).__name__}: {exc}"
+        if sanitize_errors:
+            _logger.warning("health_check_database_failed", error=detail)
+            detail = "Database unavailable"
         return DependencyStatus(
             status="error",
             latency_ms=elapsed_ms,
-            detail=f"{type(exc).__name__}: {exc}",
+            detail=detail,
         )
 
     elapsed_ms = round((time.perf_counter() - started) * 1000, 2)

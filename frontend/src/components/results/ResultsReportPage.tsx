@@ -26,6 +26,11 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { formatDurationMs } from "../../utils/format";
 import {
+  SafeMarkdownImage,
+  SafeMarkdownLink,
+  safeMarkdownUrlTransform,
+} from "../../utils/safeMarkdown";
+import {
   QuerySuiteHeatmap,
   SuiteLatencyChart,
   SuiteQualityChart,
@@ -38,6 +43,8 @@ import {
   summarizeRuns,
   type ParsedResultsDataset,
 } from "./parseResultsJson";
+
+const MAX_RESULTS_JSON_BYTES = 10 * 1024 * 1024;
 
 interface ResultsReportPageProps {
   onOpenWorkbench: () => void;
@@ -148,6 +155,10 @@ export function ResultsReportPage({ onOpenWorkbench }: ResultsReportPageProps) {
 
   async function loadJsonFile(file: File) {
     setError(null);
+    if (file.size > MAX_RESULTS_JSON_BYTES) {
+      setError("JSON file exceeds the 10 MB client-side limit. Please upload a smaller export.");
+      return;
+    }
     try {
       const text = await file.text();
       const raw: unknown = JSON.parse(text);
@@ -871,7 +882,15 @@ export function ResultsReportPage({ onOpenWorkbench }: ResultsReportPageProps) {
                                         </span>
                                       </div>
                                       <div className="prose prose-invert prose-sm max-w-none text-xs leading-relaxed text-slate-200">
-                                        <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                                        <ReactMarkdown
+                                          remarkPlugins={[remarkGfm]}
+                                          skipHtml
+                                          urlTransform={safeMarkdownUrlTransform}
+                                          components={{
+                                            img: SafeMarkdownImage,
+                                            a: SafeMarkdownLink,
+                                          }}
+                                        >
                                           {run.responseA || "_(No response captured in export)_"}
                                         </ReactMarkdown>
                                       </div>
@@ -901,7 +920,15 @@ export function ResultsReportPage({ onOpenWorkbench }: ResultsReportPageProps) {
                                         </span>
                                       </div>
                                       <div className="prose prose-invert prose-sm max-w-none text-xs leading-relaxed text-slate-200">
-                                        <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                                        <ReactMarkdown
+                                          remarkPlugins={[remarkGfm]}
+                                          skipHtml
+                                          urlTransform={safeMarkdownUrlTransform}
+                                          components={{
+                                            img: SafeMarkdownImage,
+                                            a: SafeMarkdownLink,
+                                          }}
+                                        >
                                           {run.responseB || "_(No response captured in export)_"}
                                         </ReactMarkdown>
                                       </div>

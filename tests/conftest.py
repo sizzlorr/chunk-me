@@ -227,6 +227,7 @@ def test_settings() -> Settings:
         jwt_ttl_hours=1,
         rate_limit_requests_per_minute=30,
         rate_limit_window_seconds=60,
+        health_cache_ttl_seconds=0.0,
         gemini_api_key=None,
         openrouter_api_key=None,
         langfuse_public_key=None,

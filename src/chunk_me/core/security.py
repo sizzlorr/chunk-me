@@ -37,6 +37,13 @@ def verify_passcode(passcode: str, settings: Settings) -> SessionRole | None:
     return None
 
 
+def get_jwt_ttl_hours(settings: Settings, role: SessionRole) -> int:
+    """Return the effective JWT lifetime in hours for ``role``."""
+    if role == "admin":
+        return min(settings.admin_jwt_ttl_hours, settings.jwt_ttl_hours)
+    return settings.jwt_ttl_hours
+
+
 def create_access_token(
     settings: Settings,
     role: SessionRole,
@@ -45,7 +52,8 @@ def create_access_token(
     """Mint a signed HS256 Bearer JWT scoped to an isolated session ID."""
     now = datetime.now(tz=UTC)
     iat = int(now.timestamp())
-    exp = int((now + timedelta(hours=settings.jwt_ttl_hours)).timestamp())
+    ttl_hours = get_jwt_ttl_hours(settings, role)
+    exp = int((now + timedelta(hours=ttl_hours)).timestamp())
     resolved_session_id = session_id or (ADMIN_SESSION_ID if role == "admin" else str(uuid4()))
 
     claims = SessionClaims(

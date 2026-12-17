@@ -10,7 +10,10 @@ from fastapi import Request
 from redis.asyncio import Redis
 
 from chunk_me.core.config import Settings
+from chunk_me.core.logging import get_logger
 from chunk_me.schemas.common import DependencyStatus
+
+_logger = get_logger(__name__)
 
 
 def create_redis_client(settings: Settings) -> Redis:
@@ -33,6 +36,8 @@ def get_redis(request: Request) -> Redis:
 async def check_redis_health(
     redis_client: Redis,
     timeout_seconds: float = 3.0,
+    *,
+    sanitize_errors: bool = False,
 ) -> DependencyStatus:
     """Execute ``PING`` with a bounded timeout to verify Redis connectivity."""
     started = time.perf_counter()
@@ -44,10 +49,14 @@ async def check_redis_health(
                 raise RuntimeError("Redis PING returned falsy response")
     except Exception as exc:
         elapsed_ms = round((time.perf_counter() - started) * 1000, 2)
+        detail = f"{type(exc).__name__}: {exc}"
+        if sanitize_errors:
+            _logger.warning("health_check_redis_failed", error=detail)
+            detail = "Redis unavailable"
         return DependencyStatus(
             status="error",
             latency_ms=elapsed_ms,
-            detail=f"{type(exc).__name__}: {exc}",
+            detail=detail,
         )
 
     elapsed_ms = round((time.perf_counter() - started) * 1000, 2)

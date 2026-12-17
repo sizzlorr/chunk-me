@@ -9,7 +9,11 @@ from fastapi import FastAPI
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from chunk_me.api.v1.documents import get_indexing_service, get_profiler_agent
+from chunk_me.api.v1.documents import (
+    get_indexing_service,
+    get_profiler_agent,
+    get_query_generator,
+)
 from chunk_me.api.v1.indexes import get_indexing_service as get_indexes_indexing_service
 from chunk_me.core.config import Settings
 from chunk_me.core.database import get_db_session
@@ -18,6 +22,7 @@ from chunk_me.db.models import Document, DocumentIndex
 from chunk_me.schemas.chunking import ChunkingConfig, RecursiveConfig, compute_config_hash
 from chunk_me.schemas.profiler import DocumentFeatures, ProfilerRecommendation
 from chunk_me.services.analyzer import DocumentStructureAnalyzer
+from chunk_me.services.query_generator import QueryGenerationError
 
 
 class _FakeAsyncSession:
@@ -690,3 +695,40 @@ async def test_upload_bounded_size_and_demo_document_cap(
     finally:
         test_app.state.settings = previous_settings
         test_app.dependency_overrides.clear()
+
+
+async def test_suggest_questions_sanitizes_query_generation_error_detail(
+    test_app: FastAPI,
+    async_client: AsyncClient,
+    test_settings: Settings,
+) -> None:
+    fake_db = _FakeAsyncSession()
+    doc = _make_doc(session_id="sess-qgen", is_demo=False)
+    fake_db.docs[doc.id] = doc
+    fake_db.next_scalar_queue.append(doc)
+
+    class _FailingQueryGenerator:
+        async def suggest_questions(self, **_kwargs: Any) -> Any:
+            raise QueryGenerationError(
+                "Upstream failed with key sk-or-v1-secret123456 and Bearer secret.jwt.token"
+            )
+
+    async def _override_db() -> AsyncIterator[AsyncSession]:
+        yield fake_db  # type: ignore[misc]
+
+    test_app.dependency_overrides[get_db_session] = _override_db
+    test_app.dependency_overrides[get_query_generator] = lambda: _FailingQueryGenerator()
+    headers = _auth_header(test_settings, session_id="sess-qgen")
+    try:
+        resp = await async_client.post(
+            f"/api/v1/documents/{doc.id}/suggest-questions",
+            headers=headers,
+        )
+    finally:
+        test_app.dependency_overrides.clear()
+
+    assert resp.status_code == 503
+    detail = resp.json()["detail"]
+    assert "sk-or-v1-secret123456" not in detail
+    assert "secret.jwt.token" not in detail
+    assert "[REDACTED]" in detail

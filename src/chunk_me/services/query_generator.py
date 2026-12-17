@@ -13,6 +13,7 @@ from redis.asyncio import Redis
 from chunk_me.core.budget import DailyBudgetTracker
 from chunk_me.core.config import Settings
 from chunk_me.core.logging import get_logger
+from chunk_me.core.prompt_safety import UNTRUSTED_CONTEXT_RULE, wrap_untrusted_context
 from chunk_me.observability import ObservabilityClient
 from chunk_me.schemas.query_generator import (
     QuestionCategory,
@@ -41,7 +42,8 @@ _QUERY_GEN_SYSTEM_PROMPT = (
     "whose specific answer is NOT present in the document (to test honest abstention vs. "
     "hallucination).\n\n"
     "Keep each question self-contained (avoid vague phrases like 'in the excerpt above') and keep "
-    "each rationale under 160 characters."
+    "each rationale under 160 characters.\n"
+    f"{UNTRUSTED_CONTEXT_RULE}"
 )
 
 
@@ -269,7 +271,10 @@ class QueryGeneratorService:
                 return cached
 
         sample = build_stratified_document_sample(raw_text, features, filename=filename)
-        prompt = f"Generate 5 categorized benchmark questions for this document:\n\n{sample}"
+        wrapped_sample = wrap_untrusted_context(sample)
+        prompt = (
+            f"Generate 5 categorized benchmark questions for this document:\n\n{wrapped_sample}"
+        )
 
         trace = self._observability.start_trace(
             name="query_generator",

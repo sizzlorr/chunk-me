@@ -10,6 +10,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, model_validator
 
 from chunk_me.core.logging import get_logger
+from chunk_me.core.prompt_safety import UNTRUSTED_JUDGE_DATA_RULE, wrap_untrusted_context
 from chunk_me.schemas.arena import ArenaMode, ArenaSide
 from chunk_me.schemas.evals import ArenaEvalResult, CitationCheckResult, SideEvalScore
 from chunk_me.schemas.retrieval import RetrievedChunk
@@ -128,7 +129,8 @@ _SINGLE_SIDE_JUDGE_PROMPT = (
     "7. Output ONLY a flat JSON object whose top-level keys are: "
     "`abstention`, `unsupported_claims`, `missing_details`, `notes`, "
     "`faithfulness`, `answer_relevancy`, and `citation_accuracy`. "
-    "NEVER omit the three numeric score fields or nest them inside a `scores` sub-object."
+    "NEVER omit the three numeric score fields or nest them inside a `scores` sub-object.\n"
+    f"{UNTRUSTED_JUDGE_DATA_RULE}"
 )
 
 _SINGLE_SIDE_JUDGE_PROMPT_NO_CITATIONS = (
@@ -172,7 +174,8 @@ _SINGLE_SIDE_JUDGE_PROMPT_NO_CITATIONS = (
     "8. Output ONLY a flat JSON object whose top-level keys are: "
     "`abstention`, `unsupported_claims`, `missing_details`, `notes`, "
     "`faithfulness`, `answer_relevancy`, and `citation_accuracy`. "
-    "NEVER omit the three numeric score fields or nest them inside a `scores` sub-object."
+    "NEVER omit the three numeric score fields or nest them inside a `scores` sub-object.\n"
+    f"{UNTRUSTED_JUDGE_DATA_RULE}"
 )
 
 
@@ -301,9 +304,10 @@ def _build_single_side_prompt(
     else:
         audit_note = ""
 
+    wrapped_passages = wrap_untrusted_context(passages_block)
     parts = [
         f"Query:\n{query}",
-        f"Retrieved Context Passages (Side {side.upper()}):\n{passages_block}",
+        f"Retrieved Context Passages (Side {side.upper()}):\n{wrapped_passages}",
     ]
     if reference_chunks:
         ref_lines: list[str] = []
@@ -320,9 +324,10 @@ def _build_single_side_prompt(
             f"Additional Document Reference Passages (NOT retrieved by Side {side.upper()} — "
             "use ONLY to identify omitted facts in missing_details and grade answer_relevancy; "
             "NEVER use these to penalize faithfulness or citation_accuracy):\n"
-            f"{ref_block}"
+            f"{wrap_untrusted_context(ref_block)}"
         )
-    parts.append(f"Assistant Response (Side {side.upper()}{audit_note}):\n{response.strip()}")
+    wrapped_response = wrap_untrusted_context(response.strip(), tag="untrusted_response")
+    parts.append(f"Assistant Response (Side {side.upper()}{audit_note}):\n{wrapped_response}")
     return "\n\n".join(parts)
 
 

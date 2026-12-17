@@ -38,7 +38,7 @@ async def login(
     token, claims = create_access_token(settings=settings, role=role)
     return TokenResponse(
         access_token=token,
-        expires_in=settings.jwt_ttl_hours * 3600,
+        expires_in=claims.exp - claims.iat,
         session_id=claims.session_id,
         role=claims.role,
     )

@@ -38,6 +38,7 @@ from chunk_me.schemas.query_generator import (
     SuggestQuestionsRequest,
     SuggestQuestionsResponse,
 )
+from chunk_me.services.evaluator import sanitize_fallback_reason
 from chunk_me.services.indexing import IndexingService
 from chunk_me.services.parser import DocumentParseError, DocumentParser
 from chunk_me.services.query_generator import QueryGenerationError, QueryGeneratorService
@@ -437,5 +438,5 @@ async def suggest_document_questions(
     except QueryGenerationError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=str(exc),
+            detail=sanitize_fallback_reason(exc),
         ) from exc

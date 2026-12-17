@@ -4,6 +4,11 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { ArenaSide, CitationCheckResult, SideMetrics } from "../../api/types";
 import { formatDurationMs } from "../../utils/format";
+import {
+  SafeMarkdownImage,
+  SafeMarkdownLink,
+  safeMarkdownUrlTransform,
+} from "../../utils/safeMarkdown";
 import { CopyButton } from "../ui/CopyButton";
 import { Tooltip } from "../ui/Tooltip";
 import { ProviderIcon } from "./ModelSelect";
@@ -310,7 +315,10 @@ export function StreamColumn({
           <div className="prose prose-invert prose-sm max-w-none space-y-2.5 break-words [&_code]:rounded [&_code]:bg-slate-800 [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-xs [&_ol]:list-decimal [&_ol]:pl-5 [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:bg-slate-950 [&_pre]:p-3 [&_table]:w-full [&_table]:border-collapse [&_td]:border [&_td]:border-slate-800 [&_td]:px-2.5 [&_td]:py-1.5 [&_th]:border [&_th]:border-slate-800 [&_th]:bg-slate-900 [&_th]:px-2.5 [&_th]:py-1.5 [&_ul]:list-disc [&_ul]:pl-5">
             <ReactMarkdown
               remarkPlugins={[remarkGfm]}
+              skipHtml
+              urlTransform={safeMarkdownUrlTransform}
               components={{
+                img: SafeMarkdownImage,
                 a({ href, children }: { href?: string; children?: ReactNode }) {
                   if (href && href.startsWith("#cite-")) {
                     const num = Number(href.slice(6));
@@ -344,16 +352,7 @@ export function StreamColumn({
                       </button>
                     );
                   }
-                  return (
-                    <a
-                      href={href}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="text-cyan-300 underline hover:text-cyan-200"
-                    >
-                      {children}
-                    </a>
-                  );
+                  return <SafeMarkdownLink href={href}>{children}</SafeMarkdownLink>;
                 },
               }}
             >

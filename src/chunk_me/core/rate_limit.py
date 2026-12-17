@@ -153,7 +153,7 @@ class InMemorySlidingWindowRateLimiter:
         )
 
 
-def _is_trusted_proxy(host: str, trusted_cidrs: Sequence[str]) -> bool:
+def is_trusted_proxy(host: str, trusted_cidrs: Sequence[str]) -> bool:
     """Return True if ``host`` matches any configured trusted proxy CIDR or ``*``."""
     if not host or not trusted_cidrs:
         return False
@@ -172,18 +172,21 @@ def _is_trusted_proxy(host: str, trusted_cidrs: Sequence[str]) -> bool:
     return False
 
 
+_is_trusted_proxy = is_trusted_proxy
+
+
 def _client_ip_from_request(
     request: Request,
     trusted_proxy_cidrs: Sequence[str] = (),
 ) -> str:
     """Extract client IP, trusting ``X-Forwarded-For`` only from configured proxy CIDRs."""
     peer_host = request.client.host if (request.client is not None and request.client.host) else ""
-    if _is_trusted_proxy(peer_host, trusted_proxy_cidrs):
+    if is_trusted_proxy(peer_host, trusted_proxy_cidrs):
         forwarded = request.headers.get("x-forwarded-for")
         if forwarded:
             hops = [hop.strip() for hop in forwarded.split(",") if hop.strip()]
             for hop in reversed(hops):
-                if not _is_trusted_proxy(hop, trusted_proxy_cidrs):
+                if not is_trusted_proxy(hop, trusted_proxy_cidrs):
                     return hop
             if hops:
                 return hops[0]

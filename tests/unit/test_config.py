@@ -237,3 +237,65 @@ def test_retrieval_settings_cleanup_and_rerank_pool_defaults() -> None:
         Settings(retrieval_rerank_pool_multiplier=0)
     with pytest.raises(ValidationError):
         Settings(retrieval_min_rerank_pool=250)
+
+
+def test_admin_passcode_and_admin_jwt_ttl_validation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("JWT_SECRET_KEY", "a-very-strong-production-secret-key-32+")
+    with pytest.raises(ValidationError, match="admin_passcode"):
+        Settings(
+            app_env="production",
+            database_url=SecretStr(
+                "postgresql+asyncpg://user:pass@db.neon.tech:5432/neondb?sslmode=require"
+            ),
+            redis_url=SecretStr("rediss://default:pass@example.upstash.io:6379"),
+            demo_passcode=SecretStr("strong-passcode"),
+            admin_passcode=SecretStr("too-short"),
+            gemini_api_key=SecretStr("AIza-test-prod-key"),
+        )
+
+    prod_admin = Settings(
+        app_env="production",
+        database_url=SecretStr(
+            "postgresql+asyncpg://user:pass@db.neon.tech:5432/neondb?sslmode=require"
+        ),
+        redis_url=SecretStr("rediss://default:pass@example.upstash.io:6379"),
+        demo_passcode=SecretStr("strong-passcode"),
+        admin_passcode=SecretStr("strong-admin-12+"),
+        gemini_api_key=SecretStr("AIza-test-prod-key"),
+    )
+    assert prod_admin.admin_jwt_ttl_hours == 4
+
+    with pytest.raises(ValidationError):
+        Settings(admin_jwt_ttl_hours=0)
+    with pytest.raises(ValidationError):
+        Settings(admin_jwt_ttl_hours=25)
+
+
+def test_public_base_url_and_allowed_public_hosts_validation() -> None:
+    valid = Settings(
+        public_base_url="HTTPS://ChunkMe.Example.com:8443/",
+        allowed_public_hosts="ChunkMe.Example.com, localhost:8000",  # type: ignore[arg-type]
+    )
+    assert valid.public_base_url == "https://ChunkMe.Example.com:8443"
+    assert valid.allowed_public_hosts == ["chunkme.example.com", "localhost:8000"]
+
+    json_hosts = Settings(
+        allowed_public_hosts='["app.chunkme.dev", "staging.chunkme.dev"]',  # type: ignore[arg-type]
+    )
+    assert json_hosts.allowed_public_hosts == ["app.chunkme.dev", "staging.chunkme.dev"]
+
+    assert Settings(public_base_url="   ").public_base_url is None
+
+    for bad_url in (
+        "ftp://chunkme.example.com",
+        "https://chunkme.example.com/subpath",
+        "https://chunkme.example.com\r\nX-Injected: 1",
+    ):
+        with pytest.raises(ValidationError):
+            Settings(public_base_url=bad_url)
+
+    for bad_host in ("bad/host", "evil.com@good.com", "host\r\nHeader: 1"):
+        with pytest.raises(ValidationError):
+            Settings(allowed_public_hosts=[bad_host])

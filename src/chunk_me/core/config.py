@@ -5,6 +5,7 @@ import json
 import secrets
 from functools import lru_cache
 from typing import Annotated, Any, Literal
+from urllib.parse import urlsplit
 
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
@@ -46,8 +47,10 @@ class Settings(BaseSettings):
     jwt_secret_key: SecretStr = Field(default_factory=lambda: SecretStr(secrets.token_urlsafe(48)))
     jwt_algorithm: Literal["HS256"] = "HS256"
     jwt_ttl_hours: int = Field(default=24, ge=1, le=720)
+    admin_jwt_ttl_hours: int = Field(default=4, ge=1, le=24)
     rate_limit_requests_per_minute: int = Field(default=30, ge=1, le=1000)
     rate_limit_window_seconds: int = Field(default=60, ge=1, le=3600)
+    health_cache_ttl_seconds: float = Field(default=5.0, ge=0.0, le=60.0)
 
     # Optional AI & Observability credentials (populated in later milestones)
     gemini_api_key: SecretStr | None = None
@@ -111,11 +114,13 @@ class Settings(BaseSettings):
     session_cleanup_enabled: bool = True
     auto_seed_demo: bool = False
 
-    # CORS & Iframe compatibility
+    # CORS, Public Origin & Iframe compatibility
     cors_origins: list[str] = Field(
         default_factory=lambda: ["http://localhost:5173", "http://localhost:8000"]
     )
     allow_iframe_embedding: bool = True
+    public_base_url: str | None = None
+    allowed_public_hosts: Annotated[list[str], NoDecode] = Field(default_factory=list)
     trusted_proxy_cidrs: Annotated[list[str], NoDecode] = Field(
         default_factory=lambda: [
             "127.0.0.1/32",
@@ -153,6 +158,54 @@ class Settings(BaseSettings):
                 ipaddress.ip_network(entry, strict=False)
             except ValueError as exc:
                 raise ValueError(f"Invalid trusted proxy CIDR '{entry}'") from exc
+        return items
+
+    @field_validator("public_base_url", mode="before")
+    @classmethod
+    def validate_public_base_url(cls, value: Any) -> str | None:
+        """Normalize and validate an explicit public ``scheme://host`` origin URL."""
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise ValueError("public_base_url must be a URL string")
+        stripped = value.strip().rstrip("/")
+        if not stripped:
+            return None
+        if any(ch.isspace() for ch in stripped):
+            raise ValueError("public_base_url must not contain whitespace")
+        parsed = urlsplit(stripped)
+        if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
+            raise ValueError("public_base_url must use http:// or https:// with a valid host")
+        if parsed.path or parsed.query or parsed.fragment:
+            raise ValueError("public_base_url must not include a path, query, or fragment")
+        return f"{parsed.scheme.lower()}://{parsed.netloc}"
+
+    @field_validator("allowed_public_hosts", mode="before")
+    @classmethod
+    def parse_and_validate_allowed_public_hosts(cls, value: Any) -> list[str]:
+        """Parse JSON/CSV allowed public hosts and reject unsafe host characters."""
+        if value is None:
+            return []
+        if isinstance(value, str):
+            stripped = value.strip()
+            if not stripped:
+                return []
+            if stripped.startswith("["):
+                loaded = json.loads(stripped)
+                if not isinstance(loaded, list):
+                    raise ValueError("allowed_public_hosts JSON value must be a list")
+                items = [str(part).strip().lower() for part in loaded if str(part).strip()]
+            else:
+                items = [part.strip().lower() for part in stripped.split(",") if part.strip()]
+        elif isinstance(value, list | tuple | set):
+            items = [str(part).strip().lower() for part in value if str(part).strip()]
+        else:
+            raise ValueError("allowed_public_hosts must be a list or comma-separated host string")
+
+        forbidden = set("/\\@?#<>\"'\r\n")
+        for host in items:
+            if any(ch.isspace() or ch in forbidden for ch in host):
+                raise ValueError(f"Invalid allowed public host '{host}'")
         return items
 
     @field_validator("llm_reranker_model")
@@ -195,6 +248,11 @@ class Settings(BaseSettings):
                 raise ValueError(f"Missing explicit production settings: {', '.join(missing)}")
             if self.demo_passcode is None or len(self.demo_passcode.get_secret_value().strip()) < 8:
                 raise ValueError("demo_passcode must be at least 8 characters in production")
+            if (
+                self.admin_passcode is not None
+                and len(self.admin_passcode.get_secret_value().strip()) < 12
+            ):
+                raise ValueError("admin_passcode must be at least 12 characters in production")
             if self.gemini_api_key is None or not self.gemini_api_key.get_secret_value().strip():
                 raise ValueError("gemini_api_key must not be empty in production")
             jwt_secret = self.jwt_secret_key.get_secret_value()

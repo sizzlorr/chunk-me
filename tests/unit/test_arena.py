@@ -1376,7 +1376,6 @@ def test_build_leaderboard_sql_includes_rerank_cost_only_when_requested() -> Non
     model_sql = _build_leaderboard_sql(
         label_a_expr="ar.model_a",
         label_b_expr="ar.model_b",
-        mode="model_comparison",
         include_rerank_cost=False,
     )
     assert "rerank_cost_usd" not in model_sql
@@ -1384,7 +1383,6 @@ def test_build_leaderboard_sql_includes_rerank_cost_only_when_requested() -> Non
     strategy_sql = _build_leaderboard_sql(
         label_a_expr="ar.retrieval_a->'telemetry'->>'strategy'",
         label_b_expr="ar.retrieval_b->'telemetry'->>'strategy'",
-        mode="strategy_comparison",
         include_rerank_cost=True,
     )
     assert "ar.retrieval_a->'telemetry'->>'rerank_cost_usd'" in strategy_sql
@@ -2843,3 +2841,15 @@ async def test_arena_service_flags_empty_length_limited_stream_and_preserves_tok
     assert saved_runs[0].response_b == ""
     assert saved_runs[0].metrics_b["error"] == errors[0][1]
     assert saved_runs[0].metrics_b["output_tokens"] == 4096
+
+
+def test_build_leaderboard_sql_uses_mode_bind_parameter() -> None:
+    from chunk_me.api.v1.arena import _build_leaderboard_sql
+
+    sql = _build_leaderboard_sql(
+        label_a_expr="ar.model_a",
+        label_b_expr="ar.model_b",
+        include_rerank_cost=True,
+    )
+    assert sql.count("AND ar.mode = :mode") == 2
+    assert "'{mode}'" not in sql

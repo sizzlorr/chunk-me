@@ -3,9 +3,11 @@
 from datetime import UTC, datetime, timedelta
 
 import jwt
+from fastapi import FastAPI
 from httpx import AsyncClient
 
 from chunk_me.core.config import Settings
+from chunk_me.core.security import decode_access_token
 
 
 async def test_login_with_demo_passcode_and_fetch_me(async_client: AsyncClient) -> None:
@@ -97,3 +99,36 @@ async def test_me_rejects_missing_tampered_and_expired_tokens(
         headers={"Authorization": f"Bearer {expired_token}"},
     )
     assert expired.status_code == 401
+
+
+async def test_admin_login_receives_shorter_jwt_ttl(
+    test_app: FastAPI,
+    async_client: AsyncClient,
+    test_settings: Settings,
+) -> None:
+    custom_settings = test_settings.model_copy(
+        update={"jwt_ttl_hours": 24, "admin_jwt_ttl_hours": 4}
+    )
+    previous_settings = test_app.state.settings
+    test_app.state.settings = custom_settings
+    try:
+        demo_resp = await async_client.post(
+            "/api/v1/auth/login",
+            json={"passcode": "test-demo-passcode"},
+        )
+        admin_resp = await async_client.post(
+            "/api/v1/auth/login",
+            json={"passcode": "test-admin-passcode"},
+        )
+    finally:
+        test_app.state.settings = previous_settings
+
+    assert demo_resp.status_code == 200
+    assert admin_resp.status_code == 200
+    demo_body = demo_resp.json()
+    admin_body = admin_resp.json()
+    assert demo_body["expires_in"] == 24 * 3600
+    assert admin_body["expires_in"] == 4 * 3600
+
+    admin_claims = decode_access_token(admin_body["access_token"], custom_settings)
+    assert admin_claims.exp - admin_claims.iat == 4 * 3600

@@ -64,7 +64,6 @@ def _build_leaderboard_sql(
     *,
     label_a_expr: str,
     label_b_expr: str,
-    mode: str,
     include_rerank_cost: bool = False,
 ) -> str:
     cost_a_expr = (
@@ -104,7 +103,7 @@ def _build_leaderboard_sql(
         WHERE ar.document_id = :document_id
           AND ar.session_id = :session_id
           AND (d.is_demo IS TRUE OR d.session_id = :session_id)
-          AND ar.mode = '{mode}'
+          AND ar.mode = :mode
 
         UNION ALL
 
@@ -131,7 +130,7 @@ def _build_leaderboard_sql(
         WHERE ar.document_id = :document_id
           AND ar.session_id = :session_id
           AND (d.is_demo IS TRUE OR d.session_id = :session_id)
-          AND ar.mode = '{mode}'
+          AND ar.mode = :mode
     )
     SELECT
         label,
@@ -222,7 +221,6 @@ async def _query_arena_benchmarks(
         _build_leaderboard_sql(
             label_a_expr="ar.model_a",
             label_b_expr="ar.model_b",
-            mode="model_comparison",
             include_rerank_cost=False,
         )
     )
@@ -234,12 +232,17 @@ async def _query_arena_benchmarks(
             label_b_expr=(
                 "COALESCE(NULLIF(ar.retrieval_b->'telemetry'->>'strategy', ''), 'unknown')"
             ),
-            mode="strategy_comparison",
             include_rerank_cost=True,
         )
     )
-    model_rows = (await db.execute(models_stmt, params)).mappings().all()
-    strategy_rows = (await db.execute(strategies_stmt, params)).mappings().all()
+    model_rows = (
+        (await db.execute(models_stmt, {**params, "mode": "model_comparison"})).mappings().all()
+    )
+    strategy_rows = (
+        (await db.execute(strategies_stmt, {**params, "mode": "strategy_comparison"}))
+        .mappings()
+        .all()
+    )
 
     return ArenaBenchmarksResponse(
         document_id=document_id,

@@ -2,7 +2,6 @@
 
 import asyncio
 import contextlib
-import re
 import threading
 from collections import OrderedDict
 from collections.abc import Callable, Mapping, Sequence
@@ -25,12 +24,10 @@ from chunk_me.core.model_catalog import (
     calculate_cost_usd,
     get_model_spec,
 )
+from chunk_me.core.prompt_safety import sanitize_untrusted_tag_closures, wrap_untrusted_context
 from chunk_me.observability import ObservabilityClient, SpanHandle, TraceHandle
 from chunk_me.services.chunkers.base import count_tokens, get_token_encoding
 from chunk_me.services.llm.base import LLMProvider, LLMProviderError
-
-_CLOSING_CONTEXT_TAG_RE = re.compile(r"</\s*untrusted_context\s*>", re.IGNORECASE)
-_CLOSING_PASSAGE_TAG_RE = re.compile(r"</\s*passage\s*>", re.IGNORECASE)
 
 _LISTWISE_RERANK_SYSTEM_PROMPT = (
     "You are a precision retrieval reranker. Your task is to rank candidate document passages "
@@ -215,12 +212,6 @@ def _truncate_candidate_text(text: str, max_tokens: int) -> str:
     return f"{truncated}\n...[truncated]"
 
 
-def _sanitize_untrusted_passage(text: str) -> str:
-    """Neutralize closing XML boundary tags so passage content cannot escape framing."""
-    sanitized = _CLOSING_CONTEXT_TAG_RE.sub(r"<\/untrusted_context>", text)
-    return _CLOSING_PASSAGE_TAG_RE.sub(r"<\/passage>", sanitized)
-
-
 class LLMListwiseReranker:
     """Table-aware listwise reranker backed by a fast structured-output ``LLMProvider``."""
 
@@ -287,13 +278,14 @@ class LLMListwiseReranker:
         blocks: list[str] = []
         for cand in candidates:
             bounded = _truncate_candidate_text(cand.text, self._max_candidate_tokens)
-            safe_text = _sanitize_untrusted_passage(bounded)
+            safe_text = sanitize_untrusted_tag_closures(bounded, tag="passage")
             blocks.append(f'<passage id="{cand.id}">\n{safe_text}\n</passage>')
         passages_block = "\n\n".join(blocks)
+        wrapped_context = wrap_untrusted_context(passages_block)
         return (
             f"Search Query: {query}\n\n"
             f"Rank all {len(candidates)} candidate passages below by relevance to the query.\n"
-            f"<untrusted_context>\n{passages_block}\n</untrusted_context>"
+            f"{wrapped_context}"
         )
 
     @staticmethod

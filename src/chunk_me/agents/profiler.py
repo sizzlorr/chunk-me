@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from chunk_me.core.budget import DailyBudgetTracker
 from chunk_me.core.logging import get_logger
+from chunk_me.core.prompt_safety import UNTRUSTED_CONTEXT_RULE, wrap_untrusted_context
 from chunk_me.observability import ObservabilityClient
 from chunk_me.schemas.chunking import (
     ChunkingConfig,
@@ -56,7 +57,8 @@ _PROFILER_SYSTEM_PROMPT = (
     "0.65-0.79 for multi-page technical PDFs with mixed code/tables/late-section skew; "
     "0.45-0.64 for highly heterogeneous or ambiguous layouts. Include concise risk_warnings "
     "when chunk variance, late-section code, or 2-pass quota limits apply. Keep reasoning "
-    "concise (1-3 sentences) citing observed metrics."
+    "concise (1-3 sentences) citing observed metrics.\n"
+    f"{UNTRUSTED_CONTEXT_RULE}"
 )
 
 
@@ -260,9 +262,12 @@ class ProfilerAgent:
 
         try:
             if self._llm_provider is not None:
+                serialized_features = wrap_untrusted_context(
+                    json.dumps(features.model_dump(mode="json"), indent=2)
+                )
                 prompt = (
                     "Recommend the best chunking strategy and parameters for this document "
-                    f"profile:\n{json.dumps(features.model_dump(mode='json'), indent=2)}"
+                    f"profile:\n{serialized_features}"
                 )
                 gen_span = trace.start_generation(
                     "profiler_llm",
