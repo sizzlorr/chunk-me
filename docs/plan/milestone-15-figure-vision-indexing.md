@@ -1,4 +1,4 @@
-← [Master Plan](../PLAN.md) · [Prev: M14](milestone-14-spatial-pdf-tables.md) · [Next: M16](milestone-16-configurable-reranker.md)
+← [Master Plan](../PLAN.md) · [Prev: M12](milestone-12-chunk-highlighting.md) · [Next: M17](milestone-17-permission-aware-rag.md)
 
 # Milestone 15: PDF Figure Extraction & Cached Multimodal Vision Indexing
 

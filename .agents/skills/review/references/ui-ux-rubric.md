@@ -89,3 +89,7 @@ Run this procedure when the parent provides a live server URL (`http://127.0.0.1
      `inspection_mode: STATIC_ONLY (Playwright MCP unavailable/locked: <exact error>)`
    - When live inspection completes, begin your response with:
      `inspection_mode: LIVE_PLAYWRIGHT (<checked surfaces & viewports>)`
+
+6. **Mandatory Browser Cleanup**
+   - Before returning the review report — on both normal completion and any Playwright error, timeout, or lock fallback — you MUST call `browser_close` (best-effort) so your Playwright browser session closes immediately rather than leaving Chromium open until sibling reviewers finish.
+   - If `browser_close` errors after browser usage, note the exact error in the report header so the parent can surface it.

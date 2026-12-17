@@ -1,4 +1,4 @@
-← [Master Plan](../PLAN.md) · [Prev: M11](milestone-11-query-gen-batch-runner.md) · [Next: M13](milestone-13-profiler-calibration-hardening.md)
+← [Master Plan](../PLAN.md) · [Prev: M10](milestone-10-vector-map.md) · [Next: M15](milestone-15-figure-vision-indexing.md)
 
 # Milestone 12: Client-Side Chunk Highlighting in ChunksInspector
 

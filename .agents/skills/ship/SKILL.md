@@ -64,25 +64,25 @@ Follow [references/e2e-smoke.md](./references/e2e-smoke.md):
    - Launch **one** FastAPI daemon serving the built SPA from `frontend/dist` (`SERVE_STATIC=true STATIC_DIR=frontend/dist FLASHRANK_PREWARM=false uv run uvicorn chunk_me.main:app --host 127.0.0.1 --port <PORT>`, `IsDaemon: true`).
    - Run bounded `curl --max-time 5` HTTP/API pre-flight checks (`/api/v1/health`, `/results`, `/data/results.json`, `/`, plus auth + `/api/v1/documents`) before opening the browser.
    - Run bounded Playwright navigation (`waitUntil: "domcontentloaded"`, `timeout: 15000` via `browser_run_code_unsafe`, avoiding bare `browser_navigate`) for `/results`, passcode login -> Workbench, feature-specific UI checks, and zero console/page errors. If Playwright MCP is locked/unresponsive, record HTTP/API smoke as `PASSED` and browser E2E as `SKIPPED (Playwright MCP unavailable/locked: <error>)` and continue.
-   - **Mandatory cleanup:** Always terminate the started FastAPI daemon (`manage_task` `kill`) and call `browser_close` (best-effort) in all paths (pass or fail).
+   - **Mandatory cleanup:** Follow `references/e2e-smoke.md` Section 5 in all paths (pass, pre-flight fail, Playwright lock/error, or abort): call `browser_close` (logging any failure if Playwright was opened), kill the FastAPI daemon via `manage_task`, verify `<PORT>` is unbound via `lsof -nP -iTCP:<PORT> -sTCP:LISTEN` (terminating only a verified orphaned `chunk_me.main:app` child PID on `--port <PORT>`), and verify zero lingering daemon tasks via `manage_task` (`Action: "list"`).
 
 ---
 
-## Step 4 — Update `docs/DEV_LOG.md`
+## Step 4 — Update `docs/DEV_LOG.md` & `docs/PLAN.md`
 
-Append a structured milestone/feature entry to `docs/DEV_LOG.md` following all 6 required sections in `AGENTS.md`:
-1. Architectural decisions and trade-offs
-2. File structure and data flow walkthrough
-3. Applied Python / AI engineering patterns
-4. Exact CLI commands to run tests and verify the feature
-5. **Agent's Critical Reflection & Trade-offs**
-6. **Future Improvements**
-
-Commit the `docs/DEV_LOG.md` update (and any checked-off `plan.md` items) on `feat/<id>-<slug>`:
-```bash
-git add docs/DEV_LOG.md
-git commit -m "docs(<id>): update DEV_LOG for ship"
-```
+1. Append a structured milestone/feature entry to `docs/DEV_LOG.md` following all 6 required sections in `AGENTS.md`:
+   1. Architectural decisions and trade-offs
+   2. File structure and data flow walkthrough
+   3. Applied Python / AI engineering patterns
+   4. Exact CLI commands to run tests and verify the feature
+   5. **Agent's Critical Reflection & Trade-offs**
+   6. **Future Improvements**
+2. When shipping a local milestone (`feat/m<NN>-...`), update that milestone's status row in `docs/PLAN.md` from `Planned` to `Done`.
+3. Commit the `docs/DEV_LOG.md` update, `docs/PLAN.md` status update (when applicable), and any checked-off `plan.md` items on `feat/<id>-<slug>`:
+   ```bash
+   git add docs/DEV_LOG.md docs/PLAN.md
+   git commit -m "docs(<id>): update DEV_LOG for ship"
+   ```
 
 ---
 
@@ -140,6 +140,8 @@ Never force-push (`--force`) and never switch branches with a dirty working tree
 ---
 
 ## Step 7 — Final Ship Report
+
+Before outputting the final report, run `manage_task` (`Action: "list"`) to confirm no lingering E2E daemon task remains running; include any `browser_close` failure or unreleased `<PORT>` under **Remaining Action Items for You** if teardown hit a block.
 
 Output a concise, factual report with three sections:
 

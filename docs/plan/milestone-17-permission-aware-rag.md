@@ -1,4 +1,4 @@
-← [Master Plan](../PLAN.md) · [Prev: M16](milestone-16-configurable-reranker.md)
+← [Master Plan](../PLAN.md) · [Prev: M15](milestone-15-figure-vision-indexing.md)
 
 # Milestone 17: Permission-Aware RAG (RBAC & Pre-Retrieval Metadata Filtering)
 

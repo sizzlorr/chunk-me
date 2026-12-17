@@ -1,4 +1,4 @@
-← [Master Plan](../PLAN.md) · [Prev: M8](milestone-08-near-miss-eval-export.md) · [Next: M10](milestone-10-vector-map.md)
+← [Master Plan](../PLAN.md) · [Next: M10](milestone-10-vector-map.md)
 
 # Milestone 9: Document-Level Custom Instructions (General Prompt)
 

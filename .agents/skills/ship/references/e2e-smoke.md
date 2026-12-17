@@ -40,10 +40,12 @@ If either service is unreachable, **skip** the live E2E suite cleanly, record `S
 
 Do **not** assume ports `8000` or `5173` are free (developer dev servers may already bind them), and do **not** start the Vite dev server (Step 2 already ran `cd frontend && npm run build`, and Vite HMR WebSockets / hardcoded `localhost:8000` proxy cause port/hang conflicts).
 
-1. Pick an unbound localhost port starting from `8010` (`8010..8099`):
+0. **Pre-check:** Call `manage_task` (`Action: "list"`) to confirm no leftover FastAPI E2E daemon task from an earlier attempt is still running; if one exists, run **Section 5 (Mandatory Teardown)** before proceeding.
+1. Pick an unbound localhost port starting from `8010` (`8010..8099`), logging any occupied ports so leaked servers from previous runs are surfaced rather than silently bypassed:
    ```bash
    uv run python -c "
    import socket
+   import sys
    for port in range(8010, 8100):
        with socket.socket() as s:
            try:
@@ -51,6 +53,7 @@ Do **not** assume ports `8000` or `5173` are free (developer dev servers may alr
                print(port)
                break
            except OSError:
+               print(f'Skipping occupied port {port}', file=sys.stderr)
                continue
    else:
        raise SystemExit('No free port in 8010..8099')
@@ -64,6 +67,7 @@ Do **not** assume ports `8000` or `5173` are free (developer dev servers may alr
    ```bash
    SERVE_STATIC=true STATIC_DIR=frontend/dist FLASHRANK_PREWARM=false uv run uvicorn chunk_me.main:app --host 127.0.0.1 --port <PORT>
    ```
+   > **Note:** `uv run uvicorn ...` runs as a multi-process wrapper (`shell -> uv -> python/uvicorn`). Killing the background task wrapper alone can leave the child `uvicorn` process alive, so teardown must verify `<PORT>` is actually released and clean up any surviving child `uvicorn` PID.
 
 ---
 
@@ -83,7 +87,7 @@ Run bounded `curl --max-time 5 -fsS` checks against the running server before to
    - `POST http://127.0.0.1:<PORT>/api/v1/auth/login` with `{"passcode": "<DEMO_PASSCODE>"}` -> HTTP 200 with Bearer `access_token`.
    - `GET http://127.0.0.1:<PORT>/api/v1/documents` with `Authorization: Bearer <token>` -> HTTP 200.
 
-If any pre-flight check fails or times out, stop immediately, kill the FastAPI daemon, and report the exact failure — do **not** invoke Playwright against an unhealthy server.
+If any pre-flight check fails or times out, stop immediately, run **Section 5 (Mandatory Teardown)** in full (including port-release verification and orphaned-child cleanup), and report the exact failure — do **not** invoke Playwright against an unhealthy server.
 
 ---
 
@@ -105,8 +109,19 @@ If Playwright MCP fails to launch/connect (for example, Chromium user-data profi
 
 ## 5. Mandatory Teardown
 
-Always execute cleanup even if a Playwright or pre-flight step fails:
+Always execute cleanup across **all** paths (pass, pre-flight failure, Playwright lock/error, or workflow abort):
 
-1. Call `browser_close` (best-effort; ignore errors if the browser never opened).
+1. Call `browser_close` (best-effort). Ignore errors only if Playwright was never opened; if live Playwright was invoked and `browser_close` fails (e.g., locked or stalled Chromium), do **not** silently swallow it — record the exact error and manual remediation in Remaining Action Items (never run broad `pkill` against user browsers).
 2. Call `manage_task` (`Action: "kill"`) on the started FastAPI daemon task ID.
-3. Confirm `<PORT>` is no longer bound (never kill pre-existing user servers on `:8000` or `:5173`).
+3. Verify `<PORT>` is no longer bound (never touch `:8000`, `:5173`, or unrelated processes):
+   ```bash
+   lsof -nP -iTCP:<PORT> -sTCP:LISTEN
+   ```
+   - If any listener remains on `<PORT>`, inspect its PID and command line:
+     ```bash
+     ps -o pid=,command= -p <PID>
+     ```
+   - **Only** if the command line matches `chunk_me.main:app` / `uvicorn` on `--port <PORT>`, send `kill -TERM <PID>`, re-check `lsof -nP -iTCP:<PORT> -sTCP:LISTEN`, and escalate to `kill -KILL <PID>` only if it is still listening.
+   - Re-verify `lsof -nP -iTCP:<PORT> -sTCP:LISTEN` returns empty (or fall back to a Python `socket.bind(('127.0.0.1', <PORT>))` check if `lsof` is unavailable).
+   - If `<PORT>` still remains bound or cannot be verified/freed (e.g., sandbox restriction), explicitly record `<PORT>` and PID in Remaining Action Items.
+4. Call `manage_task` (`Action: "list"`) to confirm zero spawned E2E daemon tasks remain running.

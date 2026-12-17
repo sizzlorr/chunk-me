@@ -76,26 +76,6 @@
 
 ---
 
-## 5. Milestone Status & Roadmap (Milestones 1–17)
+## 5. Milestone Status & Roadmap
 
-| Milestone | Status | Scope | Blueprint |
-| :--- | :--- | :--- | :--- |
-| **M1** | Done | Project Skeleton, Auth, Rate Limiting & SSE Demo Foundation | [milestone-01-foundation.md](plan/milestone-01-foundation.md) |
-| **M2** | Done | Polymorphic Chunking Engine, DB Schema & Async Ingestion Pipeline | [milestone-02-chunking-ingestion.md](plan/milestone-02-chunking-ingestion.md) |
-| **M3** | Done | Hybrid Search (RRF), Parent-Child Hydration & FlashRank Reranking | [milestone-03-hybrid-retrieval.md](plan/milestone-03-hybrid-retrieval.md) |
-| **M4** | Done | LangGraph Ingestion Profiler Agent (HITL), Demo Seed & Frontend Shell | [milestone-04-profiler-frontend-shell.md](plan/milestone-04-profiler-frontend-shell.md) |
-| **M5** | Done | Dual-Mode Parallel Arena, Multiplexed SSE & Chat UI | [milestone-05-dual-mode-arena.md](plan/milestone-05-dual-mode-arena.md) |
-| **M6** | Done | Observability (Langfuse), Live & Offline Evals & Telemetry UI | [milestone-06-observability-evals.md](plan/milestone-06-observability-evals.md) |
-| **M7** | Done | Production Hardening & $0/mo Single-Container Deployment | [milestone-07-production-deployment.md](plan/milestone-07-production-deployment.md) |
-| **M8** | Done | Near-Miss Cutoff Inspector, Golden Eval Export & Langfuse Trace Enrichment | [milestone-08-near-miss-eval-export.md](plan/milestone-08-near-miss-eval-export.md) |
-| **M9** | Planned | Document-Level Custom Instructions & Prompt A/B Overrides | [milestone-09-document-instructions.md](plan/milestone-09-document-instructions.md) |
-| **M10** | Planned | 2D Embedding Space Visualization (Chunk & Query Vector Map) | [milestone-10-vector-map.md](plan/milestone-10-vector-map.md) |
-| **M11** | Done | Synthetic Test Query Generator & Batch Evaluation Suite Runner | [milestone-11-query-gen-batch-runner.md](plan/milestone-11-query-gen-batch-runner.md) |
-| **M12** | Planned | Client-Side Chunk Highlighting in ChunksInspector | [milestone-12-chunk-highlighting.md](plan/milestone-12-chunk-highlighting.md) |
-| **M13** | Done | Profiler Agent Audit, Calibration & Risk-Aware HITL Hardening | [milestone-13-profiler-calibration-hardening.md](plan/milestone-13-profiler-calibration-hardening.md) |
-| **M14** | Planned | Spatial PDF Cleanup (10-Page DBSCAN), Dot-Leader Normalization & Key-Value Table Compression | [milestone-14-spatial-pdf-tables.md](plan/milestone-14-spatial-pdf-tables.md) |
-| **M15** | Planned | PDF Figure Extraction & Cached Multimodal Vision Indexing | [milestone-15-figure-vision-indexing.md](plan/milestone-15-figure-vision-indexing.md) |
-| **M16** | Planned | Configurable Reranker Selection (Lazy LRU ONNX Registry & Table-Aware LLM Listwise Reranker) | [milestone-16-configurable-reranker.md](plan/milestone-16-configurable-reranker.md) |
-| **M17** | Needs Discussion | Permission-Aware RAG (RBAC & Pre-Retrieval Metadata Filtering — high risk / open design decisions) | [milestone-17-permission-aware-rag.md](plan/milestone-17-permission-aware-rag.md) |
-
-For full database schemas, API contracts, and architectural gotchas, see [PLAN.md](PLAN.md).
+See [PLAN.md](PLAN.md#1-milestone-index) as the single source of truth for milestone status, PostgreSQL schema summaries, API contracts, and upcoming milestone blueprints (`M9`, `M10`, `M12`, `M15`, `M17`), and [DEV_LOG.md](DEV_LOG.md) for shipped milestone implementation logs.

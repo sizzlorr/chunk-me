@@ -1,4 +1,4 @@
-← [Master Plan](../PLAN.md) · [Prev: M9](milestone-09-document-instructions.md) · [Next: M11](milestone-11-query-gen-batch-runner.md)
+← [Master Plan](../PLAN.md) · [Prev: M9](milestone-09-document-instructions.md) · [Next: M12](milestone-12-chunk-highlighting.md)
 
 # Milestone 10: 2D Embedding Space Visualization (Chunk & Query Vector Map)
 

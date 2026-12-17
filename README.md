@@ -158,8 +158,8 @@ The production image builds the Vite bundle, pre-downloads FlashRank ONNX weight
 
 | Status | Milestones | Scope |
 | :--- | :--- | :--- |
-| **Shipped** | **M1 – M8, M11, M13** | Auth/Rate-Limit/SSE Foundation, Polymorphic Chunking + Async Ingestion, Hybrid RRF + FlashRank, Calibrated LangGraph HITL Profiler + Demo Seed, 3-Mode Parallel Arena + Ablation, Langfuse + Live Judge + DeepEval Suite, Docker `$0/mo` Deployment, Near-Miss Cutoff Inspector + Golden Eval Export, Synthetic Query Generator + Batch Runner & Scorecard |
-| **Planned** | **M9, M10, M12, M14, M15** | Document-Level Custom Instructions + Prompt A/B ([M9](docs/plan/milestone-09-document-instructions.md)), 2D Embedding Vector Map ([M10](docs/plan/milestone-10-vector-map.md)), Client-Side Chunk Highlighting ([M12](docs/plan/milestone-12-chunk-highlighting.md)), Spatial 10-Page DBSCAN Cleanup & Key-Value Table Compression ([M14](docs/plan/milestone-14-spatial-pdf-tables.md)), PDF Figure Extraction & Cached Multimodal Vision Indexing ([M15](docs/plan/milestone-15-figure-vision-indexing.md)) |
+| **Shipped** | **M1 – M8, M11, M13, M14, M16** | Auth/Rate-Limit/SSE Foundation, Polymorphic Chunking + Async Ingestion, Hybrid RRF + FlashRank, Calibrated LangGraph HITL Profiler + Demo Seed, 3-Mode Parallel Arena + Ablation, Langfuse + Live Judge + DeepEval Suite, Docker `$0/mo` Deployment, Near-Miss Cutoff Inspector + Golden Eval Export, Synthetic Query Generator + Batch Runner & Scorecard, Spatial PDF Cleanup + Dot-Leader Normalization + Key-Value Table Indexing, Configurable Reranker Registry & LLM Listwise Reranker |
+| **Planned** | **M9, M10, M12, M15** | Document-Level Custom Instructions + Prompt A/B ([M9](docs/plan/milestone-09-document-instructions.md)), 2D Embedding Vector Map ([M10](docs/plan/milestone-10-vector-map.md)), Client-Side Chunk Highlighting ([M12](docs/plan/milestone-12-chunk-highlighting.md)), PDF Figure Extraction & Cached Multimodal Vision Indexing ([M15](docs/plan/milestone-15-figure-vision-indexing.md)) — see [docs/PLAN.md](docs/PLAN.md#1-milestone-index) for full status including M17 |
 
 ---
 
@@ -171,4 +171,5 @@ The production image builds the Vite bundle, pre-downloads FlashRank ONNX weight
 - [**docs/DEPLOYMENT.md**](docs/DEPLOYMENT.md) — Production deployment guide (Google Cloud Run, Neon Postgres, Upstash Redis, Render)
 - [**docs/DEV_LOG.md**](docs/DEV_LOG.md) — Per-milestone engineering decisions, trade-offs, and verification logs
 - [**docs/ENGINEERING_CHALLENGES.md**](docs/ENGINEERING_CHALLENGES.md) — Real-world RAG failure modes & production post-mortems
+- [**docs/IMPROVEMENTS.md**](docs/IMPROVEMENTS.md) — Open security hardening & technical debt backlog
 - [**AGENTS.md**](AGENTS.md) — Engineering standards, strict typing rules, and Definition of Done

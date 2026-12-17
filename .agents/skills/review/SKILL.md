@@ -52,11 +52,12 @@ Before launching `ui-ux-reviewer`, set up an isolated built-SPA preview using th
 
 1. Probe local Postgres and Redis TCP connectivity (resolved via `get_settings()`). If either is unreachable, skip daemon startup and pass `live_mode: STATIC_ONLY (Postgres/Redis not running locally)` to `ui-ux-reviewer`.
 2. If reachable:
+   - Check `manage_task` (`Action: "list"`) to ensure no FastAPI preview daemon from a prior round is still running; if one exists, run **Mandatory Per-Round Teardown** and verify its port is free before proceeding.
    - Run `cd frontend && npm run build` (skip a redundant rebuild in Round `N + 1` if Step 4 just built `frontend/dist` with no subsequent edits).
-   - Pick an unbound localhost port in `8010..8099` (never touch `:8000` or `:5173`).
+   - Pick an unbound localhost port in `8010..8099` (never touch `:8000` or `:5173`), logging any occupied ports skipped so leaked servers are surfaced rather than silently bypassed.
    - Start **one** isolated FastAPI daemon serving the built SPA (`SERVE_STATIC=true STATIC_DIR=frontend/dist FLASHRANK_PREWARM=false uv run uvicorn chunk_me.main:app --host 127.0.0.1 --port <PORT>`, `IsDaemon: true`, `WaitMsBeforeAsync: 1000`).
    - Run bounded `curl --max-time 5 -fsS` pre-flight checks on `/api/v1/health`, `/`, and `/results`, and mint one ephemeral localhost `demo` session via `POST /api/v1/auth/login` reading `DEMO_PASSCODE` from `.env` without printing the passcode.
-   - If pre-flight or login fails, kill the daemon immediately via `manage_task` and pass `live_mode: STATIC_ONLY (local server pre-flight failed: <reason>)` to `ui-ux-reviewer`.
+   - If pre-flight or login fails, run **Mandatory Per-Round Teardown** in full (including `<PORT>` release verification and orphaned `chunk_me.main:app` child PID cleanup per [../ship/references/e2e-smoke.md](../ship/references/e2e-smoke.md#5-mandatory-teardown)) and pass `live_mode: STATIC_ONLY (local server pre-flight failed: <reason>)` to `ui-ux-reviewer`.
 3. Create a per-round scratch directory outside the git repository (`<appDataDir>/brain/<conversation-id>/scratch/ui-review-r<N>/`) for any Playwright screenshots.
 
 ### Parallel Invocation
@@ -79,7 +80,14 @@ Stop calling tools and wait for all active subagent messages to arrive (never po
 
 ### Mandatory Per-Round Teardown
 
-Immediately after all active subagents report back — and **before** applying edits or running Step 4 quality gates — if an isolated FastAPI daemon was started for the round, call `browser_close` (best-effort) and `manage_task` (`Action: "kill"`) on the FastAPI daemon task ID.
+Always execute teardown across **all** round exit paths (normal subagent completion, subagent failure/timeout, early exit, or user interruption) — and always **before** applying edits, running Step 4 quality gates, or exiting the review:
+
+1. If exiting due to a stalled/failed subagent or abort, run `manage_subagents` (`Action: "list"`) and terminate any stalled reviewer subagents (`Action: "kill"`).
+2. Call `browser_close` (best-effort safety net in case `ui-ux-reviewer` could not close its browser; if live Playwright ran and `browser_close` fails, record the warning for Step 5 rather than silently ignoring it).
+3. If an isolated FastAPI daemon was started for the round:
+   - Call `manage_task` (`Action: "kill"`) on the FastAPI daemon task ID.
+   - Follow [../ship/references/e2e-smoke.md](../ship/references/e2e-smoke.md#5-mandatory-teardown) to verify `<PORT>` is unbound (`lsof -nP -iTCP:<PORT> -sTCP:LISTEN`), terminate any surviving `chunk_me.main:app` child PID verified via `ps -o pid=,command= -p <PID>` on `--port <PORT>` (never touching `:8000`, `:5173`, or unrelated processes), and re-verify `<PORT>` is free.
+4. Run `manage_task` (`Action: "list"`) to confirm zero preview daemons remain before proceeding.
 
 ---
 
@@ -127,6 +135,8 @@ Once all active reviewers (`spec-code-reviewer`, `architecture-critic`, and `ui-
 ---
 
 ## Step 5 — Final Review Report
+
+**Pre-Report Cleanup Audit:** Right before presenting the summary, run `manage_task` (`Action: "list"`) and `manage_subagents` (`Action: "list"`) to confirm no background preview daemons, bound preview ports, or active reviewer subagents remain. If any teardown or `browser_close` warning occurred, explicitly include it in the report.
 
 Present a concise, factual summary:
 1. **Verdict:** `CLEAN PASS` (or `ESCALATED AFTER 3 ROUNDS`)

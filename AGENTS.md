@@ -57,4 +57,4 @@ A milestone is complete ONLY when all of the following succeed:
 3. `uv run mypy .`
 4. `uv run pytest`
 5. `cd frontend && npm run build` *(Milestones 4–7)*
-6. `docs/DEV_LOG.md` is updated with the milestone summary and verification steps.
+6. `docs/DEV_LOG.md` is updated with the milestone summary and verification steps, and the completed milestone's status is marked `Done` in `docs/PLAN.md`.
