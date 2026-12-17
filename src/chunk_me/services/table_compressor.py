@@ -5,7 +5,6 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from chunk_me.schemas.documents import PageSpan
-from chunk_me.services.chunkers.base import count_tokens
 
 _FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
 _ATX_HEADER_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
@@ -506,43 +505,3 @@ def compress_markdown_tables(
         page_map=new_page_map,
         table_segments=segments,
     )
-
-
-def split_kv_table_row_groups(
-    header_line: str,
-    row_lines: Sequence[str],
-    *,
-    max_tokens: int,
-) -> list[list[str]]:
-    """Group Key-Value table rows strictly on row boundaries without exceeding ``max_tokens``."""
-    if not row_lines:
-        return []
-
-    budget = max(16, max_tokens)
-    groups: list[list[str]] = []
-    current_rows: list[str] = []
-
-    for row in row_lines:
-        candidate = f"{header_line}\n" + "\n".join([*current_rows, row])
-        if current_rows and count_tokens(candidate) > budget:
-            groups.append(current_rows)
-            current_rows = [row]
-        else:
-            current_rows.append(row)
-
-    if current_rows:
-        groups.append(current_rows)
-    return groups
-
-
-def split_kv_table_rows(
-    header_line: str,
-    row_lines: Sequence[str],
-    *,
-    max_tokens: int,
-) -> list[str]:
-    """Split Key-Value table rows strictly on row boundaries, repeating ``header_line``."""
-    return [
-        f"{header_line}\n" + "\n".join(group)
-        for group in split_kv_table_row_groups(header_line, row_lines, max_tokens=max_tokens)
-    ]

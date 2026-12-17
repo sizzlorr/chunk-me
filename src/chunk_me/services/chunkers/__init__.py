@@ -8,7 +8,7 @@ from chunk_me.services.chunkers.base import (
     count_tokens,
 )
 from chunk_me.services.chunkers.factory import create_chunker
-from chunk_me.services.chunkers.kv_tables import chunk_with_kv_tables
+from chunk_me.services.chunkers.kv_tables import chunk_with_kv_tables, split_kv_table_rows
 from chunk_me.services.chunkers.markdown import MarkdownHeaderChunker
 from chunk_me.services.chunkers.parent_child import ParentChildChunker
 from chunk_me.services.chunkers.recursive import RecursiveCharacterChunker
@@ -26,4 +26,5 @@ __all__ = [
     "chunk_with_kv_tables",
     "count_tokens",
     "create_chunker",
+    "split_kv_table_rows",
 ]
