@@ -12,6 +12,7 @@ import pytest
 
 from chunk_me.bench.client import (
     BenchAuthError,
+    BenchClientError,
     BenchEnvSettings,
     BenchPublishError,
     RagBenchClient,
@@ -966,3 +967,219 @@ def test_rag_bench_cli_main_validate_dry_run_analyze_and_errors(
     # Missing directory triggers exit code 1 cleanly
     assert cli_mod.main(["validate", str(tmp_path / "missing-dir")]) == 1
     assert "ERROR:" in capsys.readouterr().err
+
+
+async def test_client_shared_retrieval_sse_errors_stream_retries_and_demo_guard(
+    tmp_path: Path,
+) -> None:
+    doc_id = uuid4()
+    idx_id = uuid4()
+    chunk_id = uuid4()
+    cfg, qset = _sample_experiment(tmp_path, doc_id=doc_id)
+    resolved = cfg.resolve_batch("b1")
+    req = cfg.build_arena_request(
+        resolved,
+        document_id=doc_id,
+        index_ids_by_key={"baseline": idx_id},
+        question=qset.questions[0],
+    )
+
+    login_calls = 0
+    stream_calls = 0
+    sleeps: list[float] = []
+    mode_case = "shared_and_retry"
+
+    async def fake_sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+
+    def _sse(frames: list[tuple[str, dict[str, object]]]) -> bytes:
+        lines: list[str] = []
+        for ev, data in frames:
+            lines.append(f"event: {ev}")
+            lines.append(f"data: {json.dumps(data)}")
+            lines.append("")
+        return "\n".join(lines).encode()
+
+    snapshot_payload: dict[str, object] = {
+        "chunks": [
+            {
+                "chunk_id": str(chunk_id),
+                "source_chunk_id": str(chunk_id),
+                "chunk_level": "standard",
+                "chunk_index": 0,
+                "content": "Default chunk size is 512.",
+                "token_count": 6,
+                "page_number": 1,
+                "rrf_score": 0.05,
+                "raw_rank": 1,
+                "final_rank": 1,
+            }
+        ],
+        "near_miss_chunks": [],
+        "telemetry": {
+            "embed_ms": 5.0,
+            "db_search_ms": 4.0,
+            "rerank_ms": 0.0,
+            "total_ms": 9.0,
+            "dense_candidates": 2,
+            "sparse_candidates": 1,
+            "fused_candidates": 2,
+            "hydrated_candidates": 1,
+            "reranker_enabled": False,
+            "strategy": "recursive",
+        },
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal login_calls, stream_calls
+        path = request.url.path
+        if path == "/api/v1/auth/login":
+            login_calls += 1
+            if login_calls == 1:
+                return httpx.Response(503, json={"detail": "auth warmup"})
+            return httpx.Response(
+                200,
+                json={
+                    "access_token": f"tok-{login_calls}",
+                    "token_type": "bearer",
+                    "expires_in": 3600,
+                    "session_id": "s1",
+                    "role": "demo",
+                },
+            )
+        if path == f"/api/v1/documents/{doc_id}":
+            return httpx.Response(
+                200,
+                json={
+                    "id": str(doc_id),
+                    "filename": "demo.md",
+                    "content_type": "text/markdown",
+                    "byte_size": 100,
+                    "sha256": "d" * 64,
+                    "is_demo": True,
+                    "has_cleaned_text": False,
+                    "created_at": datetime.now(tz=UTC).isoformat(),
+                    "indexes": [],
+                },
+            )
+        if path == "/api/v1/arena/runs":
+            return httpx.Response(200, json=[])
+        if path == "/api/v1/arena/stream":
+            stream_calls += 1
+            if mode_case == "shared_and_retry":
+                if stream_calls == 1:
+                    return httpx.Response(401, json={"detail": "expired"})
+                if stream_calls == 2:
+                    return httpx.Response(
+                        429,
+                        headers={"Retry-After": "1"},
+                        json={"detail": "rate limit"},
+                    )
+                if stream_calls == 3:
+                    return httpx.Response(503, json={"detail": "upstream"})
+                run_id = uuid4()
+                return httpx.Response(
+                    200,
+                    headers={"Content-Type": "text/event-stream"},
+                    content=_sse(
+                        [
+                            ("run_started", {"run_id": str(run_id)}),
+                            ("retrieval", {"side": "shared", **snapshot_payload}),
+                            ("delta", {"side": "a", "text": "Shared A"}),
+                            ("delta", {"side": "b", "text": "Shared B"}),
+                            (
+                                "metrics",
+                                {
+                                    "side": "a",
+                                    "model": "gemini-3.5-flash-lite",
+                                    "cost_usd": 0.001,
+                                },
+                            ),
+                            (
+                                "metrics",
+                                {
+                                    "side": "b",
+                                    "model": "gemini-3.5-flash-lite",
+                                    "cost_usd": 0.001,
+                                },
+                            ),
+                            ("done", {"run_id": str(run_id)}),
+                        ]
+                    ),
+                )
+            if mode_case == "side_error":
+                run_id = uuid4()
+                return httpx.Response(
+                    200,
+                    headers={"Content-Type": "text/event-stream"},
+                    content=_sse(
+                        [
+                            ("run_started", {"run_id": str(run_id)}),
+                            ("retrieval", {"side": "shared", **snapshot_payload}),
+                            ("error", {"side": "a", "message": "Side A provider timeout"}),
+                            ("delta", {"side": "b", "text": "Side B survived"}),
+                            (
+                                "metrics",
+                                {
+                                    "side": "a",
+                                    "model": "gemini-3.5-flash-lite",
+                                    "error": "Side A provider timeout",
+                                },
+                            ),
+                            (
+                                "metrics",
+                                {
+                                    "side": "b",
+                                    "model": "gemini-3.5-flash-lite",
+                                    "cost_usd": 0.001,
+                                },
+                            ),
+                            ("done", {"run_id": str(run_id)}),
+                        ]
+                    ),
+                )
+            if mode_case == "global_error":
+                run_id = uuid4()
+                return httpx.Response(
+                    200,
+                    headers={"Content-Type": "text/event-stream"},
+                    content=_sse(
+                        [
+                            ("run_started", {"run_id": str(run_id)}),
+                            ("error", {"side": "global", "message": "Retrieval failed"}),
+                            ("done", {"run_id": str(run_id)}),
+                        ]
+                    ),
+                )
+        return httpx.Response(404)
+
+    async with RagBenchClient(
+        base_url="http://test.local",
+        passcode="demo-pass",
+        transport=httpx.MockTransport(handler),
+        sleep_fn=fake_sleep,
+    ) as client:
+        # 1. Authenticate retries 503 + stream_arena_run retries 401/429/503 + side="shared"
+        run_shared = await client.stream_arena_run(req)
+        assert login_calls == 3
+        assert stream_calls == 4
+        assert run_shared.retrieval_a is not None
+        assert run_shared.retrieval_b is None
+        assert run_shared.response_a == "Shared A"
+        assert run_shared.response_b == "Shared B"
+        assert 1.0 in sleeps
+
+        # 2. Side-scoped error preserves sibling Side B response
+        mode_case = "side_error"
+        run_side_err = await client.stream_arena_run(req)
+        assert run_side_err.metrics_a.error == "Side A provider timeout"
+        assert run_side_err.response_b == "Side B survived"
+
+        # 3. Global SSE error fails loudly
+        mode_case = "global_error"
+        with pytest.raises(BenchClientError, match="Retrieval failed"):
+            await client.stream_arena_run(req)
+
+        # 4. Read-only demo document refuses missing index creation
+        with pytest.raises(BenchClientError, match="read-only"):
+            await client.ensure_indexes(doc_id, cfg.shared.indexes)

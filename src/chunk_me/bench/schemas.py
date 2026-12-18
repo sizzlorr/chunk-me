@@ -293,14 +293,13 @@ class ExperimentConfig(BaseModel):
         index_a_key = _resolve_side_index_key(
             batch.side_a, self.shared, batch_id=batch.id, side_name="side_a"
         )
-        index_b_key = _resolve_side_index_key(
-            batch.side_b, self.shared, batch_id=batch.id, side_name="side_b"
-        )
-        if (
-            batch.mode == "model_comparison"
-            and batch.side_b.index is not None
-            and index_b_key != index_a_key
-        ):
+        if batch.mode in {"model_comparison", "ablation"} and batch.side_b.index is None:
+            index_b_key = index_a_key
+        else:
+            index_b_key = _resolve_side_index_key(
+                batch.side_b, self.shared, batch_id=batch.id, side_name="side_b"
+            )
+        if batch.mode == "model_comparison" and index_b_key != index_a_key:
             raise ValueError(
                 f"Batch '{batch.id}' uses mode='model_comparison' so side_b.index "
                 f"('{index_b_key}') must match side_a.index ('{index_a_key}')."

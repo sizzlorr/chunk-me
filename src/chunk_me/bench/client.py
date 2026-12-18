@@ -513,19 +513,42 @@ class RagBenchClient:
     async def authenticate(self) -> TokenResponse:
         """Exchange passcode for a Bearer JWT via ``POST /api/v1/auth/login``."""
         passcode = resolve_passcode(self._passcode)
-        response = await self._client.post(
-            "/api/v1/auth/login",
-            json={"passcode": passcode},
-        )
-        if response.status_code == 401:
-            raise BenchAuthError("Authentication failed: invalid access passcode.")
-        if response.status_code >= 400:
-            raise BenchClientError(
-                f"Login failed with HTTP {response.status_code}: {_extract_error_detail(response)}"
+        attempt = 0
+        while True:
+            try:
+                response = await self._client.post(
+                    "/api/v1/auth/login",
+                    json={"passcode": passcode},
+                )
+            except httpx.TransportError as exc:
+                if attempt >= self._max_retries:
+                    raise BenchClientError(
+                        f"POST /api/v1/auth/login failed after {self._max_retries + 1} "
+                        f"attempts: {exc}"
+                    ) from exc
+                await self._sleep_fn(float(min(30.0, 1.0 * (2**attempt))))
+                attempt += 1
+                continue
+
+            if response.status_code == 401:
+                raise BenchAuthError("Authentication failed: invalid access passcode.")
+
+            retry_delay = self._retry_delay_for_response(
+                response, attempt, method="POST", path="/api/v1/auth/login"
             )
-        token_resp = TokenResponse.model_validate(response.json())
-        self._token = token_resp.access_token
-        return token_resp
+            if retry_delay is not None:
+                await self._sleep_fn(retry_delay)
+                attempt += 1
+                continue
+
+            if response.status_code >= 400:
+                raise BenchClientError(
+                    f"Login failed with HTTP {response.status_code}: "
+                    f"{_extract_error_detail(response)}"
+                )
+            token_resp = TokenResponse.model_validate(response.json())
+            self._token = token_resp.access_token
+            return token_resp
 
     async def _auth_headers(self) -> dict[str, str]:
         if self._token is None:

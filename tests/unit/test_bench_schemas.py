@@ -297,6 +297,39 @@ def test_model_comparison_rejects_distinct_indexes_and_duplicate_qids() -> None:
     with pytest.raises(ValidationError, match="Duplicate question_id"):
         ExperimentConfig.model_validate(raw_dup)
 
+    # model_comparison with side_b.index=None inherits side_a.index (not baseline_index)
+    # and still enforces Baseline-First when side_a.index is non-baseline
+    raw_inherit = _base_config_dict()
+    raw_inherit["batches"] = [
+        {
+            "id": "b_model_inherit",
+            "label": "Treatment Model A vs B",
+            "mode": "model_comparison",
+            "side_a": {
+                "label": "Flash-Lite",
+                "index": "treatment",
+                "model": "gemini-3.5-flash-lite",
+            },
+            "side_b": {
+                "label": "Flash",
+                "model": "gemini-3.5-flash",
+            },
+        }
+    ]
+    with pytest.raises(ValidationError, match="Baseline-First"):
+        ExperimentConfig.model_validate(raw_inherit)
+
+    batches_inherit = raw_inherit["batches"]
+    assert isinstance(batches_inherit, list)
+    assert isinstance(batches_inherit[0], dict)
+    side_a_dict = batches_inherit[0]["side_a"]
+    assert isinstance(side_a_dict, dict)
+    side_a_dict["is_baseline"] = True
+    cfg_inherit = ExperimentConfig.model_validate(raw_inherit)
+    resolved_inherit = cfg_inherit.resolve_batch("b_model_inherit")
+    assert resolved_inherit.index_a_key == "treatment"
+    assert resolved_inherit.index_b_key == "treatment"
+
 
 def test_build_retrieve_request_forwards_pipeline_fields() -> None:
     pipeline = SidePipelineConfig(
