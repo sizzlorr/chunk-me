@@ -39,3 +39,8 @@ frontend/dist/
 
 # Local test/benchmark datasets
 data-tests/
+
+# RAG Benchmark Experiments (M19)
+experiments/**/*.pdf
+experiments/**/runs/
+experiments/**/.state.json

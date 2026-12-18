@@ -3025,3 +3025,115 @@ async def test_arena_expect_abstention_tags_langfuse_and_persists_rubric() -> No
     assert retry_eval["winner"] == "tie"
     assert "abstention_probe" in recorded_traces[1]["tags"]
     assert recorded_traces[1]["metadata"]["expect_abstention"] is True
+
+
+async def test_arena_records_judge_spend_and_sanitizes_sse_errors() -> None:
+    """Judge LLM spend is recorded in DailyBudgetTracker and SSE error events redact secrets."""
+    doc_id = uuid4()
+    idx_a = uuid4()
+    saved_runs: list[ArenaRun] = []
+
+    class _TrackingBudget:
+        def __init__(self) -> None:
+            self.recorded: list[float] = []
+
+        async def reserve(self, estimate_usd: float) -> Any:
+            return SimpleNamespace(
+                allowed=True,
+                key="budget:daily:test",
+                reserved_usd=estimate_usd,
+                spent_usd=0.0,
+                cap_usd=5.0,
+                date_utc="2026-12-18",
+                unavailable=False,
+            )
+
+        async def reconcile(self, _reservation: Any, *, actual_usd: float) -> float:
+            return actual_usd
+
+        async def record_spend(self, amount_usd: float) -> float:
+            self.recorded.append(amount_usd)
+            return amount_usd
+
+    class _FailingProvider:
+        async def stream(self, **_kwargs: Any) -> AsyncIterator[LLMStreamEvent]:
+            if _kwargs.get("_never"):  # pragma: no cover
+                yield LLMStreamEvent(delta="", is_final=True)
+            raise RuntimeError("Upstream failed with Bearer sk-secret-token-1234567890")
+
+    class _WorkingProvider:
+        async def stream(self, **_kwargs: Any) -> AsyncIterator[LLMStreamEvent]:
+            yield LLMStreamEvent(delta="Grounded answer [1].", is_final=False)
+            yield LLMStreamEvent(
+                delta="",
+                is_final=True,
+                input_tokens=100,
+                output_tokens=20,
+                finish_reason="stop",
+            )
+
+    class _PricedJudge:
+        async def generate_structured(
+            self,
+            *,
+            prompt: str,
+            system_prompt: str,
+            response_model: type[Any],
+            model: str | None = None,
+            temperature: float = 0.0,
+        ) -> Any:
+            _ = (prompt, system_prompt, temperature)
+            from chunk_me.services.llm.base import LLMResult
+
+            parsed = response_model(
+                abstention="none",
+                unsupported_claims=[],
+                missing_details=[],
+                notes="Grounded.",
+                faithfulness=1.0,
+                answer_relevancy=1.0,
+                citation_accuracy=1.0,
+            )
+            return LLMResult(
+                parsed=parsed,
+                raw_text=parsed.model_dump_json(),
+                model=model or "gemini-3.5-flash-lite",
+                input_tokens=1000,
+                output_tokens=200,
+            )
+
+    class _SimpleRetrieval:
+        async def retrieve(self, *_args: Any, **_kwargs: Any) -> RetrieveResponse:
+            return _sample_retrieval_response(doc_id, idx_a, "recursive")
+
+    budget = _TrackingBudget()
+    from chunk_me.services.evaluator import ArenaEvaluator
+
+    service = ArenaService(
+        session_factory=_make_recording_session_factory(saved_runs),
+        retrieval_service=_SimpleRetrieval(),  # type: ignore[arg-type]
+        providers={
+            "gemini": _WorkingProvider(),
+            "openrouter": _FailingProvider(),
+        },
+        evaluator=ArenaEvaluator(llm_provider=_PricedJudge()),
+        budget_tracker=budget,  # type: ignore[arg-type]
+    )
+
+    req = ArenaStreamRequest(
+        document_id=doc_id,
+        mode="model_comparison",
+        query="What is RRF?",
+        index_a_id=idx_a,
+        model_a="gemini-3.5-flash-lite",
+        model_b="openai/gpt-4.1-mini",
+    )
+    frames = _parse_sse_frames(
+        "".join([frame async for frame in service.stream_run(req, session_id="sess-budget")])
+    )
+    error_events = [payload for name, payload in frames if name == "error"]
+    assert len(error_events) == 1
+    assert "sk-secret-token-1234567890" not in error_events[0]["message"]
+    assert "[REDACTED]" in error_events[0]["message"]
+    assert len(budget.recorded) == 1
+    assert budget.recorded[0] > 0.0

@@ -13,6 +13,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 import chunk_me.core.cleanup as cleanup_module
 from chunk_me.core.cleanup import (
     SessionCleanupWorker,
+    purge_expired_demo_arena_runs,
+    purge_expired_private_reports,
     purge_expired_session_documents,
     recover_stale_indexes,
 )
@@ -140,3 +142,33 @@ async def test_recover_stale_indexes_compiles_startup_and_periodic_updates() -> 
     assert "UPDATE document_indexes" in periodic_sql
     assert "document_indexes.status IN" in periodic_sql
     assert "document_indexes.created_at <" in periodic_sql
+
+
+async def test_purge_expired_demo_arena_runs_and_private_reports_compile_safely() -> None:
+    fixed_now = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
+
+    runs_session = _StubCleanupSession([uuid4()])
+    runs_factory = cast(async_sessionmaker[AsyncSession], lambda: runs_session)
+    deleted_runs = await purge_expired_demo_arena_runs(runs_factory, ttl_hours=24, now=fixed_now)
+    assert deleted_runs == 1
+    assert runs_session.committed is True
+    runs_sql = str(runs_session.statements[0].compile(dialect=cast(Any, postgresql.dialect)()))
+    assert "DELETE FROM arena_runs" in runs_sql
+    assert "arena_runs.session_id IS NOT NULL" in runs_sql
+    assert "arena_runs.session_id !=" in runs_sql
+    assert "documents.is_demo IS true" in runs_sql
+
+    reports_session = _StubCleanupSession([uuid4(), uuid4()])
+    reports_factory = cast(async_sessionmaker[AsyncSession], lambda: reports_session)
+    deleted_reports = await purge_expired_private_reports(
+        reports_factory, ttl_days=30, now=fixed_now
+    )
+    assert deleted_reports == 2
+    assert reports_session.committed is True
+    reports_sql = str(
+        reports_session.statements[0].compile(dialect=cast(Any, postgresql.dialect)())
+    )
+    assert "DELETE FROM benchmark_reports" in reports_sql
+    assert "benchmark_reports.is_public IS false" in reports_sql
+    assert "benchmark_reports.session_id IS NOT NULL" in reports_sql
+    assert "benchmark_reports.session_id !=" in reports_sql

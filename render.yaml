@@ -11,11 +11,15 @@ services:
       - key: SERVE_STATIC
         value: "true"
       - key: ALLOW_IFRAME_EMBEDDING
-        value: "true"
+        value: "false"
       - key: AUTO_SEED_DEMO
         value: "true"
       - key: DAILY_BUDGET_USD_CAP
         value: "5.0"
+      - key: PUBLIC_BASE_URL
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
       - key: DATABASE_URL
         sync: false
       - key: REDIS_URL

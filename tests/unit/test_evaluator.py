@@ -885,9 +885,12 @@ def test_span_handle_forwards_completion_start_time_and_otel_service_name(
 
     custom_settings = Settings(
         app_env="production",
+        debug=False,
         app_version="0.2.0",
-        database_url=SecretStr("postgresql+asyncpg://user:pass@localhost:5432/chunkme"),
-        redis_url=SecretStr("redis://localhost:6379/0"),
+        database_url=SecretStr(
+            "postgresql+asyncpg://user:pass@db.neon.tech:5432/neondb?sslmode=require"
+        ),
+        redis_url=SecretStr("rediss://default:pass@example.upstash.io:6379"),
         langfuse_public_key="pk-test",
         langfuse_secret_key=SecretStr("sk-test"),
         otel_service_name="custom-chunkme-svc",

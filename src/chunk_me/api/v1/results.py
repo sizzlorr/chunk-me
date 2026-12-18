@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from chunk_me.core.config import Settings
 from chunk_me.core.database import get_db_session
+from chunk_me.core.rate_limit import require_ip_rate_limit, require_session_rate_limit
 from chunk_me.core.security import get_app_settings, get_current_session, get_optional_session
 from chunk_me.observability import ObservabilityClient
 from chunk_me.schemas.auth import SessionClaims
@@ -17,6 +18,7 @@ from chunk_me.schemas.results import (
     BenchmarkReportUpdate,
 )
 from chunk_me.services.results import (
+    ReportLimitExceededError,
     ReportNotFoundError,
     ReportPayloadTooLargeError,
     ReportPermissionError,
@@ -32,7 +34,11 @@ from chunk_me.services.results import (
 router = APIRouter(prefix="/results", tags=["results"])
 
 
-@router.get("", response_model=list[BenchmarkReportSummary])
+@router.get(
+    "",
+    response_model=list[BenchmarkReportSummary],
+    dependencies=[Depends(require_ip_rate_limit("results_read", limit=60, window_seconds=60))],
+)
 async def list_benchmark_reports(
     limit: int = Query(default=50, ge=1, le=200),
     session: SessionClaims | None = Depends(get_optional_session),
@@ -42,7 +48,11 @@ async def list_benchmark_reports(
     return await list_reports(db, session=session, limit=limit)
 
 
-@router.get("/{id_or_slug}", response_model=BenchmarkReportDetail)
+@router.get(
+    "/{id_or_slug}",
+    response_model=BenchmarkReportDetail,
+    dependencies=[Depends(require_ip_rate_limit("results_read", limit=60, window_seconds=60))],
+)
 async def get_benchmark_report(
     id_or_slug: str,
     session: SessionClaims | None = Depends(get_optional_session),
@@ -55,7 +65,21 @@ async def get_benchmark_report(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 
 
-@router.post("", response_model=BenchmarkReportDetail, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    response_model=BenchmarkReportDetail,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[
+        Depends(
+            require_session_rate_limit(
+                "results_write", limit=15, window_seconds=60, fail_closed=True
+            )
+        ),
+        Depends(
+            require_ip_rate_limit("results_write", limit=20, window_seconds=60, fail_closed=True)
+        ),
+    ],
+)
 async def create_benchmark_report(
     body: BenchmarkReportCreate,
     request: Request,
@@ -76,6 +100,8 @@ async def create_benchmark_report(
         )
     except ReportPermissionError as exc:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    except ReportLimitExceededError as exc:
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc)) from exc
     except ReportRunsNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except ReportSlugConflictError as exc:
@@ -87,7 +113,20 @@ async def create_benchmark_report(
         ) from exc
 
 
-@router.patch("/{id_or_slug}", response_model=BenchmarkReportDetail)
+@router.patch(
+    "/{id_or_slug}",
+    response_model=BenchmarkReportDetail,
+    dependencies=[
+        Depends(
+            require_session_rate_limit(
+                "results_write", limit=20, window_seconds=60, fail_closed=True
+            )
+        ),
+        Depends(
+            require_ip_rate_limit("results_write", limit=30, window_seconds=60, fail_closed=True)
+        ),
+    ],
+)
 async def update_benchmark_report(
     id_or_slug: str,
     body: BenchmarkReportUpdate,
@@ -105,7 +144,20 @@ async def update_benchmark_report(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
 
 
-@router.delete("/{id_or_slug}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/{id_or_slug}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[
+        Depends(
+            require_session_rate_limit(
+                "results_write", limit=20, window_seconds=60, fail_closed=True
+            )
+        ),
+        Depends(
+            require_ip_rate_limit("results_write", limit=30, window_seconds=60, fail_closed=True)
+        ),
+    ],
+)
 async def delete_benchmark_report(
     id_or_slug: str,
     session: SessionClaims = Depends(get_current_session),

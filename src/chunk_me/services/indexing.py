@@ -21,6 +21,7 @@ from chunk_me.services.chunkers import (
     create_chunker,
 )
 from chunk_me.services.embeddings import EmbeddingProvider, EmbeddingServiceError
+from chunk_me.services.evaluator import sanitize_fallback_reason
 from chunk_me.services.table_compressor import (
     compress_markdown_tables,
     normalize_dot_leaders,
@@ -255,7 +256,10 @@ class IndexingService:
                 failed_index = await session.get(DocumentIndex, index_id)
                 if failed_index is not None:
                     failed_index.status = "failed"
-                    failed_index.error_message = str(exc)[:2000]
+                    failed_index.error_message = sanitize_fallback_reason(
+                        str(exc) or type(exc).__name__,
+                        max_len=2000,
+                    )
                     await session.commit()
                 self._logger.exception(
                     "document_indexing_failed",

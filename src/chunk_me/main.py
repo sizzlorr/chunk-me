@@ -9,7 +9,6 @@ import urllib.parse
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import cast
 from uuid import uuid4
 
 import structlog
@@ -23,10 +22,10 @@ from psycopg import AsyncConnection
 from psycopg.rows import DictRow
 from psycopg_pool import AsyncConnectionPool
 from starlette.middleware.gzip import GZipMiddleware
-from starlette.types import Scope
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from chunk_me.agents.profiler import ProfilerAgent
-from chunk_me.api.v1.router import api_v1_router
+from chunk_me.api.v1.router import build_api_v1_router
 from chunk_me.core.budget import DailyBudgetTracker
 from chunk_me.core.cleanup import SessionCleanupWorker, recover_stale_indexes
 from chunk_me.core.config import Settings, get_settings
@@ -262,8 +261,23 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
             db_session_factory,
             interval_seconds=settings.session_cleanup_interval_seconds,
             stale_index_timeout_seconds=settings.session_cleanup_interval_seconds,
+            demo_run_ttl_hours=settings.session_document_ttl_hours,
+            private_report_ttl_days=settings.private_report_ttl_days,
         )
         cleanup_worker.start()
+
+    if (
+        settings.app_env == "production"
+        and not settings.public_base_url
+        and not settings.allowed_public_hosts
+    ):
+        logger.warning(
+            "production_public_origin_unpinned",
+            message=(
+                "Neither PUBLIC_BASE_URL nor ALLOWED_PUBLIC_HOSTS is set; "
+                "public origin for /robots.txt, /sitemap.xml, and SEO tags relies on Host headers."
+            ),
+        )
 
     app.state.db_engine = db_engine
     app.state.db_session_factory = db_session_factory
@@ -353,43 +367,105 @@ def _apply_security_headers(
         response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
 
 
-def _check_post_body_limit(
-    request: Request,
-    settings: Settings,
-    request_id: str,
-) -> JSONResponse | None:
-    if request.method != "POST":
-        return None
-    active_settings = cast(Settings, request.app.state.settings)
-    limits: dict[str, tuple[int, str]] = {
-        "/api/v1/documents/upload": (
-            active_settings.max_upload_bytes + 1_048_576,
-            (
-                "Request body exceeds maximum allowed limit "
-                f"({active_settings.max_upload_bytes} bytes)."
+_SAFE_REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._\-]{1,64}$")
+
+
+def _resolve_request_id(raw: str | None) -> str:
+    """Accept bounded alphanumeric/token ``X-Request-ID`` headers or mint a fresh UUID."""
+    if raw:
+        candidate = raw.strip()
+        if _SAFE_REQUEST_ID_RE.match(candidate):
+            return candidate
+    return uuid4().hex
+
+
+class _PostBodyLimitMiddleware:
+    """Pure ASGI middleware enforcing POST body size limits on Content-Length & chunked streams."""
+
+    def __init__(self, app: ASGIApp, *, settings: Settings) -> None:
+        self.app = app
+        self._settings = settings
+
+    @staticmethod
+    def _rule_for_request(path: str, settings: Settings) -> tuple[int, str] | None:
+        limits: dict[str, tuple[int, str]] = {
+            "/api/v1/documents/upload": (
+                settings.max_upload_bytes + 1_048_576,
+                (
+                    "Request body exceeds maximum allowed limit "
+                    f"({settings.max_upload_bytes} bytes)."
+                ),
             ),
-        ),
-        "/api/v1/results": (
-            MAX_REPORT_PAYLOAD_BYTES + MAX_EXPERIMENT_META_BYTES,
-            "Benchmark report payload exceeds the 10 MiB limit.",
-        ),
-    }
-    rule = limits.get(request.url.path)
-    if rule is None:
-        return None
-    raw_content_length = request.headers.get("content-length")
-    if raw_content_length is None:
-        return None
-    try:
-        content_length = int(raw_content_length)
-    except ValueError:
-        content_length = -1
-    max_bytes, detail = rule
-    if content_length <= max_bytes:
-        return None
-    early_response = JSONResponse(status_code=413, content={"detail": detail})
-    _apply_security_headers(early_response, settings, request_id, request.url.path)
-    return early_response
+            "/api/v1/results": (
+                MAX_REPORT_PAYLOAD_BYTES + MAX_EXPERIMENT_META_BYTES,
+                "Benchmark report payload exceeds the 10 MiB limit.",
+            ),
+        }
+        return limits.get(path)
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope.get("type") != "http" or scope.get("method") != "POST":
+            await self.app(scope, receive, send)
+            return
+
+        app_obj = scope.get("app")
+        state_settings = getattr(getattr(app_obj, "state", None), "settings", None)
+        active_settings = state_settings if isinstance(state_settings, Settings) else self._settings
+        rule = self._rule_for_request(str(scope.get("path", "")), active_settings)
+        if rule is None:
+            await self.app(scope, receive, send)
+            return
+
+        max_bytes, detail = rule
+        raw_content_length: bytes | None = None
+        for header_name, header_value in scope.get("headers", ()):
+            if header_name.lower() == b"content-length":
+                raw_content_length = header_value
+                break
+
+        if raw_content_length is not None:
+            try:
+                content_length = int(raw_content_length.decode("ascii"))
+            except (UnicodeDecodeError, ValueError):
+                content_length = -1
+            if content_length > max_bytes:
+                early = JSONResponse(status_code=413, content={"detail": detail})
+                await early(scope, receive, send)
+                return
+
+        total_bytes = 0
+        response_started = False
+
+        async def limited_receive() -> Message:
+            nonlocal total_bytes
+            message = await receive()
+            if message.get("type") == "http.request":
+                body = message.get("body", b"")
+                if isinstance(body, (bytes, bytearray)):
+                    total_bytes += len(body)
+                    if total_bytes > max_bytes:
+                        # Raise HTTPException so FastAPI's body parser re-raises it instead of
+                        # wrapping a generic Exception into HTTP 400.
+                        raise HTTPException(status_code=413, detail=detail)
+            return message
+
+        async def tracking_send(message: Message) -> None:
+            nonlocal response_started
+            if message.get("type") == "http.response.start":
+                response_started = True
+            await send(message)
+
+        try:
+            await self.app(scope, limited_receive, tracking_send)
+        except HTTPException as exc:
+            if not response_started:
+                too_large = JSONResponse(
+                    status_code=exc.status_code,
+                    content={"detail": exc.detail},
+                )
+                await too_large(scope, receive, send)
+            else:
+                raise
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -397,14 +473,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     resolved_settings = settings or get_settings()
     configure_logging(resolved_settings)
 
+    is_prod = resolved_settings.app_env == "production"
     application = FastAPI(
         title=resolved_settings.app_name,
         version=resolved_settings.app_version,
         debug=resolved_settings.debug,
         lifespan=_lifespan,
+        docs_url=None if is_prod else "/docs",
+        redoc_url=None if is_prod else "/redoc",
+        openapi_url=None if is_prod else "/openapi.json",
     )
     application.state.settings = resolved_settings
 
+    application.add_middleware(_PostBodyLimitMiddleware, settings=resolved_settings)
     application.add_middleware(
         CORSMiddleware,
         allow_origins=resolved_settings.cors_origins,
@@ -425,7 +506,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         request: Request,
         call_next: Callable[[Request], Awaitable[Response]],
     ) -> Response:
-        request_id = request.headers.get("X-Request-ID") or uuid4().hex
+        request_id = _resolve_request_id(request.headers.get("X-Request-ID"))
         structlog.contextvars.clear_contextvars()
         structlog.contextvars.bind_contextvars(
             request_id=request_id,
@@ -433,9 +514,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             path=request.url.path,
         )
         try:
-            early_response = _check_post_body_limit(request, resolved_settings, request_id)
-            if early_response is not None:
-                return early_response
             response = await call_next(request)
             _apply_security_headers(
                 response,
@@ -456,7 +534,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """Return process liveness without querying Postgres or Redis."""
         return {"status": "ok", "version": resolved_settings.app_version}
 
-    application.include_router(api_v1_router)
+    application.include_router(build_api_v1_router(include_demo_routes=not is_prod))
     _mount_static_spa(application, resolved_settings)
     return application
 

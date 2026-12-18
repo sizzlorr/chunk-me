@@ -20,11 +20,11 @@ flowchart LR
 ### A. Neon Postgres (`pgvector`)
 1. Create a Neon project and separate `dev` / `production` branches.
 2. Enable `pgvector` (ChunkMe's initial Alembic migration also runs `CREATE EXTENSION IF NOT EXISTS vector`).
-3. Copy the pooled connection string and normalize the driver prefix to **`postgresql+asyncpg://`** while keeping **`?sslmode=require`**:
+3. Copy the pooled connection string, normalize the driver prefix to **`postgresql+asyncpg://`**, and set **`?sslmode=verify-full`** (full TLS certificate and hostname verification):
    ```text
-   DATABASE_URL=postgresql+asyncpg://<user>:<password>@<host>/<db>?sslmode=require
+   DATABASE_URL=postgresql+asyncpg://<user>:<password>@<host>/<db>?sslmode=verify-full
    ```
-   - `Settings.checkpoint_database_url` automatically derives the `postgresql://...?sslmode=require` DSN required by LangGraph's `AsyncPostgresSaver`.
+   - `Settings.checkpoint_database_url` automatically derives the `postgresql://...?sslmode=verify-full` DSN required by LangGraph's `AsyncPostgresSaver`.
 
 ### B. Upstash Redis (TLS)
 1. Create a free Redis database in Upstash.
@@ -78,7 +78,7 @@ gcloud services enable \
 ### 3.2 Store Secrets in Secret Manager
 Create each secret once (or update with `gcloud secrets versions add`):
 ```bash
-printf '%s' 'postgresql+asyncpg://USER:PASS@HOST/DB?sslmode=require' | gcloud secrets create chunkme-database-url --data-file=-
+printf '%s' 'postgresql+asyncpg://USER:PASS@HOST/DB?sslmode=verify-full' | gcloud secrets create chunkme-database-url --data-file=-
 printf '%s' 'rediss://default:PASS@HOST.upstash.io:6379' | gcloud secrets create chunkme-redis-url --data-file=-
 printf '%s' 'your-strong-demo-passcode' | gcloud secrets create chunkme-demo-passcode --data-file=-
 printf '%s' 'your-strong-admin-passcode' | gcloud secrets create chunkme-admin-passcode --data-file=-
@@ -103,7 +103,7 @@ gcloud run deploy chunk-me \
   --min-instances 0 \
   --max-instances 1 \
   --timeout 300 \
-  --set-env-vars "APP_ENV=production,SERVE_STATIC=true,ALLOW_IFRAME_EMBEDDING=false,RUN_MIGRATIONS=true,AUTO_SEED_DEMO=true,DAILY_BUDGET_USD_CAP=5.0,OTEL_SERVICE_NAME=chunk-me-api,LANGFUSE_HOST=https://cloud.langfuse.com" \
+  --set-env-vars "APP_ENV=production,SERVE_STATIC=true,ALLOW_IFRAME_EMBEDDING=false,RUN_MIGRATIONS=true,AUTO_SEED_DEMO=true,DAILY_BUDGET_USD_CAP=5.0,PUBLIC_BASE_URL=https://YOUR_SERVICE_DOMAIN,ALLOWED_PUBLIC_HOSTS=YOUR_SERVICE_DOMAIN,OTEL_SERVICE_NAME=chunk-me-api,LANGFUSE_HOST=https://cloud.langfuse.com" \
   --set-secrets "DATABASE_URL=chunkme-database-url:latest,REDIS_URL=chunkme-redis-url:latest,DEMO_PASSCODE=chunkme-demo-passcode:latest,ADMIN_PASSCODE=chunkme-admin-passcode:latest,JWT_SECRET_KEY=chunkme-jwt-secret:latest,GEMINI_API_KEY=chunkme-gemini-key:latest,OPENROUTER_API_KEY=chunkme-openrouter-key:latest"
 ```
 

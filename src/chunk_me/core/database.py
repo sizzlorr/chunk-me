@@ -1,6 +1,7 @@
 """Async SQLAlchemy engine lifecycle and Neon-compatible SSL handling."""
 
 import asyncio
+import ssl
 import time
 from collections.abc import AsyncIterator
 from typing import cast
@@ -41,8 +42,16 @@ def prepare_asyncpg_engine_args(database_url: str) -> tuple[str, dict[str, objec
 
     query.pop("channel_binding", None)
     sslmode = query.pop("sslmode", None)
-    if isinstance(sslmode, str) and sslmode.lower() in _SSL_REQUIRED_MODES:
-        connect_args["ssl"] = "require"
+    if isinstance(sslmode, str):
+        normalized_sslmode = sslmode.lower()
+        if normalized_sslmode == "verify-full":
+            connect_args["ssl"] = ssl.create_default_context()
+        elif normalized_sslmode == "verify-ca":
+            ssl_ctx = ssl.create_default_context()
+            ssl_ctx.check_hostname = False
+            connect_args["ssl"] = ssl_ctx
+        elif normalized_sslmode in _SSL_REQUIRED_MODES:
+            connect_args["ssl"] = "require"
 
     clean_url = parsed.set(query=query).render_as_string(hide_password=False)
     return clean_url, connect_args
