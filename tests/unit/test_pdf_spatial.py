@@ -237,3 +237,21 @@ def test_detect_repeating_margin_blocks_preserves_unique_body_lines_at_standard_
     assert res.cleaned_raw_text is None
     assert res.cleaned_page_map is None
     assert res.header_footer_blocks_stripped == 0
+
+
+def test_detect_repeating_margin_blocks_skips_oversized_windows() -> None:
+    """Windows exceeding the block cap skip O(N^2) DBSCAN safely without allocating."""
+    blocks = [
+        MarginBlock(
+            page_index=idx % 4,
+            x0=50.0,
+            y0=28.0,
+            x1=200.0,
+            y1=42.0,
+            page_width=600.0,
+            page_height=800.0,
+            text="Repeated header",
+        )
+        for idx in range(520)
+    ]
+    assert detect_repeating_margin_blocks(blocks, page_count=4) == []

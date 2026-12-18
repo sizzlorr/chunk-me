@@ -4,11 +4,12 @@ import asyncio
 import contextlib
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import delete, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from chunk_me.core.logging import get_logger
-from chunk_me.db.models import Document, DocumentIndex
+from chunk_me.core.security import ADMIN_SESSION_ID
+from chunk_me.db.models import ArenaRun, BenchmarkReport, Document, DocumentIndex
 
 _LOGGER = get_logger(__name__)
 
@@ -86,6 +87,67 @@ async def recover_stale_indexes(
     return recovered_count
 
 
+async def purge_expired_demo_arena_runs(
+    session_factory: async_sessionmaker[AsyncSession],
+    *,
+    ttl_hours: int = 24,
+    now: datetime | None = None,
+) -> int:
+    """Delete expired non-admin Arena runs executed against persistent ``is_demo=True`` docs."""
+    cutoff = (now or datetime.now(tz=UTC)) - timedelta(hours=max(1, ttl_hours))
+    demo_doc_ids = select(Document.id).where(Document.is_demo.is_(True))
+    stmt = (
+        delete(ArenaRun)
+        .where(
+            ArenaRun.session_id.is_not(None),
+            ArenaRun.session_id != ADMIN_SESSION_ID,
+            ArenaRun.created_at < cutoff,
+            ArenaRun.document_id.in_(demo_doc_ids),
+        )
+        .returning(ArenaRun.id)
+    )
+    async with session_factory() as session:
+        deleted_ids = list((await session.scalars(stmt)).all())
+        await session.commit()
+
+    deleted_count = len(deleted_ids)
+    if deleted_count > 0:
+        _LOGGER.info("demo_arena_runs_cleanup_completed", deleted_count=deleted_count)
+    else:
+        _LOGGER.debug("demo_arena_runs_cleanup_completed", deleted_count=0)
+    return deleted_count
+
+
+async def purge_expired_private_reports(
+    session_factory: async_sessionmaker[AsyncSession],
+    *,
+    ttl_days: int = 30,
+    now: datetime | None = None,
+) -> int:
+    """Delete expired non-admin private benchmark reports while keeping public & admin reports."""
+    cutoff = (now or datetime.now(tz=UTC)) - timedelta(days=max(1, ttl_days))
+    stmt = (
+        delete(BenchmarkReport)
+        .where(
+            BenchmarkReport.is_public.is_(False),
+            BenchmarkReport.session_id.is_not(None),
+            BenchmarkReport.session_id != ADMIN_SESSION_ID,
+            BenchmarkReport.created_at < cutoff,
+        )
+        .returning(BenchmarkReport.id)
+    )
+    async with session_factory() as session:
+        deleted_ids = list((await session.scalars(stmt)).all())
+        await session.commit()
+
+    deleted_count = len(deleted_ids)
+    if deleted_count > 0:
+        _LOGGER.info("private_reports_cleanup_completed", deleted_count=deleted_count)
+    else:
+        _LOGGER.debug("private_reports_cleanup_completed", deleted_count=0)
+    return deleted_count
+
+
 class SessionCleanupWorker:
     """Periodic asyncio background task purging expired session-scoped documents."""
 
@@ -95,10 +157,14 @@ class SessionCleanupWorker:
         *,
         interval_seconds: int = 900,
         stale_index_timeout_seconds: int = 0,
+        demo_run_ttl_hours: int = 0,
+        private_report_ttl_days: int = 0,
     ) -> None:
         self._session_factory = session_factory
         self._interval_seconds = max(1, interval_seconds)
         self._stale_index_timeout_seconds = max(0, stale_index_timeout_seconds)
+        self._demo_run_ttl_hours = max(0, demo_run_ttl_hours)
+        self._private_report_ttl_days = max(0, private_report_ttl_days)
         self._task: asyncio.Task[None] | None = None
 
     def start(self) -> None:
@@ -129,6 +195,16 @@ class SessionCleanupWorker:
                     await recover_stale_indexes(
                         self._session_factory,
                         older_than_seconds=self._stale_index_timeout_seconds,
+                    )
+                if self._demo_run_ttl_hours > 0:
+                    await purge_expired_demo_arena_runs(
+                        self._session_factory,
+                        ttl_hours=self._demo_run_ttl_hours,
+                    )
+                if self._private_report_ttl_days > 0:
+                    await purge_expired_private_reports(
+                        self._session_factory,
+                        ttl_days=self._private_report_ttl_days,
                     )
             except Exception as exc:
                 _LOGGER.warning("session_cleanup_failed", error=str(exc))

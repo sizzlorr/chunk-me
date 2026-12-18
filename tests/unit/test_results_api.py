@@ -25,20 +25,24 @@ from chunk_me.schemas.results import (
     BenchmarkReportCreate,
     BenchmarkReportPayload,
     BenchmarkReportRunEntry,
+    BenchmarkReportUpdate,
     validate_report_slug,
 )
 from chunk_me.schemas.retrieval import RetrievalTelemetry, RetrievedChunk
 from chunk_me.services import results as results_service
 from chunk_me.services.results import (
+    ReportLimitExceededError,
     ReportNotFoundError,
     ReportPermissionError,
     ReportSlugConflictError,
     classify_side_failure,
     compute_failure_taxonomy,
     compute_report_total_cost,
+    create_report,
     serialize_report_detail,
     serialize_report_summary,
     slugify_title,
+    update_report,
 )
 from tests.conftest import FakeAsyncEngine, FakeRedis
 
@@ -731,3 +735,131 @@ async def test_spa_results_detail_seo_and_api_isolation(
         missing_api = await client.get("/api/v1/does-not-exist")
         assert missing_api.status_code == 404
         assert missing_api.json()["detail"] == "Not Found"
+
+
+async def test_results_chunked_post_limit_and_rate_limit_and_slug_policy(
+    test_app: FastAPI,
+    test_settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store = _InMemoryReportStore()
+
+    async def fake_db_dep() -> AsyncIterator[AsyncSession]:
+        yield cast(AsyncSession, object())
+
+    test_app.dependency_overrides[get_db_session] = fake_db_dep
+    monkeypatch.setattr("chunk_me.api.v1.results.create_report", store.create_report)
+
+    demo_token, _ = create_access_token(test_settings, "demo", session_id="demo-sec")
+    sample_payload = BenchmarkReportPayload(
+        runs=[_make_run_entry(eval_a=_make_side_eval(), eval_b=_make_side_eval())],
+    ).model_dump(mode="json")
+
+    async def _oversized_stream() -> AsyncIterator[bytes]:
+        chunk = b"x" * (1024 * 1024)
+        for _ in range(12):
+            yield chunk
+
+    async with AsyncClient(
+        transport=ASGITransport(app=test_app), base_url="http://testserver"
+    ) as client:
+        # Chunked streaming POST without Content-Length exceeding 11 MiB returns 413
+        chunked_resp = await client.post(
+            "/api/v1/results",
+            headers={
+                "Authorization": f"Bearer {demo_token}",
+                "Content-Type": "application/json",
+            },
+            content=_oversized_stream(),
+        )
+        assert chunked_resp.status_code == 413
+
+        # POST /api/v1/results enforces session write rate limit (15 / 60s)
+        for idx in range(15):
+            ok_resp = await client.post(
+                "/api/v1/results",
+                headers={"Authorization": f"Bearer {demo_token}"},
+                json={
+                    "title": f"Rate Limit Report {idx}",
+                    "document_filename": "doc.pdf",
+                    "payload": sample_payload,
+                },
+            )
+            assert ok_resp.status_code == 201
+
+        limited_resp = await client.post(
+            "/api/v1/results",
+            headers={"Authorization": f"Bearer {demo_token}"},
+            json={
+                "title": "Rate Limit Exceeded",
+                "document_filename": "doc.pdf",
+                "payload": sample_payload,
+            },
+        )
+        assert limited_resp.status_code == 429
+
+    # Real service functions reject non-admin custom slugs and enforce report count limits
+    demo_claims = SessionClaims(
+        sub="session:demo-sec",
+        session_id="demo-sec",
+        role="demo",
+        iat=1,
+        exp=9999999999,
+    )
+    payload_model = BenchmarkReportPayload(
+        runs=[_make_run_entry(eval_a=_make_side_eval(), eval_b=_make_side_eval())],
+    )
+    with pytest.raises(ReportPermissionError, match="custom report slugs"):
+        await create_report(
+            cast(AsyncSession, object()),
+            body=BenchmarkReportCreate(
+                title="Squatted Slug",
+                slug="squatted-slug",
+                document_filename="doc.pdf",
+                payload=payload_model,
+            ),
+            session=demo_claims,
+            settings=test_settings,
+        )
+
+    class _CountingDb:
+        async def scalar(self, _stmt: Any) -> int:
+            return test_settings.max_demo_session_reports
+
+    with pytest.raises(ReportLimitExceededError, match="report limit"):
+        await create_report(
+            cast(AsyncSession, _CountingDb()),
+            body=BenchmarkReportCreate(
+                title="Too Many Reports",
+                document_filename="doc.pdf",
+                payload=payload_model,
+            ),
+            session=demo_claims,
+            settings=test_settings,
+        )
+
+    existing_report = BenchmarkReport(
+        id=uuid4(),
+        slug="owned-report",
+        session_id="demo-sec",
+        is_public=False,
+        title="Owned",
+        document_filename="doc.pdf",
+        experiment_meta={},
+        payload_json=payload_model.model_dump(mode="json"),
+        conclusions_md="",
+        created_at=datetime.now(tz=UTC),
+        updated_at=datetime.now(tz=UTC),
+    )
+
+    class _LookupDb:
+        async def scalar(self, _stmt: Any) -> BenchmarkReport:
+            return existing_report
+
+    with pytest.raises(ReportPermissionError, match="custom report slugs"):
+        await update_report(
+            cast(AsyncSession, _LookupDb()),
+            id_or_slug="owned-report",
+            body=BenchmarkReportUpdate(slug="new-custom-slug"),
+            session=demo_claims,
+        )

@@ -66,6 +66,7 @@ class Settings(BaseSettings):
     max_pdf_pages: int = Field(default=250, ge=1, le=5000)
     pdf_parse_timeout_seconds: float = Field(default=45.0, gt=0.0)
     max_demo_session_documents: int = Field(default=5, ge=1, le=100)
+    max_demo_session_reports: int = Field(default=10, ge=1, le=200)
     embedding_model: str = "gemini-embedding-001"
     openrouter_embedding_model: str = "openai/text-embedding-3-small"
     embedding_dimensions: int = Field(default=768, ge=128, le=3072)
@@ -112,6 +113,7 @@ class Settings(BaseSettings):
     daily_budget_usd_cap: float = Field(default=5.0, ge=0.0)
     session_cleanup_interval_seconds: int = Field(default=900, ge=10)
     session_cleanup_enabled: bool = True
+    private_report_ttl_days: int = Field(default=30, ge=1, le=365)
     auto_seed_demo: bool = False
 
     # CORS, Public Origin & Iframe compatibility
@@ -236,6 +238,9 @@ class Settings(BaseSettings):
     def validate_production_secrets(self) -> "Settings":
         """Require explicit, strong credentials when running in production."""
         if self.app_env == "production":
+            if self.debug:
+                raise ValueError("debug must be False in production")
+
             required_fields = (
                 "database_url",
                 "redis_url",
@@ -246,18 +251,48 @@ class Settings(BaseSettings):
             missing = [name for name in required_fields if name not in self.model_fields_set]
             if missing:
                 raise ValueError(f"Missing explicit production settings: {', '.join(missing)}")
-            if self.demo_passcode is None or len(self.demo_passcode.get_secret_value().strip()) < 8:
-                raise ValueError("demo_passcode must be at least 8 characters in production")
-            if (
-                self.admin_passcode is not None
-                and len(self.admin_passcode.get_secret_value().strip()) < 12
-            ):
-                raise ValueError("admin_passcode must be at least 12 characters in production")
-            if self.gemini_api_key is None or not self.gemini_api_key.get_secret_value().strip():
-                raise ValueError("gemini_api_key must not be empty in production")
+
+            db_parsed = make_url(self.database_url.get_secret_value())
+            raw_sslmode = db_parsed.query.get("sslmode")
+            sslmode = raw_sslmode.lower() if isinstance(raw_sslmode, str) else ""
+            if sslmode not in {"require", "verify-ca", "verify-full"}:
+                raise ValueError("database_url must enable TLS via sslmode in production")
+
+            if not self.redis_url.get_secret_value().startswith("rediss://"):
+                raise ValueError("redis_url must use TLS (rediss://) in production")
+
+            demo_secret = (
+                self.demo_passcode.get_secret_value().strip()
+                if self.demo_passcode is not None
+                else ""
+            )
+            if len(demo_secret) < 8 or "replace-with-" in demo_secret.lower():
+                raise ValueError(
+                    "demo_passcode must be at least 8 characters and not a placeholder "
+                    "in production"
+                )
+            if self.admin_passcode is not None:
+                admin_secret = self.admin_passcode.get_secret_value().strip()
+                if len(admin_secret) < 12 or "replace-with-" in admin_secret.lower():
+                    raise ValueError(
+                        "admin_passcode must be at least 12 characters and not a placeholder "
+                        "in production"
+                    )
+            gemini_secret = (
+                self.gemini_api_key.get_secret_value().strip()
+                if self.gemini_api_key is not None
+                else ""
+            )
+            if not gemini_secret or "replace-with-" in gemini_secret.lower():
+                raise ValueError("gemini_api_key must not be empty or a placeholder in production")
             jwt_secret = self.jwt_secret_key.get_secret_value()
-            if len(jwt_secret) < 32:
-                raise ValueError("jwt_secret_key must be at least 32 characters in production")
+            if len(jwt_secret) < 32 or "replace-with-" in jwt_secret.lower():
+                raise ValueError(
+                    "jwt_secret_key must be at least 32 characters and not a placeholder "
+                    "in production"
+                )
+            if any(origin.strip() == "*" for origin in self.cors_origins):
+                raise ValueError("cors_origins must not contain wildcard '*' in production")
         return self
 
     @property

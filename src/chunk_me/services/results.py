@@ -7,9 +7,10 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import select
+from sqlalchemy import func, inspect, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import defer
 
 from chunk_me.core.config import Settings
 from chunk_me.db.models import ArenaRun, BenchmarkReport, Document
@@ -59,6 +60,10 @@ class ReportPayloadTooLargeError(Exception):
 
 class ReportRunsNotFoundError(Exception):
     """Raised when one or more requested ``arena_run_ids`` are inaccessible or missing."""
+
+
+class ReportLimitExceededError(Exception):
+    """Raised when a non-admin session exceeds ``max_demo_session_reports``."""
 
 
 def slugify_title(title: str) -> str:
@@ -538,9 +543,9 @@ def _deserialize_payload(report: BenchmarkReport) -> BenchmarkReportPayload:
     return BenchmarkReportPayload.model_validate(report.payload_json)
 
 
-def _extract_summary_stats(
+def _parse_cached_summary_stats(
     report: BenchmarkReport,
-) -> tuple[int, float, FailureTaxonomySummary]:
+) -> tuple[int, float, FailureTaxonomySummary] | None:
     meta = report.experiment_meta or {}
     cached_taxonomy = meta.get("failure_taxonomy")
     cached_run_count = meta.get("run_count")
@@ -559,6 +564,19 @@ def _extract_summary_stats(
             return cached_run_count, float(cached_cost), taxonomy
         except ValueError:
             pass
+    return None
+
+
+def _has_cached_summary_stats(report: BenchmarkReport) -> bool:
+    return _parse_cached_summary_stats(report) is not None
+
+
+def _extract_summary_stats(
+    report: BenchmarkReport,
+) -> tuple[int, float, FailureTaxonomySummary]:
+    cached = _parse_cached_summary_stats(report)
+    if cached is not None:
+        return cached
 
     payload = _deserialize_payload(report)
     return (
@@ -638,7 +656,10 @@ async def list_reports(
     limit: int = 50,
 ) -> list[BenchmarkReportSummary]:
     """List public reports plus any private reports owned by ``session``."""
-    stmt = select(BenchmarkReport)
+    stmt = select(BenchmarkReport).options(
+        defer(BenchmarkReport.payload_json),
+        defer(BenchmarkReport.conclusions_md),
+    )
     if session is None:
         stmt = stmt.where(BenchmarkReport.is_public.is_(True))
     elif session.role != "admin":
@@ -648,6 +669,9 @@ async def list_reports(
 
     stmt = stmt.order_by(BenchmarkReport.created_at.desc(), BenchmarkReport.id.desc()).limit(limit)
     reports = list(await db.scalars(stmt))
+    for report in reports:
+        if not _has_cached_summary_stats(report) and "payload_json" in inspect(report).unloaded:
+            await db.refresh(report, attribute_names=["payload_json"])
     return [serialize_report_summary(report, session) for report in reports]
 
 
@@ -675,6 +699,19 @@ async def create_report(
     """Persist a new self-contained benchmark report for the active session."""
     if body.is_public and session.role != "admin":
         raise ReportPermissionError("Only admin sessions can publish public benchmark reports.")
+    if body.slug is not None and session.role != "admin":
+        raise ReportPermissionError("Only admin sessions can set custom report slugs.")
+
+    if session.role != "admin":
+        count_stmt = select(func.count(BenchmarkReport.id)).where(
+            BenchmarkReport.session_id == session.session_id
+        )
+        existing_count = int((await db.scalar(count_stmt)) or 0)
+        if existing_count >= settings.max_demo_session_reports:
+            raise ReportLimitExceededError(
+                f"Demo session report limit reached ({settings.max_demo_session_reports} "
+                "reports). Delete an existing report before saving another."
+            )
 
     derived_meta: dict[str, Any] = {}
     if body.arena_run_ids is not None:
@@ -755,6 +792,8 @@ async def update_report(
 
     if body.is_public is True and session.role != "admin":
         raise ReportPermissionError("Only admin sessions can publish public benchmark reports.")
+    if body.slug is not None and session.role != "admin":
+        raise ReportPermissionError("Only admin sessions can set custom report slugs.")
 
     if body.title is not None:
         report.title = body.title

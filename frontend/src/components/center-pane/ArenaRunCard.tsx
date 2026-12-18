@@ -23,6 +23,7 @@ import type {
 } from "../../api/types";
 import { formatDurationMs } from "../../utils/format";
 import { describeActiveCustomizations, formatRetrievalModeShort } from "../../utils/pipelineConfig";
+import { sanitizeExternalHttpUrl } from "../../utils/safeMarkdown";
 import { CopyButton, copyText } from "../ui/CopyButton";
 import { Tooltip } from "../ui/Tooltip";
 import { ExportEvalModal } from "./ExportEvalModal";
@@ -177,6 +178,7 @@ export function ArenaRunCard({
   const displayA = resolveModelDisplay(run.model_a, models);
   const displayB = resolveModelDisplay(run.model_b, models);
   const runDiffPills = describeActiveCustomizations(run.config_a, run.config_b);
+  const safeTraceUrl = sanitizeExternalHttpUrl(run.langfuse_trace_url);
 
   return (
     <article
@@ -330,10 +332,10 @@ export function ArenaRunCard({
                           </>
                         )}
                       </button>
-                      {run.langfuse_trace_url && (
+                      {safeTraceUrl && (
                         <a
                           role="menuitem"
-                          href={run.langfuse_trace_url}
+                          href={safeTraceUrl}
                           target="_blank"
                           rel="noopener noreferrer"
                           onClick={(event) => {

@@ -30,7 +30,7 @@ from chunk_me.schemas.arena import (
 from chunk_me.schemas.evals import ArenaEvalResult
 from chunk_me.schemas.retrieval import RetrievedChunk, RetrieveResponse
 from chunk_me.services.chunkers.base import count_tokens
-from chunk_me.services.evaluator import ArenaEvaluator
+from chunk_me.services.evaluator import ArenaEvaluator, sanitize_fallback_reason
 from chunk_me.services.llm.base import StreamingLLMProvider
 from chunk_me.services.llm.catalog import calculate_cost_usd, get_model_spec
 from chunk_me.services.retrieval import HybridRetrievalService
@@ -658,7 +658,7 @@ class ArenaService:
                             finish_reason = event.finish_reason
         except Exception as exc:
             # Isolate failures to the failing side so TaskGroup lets the sibling side complete.
-            error_message = str(exc)
+            error_message = sanitize_fallback_reason(str(exc) or type(exc).__name__, max_len=400)
             await queue.put(("error", {"side": side, "message": error_message}))
         finally:
             full_text = "".join(parts)
@@ -792,6 +792,9 @@ class ArenaService:
             judge_model=active_judge,
             expect_abstention=expect_abstention,
         )
+        if self._budget_tracker is not None and judge_usage.cost_usd > 0.0:
+            with contextlib.suppress(Exception):
+                await self._budget_tracker.record_spend(judge_usage.cost_usd)
         judge_span.update(
             model=eval_result.judge_model,
             output=eval_result.model_dump(mode="json"),
@@ -1068,9 +1071,10 @@ class ArenaService:
                 chunks_a = retrieval_a.chunks
                 chunks_b = retrieval_b.chunks
         except Exception as exc:
-            trace.update(level="ERROR", status_message=str(exc))
+            safe_err = sanitize_fallback_reason(str(exc) or type(exc).__name__, max_len=400)
+            trace.update(level="ERROR", status_message=safe_err)
             trace.end()
-            yield format_sse_event("error", {"side": "global", "message": str(exc)})
+            yield format_sse_event("error", {"side": "global", "message": safe_err})
             yield format_sse_event("done", {"run_id": str(run_id)})
             return
 

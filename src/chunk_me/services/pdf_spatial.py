@@ -19,6 +19,7 @@ _MAX_MARGIN_TEXT_CHARS = 160
 _MAX_MARGIN_HEIGHT_RATIO = 0.40
 _MAX_SAMPLE_CHARS = 80
 _MAX_SAMPLES = 6
+_MAX_WINDOW_MARGIN_BLOCKS = 500
 
 _NUMBERED_HEADING_RE = re.compile(r"^\d+(?:\.\d+)*\s+[A-Z]")
 _DIGIT_RUN_RE = re.compile(r"\d+")
@@ -192,7 +193,10 @@ def detect_repeating_margin_blocks(
             win_items = [
                 (orig_idx, blk) for orig_idx, blk in candidates if w_start <= blk.page_index < w_end
             ]
-            if len({blk.page_index for _, blk in win_items}) < min_distinct_pages:
+            if (
+                len({blk.page_index for _, blk in win_items}) < min_distinct_pages
+                or len(win_items) > _MAX_WINDOW_MARGIN_BLOCKS
+            ):
                 continue
 
             coords = np.array(

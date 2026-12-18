@@ -159,3 +159,38 @@ async def test_security_headers_respect_iframe_and_non_prod_hsts(
     docs_resp = await async_client.get("/docs")
     assert docs_resp.status_code == 200
     assert "Content-Security-Policy" not in docs_resp.headers
+
+
+async def test_production_disables_openapi_and_demo_routes_and_sanitizes_request_id(
+    test_settings: Settings,
+    fake_redis: FakeRedis,
+    fake_db_engine: FakeAsyncEngine,
+) -> None:
+    prod_settings = test_settings.model_copy(
+        update={
+            "app_env": "production",
+            "health_cache_ttl_seconds": 0.0,
+            "allow_iframe_embedding": False,
+        }
+    )
+    prod_app = create_app(prod_settings)
+    prod_app.state.redis_client = cast(Redis, fake_redis)
+    prod_app.state.db_engine = cast(AsyncEngine, fake_db_engine)
+
+    async with AsyncClient(
+        transport=ASGITransport(app=prod_app),
+        base_url="http://testserver",
+    ) as client:
+        for hidden_path in ("/docs", "/redoc", "/openapi.json", "/api/v1/sse/demo"):
+            resp = await client.get(hidden_path)
+            assert resp.status_code == 404
+
+        valid_id_resp = await client.get("/livez", headers={"X-Request-ID": "req-123_abc.42"})
+        assert valid_id_resp.headers.get("X-Request-ID") == "req-123_abc.42"
+
+        bad_id = "bad id with spaces " + ("x" * 80)
+        sanitized_resp = await client.get("/livez", headers={"X-Request-ID": bad_id})
+        returned_id = sanitized_resp.headers.get("X-Request-ID")
+        assert returned_id is not None
+        assert returned_id != bad_id
+        assert len(returned_id) == 32
