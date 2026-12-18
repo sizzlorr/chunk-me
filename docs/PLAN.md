@@ -1,4 +1,4 @@
-# IMPLEMENTATION PLAN: ChunkMe — Master Index & Architecture (Milestones 1–17)
+# IMPLEMENTATION PLAN: ChunkMe — Master Index & Architecture (Milestones 1–19)
 
 This document is the master index and cross-cutting architecture reference for **ChunkMe**, aligned with [SPEC.md](SPEC.md) and [AGENTS.md](../AGENTS.md). Detailed per-milestone blueprints live under [docs/plan/](plan/).
 
@@ -28,7 +28,7 @@ chunk_me/
 │   ├── DEV_LOG.md
 │   ├── ENGINEERING_CHALLENGES.md
 │   ├── PLAN.md                   # Master index & cross-cutting contracts (this file)
-│   └── plan/                     # Upcoming milestone blueprints (M9, M10, M12, M15, M17)
+│   └── plan/                     # Upcoming milestone blueprints (M9, M10, M12, M15, M17, M18, M19)
 ├── scripts/
 │   └── seed_demo.py              # Pre-seeded read-only demo docs (M4+)
 ├── src/
@@ -52,7 +52,7 @@ chunk_me/
 ```
 
 ### 0.2 Core PostgreSQL Schema Summary
-Introduced cleanly via Alembic in Milestone 2 (extended with `arena_runs` in Milestone 5, `documents.custom_instructions` in Milestone 9, `documents.cleaned_raw_text` / `cleaned_page_map` in Milestone 14, and `document_figures` in Milestone 15; Milestones 8, 10, 11, 12, 13, and 16 require zero new database tables):
+Introduced cleanly via Alembic in Milestone 2 (extended with `arena_runs` in Milestone 5, `documents.custom_instructions` in Milestone 9, `documents.cleaned_raw_text` / `cleaned_page_map` in Milestone 14, `document_figures` in Milestone 15, and `benchmark_reports` in Milestone 18; Milestones 8, 10, 11, 12, 13, 16, and 19 require zero new database tables):
 
 | Table | Purpose | Key Columns & Indexes |
 | :--- | :--- | :--- |
@@ -61,6 +61,7 @@ Introduced cleanly via Alembic in Milestone 2 (extended with `arena_runs` in Mil
 | `document_indexes` | One indexed strategy configuration per `(document_id, config_hash)` | `id (UUID PK)`, `document_id (FK -> documents CASCADE)`, `config_hash (str(64))`, `strategy (str)`, `config (JSONB)`, `status (pending\|running\|ready\|failed)`, `total_chunks`, `embedded_chunks`, `error_message`, `created_at`, **UNIQUE `(document_id, config_hash)`** |
 | `chunks` | Text chunks, parent-child links, 768-dim embeddings, and full-text search vector | `id (UUID PK)`, `index_id (FK -> document_indexes CASCADE)`, `document_id (FK -> documents CASCADE)`, `parent_chunk_id (UUID self-FK nullable)`, `chunk_level (standard\|parent\|child)`, `chunk_index (int)`, `content (TEXT)`, `token_count (int)`, `page_number (int nullable)`, `section_path (str nullable)`, `metadata_json (JSONB)`, `embedding (vector(768) nullable)`, `tsv (TSVECTOR GENERATED ALWAYS AS (to_tsvector('english', content)) STORED)` |
 | `arena_runs` | Persisted single-turn Arena evaluations, retrieval telemetry, metrics, and judge verdicts | `id (UUID PK)`, `session_id (str nullable)`, `document_id (FK)`, `mode (model_comparison\|strategy_comparison)`, `query (TEXT)`, `index_a_id`, `index_b_id (nullable)`, `model_a`, `model_b`, `retrieval_a (JSONB)`, `retrieval_b (JSONB nullable)`, `response_a (TEXT)`, `response_b (TEXT)`, `metrics_a (JSONB)`, `metrics_b (JSONB)`, `eval_result (JSONB nullable)`, `langfuse_trace_id (str nullable)`, `created_at` |
+| `benchmark_reports` | Self-contained persisted RAG benchmark snapshots & Markdown conclusions for `/results/{id}` (M18) | `id (UUID PK)`, `slug (str(80) unique nullable)`, `session_id (str nullable, indexed)`, `is_public (bool, indexed)`, `title (str(200))`, `document_filename (str(255))`, `experiment_meta (JSONB)`, `payload_json (JSONB)`, `conclusions_md (TEXT)`, `created_at`, `updated_at` |
 
 - **Chunk Indexing Strategy:**
   - Partial HNSW index: `CREATE INDEX ix_chunks_embedding_hnsw ON chunks USING hnsw (embedding vector_cosine_ops) WHERE embedding IS NOT NULL;` (keeps `parent` chunks with `embedding IS NULL` out of the vector index).
@@ -108,3 +109,5 @@ Introduced cleanly via Alembic in Milestone 2 (extended with `arena_runs` in Mil
 | **Milestone 15** | Planned | PDF Figure Extraction & Cached Multimodal Vision Indexing | [milestone-15-figure-vision-indexing.md](plan/milestone-15-figure-vision-indexing.md) |
 | **Milestone 16** | Done | Configurable Reranker Selection (Lazy LRU ONNX Registry & Table-Aware LLM Listwise Reranker) | — *(see [DEV_LOG.md](DEV_LOG.md))* |
 | **Milestone 17** | Needs Discussion | Permission-Aware RAG (RBAC & Pre-Retrieval Metadata Filtering — high risk / open design decisions) | [milestone-17-permission-aware-rag.md](plan/milestone-17-permission-aware-rag.md) |
+| **Milestone 18** | Planned | Persisted Benchmark Reports, `/api/v1/results` API & `/results/{id}` Analytics UI | [milestone-18-benchmark-reports.md](plan/milestone-18-benchmark-reports.md) |
+| **Milestone 19** | Planned | CLI RAG Benchmark Runner & `rag-design` / `rag-run` Experiment Skills | [milestone-19-cli-rag-bench.md](plan/milestone-19-cli-rag-bench.md) |
