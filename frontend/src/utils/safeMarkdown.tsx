@@ -2,6 +2,25 @@ import type { ReactNode } from "react";
 
 const ALLOWED_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
 
+export function sanitizeExternalHttpUrl(url: unknown): string | null {
+  if (typeof url !== "string") {
+    return null;
+  }
+  const trimmed = url.trim();
+  if (!trimmed || trimmed.startsWith("//")) {
+    return null;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return trimmed;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 export function safeMarkdownUrlTransform(url: string): string {
   const trimmed = url.trim();
   if (!trimmed) {

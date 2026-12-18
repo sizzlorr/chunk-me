@@ -217,6 +217,22 @@ def test_benchmark_report_create_validation_and_bounds() -> None:
             payload=BenchmarkReportPayload(runs=[oversized_entry]),
         )
 
+    with pytest.raises(ValidationError, match="http"):
+        BenchmarkReportRunEntry(
+            **{
+                **sample_entry.model_dump(mode="python"),
+                "langfuse_trace_url": "javascript:alert(1)",
+            }
+        )
+
+    valid_url_entry = BenchmarkReportRunEntry(
+        **{
+            **sample_entry.model_dump(mode="python"),
+            "langfuse_trace_url": "https://cloud.langfuse.com/project/p1/traces/t1",
+        }
+    )
+    assert valid_url_entry.langfuse_trace_url == "https://cloud.langfuse.com/project/p1/traces/t1"
+
 
 def test_failure_taxonomy_classifies_all_five_buckets() -> None:
     relevant_chunk_nm_demoted = _make_chunk(
@@ -313,6 +329,44 @@ def test_failure_taxonomy_classifies_all_five_buckets() -> None:
     assert summary.side_b.total_failures == 0
     assert summary.combined.total_failures == 5
     assert compute_report_total_cost(payload) == pytest.approx(5 * (0.001 + 0.002) + 0.0005)
+
+    # category == "abstention_probe" without expect_abstention flag behaves identically
+    cat_abs_entry = _make_run_entry(
+        eval_a=_make_side_eval(faithfulness=0.9, relevancy=0.9, abstained=False),
+        eval_b=_make_side_eval(faithfulness=1.0, relevancy=1.0, abstained=True),
+        expect_abstention=False,
+    ).model_copy(update={"category": "abstention_probe"})
+    assert classify_side_failure(cat_abs_entry, "a") == "abstention_error"
+    assert classify_side_failure(cat_abs_entry, "b") is None
+
+    # Malicious or negative experiment_meta values cannot poison summary stats
+    enriched_meta = results_service._enrich_experiment_meta(
+        {"run_count": -5, "total_cost_usd": -99.0, "custom_tag": "ok"},
+        payload,
+        summary,
+        0.0155,
+    )
+    assert enriched_meta["run_count"] == 5
+    assert enriched_meta["total_cost_usd"] == 0.0155
+    assert enriched_meta["custom_tag"] == "ok"
+
+    now = datetime.now(tz=UTC)
+    corrupted_report = BenchmarkReport(
+        id=uuid4(),
+        slug="corrupted-meta",
+        session_id="demo-a",
+        is_public=False,
+        title="Corrupted",
+        document_filename="doc.pdf",
+        experiment_meta={"run_count": -1, "total_cost_usd": True, "failure_taxonomy": {}},
+        payload_json=payload.model_dump(mode="json"),
+        conclusions_md="",
+        created_at=now,
+        updated_at=now,
+    )
+    serialized = serialize_report_summary(corrupted_report, None)
+    assert serialized.run_count == 5
+    assert serialized.total_cost_usd == pytest.approx(5 * (0.001 + 0.002) + 0.0005)
 
 
 class _InMemoryReportStore:

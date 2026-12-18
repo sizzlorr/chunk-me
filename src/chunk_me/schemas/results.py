@@ -2,6 +2,7 @@
 
 import json
 import re
+import urllib.parse
 from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
@@ -99,6 +100,21 @@ class BenchmarkReportRunEntry(BaseModel):
     config_b: SidePipelineConfig | None = None
     langfuse_trace_id: str | None = Field(default=None, max_length=128)
     langfuse_trace_url: str | None = Field(default=None, max_length=512)
+
+    @field_validator("langfuse_trace_url")
+    @classmethod
+    def validate_langfuse_trace_url(cls, value: str | None) -> str | None:
+        """Allow only HTTP(S) URLs for ``langfuse_trace_url``."""
+        if value is None:
+            return None
+        stripped = value.strip()
+        if not stripped:
+            return None
+        parsed = urllib.parse.urlparse(stripped)
+        if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
+            raise ValueError("langfuse_trace_url must be a valid http:// or https:// URL.")
+        return stripped
+
     created_at: str | None = Field(default=None, max_length=64)
     category: str | None = Field(default=None, max_length=64)
     expect_abstention: bool = False

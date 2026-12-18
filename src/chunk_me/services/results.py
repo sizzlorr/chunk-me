@@ -127,6 +127,85 @@ def _chunk_matches_ground_truth(
     return False
 
 
+def _is_abstention_entry(entry: BenchmarkReportRunEntry) -> bool:
+    rubric = entry.eval_result.rubric if entry.eval_result is not None else "standard"
+    return entry.expect_abstention or entry.category == "abstention_probe" or rubric == "abstention"
+
+
+def _classify_abstention_failure(
+    entry: BenchmarkReportRunEntry,
+    eval_side: Any,
+    metrics: SideMetrics,
+) -> FailureBucketName | None:
+    rubric = entry.eval_result.rubric if entry.eval_result is not None else "standard"
+    if eval_side is None:
+        return "abstention_error" if metrics.error else None
+    passed = eval_side.faithfulness >= 0.8 and (
+        eval_side.answer_relevancy >= 0.8 if rubric == "abstention" else eval_side.abstained is True
+    )
+    return None if passed else "abstention_error"
+
+
+def _classify_ground_truth_failure(
+    *,
+    chunks: list[RetrievedChunk],
+    near_misses: list[RetrievedChunk],
+    expected_pages: list[int],
+    expected_facts: list[str],
+    reranker_enabled: bool,
+    top_k: int,
+    false_abstained: bool,
+) -> FailureBucketName:
+    in_chunks = any(
+        _chunk_matches_ground_truth(chunk, expected_pages, expected_facts) for chunk in chunks
+    )
+    matching_near = [
+        chunk
+        for chunk in near_misses
+        if _chunk_matches_ground_truth(chunk, expected_pages, expected_facts)
+    ]
+    if not in_chunks and matching_near:
+        if reranker_enabled and any(chunk.raw_rank <= top_k for chunk in matching_near):
+            return "reranker_demotion"
+        return "cutoff_miss"
+    if not in_chunks:
+        return "retrieval_or_chunking_miss"
+    if false_abstained:
+        return "abstention_error"
+    return "synthesis_or_citation_error"
+
+
+def _classify_heuristic_failure(
+    *,
+    eval_side: Any,
+    chunks: list[RetrievedChunk],
+    near_misses: list[RetrievedChunk],
+    reranker_enabled: bool,
+    top_k: int,
+    has_invalid_cit: bool,
+    false_abstained: bool,
+) -> FailureBucketName:
+    if false_abstained:
+        if reranker_enabled and any(chunk.raw_rank <= top_k for chunk in near_misses):
+            return "reranker_demotion"
+        if not chunks:
+            return "retrieval_or_chunking_miss"
+        return "abstention_error"
+
+    if has_invalid_cit or (eval_side.faithfulness < 0.7 and eval_side.answer_relevancy >= 0.7):
+        return "synthesis_or_citation_error"
+
+    if eval_side.answer_relevancy < 0.7:
+        if reranker_enabled and any(chunk.raw_rank <= top_k for chunk in near_misses):
+            return "reranker_demotion"
+        if near_misses and any(chunk.final_rank <= top_k + 5 for chunk in near_misses):
+            return "cutoff_miss"
+        if eval_side.faithfulness >= 0.8 or not chunks:
+            return "retrieval_or_chunking_miss"
+
+    return "synthesis_or_citation_error"
+
+
 def classify_side_failure(
     entry: BenchmarkReportRunEntry,
     side: ArenaSide,
@@ -137,18 +216,8 @@ def classify_side_failure(
     metrics = entry.metrics_a if side == "a" else entry.metrics_b
     retrieval = entry.retrieval_a if side == "a" else (entry.retrieval_b or entry.retrieval_a)
 
-    rubric = eval_result.rubric if eval_result is not None else "standard"
-    is_abstention = entry.expect_abstention or rubric == "abstention"
-
-    if is_abstention:
-        if eval_side is None:
-            return "abstention_error" if metrics.error else None
-        passed = eval_side.faithfulness >= 0.8 and (
-            eval_side.answer_relevancy >= 0.8
-            if rubric == "abstention"
-            else eval_side.abstained is True
-        )
-        return None if passed else "abstention_error"
+    if _is_abstention_entry(entry):
+        return _classify_abstention_failure(entry, eval_side, metrics)
 
     if eval_side is None:
         return None
@@ -172,44 +241,25 @@ def classify_side_failure(
     top_k = max(len(chunks), 1)
 
     if entry.expected_pages or entry.expected_facts:
-        in_chunks = any(
-            _chunk_matches_ground_truth(chunk, entry.expected_pages, entry.expected_facts)
-            for chunk in chunks
+        return _classify_ground_truth_failure(
+            chunks=chunks,
+            near_misses=near_misses,
+            expected_pages=entry.expected_pages,
+            expected_facts=entry.expected_facts,
+            reranker_enabled=reranker_enabled,
+            top_k=top_k,
+            false_abstained=false_abstained,
         )
-        matching_near = [
-            chunk
-            for chunk in near_misses
-            if _chunk_matches_ground_truth(chunk, entry.expected_pages, entry.expected_facts)
-        ]
-        if not in_chunks and matching_near:
-            if reranker_enabled and any(chunk.raw_rank <= top_k for chunk in matching_near):
-                return "reranker_demotion"
-            return "cutoff_miss"
-        if not in_chunks:
-            return "retrieval_or_chunking_miss"
-        if false_abstained:
-            return "abstention_error"
-        return "synthesis_or_citation_error"
 
-    if false_abstained:
-        if reranker_enabled and any(chunk.raw_rank <= top_k for chunk in near_misses):
-            return "reranker_demotion"
-        if not chunks:
-            return "retrieval_or_chunking_miss"
-        return "abstention_error"
-
-    if has_invalid_cit or (eval_side.faithfulness < 0.7 and eval_side.answer_relevancy >= 0.7):
-        return "synthesis_or_citation_error"
-
-    if eval_side.answer_relevancy < 0.7:
-        if reranker_enabled and any(chunk.raw_rank <= top_k for chunk in near_misses):
-            return "reranker_demotion"
-        if near_misses and any(chunk.final_rank <= top_k + 5 for chunk in near_misses):
-            return "cutoff_miss"
-        if eval_side.faithfulness >= 0.8 or not chunks:
-            return "retrieval_or_chunking_miss"
-
-    return "synthesis_or_citation_error"
+    return _classify_heuristic_failure(
+        eval_side=eval_side,
+        chunks=chunks,
+        near_misses=near_misses,
+        reranker_enabled=reranker_enabled,
+        top_k=top_k,
+        has_invalid_cit=has_invalid_cit,
+        false_abstained=false_abstained,
+    )
 
 
 def _increment_bucket(
@@ -300,19 +350,12 @@ def _normalize_arena_mode(raw: str) -> ArenaMode:
     return "strategy_comparison"
 
 
-async def build_payload_from_arena_runs(
+async def _load_session_arena_runs(
     db: AsyncSession,
     *,
-    arena_run_ids: list[UUID],
-    run_tags: list[BenchmarkReportRunTag],
-    side_a_label: str | None,
-    side_b_label: str | None,
+    ordered_unique_ids: list[UUID],
     session: SessionClaims,
-    settings: Settings,
-    observability: ObservabilityClient | None = None,
-) -> tuple[BenchmarkReportPayload, str, dict[str, Any]]:
-    """Build a self-contained ``BenchmarkReportPayload`` from persisted ``ArenaRun`` rows."""
-    ordered_unique_ids = list(dict.fromkeys(arena_run_ids))
+) -> dict[UUID, tuple[ArenaRun, Document]]:
     stmt = (
         select(ArenaRun, Document)
         .join(Document, ArenaRun.document_id == Document.id)
@@ -330,72 +373,98 @@ async def build_payload_from_arena_runs(
         raise ReportRunsNotFoundError(
             f"One or more Arena runs were not found or inaccessible: {', '.join(missing[:5])}"
         )
+    return rows_by_id
 
+
+async def _arena_run_to_entry(
+    run: ArenaRun,
+    tag: BenchmarkReportRunTag | None,
+    *,
+    settings: Settings,
+    observability: ObservabilityClient | None,
+) -> BenchmarkReportRunEntry:
+    retrieval_a = RetrievalSnapshot.model_validate(run.retrieval_a)
+    retrieval_b = (
+        RetrievalSnapshot.model_validate(run.retrieval_b) if run.retrieval_b is not None else None
+    )
+    metrics_a = SideMetrics.model_validate(run.metrics_a)
+    metrics_b = SideMetrics.model_validate(run.metrics_b)
+    eval_result = (
+        ArenaEvalResult.model_validate(run.eval_result) if run.eval_result is not None else None
+    )
+    config_a = SidePipelineConfig.model_validate(run.config_a) if run.config_a is not None else None
+    config_b = SidePipelineConfig.model_validate(run.config_b) if run.config_b is not None else None
+    trace_url = await _resolve_trace_url(
+        run.langfuse_trace_id,
+        settings=settings,
+        observability=observability,
+    )
+    expect_abstention = (
+        (tag.expect_abstention or tag.category == "abstention_probe") if tag is not None else False
+    ) or (eval_result is not None and eval_result.rubric == "abstention")
+
+    return BenchmarkReportRunEntry(
+        id=str(run.id),
+        document_id=str(run.document_id),
+        mode=_normalize_arena_mode(run.mode),
+        query=run.query,
+        suite_key=tag.suite_key if tag is not None else None,
+        suite_label=tag.suite_label if tag is not None else None,
+        index_a_id=str(run.index_a_id),
+        index_b_id=str(run.index_b_id) if run.index_b_id is not None else None,
+        model_a=run.model_a,
+        model_b=run.model_b,
+        retrieval_a=retrieval_a,
+        retrieval_b=retrieval_b,
+        response_a=run.response_a,
+        response_b=run.response_b,
+        metrics_a=metrics_a,
+        metrics_b=metrics_b,
+        eval_result=eval_result,
+        config_a=config_a,
+        config_b=config_b,
+        langfuse_trace_id=run.langfuse_trace_id,
+        langfuse_trace_url=trace_url,
+        created_at=run.created_at.isoformat(),
+        category=tag.category if tag is not None else None,
+        expect_abstention=expect_abstention,
+        expected_pages=list(tag.expected_pages) if tag is not None else [],
+        expected_facts=list(tag.expected_facts) if tag is not None else [],
+    )
+
+
+async def build_payload_from_arena_runs(
+    db: AsyncSession,
+    *,
+    arena_run_ids: list[UUID],
+    run_tags: list[BenchmarkReportRunTag],
+    side_a_label: str | None,
+    side_b_label: str | None,
+    session: SessionClaims,
+    settings: Settings,
+    observability: ObservabilityClient | None = None,
+) -> tuple[BenchmarkReportPayload, str, dict[str, Any]]:
+    """Build a self-contained ``BenchmarkReportPayload`` from persisted ``ArenaRun`` rows."""
+    ordered_unique_ids = list(dict.fromkeys(arena_run_ids))
+    rows_by_id = await _load_session_arena_runs(
+        db,
+        ordered_unique_ids=ordered_unique_ids,
+        session=session,
+    )
     tags_by_run_id = {tag.run_id: tag for tag in run_tags}
+
     entries: list[BenchmarkReportRunEntry] = []
     first_doc: Document | None = None
-
     for run_id in ordered_unique_ids:
         run, doc = rows_by_id[run_id]
         if first_doc is None:
             first_doc = doc
-        tag = tags_by_run_id.get(run_id)
-
-        retrieval_a = RetrievalSnapshot.model_validate(run.retrieval_a)
-        retrieval_b = (
-            RetrievalSnapshot.model_validate(run.retrieval_b)
-            if run.retrieval_b is not None
-            else None
-        )
-        metrics_a = SideMetrics.model_validate(run.metrics_a)
-        metrics_b = SideMetrics.model_validate(run.metrics_b)
-        eval_result = (
-            ArenaEvalResult.model_validate(run.eval_result) if run.eval_result is not None else None
-        )
-        config_a = (
-            SidePipelineConfig.model_validate(run.config_a) if run.config_a is not None else None
-        )
-        config_b = (
-            SidePipelineConfig.model_validate(run.config_b) if run.config_b is not None else None
-        )
-        trace_url = await _resolve_trace_url(
-            run.langfuse_trace_id,
-            settings=settings,
-            observability=observability,
-        )
-
         entries.append(
-            BenchmarkReportRunEntry(
-                id=str(run.id),
-                document_id=str(run.document_id),
-                mode=_normalize_arena_mode(run.mode),
-                query=run.query,
-                suite_key=tag.suite_key if tag is not None else None,
-                suite_label=tag.suite_label if tag is not None else None,
-                index_a_id=str(run.index_a_id),
-                index_b_id=str(run.index_b_id) if run.index_b_id is not None else None,
-                model_a=run.model_a,
-                model_b=run.model_b,
-                retrieval_a=retrieval_a,
-                retrieval_b=retrieval_b,
-                response_a=run.response_a,
-                response_b=run.response_b,
-                metrics_a=metrics_a,
-                metrics_b=metrics_b,
-                eval_result=eval_result,
-                config_a=config_a,
-                config_b=config_b,
-                langfuse_trace_id=run.langfuse_trace_id,
-                langfuse_trace_url=trace_url,
-                created_at=run.created_at.isoformat(),
-                category=tag.category if tag is not None else None,
-                expect_abstention=(
-                    tag.expect_abstention
-                    if tag is not None
-                    else (eval_result is not None and eval_result.rubric == "abstention")
-                ),
-                expected_pages=list(tag.expected_pages) if tag is not None else [],
-                expected_facts=list(tag.expected_facts) if tag is not None else [],
+            await _arena_run_to_entry(
+                run,
+                tags_by_run_id.get(run_id),
+                settings=settings,
+                observability=observability,
             )
         )
 
@@ -410,8 +479,7 @@ async def build_payload_from_arena_runs(
         separators=(",", ":"),
         ensure_ascii=False,
     )
-    payload_bytes = len(payload_json_str.encode("utf-8"))
-    if payload_bytes > MAX_REPORT_PAYLOAD_BYTES:
+    if len(payload_json_str.encode("utf-8")) > MAX_REPORT_PAYLOAD_BYTES:
         raise ReportPayloadTooLargeError("Constructed benchmark payload exceeds the 10 MiB limit.")
 
     assert first_doc is not None
@@ -441,14 +509,7 @@ def _enrich_experiment_meta(
     models_used = sorted(
         {model for entry in payload.runs for model in (entry.model_a, entry.model_b) if model}
     )
-    answerable_count = sum(
-        1
-        for entry in payload.runs
-        if not (
-            entry.expect_abstention
-            or (entry.eval_result is not None and entry.eval_result.rubric == "abstention")
-        )
-    )
+    answerable_count = sum(1 for entry in payload.runs if not _is_abstention_entry(entry))
     abstention_count = len(payload.runs) - answerable_count
     computed: dict[str, Any] = {
         "run_count": len(payload.runs),
@@ -459,7 +520,7 @@ def _enrich_experiment_meta(
         "models_used": models_used,
         "failure_taxonomy": taxonomy.model_dump(mode="json"),
     }
-    return {**computed, **base_meta, "failure_taxonomy": computed["failure_taxonomy"]}
+    return {**base_meta, **computed}
 
 
 def _is_report_owner(report: BenchmarkReport, session: SessionClaims | None) -> bool:
@@ -486,7 +547,11 @@ def _extract_summary_stats(
     if (
         isinstance(cached_taxonomy, dict)
         and isinstance(cached_run_count, int)
+        and not isinstance(cached_run_count, bool)
+        and cached_run_count >= 0
         and isinstance(cached_cost, (int, float))
+        and not isinstance(cached_cost, bool)
+        and cached_cost >= 0
     ):
         try:
             taxonomy = FailureTaxonomySummary.model_validate(cached_taxonomy)

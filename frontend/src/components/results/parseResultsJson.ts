@@ -9,6 +9,7 @@ import type {
   RetrievedChunk,
   SidePipelineConfig,
 } from "../../api/types";
+import { sanitizeExternalHttpUrl } from "../../utils/safeMarkdown";
 
 export interface ParsedSideMetrics {
   model: string;
@@ -678,8 +679,7 @@ function parseBatchScorecardPayload(
         retrievalB: parseRetrievalSnapshot(rec.retrieval_b),
         configA: (asRecord(rec.config_a) as SidePipelineConfig | null) ?? null,
         configB: (asRecord(rec.config_b) as SidePipelineConfig | null) ?? null,
-        langfuseTraceUrl:
-          typeof rec.langfuse_trace_url === "string" ? rec.langfuse_trace_url : null,
+        langfuseTraceUrl: sanitizeExternalHttpUrl(rec.langfuse_trace_url),
         category: typeof rec.category === "string" ? rec.category : null,
         expectedPages: parseIntList(rec.expected_pages),
         expectedFacts: parseStrList(rec.expected_facts),
@@ -790,8 +790,7 @@ function parseNativeBenchmarkPayload(
         retrievalB,
         configA: (cfgARec as SidePipelineConfig | null) ?? null,
         configB: (cfgBRec as SidePipelineConfig | null) ?? null,
-        langfuseTraceUrl:
-          typeof rec.langfuse_trace_url === "string" ? rec.langfuse_trace_url : null,
+        langfuseTraceUrl: sanitizeExternalHttpUrl(rec.langfuse_trace_url),
         category: typeof rec.category === "string" ? rec.category : null,
         expectedPages: parseIntList(rec.expected_pages),
         expectedFacts: parseStrList(rec.expected_facts),
