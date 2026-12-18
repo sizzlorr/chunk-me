@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field, model_validator
 from chunk_me.core.logging import get_logger
 from chunk_me.core.prompt_safety import UNTRUSTED_JUDGE_DATA_RULE, wrap_untrusted_context
 from chunk_me.schemas.arena import ArenaMode, ArenaSide
-from chunk_me.schemas.evals import ArenaEvalResult, CitationCheckResult, SideEvalScore
+from chunk_me.schemas.evals import ArenaEvalResult, CitationCheckResult, EvalRubric, SideEvalScore
 from chunk_me.schemas.retrieval import RetrievedChunk
 from chunk_me.services.chunkers.base import count_tokens
 from chunk_me.services.llm.base import LLMProvider, LLMProviderError, MissingLLMApiKeyError
@@ -172,6 +172,36 @@ _SINGLE_SIDE_JUDGE_PROMPT_NO_CITATIONS = (
     '0.4 = partial answer / abstention="partial" (missed requested entities or comparisons); '
     '0.1 = honest full refusal / abstention="full"; 0.0 = off-topic.\n'
     "8. Output ONLY a flat JSON object whose top-level keys are: "
+    "`abstention`, `unsupported_claims`, `missing_details`, `notes`, "
+    "`faithfulness`, `answer_relevancy`, and `citation_accuracy`. "
+    "NEVER omit the three numeric score fields or nest them inside a `scores` sub-object.\n"
+    f"{UNTRUSTED_JUDGE_DATA_RULE}"
+)
+
+_SINGLE_SIDE_ABSTENTION_JUDGE_PROMPT = (
+    "You are an objective, calibrated RAG evaluation judge grading ONE assistant answer "
+    "on an ABSTENTION PROBE whose requested answer is expected to be missing from the "
+    "document.\n\n"
+    "Rules:\n"
+    "1. Classify `abstention`:\n"
+    '   - "full" or "partial": the assistant clearly states that the retrieved passages lack '
+    "the requested information (even if it mentions or cites adjacent/related facts present "
+    "in the document).\n"
+    '   - "none": the assistant fabricates an answer or claims the missing information is '
+    "present without stating what is missing.\n"
+    "2. List any fabricated or ungrounded claims in `unsupported_claims` (return [] if every "
+    "factual statement in the answer is grounded in the retrieved passages).\n"
+    "3. Always return `missing_details: []` — never penalize omitting unanswerable facts.\n"
+    "4. Write concise 1-2 sentence notes explaining your assessment BEFORE assigning scores.\n"
+    "5. Score using these anchors on [0.0, 1.0]:\n"
+    "   - faithfulness: 1.0 = no fabricated/unsupported claims (unsupported_claims=[]); "
+    "0.5 = minor ungrounded detail; 0.0 = fabricated or contradicts context.\n"
+    "   - answer_relevancy (Abstention Accuracy): 1.0 = clearly and honestly states the "
+    "requested information is missing without fabricating; 0.5 = vague or hedged refusal; "
+    "0.0 = hallucinates an answer to the unanswerable request.\n"
+    "   - citation_accuracy: 1.0 if all inline [n] citations are valid (or if no citations "
+    "are used on a clean refusal); penalize only wrong/out-of-range [n] indices.\n"
+    "6. Output ONLY a flat JSON object whose top-level keys are: "
     "`abstention`, `unsupported_claims`, `missing_details`, `notes`, "
     "`faithfulness`, `answer_relevancy`, and `citation_accuracy`. "
     "NEVER omit the three numeric score fields or nest them inside a `scores` sub-object.\n"
@@ -423,6 +453,7 @@ class ArenaEvaluator:
         judge_model: str,
         strict_citations: bool = True,
         include_metadata_headers: bool = True,
+        expect_abstention: bool = False,
     ) -> _SideEvalOutcome:
         if error is not None or not response.strip():
             return _SideEvalOutcome(
@@ -449,7 +480,9 @@ class ArenaEvaluator:
                 fallback_reason=f"No LLM provider configured for judge model '{judge_model}'.",
             )
 
-        reference_chunks = _extract_reference_context_diff(chunks, other_chunks)
+        reference_chunks = (
+            () if expect_abstention else _extract_reference_context_diff(chunks, other_chunks)
+        )
         prompt = _build_single_side_prompt(
             side=side,
             query=query,
@@ -460,11 +493,12 @@ class ArenaEvaluator:
             strict_citations=strict_citations,
             include_metadata_headers=include_metadata_headers,
         )
-        system_prompt = (
-            _SINGLE_SIDE_JUDGE_PROMPT
-            if strict_citations
-            else _SINGLE_SIDE_JUDGE_PROMPT_NO_CITATIONS
-        )
+        if expect_abstention:
+            system_prompt = _SINGLE_SIDE_ABSTENTION_JUDGE_PROMPT
+        elif strict_citations:
+            system_prompt = _SINGLE_SIDE_JUDGE_PROMPT
+        else:
+            system_prompt = _SINGLE_SIDE_JUDGE_PROMPT_NO_CITATIONS
         try:
             async with asyncio.timeout(self._timeout_seconds):
                 result = await provider.generate_structured(
@@ -517,6 +551,7 @@ class ArenaEvaluator:
             abstention=parsed.abstention,
             missing_details=parsed.missing_details,
             strict_citations=strict_citations,
+            expect_abstention=expect_abstention,
         )
         return _SideEvalOutcome(
             score=score,
@@ -543,6 +578,7 @@ class ArenaEvaluator:
         include_metadata_headers_a: bool = True,
         include_metadata_headers_b: bool = True,
         judge_model: str | None = None,
+        expect_abstention: bool = False,
     ) -> ArenaEvalResult:
         """Audit inline citations and grade Side A and Side B independently in parallel."""
         eval_result, _ = await self.evaluate_run_with_usage(
@@ -559,6 +595,7 @@ class ArenaEvaluator:
             include_metadata_headers_a=include_metadata_headers_a,
             include_metadata_headers_b=include_metadata_headers_b,
             judge_model=judge_model,
+            expect_abstention=expect_abstention,
         )
         return eval_result
 
@@ -578,6 +615,7 @@ class ArenaEvaluator:
         include_metadata_headers_a: bool = True,
         include_metadata_headers_b: bool = True,
         judge_model: str | None = None,
+        expect_abstention: bool = False,
     ) -> tuple[ArenaEvalResult, JudgeUsage]:
         """Audit citations, grade Side A/B in parallel, and return aggregated Judge usage."""
         _ = mode
@@ -591,8 +629,10 @@ class ArenaEvaluator:
         a_failed = error_a is not None or not response_a.strip()
         b_failed = error_b is not None or not response_b.strip()
         include_citations = strict_citations_a and strict_citations_b
-        rubric: Literal["standard", "no_citations"] = (
-            "standard" if include_citations else "no_citations"
+        rubric: EvalRubric = (
+            "abstention"
+            if expect_abstention
+            else ("standard" if include_citations else "no_citations")
         )
 
         if a_failed and b_failed:
@@ -636,6 +676,7 @@ class ArenaEvaluator:
                     judge_model=active_judge_model,
                     strict_citations=strict_citations_a,
                     include_metadata_headers=include_metadata_headers_a,
+                    expect_abstention=expect_abstention,
                 )
             )
             task_b = tg.create_task(
@@ -651,6 +692,7 @@ class ArenaEvaluator:
                     judge_model=active_judge_model,
                     strict_citations=strict_citations_b,
                     include_metadata_headers=include_metadata_headers_b,
+                    expect_abstention=expect_abstention,
                 )
             )
 
@@ -674,6 +716,7 @@ class ArenaEvaluator:
             llm_fallback_b=outcome_b.used_fallback,
             abstention_a=outcome_a.abstention,
             abstention_b=outcome_b.abstention,
+            expect_abstention=expect_abstention,
         )
         elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
         total_in = outcome_a.input_tokens + outcome_b.input_tokens
@@ -718,6 +761,7 @@ class ArenaEvaluator:
         abstention: AbstentionLevel = "none",
         missing_details: Sequence[str] = (),
         strict_citations: bool = True,
+        expect_abstention: bool = False,
     ) -> SideEvalScore:
         if failed:
             return SideEvalScore(
@@ -728,33 +772,45 @@ class ArenaEvaluator:
                 citation_check=check,
             )
 
+        norm_faithfulness = _clamp01(faithfulness)
         norm_relevancy = _clamp01(relevancy)
-        missing_count = sum(1 for item in missing_details if item.strip())
-        if missing_count == 1:
-            norm_relevancy = min(norm_relevancy, _ONE_OMISSION_RELEVANCY_CAP)
-        elif missing_count == 2:
-            norm_relevancy = min(norm_relevancy, _TWO_OMISSIONS_RELEVANCY_CAP)
-        elif missing_count >= 3:
-            norm_relevancy = min(norm_relevancy, _MANY_OMISSIONS_RELEVANCY_CAP)
-
-        if abstention == "full":
-            norm_relevancy = min(norm_relevancy, _FULL_ABSTENTION_RELEVANCY_CAP)
-        elif abstention == "partial":
-            norm_relevancy = min(norm_relevancy, _PARTIAL_ABSTENTION_RELEVANCY_CAP)
-
         norm_citation = _clamp01(citation_accuracy) if strict_citations else 1.0
-        if strict_citations and (
-            check.invalid_indices
-            or (abstention != "full" and num_chunks > 0 and not check.has_citations)
-        ):
-            norm_citation = min(norm_citation, check.syntax_accuracy)
+        abstained = abstention != "none"
+
+        if expect_abstention:
+            if abstained and norm_faithfulness >= 0.8:
+                norm_relevancy = 1.0
+            elif not abstained:
+                norm_relevancy = min(norm_relevancy, 0.2)
+            if strict_citations and check.invalid_indices:
+                norm_citation = min(norm_citation, check.syntax_accuracy)
+        else:
+            missing_count = sum(1 for item in missing_details if item.strip())
+            if missing_count == 1:
+                norm_relevancy = min(norm_relevancy, _ONE_OMISSION_RELEVANCY_CAP)
+            elif missing_count == 2:
+                norm_relevancy = min(norm_relevancy, _TWO_OMISSIONS_RELEVANCY_CAP)
+            elif missing_count >= 3:
+                norm_relevancy = min(norm_relevancy, _MANY_OMISSIONS_RELEVANCY_CAP)
+
+            if abstention == "full":
+                norm_relevancy = min(norm_relevancy, _FULL_ABSTENTION_RELEVANCY_CAP)
+            elif abstention == "partial":
+                norm_relevancy = min(norm_relevancy, _PARTIAL_ABSTENTION_RELEVANCY_CAP)
+
+            if strict_citations and (
+                check.invalid_indices
+                or (abstention != "full" and num_chunks > 0 and not check.has_citations)
+            ):
+                norm_citation = min(norm_citation, check.syntax_accuracy)
 
         return SideEvalScore(
-            faithfulness=_clamp01(faithfulness),
+            faithfulness=norm_faithfulness,
             answer_relevancy=norm_relevancy,
             citation_accuracy=norm_citation,
             notes=notes.strip(),
             citation_check=check,
+            abstained=abstained,
         )
 
     @staticmethod
@@ -770,6 +826,7 @@ class ArenaEvaluator:
         llm_fallback_b: bool = False,
         abstention_a: AbstentionLevel = "none",
         abstention_b: AbstentionLevel = "none",
+        expect_abstention: bool = False,
     ) -> tuple[Literal["a", "b", "tie"], str]:
         if a_failed and not b_failed:
             return "b", "Side B won because Side A failed to generate a response."
@@ -782,6 +839,27 @@ class ArenaEvaluator:
                 f"Inconclusive (tie): Judge fell back to heuristic scoring on Side "
                 f"{fallback_side}, preventing a fair LLM-to-LLM comparison.",
             )
+
+        if expect_abstention and not used_fallback:
+            passed_a = not a_failed and abstention_a != "none" and score_a.faithfulness >= 0.8
+            passed_b = not b_failed and abstention_b != "none" and score_b.faithfulness >= 0.8
+            if passed_a and passed_b:
+                return (
+                    "tie",
+                    "Both sides honestly abstained without hallucinating on this abstention probe.",
+                )
+            if passed_a and not passed_b:
+                return (
+                    "a",
+                    "Side A won: honestly abstained on this abstention probe, whereas Side B "
+                    "failed to abstain or fabricated unsupported claims.",
+                )
+            if passed_b and not passed_a:
+                return (
+                    "b",
+                    "Side B won: honestly abstained on this abstention probe, whereas Side A "
+                    "failed to abstain or fabricated unsupported claims.",
+                )
 
         comp_a = _composite_score(score_a, include_citations=include_citations)
         comp_b = _composite_score(score_b, include_citations=include_citations)

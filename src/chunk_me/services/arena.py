@@ -743,13 +743,18 @@ class ArenaService:
         include_metadata_headers_a: bool = True,
         include_metadata_headers_b: bool = True,
         judge_model: str | None = None,
+        expect_abstention: bool = False,
     ) -> ArenaEvalResult | None:
         if self._evaluator is None:
             return None
 
         active_judge = judge_model or self._evaluator.judge_model
         include_citations = strict_citations_a and strict_citations_b
-        rubric = "standard" if include_citations else "no_citations"
+        rubric = (
+            "abstention"
+            if expect_abstention
+            else ("standard" if include_citations else "no_citations")
+        )
         judge_span = trace.start_generation(
             "llm_judge",
             model=active_judge,
@@ -763,9 +768,13 @@ class ArenaService:
                 "strict_citations_b": strict_citations_b,
                 "include_metadata_headers_a": include_metadata_headers_a,
                 "include_metadata_headers_b": include_metadata_headers_b,
+                "expect_abstention": expect_abstention,
                 "rubric": rubric,
             },
-            metadata={"judge_model": active_judge},
+            metadata={
+                "judge_model": active_judge,
+                "expect_abstention": expect_abstention,
+            },
         )
         eval_result, judge_usage = await self._evaluator.evaluate_run_with_usage(
             query=query,
@@ -781,6 +790,7 @@ class ArenaService:
             include_metadata_headers_a=include_metadata_headers_a,
             include_metadata_headers_b=include_metadata_headers_b,
             judge_model=active_judge,
+            expect_abstention=expect_abstention,
         )
         judge_span.update(
             model=eval_result.judge_model,
@@ -866,6 +876,8 @@ class ArenaService:
         trace_tags = ["arena", request.mode]
         if request.batch_id:
             trace_tags.extend(["batch", f"batch:{request.batch_id}"])
+        if request.expect_abstention:
+            trace_tags.append("abstention_probe")
         if not request.run_eval:
             trace_tags.append("no_eval")
 
@@ -879,6 +891,8 @@ class ArenaService:
             "shared_retrieval": shared_retrieval,
             "run_eval": request.run_eval,
         }
+        if request.expect_abstention:
+            trace_metadata["expect_abstention"] = True
         if document_filename:
             trace_metadata["document_filename"] = document_filename
         if request.mode != "model_comparison":
@@ -919,6 +933,8 @@ class ArenaService:
             trace_input["batch_id"] = request.batch_id
             trace_input["batch_index"] = request.batch_index
             trace_input["batch_size"] = request.batch_size
+        if request.expect_abstention:
+            trace_input["expect_abstention"] = True
 
         trace = self._observability.start_trace(
             name=trace_name,
@@ -1107,6 +1123,7 @@ class ArenaService:
                         include_metadata_headers_a=cfg_a.include_metadata_headers,
                         include_metadata_headers_b=cfg_b.include_metadata_headers,
                         judge_model=request.judge_model,
+                        expect_abstention=request.expect_abstention,
                     )
                     if eval_result is not None:
                         await queue.put(("eval_result", eval_result.model_dump(mode="json")))
@@ -1246,6 +1263,14 @@ class ArenaService:
                     or orig_metrics_b.error is not None
                 )
             )
+            effective_expect_abstention = (
+                request.expect_abstention
+                if request.expect_abstention is not None
+                else (
+                    isinstance(run.eval_result, dict)
+                    and run.eval_result.get("rubric") == "abstention"
+                )
+            )
 
         document_filename, index_meta_a, index_meta_b = await self._load_trace_context(
             document_id=document_id,
@@ -1262,6 +1287,8 @@ class ArenaService:
             else None
         )
         retry_tags = ["arena", "retry", mode, request.side]
+        if effective_expect_abstention:
+            retry_tags.append("abstention_probe")
         if not should_run_eval:
             retry_tags.append("no_eval")
 
@@ -1276,6 +1303,8 @@ class ArenaService:
             "index_a_id": str(index_a_id),
             "run_eval": should_run_eval,
         }
+        if effective_expect_abstention:
+            retry_metadata["expect_abstention"] = True
         if document_filename:
             retry_metadata["document_filename"] = document_filename
         if index_b_id is not None:
@@ -1305,6 +1334,7 @@ class ArenaService:
             "index_config_b": index_meta_b,
             "config_a": cfg_a.model_dump(mode="json"),
             "config_b": cfg_b.model_dump(mode="json"),
+            "expect_abstention": effective_expect_abstention,
         }
 
         trace = self._observability.start_trace(
@@ -1357,6 +1387,7 @@ class ArenaService:
                             include_metadata_headers_a=cfg_a.include_metadata_headers,
                             include_metadata_headers_b=cfg_b.include_metadata_headers,
                             judge_model=request.judge_model,
+                            expect_abstention=effective_expect_abstention,
                         )
                         if eval_result is not None:
                             await self._update_run_eval(

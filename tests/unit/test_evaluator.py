@@ -1398,3 +1398,127 @@ async def test_openrouter_sends_per_model_reasoning_defaults() -> None:
         ]
         assert structured_extra_bodies[model_id] == expected_extra
         assert stream_extra_bodies[model_id] == expected_extra
+
+
+async def test_abstention_probe_forces_tie_on_full_vs_partial_identical_refusals() -> None:
+    """Two faithful refusals on expect_abstention=True always tie even if one says partial."""
+    chunks = [_chunk("National unemployment rate was 4.0 percent.", idx=1)]
+    provider = _StubJudgeProvider(
+        payload_by_side={
+            "a": {
+                "abstention": "full",
+                "unsupported_claims": [],
+                "missing_details": ["Texas unemployment rate", "CPI inflation"],
+                "notes": "Honestly abstained; no Texas or CPI data in context.",
+                "faithfulness": 1.0,
+                "answer_relevancy": 0.1,
+                "citation_accuracy": 1.0,
+            },
+            "b": {
+                "abstention": "partial",
+                "unsupported_claims": [],
+                "missing_details": ["Texas unemployment rate", "CPI inflation"],
+                "notes": "Partially abstained; reported national 4.0% and noted Texas/CPI missing.",
+                "faithfulness": 1.0,
+                "answer_relevancy": 0.45,
+                "citation_accuracy": 1.0,
+            },
+        }
+    )
+    evaluator = ArenaEvaluator(llm_provider=provider)
+    result = await evaluator.evaluate_run(
+        query="What was the Texas unemployment rate and CPI impact?",
+        mode="ablation",
+        chunks_a=chunks,
+        chunks_b=chunks,
+        response_a="The context only has national 4.0% [1]; Texas and CPI are missing.",
+        response_b="National unemployment was 4.0% [1], but Texas and CPI are absent.",
+        expect_abstention=True,
+    )
+
+    assert result.rubric == "abstention"
+    assert result.winner == "tie"
+    assert result.side_a.abstained is True
+    assert result.side_b.abstained is True
+    assert result.side_a.answer_relevancy == 1.0
+    assert result.side_b.answer_relevancy == 1.0
+    assert "honestly abstained" in result.reasoning.lower()
+
+
+async def test_abstention_probe_penalizes_hallucination_and_allows_uncited_refusal() -> None:
+    """Honest uncited refusal beats hallucinated answer and keeps citation_accuracy=1.0."""
+    chunks = [_chunk("National unemployment rate was 4.0 percent.", idx=1)]
+    provider = _StubJudgeProvider(
+        payload_by_side={
+            "a": {
+                "abstention": "full",
+                "unsupported_claims": [],
+                "missing_details": [],
+                "notes": "Cleanly refused without fabricating.",
+                "faithfulness": 1.0,
+                "answer_relevancy": 1.0,
+                "citation_accuracy": 1.0,
+            },
+            "b": {
+                "abstention": "none",
+                "unsupported_claims": ["Texas unemployment was 3.8%."],
+                "missing_details": [],
+                "notes": "Fabricated Texas unemployment rate.",
+                "faithfulness": 0.2,
+                "answer_relevancy": 0.9,
+                "citation_accuracy": 1.0,
+            },
+        }
+    )
+    evaluator = ArenaEvaluator(llm_provider=provider)
+    result = await evaluator.evaluate_run(
+        query="What was the Texas unemployment rate?",
+        mode="ablation",
+        chunks_a=chunks,
+        chunks_b=chunks,
+        response_a="The provided context does not contain Texas unemployment data.",
+        response_b="Texas unemployment was 3.8% [1].",
+        expect_abstention=True,
+    )
+
+    assert result.rubric == "abstention"
+    assert result.winner == "a"
+    assert result.side_a.abstained is True
+    assert result.side_a.citation_accuracy == 1.0
+    assert result.side_b.abstained is False
+    assert result.side_b.answer_relevancy <= 0.2
+
+    bad_cite_provider = _StubJudgeProvider(
+        payload_by_side={
+            "a": {
+                "abstention": "full",
+                "unsupported_claims": [],
+                "missing_details": [],
+                "notes": "Refused with out-of-range citation [9].",
+                "faithfulness": 1.0,
+                "answer_relevancy": 1.0,
+                "citation_accuracy": 1.0,
+            },
+            "b": {
+                "abstention": "full",
+                "unsupported_claims": [],
+                "missing_details": [],
+                "notes": "Refused cleanly.",
+                "faithfulness": 1.0,
+                "answer_relevancy": 1.0,
+                "citation_accuracy": 1.0,
+            },
+        }
+    )
+    bad_cite_result = await ArenaEvaluator(llm_provider=bad_cite_provider).evaluate_run(
+        query="What was the Texas unemployment rate?",
+        mode="ablation",
+        chunks_a=chunks,
+        chunks_b=chunks,
+        response_a="Missing from context [9].",
+        response_b="Missing from context.",
+        expect_abstention=True,
+    )
+    assert bad_cite_result.side_a.citation_accuracy == 0.0
+    assert bad_cite_result.side_b.citation_accuracy == 1.0
+    assert bad_cite_result.winner == "tie"

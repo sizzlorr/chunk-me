@@ -1,4 +1,4 @@
-import type { ArenaMode } from "../../api/types";
+import type { ArenaMode, EvalRubric } from "../../api/types";
 
 export interface ParsedSideMetrics {
   model: string;
@@ -17,6 +17,7 @@ export interface ParsedSideEval {
   notes: string;
   totalCitations: number;
   invalidCitations: number;
+  abstained: boolean | null;
 }
 
 export interface ParsedArenaResultRun {
@@ -28,6 +29,8 @@ export interface ParsedArenaResultRun {
   totalSpanMs: number;
   query: string;
   mode: ArenaMode;
+  rubric: EvalRubric;
+  isAbstentionProbe: boolean;
   suiteKey: string;
   suiteLabel: string;
   retrievalMode: string;
@@ -60,6 +63,10 @@ export interface SuiteSummary {
   useReranker: boolean;
   topK: number;
   runsCount: number;
+  answerableCount: number;
+  abstentionCount: number;
+  abstentionPassA: number;
+  abstentionPassB: number;
   winsA: number;
   winsB: number;
   ties: number;
@@ -195,7 +202,26 @@ function parseSideEval(raw: Record<string, unknown> | null): ParsedSideEval | nu
     notes: strVal(raw.notes, ""),
     totalCitations: numVal(citationCheck?.total_citations, 0),
     invalidCitations: invalidList.length,
+    abstained: typeof raw.abstained === "boolean" ? raw.abstained : null,
   };
+}
+
+function parseRubric(value: unknown): EvalRubric {
+  if (value === "no_citations" || value === "abstention") {
+    return value;
+  }
+  return "standard";
+}
+
+function hasAbstentionTag(rawTags: unknown): boolean {
+  return Array.isArray(rawTags) && rawTags.some((tag) => tag === "abstention_probe");
+}
+
+function passedAbstentionSide(ev: ParsedSideEval | null, rubric: EvalRubric): boolean {
+  if (!ev || ev.faithfulness < 0.8) {
+    return false;
+  }
+  return rubric === "abstention" ? ev.answerRelevancy >= 0.8 : ev.abstained === true;
 }
 
 function parseWinner(value: unknown): "a" | "b" | "tie" | null {
@@ -246,6 +272,11 @@ function parseLangfuseRow(row: Record<string, unknown>, idx: number): ParsedAren
   const modelA = strVal(input.model_a, strVal(metricsARaw.model, "Side A"));
   const modelB = strVal(input.model_b, strVal(metricsBRaw.model, "Side B"));
   const evalRaw = asRecord(output.eval_result);
+  const rubric = parseRubric(evalRaw?.rubric);
+  const isAbstentionProbe =
+    input.expect_abstention === true ||
+    rubric === "abstention" ||
+    hasAbstentionTag(row.tags);
 
   return {
     id: strVal(row.id, `run-${idx}`),
@@ -256,6 +287,8 @@ function parseLangfuseRow(row: Record<string, unknown>, idx: number): ParsedAren
     totalSpanMs: numVal(row.latencyMs, 0),
     query: strVal(input.query, ""),
     mode: parseMode(input.mode),
+    rubric,
+    isAbstentionProbe,
     suiteKey,
     suiteLabel,
     retrievalMode,
@@ -305,6 +338,11 @@ function parseBatchScorecardPayload(
     const evalRaw = asRecord(rec.eval_result);
     const metricsA = parseSideMetrics(metricsARaw, sideALabel);
     const metricsB = parseSideMetrics(metricsBRaw, sideBLabel);
+    const rubric = parseRubric(evalRaw?.rubric);
+    const isAbstentionProbe =
+      rec.expect_abstention === true ||
+      rec.category === "abstention_probe" ||
+      rubric === "abstention";
 
     runs.push({
       id: strVal(rec.run_id, `batch-${idx}`),
@@ -315,6 +353,8 @@ function parseBatchScorecardPayload(
       totalSpanMs: Math.max(metricsA.totalMs, metricsB.totalMs),
       query: strVal(rec.query, `Query ${idx + 1}`),
       mode,
+      rubric,
+      isAbstentionProbe,
       suiteKey: "batch_suite",
       suiteLabel: strVal(obj.document_filename, "Batch Suite") || "Batch Suite",
       retrievalMode: "batch",
@@ -381,6 +421,10 @@ export function summarizeRuns(
   suiteLabel: string
 ): SuiteSummary {
   const first = runs[0];
+  let answerableCount = 0;
+  let abstentionCount = 0;
+  let abstentionPassA = 0;
+  let abstentionPassB = 0;
   let winsA = 0;
   let winsB = 0;
   let ties = 0;
@@ -401,21 +445,32 @@ export function summarizeRuns(
   let totalCostUsd = 0;
 
   for (const run of runs) {
-    if (run.winner === "a") winsA += 1;
-    else if (run.winner === "b") winsB += 1;
-    else if (run.winner === "tie") ties += 1;
+    if (run.isAbstentionProbe) {
+      abstentionCount += 1;
+      if (passedAbstentionSide(run.evalA, run.rubric)) {
+        abstentionPassA += 1;
+      }
+      if (passedAbstentionSide(run.evalB, run.rubric)) {
+        abstentionPassB += 1;
+      }
+    } else {
+      answerableCount += 1;
+      if (run.winner === "a") winsA += 1;
+      else if (run.winner === "b") winsB += 1;
+      else if (run.winner === "tie") ties += 1;
 
-    if (run.evalA && run.evalB) {
-      faithA.push(run.evalA.faithfulness);
-      faithB.push(run.evalB.faithfulness);
-      relA.push(run.evalA.answerRelevancy);
-      relB.push(run.evalB.answerRelevancy);
-      citA.push(run.evalA.citationAccuracy);
-      citB.push(run.evalB.citationAccuracy);
-      const ca = compositeScore(run.evalA);
-      const cb = compositeScore(run.evalB);
-      if (ca !== null) compA.push(ca);
-      if (cb !== null) compB.push(cb);
+      if (run.evalA && run.evalB) {
+        faithA.push(run.evalA.faithfulness);
+        faithB.push(run.evalB.faithfulness);
+        relA.push(run.evalA.answerRelevancy);
+        relB.push(run.evalB.answerRelevancy);
+        citA.push(run.evalA.citationAccuracy);
+        citB.push(run.evalB.citationAccuracy);
+        const ca = compositeScore(run.evalA);
+        const cb = compositeScore(run.evalB);
+        if (ca !== null) compA.push(ca);
+        if (cb !== null) compB.push(cb);
+      }
     }
 
     if (run.metricsA.ttftMs !== null && run.metricsA.ttftMs > 0) ttftA.push(run.metricsA.ttftMs);
@@ -434,6 +489,10 @@ export function summarizeRuns(
     useReranker: first?.useReranker ?? false,
     topK: first?.topK ?? 0,
     runsCount: runs.length,
+    answerableCount,
+    abstentionCount,
+    abstentionPassA,
+    abstentionPassB,
     winsA,
     winsB,
     ties,

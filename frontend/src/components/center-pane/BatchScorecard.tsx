@@ -1,6 +1,6 @@
 import { Award, Check, Copy, Download, X } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
-import type { ArenaMode } from "../../api/types";
+import type { ArenaMode, EvalRubric, SideEvalScore } from "../../api/types";
 import { formatDurationMs } from "../../utils/format";
 import { copyText } from "../ui/CopyButton";
 import type { BatchQueueItem, BatchRunnerStatus } from "./BatchRunnerPanel";
@@ -27,6 +27,17 @@ function mean(values: number[]): number | null {
     return null;
   }
   return values.reduce((sum, v) => sum + v, 0) / values.length;
+}
+
+function isAbstentionItem(item: BatchQueueItem): boolean {
+  return Boolean(item.expectAbstention || item.run?.eval_result?.rubric === "abstention");
+}
+
+function passedAbstention(side: SideEvalScore, rubric?: EvalRubric): boolean {
+  if (side.faithfulness < 0.8) {
+    return false;
+  }
+  return rubric === "abstention" ? side.answer_relevancy >= 0.8 : side.abstained === true;
 }
 
 function pctLabel(value: number | null): string {
@@ -60,6 +71,11 @@ export function BatchScorecard({
     let winsA = 0;
     let winsB = 0;
     let ties = 0;
+    let answerableJudgedCount = 0;
+    let abstentionCount = 0;
+    let abstentionJudgedCount = 0;
+    let abstentionPassA = 0;
+    let abstentionPassB = 0;
     let totalCostUsd = 0;
     const ttftA: number[] = [];
     const ttftB: number[] = [];
@@ -77,6 +93,10 @@ export function BatchScorecard({
 
     for (const item of doneItems) {
       const run = item.run!;
+      const abstentionProbe = isAbstentionItem(item);
+      if (abstentionProbe) {
+        abstentionCount += 1;
+      }
       const rerankCostA = run.retrieval_a.telemetry.rerank_cost_usd ?? 0;
       const rerankCostB = run.retrieval_b?.telemetry.rerank_cost_usd ?? 0;
       totalCostUsd += run.metrics_a.cost_usd + run.metrics_b.cost_usd + rerankCostA + rerankCostB;
@@ -93,16 +113,27 @@ export function BatchScorecard({
         latencyB.push(run.metrics_b.total_ms);
       }
       if (run.eval_result) {
-        if (run.eval_result.winner === "a") winsA += 1;
-        else if (run.eval_result.winner === "b") winsB += 1;
-        else ties += 1;
+        if (abstentionProbe) {
+          abstentionJudgedCount += 1;
+          if (passedAbstention(run.eval_result.side_a, run.eval_result.rubric)) {
+            abstentionPassA += 1;
+          }
+          if (passedAbstention(run.eval_result.side_b, run.eval_result.rubric)) {
+            abstentionPassB += 1;
+          }
+        } else {
+          answerableJudgedCount += 1;
+          if (run.eval_result.winner === "a") winsA += 1;
+          else if (run.eval_result.winner === "b") winsB += 1;
+          else ties += 1;
 
-        faithA.push(run.eval_result.side_a.faithfulness);
-        faithB.push(run.eval_result.side_b.faithfulness);
-        relA.push(run.eval_result.side_a.answer_relevancy);
-        relB.push(run.eval_result.side_b.answer_relevancy);
-        citA.push(run.eval_result.side_a.citation_accuracy);
-        citB.push(run.eval_result.side_b.citation_accuracy);
+          faithA.push(run.eval_result.side_a.faithfulness);
+          faithB.push(run.eval_result.side_b.faithfulness);
+          relA.push(run.eval_result.side_a.answer_relevancy);
+          relB.push(run.eval_result.side_b.answer_relevancy);
+          citA.push(run.eval_result.side_a.citation_accuracy);
+          citB.push(run.eval_result.side_b.citation_accuracy);
+        }
       }
       if (item.expectedFacts.length > 0) {
         totalFacts += item.expectedFacts.length;
@@ -115,7 +146,12 @@ export function BatchScorecard({
       winsA,
       winsB,
       ties,
-      judgedCount: winsA + winsB + ties,
+      judgedCount: answerableJudgedCount + abstentionJudgedCount,
+      answerableJudgedCount,
+      abstentionCount,
+      abstentionJudgedCount,
+      abstentionPassA,
+      abstentionPassB,
       totalCostUsd,
       avgTtftA: mean(ttftA),
       avgTtftB: mean(ttftB),
@@ -150,12 +186,19 @@ export function BatchScorecard({
       `- **Side A:** ${sideALabel}`,
       `- **Side B:** ${sideBLabel}`,
       `- **Runs Completed:** ${doneItems.length} / ${items.length}`,
-      summary.judgedCount > 0
-        ? `- **Verdict:** Side A ${summary.winsA}W · Tie ${summary.ties} · Side B ${summary.winsB}W`
-        : "- **Verdict:** Judge disabled",
+      summary.answerableJudgedCount > 0
+        ? `- **Answerable Verdict:** Side A ${summary.winsA}W · Tie ${summary.ties} · Side B ${summary.winsB}W`
+        : summary.judgedCount > 0
+          ? "- **Answerable Verdict:** No answerable queries"
+          : "- **Verdict:** Judge disabled",
+      ...(summary.abstentionJudgedCount > 0
+        ? [
+            `- **Abstention Pass Rate (A / B):** ${summary.abstentionPassA}/${summary.abstentionJudgedCount} / ${summary.abstentionPassB}/${summary.abstentionJudgedCount}`,
+          ]
+        : []),
       `- **Avg TTFT (A / B):** ${msLabel(summary.avgTtftA)} / ${msLabel(summary.avgTtftB)}`,
       `- **Avg Latency (A / B):** ${msLabel(summary.avgLatencyA)} / ${msLabel(summary.avgLatencyB)}`,
-      ...(summary.judgedCount > 0
+      ...(summary.answerableJudgedCount > 0
         ? [
             `- **Avg Faithfulness (A / B):** ${pctLabel(summary.avgFaithA)} / ${pctLabel(summary.avgFaithB)}`,
             `- **Avg Relevancy (A / B):** ${pctLabel(summary.avgRelA)} / ${pctLabel(summary.avgRelB)}`,
@@ -218,6 +261,7 @@ export function BatchScorecard({
       runs: doneItems.map((item) => ({
         query: item.query,
         expected_facts: item.expectedFacts,
+        expect_abstention: isAbstentionItem(item),
         run_id: item.run!.id,
         winner: item.run!.eval_result?.winner ?? null,
         rerank_cost_usd_a: item.run!.retrieval_a.telemetry.rerank_cost_usd ?? 0,
@@ -303,12 +347,22 @@ export function BatchScorecard({
 
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         <div className="rounded-xl border border-slate-800/80 bg-slate-950/60 p-2.5 text-xs">
-          <div className="text-[11px] text-slate-400">Verdict (A · Tie · B)</div>
-          <div className="mt-1 font-mono text-sm font-semibold text-slate-100">
-            {summary.judgedCount > 0
-              ? `${summary.winsA}W · ${summary.ties}T · ${summary.winsB}W`
-              : "No judge"}
+          <div className="text-[11px] text-slate-400">
+            {summary.abstentionCount > 0 ? "Answerable (A · Tie · B)" : "Verdict (A · Tie · B)"}
           </div>
+          <div className="mt-1 font-mono text-sm font-semibold text-slate-100">
+            {summary.answerableJudgedCount > 0
+              ? `${summary.winsA}W · ${summary.ties}T · ${summary.winsB}W`
+              : summary.judgedCount > 0
+                ? "Abstention only"
+                : "No judge"}
+          </div>
+          {summary.abstentionJudgedCount > 0 && (
+            <div className="mt-0.5 font-mono text-[11px] text-amber-300">
+              Abstention: A {summary.abstentionPassA}/{summary.abstentionJudgedCount} · B{" "}
+              {summary.abstentionPassB}/{summary.abstentionJudgedCount}
+            </div>
+          )}
         </div>
         <div className="rounded-xl border border-slate-800/80 bg-slate-950/60 p-2.5 text-xs">
           <div className="text-[11px] text-slate-400">Avg Speed (A / B)</div>
@@ -387,7 +441,14 @@ export function BatchScorecard({
                   } ${isSelected ? "bg-cyan-950/30" : ""}`}
                 >
                   <td className="px-2.5 py-1.5 font-mono text-slate-500">{idx + 1}</td>
-                  <td className="max-w-xs truncate px-2.5 py-1.5 text-slate-200">{item.query}</td>
+                  <td className="max-w-xs truncate px-2.5 py-1.5 text-slate-200">
+                    {isAbstentionItem(item) && (
+                      <span className="mr-1.5 rounded border border-amber-500/40 bg-amber-500/15 px-1 py-0.5 font-mono text-[10px] text-amber-200">
+                        Abst
+                      </span>
+                    )}
+                    {item.query}
+                  </td>
                   <td className={`px-2.5 py-1.5 font-medium ${verdictClasses}`}>
                     {verdictText}
                   </td>

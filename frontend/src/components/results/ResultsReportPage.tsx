@@ -52,6 +52,7 @@ interface ResultsReportPageProps {
 
 type SortKey = "default" | "relevancy_gap" | "latency" | "cost";
 type WinnerFilter = "all" | "a" | "tie" | "b";
+type QueryTypeFilter = "all" | "answerable" | "abstention";
 
 function pct(value: number | null): string {
   return value === null ? "—" : `${(value * 100).toFixed(1)}%`;
@@ -117,6 +118,7 @@ export function ResultsReportPage({ onOpenWorkbench }: ResultsReportPageProps) {
   const [sideBLabel, setSideBLabel] = useState("Markdown Header");
   const [activeSuiteKey, setActiveSuiteKey] = useState<string>("all");
   const [winnerFilter, setWinnerFilter] = useState<WinnerFilter>("all");
+  const [queryTypeFilter, setQueryTypeFilter] = useState<QueryTypeFilter>("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [sortBy, setSortBy] = useState<SortKey>("default");
   const [expandedRunId, setExpandedRunId] = useState<string | null>(null);
@@ -139,6 +141,7 @@ export function ResultsReportPage({ onOpenWorkbench }: ResultsReportPageProps) {
       setSideBLabel(parsed.defaultSideBLabel);
       setActiveSuiteKey("all");
       setWinnerFilter("all");
+      setQueryTypeFilter("all");
       setSearchQuery("");
       setExpandedRunId(null);
       setIsCustomDataset(false);
@@ -168,6 +171,7 @@ export function ResultsReportPage({ onOpenWorkbench }: ResultsReportPageProps) {
       setSideBLabel(parsed.defaultSideBLabel);
       setActiveSuiteKey("all");
       setWinnerFilter("all");
+      setQueryTypeFilter("all");
       setSearchQuery("");
       setExpandedRunId(null);
       setIsCustomDataset(true);
@@ -250,6 +254,12 @@ export function ResultsReportPage({ onOpenWorkbench }: ResultsReportPageProps) {
       if (winnerFilter !== "all" && run.winner !== winnerFilter) {
         return false;
       }
+      if (queryTypeFilter === "answerable" && run.isAbstentionProbe) {
+        return false;
+      }
+      if (queryTypeFilter === "abstention" && !run.isAbstentionProbe) {
+        return false;
+      }
       if (!qLower) {
         return true;
       }
@@ -279,10 +289,11 @@ export function ResultsReportPage({ onOpenWorkbench }: ResultsReportPageProps) {
       return [...list].sort((a, b) => runTotalCostUsd(b) - runTotalCostUsd(a));
     }
     return list;
-  }, [searchQuery, sortBy, suiteScopedRuns, winnerFilter]);
+  }, [queryTypeFilter, searchQuery, sortBy, suiteScopedRuns, winnerFilter]);
 
   function handleSelectRunFromMatrix(runId: string) {
     setWinnerFilter("all");
+    setQueryTypeFilter("all");
     setSearchQuery("");
     setExpandedRunId(runId);
     window.requestAnimationFrame(() => {
@@ -511,7 +522,9 @@ export function ResultsReportPage({ onOpenWorkbench }: ResultsReportPageProps) {
               <div className="rounded-2xl border border-slate-800/90 bg-slate-900/55 p-3.5">
                 <div className="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
                   <Award className="h-3.5 w-3.5 text-indigo-400" />
-                  <span>Verdict Split</span>
+                  <span>
+                    {overallSummary.abstentionCount > 0 ? "Answerable Split" : "Verdict Split"}
+                  </span>
                 </div>
                 <div className="mt-1.5 flex items-baseline gap-1.5 font-mono text-sm font-bold">
                   <span className="text-cyan-300">{overallSummary.winsA}A</span>
@@ -523,29 +536,40 @@ export function ResultsReportPage({ onOpenWorkbench }: ResultsReportPageProps) {
                 <div className="mt-2 flex h-2 w-full overflow-hidden rounded-full bg-slate-800">
                   <div
                     style={{
-                      width: `${(overallSummary.winsA / Math.max(1, overallSummary.runsCount)) * 100}%`,
+                      width: `${(overallSummary.winsA / Math.max(1, overallSummary.answerableCount)) * 100}%`,
                     }}
                     className="bg-cyan-400"
                   />
                   <div
                     style={{
-                      width: `${(overallSummary.ties / Math.max(1, overallSummary.runsCount)) * 100}%`,
+                      width: `${(overallSummary.ties / Math.max(1, overallSummary.answerableCount)) * 100}%`,
                     }}
                     className="bg-slate-600"
                   />
                   <div
                     style={{
-                      width: `${(overallSummary.winsB / Math.max(1, overallSummary.runsCount)) * 100}%`,
+                      width: `${(overallSummary.winsB / Math.max(1, overallSummary.answerableCount)) * 100}%`,
                     }}
                     className="bg-indigo-400"
                   />
                 </div>
+                {overallSummary.abstentionCount > 0 && (
+                  <div className="mt-1.5 font-mono text-[11px] text-amber-300">
+                    Abstention Pass: A {overallSummary.abstentionPassA}/
+                    {overallSummary.abstentionCount} · B {overallSummary.abstentionPassB}/
+                    {overallSummary.abstentionCount}
+                  </div>
+                )}
               </div>
 
               <div className="rounded-2xl border border-slate-800/90 bg-slate-900/55 p-3.5">
                 <div className="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
                   <Scale className="h-3.5 w-3.5 text-cyan-400" />
-                  <span>Mean Relevancy</span>
+                  <span>
+                    {overallSummary.abstentionCount > 0
+                      ? "Answerable Relevancy"
+                      : "Mean Relevancy"}
+                  </span>
                 </div>
                 <div className="mt-1 flex items-baseline gap-2 font-mono text-lg font-bold">
                   <span className="text-cyan-300">{pct(overallSummary.avgRelA)}</span>
@@ -750,6 +774,31 @@ export function ResultsReportPage({ onOpenWorkbench }: ResultsReportPageProps) {
                     ))}
                   </div>
 
+                  {overallSummary.abstentionCount > 0 && (
+                    <div className="inline-flex rounded-lg border border-slate-800 bg-slate-950 p-0.5 text-[11px]">
+                      {(
+                        [
+                          ["all", "All Types"],
+                          ["answerable", "Answerable"],
+                          ["abstention", "Abstention"],
+                        ] as const
+                      ).map(([id, label]) => (
+                        <button
+                          key={id}
+                          type="button"
+                          onClick={() => setQueryTypeFilter(id)}
+                          className={`rounded-md px-2 py-1 font-medium transition ${
+                            queryTypeFilter === id
+                              ? "bg-amber-500/20 text-amber-200"
+                              : "text-slate-400 hover:text-slate-200"
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
                   <select
                     aria-label="Sort trials"
                     value={sortBy}
@@ -804,7 +853,14 @@ export function ResultsReportPage({ onOpenWorkbench }: ResultsReportPageProps) {
                               {run.suiteLabel}
                             </td>
                             <td className="max-w-md px-3 py-2.5 text-slate-100">
-                              <div className="line-clamp-2 leading-snug">{run.query}</div>
+                              <div className="line-clamp-2 leading-snug">
+                                {run.isAbstentionProbe && (
+                                  <span className="mr-1.5 inline-block rounded border border-amber-500/40 bg-amber-500/15 px-1 py-0.5 font-mono text-[10px] text-amber-200">
+                                    Abstention
+                                  </span>
+                                )}
+                                {run.query}
+                              </div>
                             </td>
                             <td className="whitespace-nowrap px-3 py-2.5 text-center">
                               <WinnerBadge

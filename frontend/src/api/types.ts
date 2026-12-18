@@ -240,7 +240,7 @@ export const RERANKER_MODELS: readonly RerankerModelOption[] = [
 ];
 
 export type ContextOrder = "relevance" | "document_order" | "lost_in_middle";
-export type EvalRubric = "standard" | "no_citations";
+export type EvalRubric = "standard" | "no_citations" | "abstention";
 
 export interface ModelCatalogItem {
   id: string;
@@ -292,6 +292,7 @@ export interface ArenaStreamRequest {
   temperature?: number;
   judge_model?: string | null;
   run_eval?: boolean;
+  expect_abstention?: boolean;
   config_a?: SidePipelineConfig | null;
   config_b?: SidePipelineConfig | null;
   batch_id?: string | null;
@@ -305,6 +306,7 @@ export interface ArenaRetrySideRequest {
   temperature?: number | null;
   judge_model?: string | null;
   run_eval?: boolean | null;
+  expect_abstention?: boolean | null;
   config?: SidePipelineConfig | null;
 }
 
@@ -385,6 +387,7 @@ export interface SideEvalScore {
   citation_accuracy: number;
   notes: string;
   citation_check: CitationCheckResult;
+  abstained?: boolean | null;
 }
 
 export interface ArenaEvalResult {

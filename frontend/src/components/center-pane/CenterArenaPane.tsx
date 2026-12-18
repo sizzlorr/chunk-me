@@ -623,6 +623,7 @@ export function CenterArenaPane({
       id: `${Date.now()}-${idx}`,
       query: item.question,
       expectedFacts: [],
+      expectAbstention: item.category === "abstention_probe",
       status: "pending",
     }));
     setBatchItems(nextItems);
@@ -718,6 +719,7 @@ export function CenterArenaPane({
       }
       const req: ArenaStreamRequest = {
         ...baseReq,
+        expect_abstention: Boolean(currentItem.expectAbstention),
         batch_id: batchId,
         batch_index: idx,
         batch_size: batchItemsRef.current.length,

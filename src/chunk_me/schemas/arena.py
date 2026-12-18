@@ -118,6 +118,7 @@ class ArenaStreamRequest(BaseModel):
     temperature: float = Field(default=0.2, ge=0.0, le=1.5)
     judge_model: str | None = Field(default=None, max_length=128)
     run_eval: bool = True
+    expect_abstention: bool = False
     config_a: SidePipelineConfig | None = None
     config_b: SidePipelineConfig | None = None
     batch_id: str | None = Field(default=None, max_length=64)
@@ -247,6 +248,7 @@ class ArenaRetrySideRequest(BaseModel):
     temperature: float | None = Field(default=None, ge=0.0, le=1.5)
     judge_model: str | None = Field(default=None, max_length=128)
     run_eval: bool | None = None
+    expect_abstention: bool | None = None
     config: SidePipelineConfig | None = None
 
     @model_validator(mode="after")

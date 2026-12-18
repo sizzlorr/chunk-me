@@ -275,8 +275,12 @@ export function EvalVerdictCard({
           scoreB={evalResult.side_b.faithfulness}
         />
         <ScoreMetricRow
-          label="Answer Relevancy"
-          tooltip="How directly and completely the reply answers your question."
+          label={evalResult.rubric === "abstention" ? "Abstention Accuracy" : "Answer Relevancy"}
+          tooltip={
+            evalResult.rubric === "abstention"
+              ? "How clearly the assistant refused an unanswerable query without hallucinating."
+              : "How directly and completely the reply answers your question."
+          }
           scoreA={evalResult.side_a.answer_relevancy}
           scoreB={evalResult.side_b.answer_relevancy}
         />
@@ -348,6 +352,17 @@ export function EvalVerdictCard({
             >
               <span className="cursor-help rounded border border-indigo-500/30 bg-indigo-500/10 px-1.5 py-0.5 text-[10px] font-medium text-indigo-200">
                 55/45 rubric
+              </span>
+            </Tooltip>
+          )}
+          {evalResult.rubric === "abstention" && (
+            <Tooltip
+              align="left"
+              position="top"
+              content="Graded as an unanswerable abstention probe: both faithful refusals tie without penalizing missing answers."
+            >
+              <span className="cursor-help rounded border border-amber-500/35 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-200">
+                Abstention rubric
               </span>
             </Tooltip>
           )}

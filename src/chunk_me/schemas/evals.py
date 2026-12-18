@@ -4,6 +4,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+EvalRubric = Literal["standard", "no_citations", "abstention"]
+
 
 class CitationCheckResult(BaseModel):
     """Deterministic audit of inline numeric citations ``[n]`` against retrieved chunks."""
@@ -28,6 +30,7 @@ class SideEvalScore(BaseModel):
     citation_accuracy: float = Field(ge=0.0, le=1.0)
     notes: str = Field(default="")
     citation_check: CitationCheckResult
+    abstained: bool | None = None
 
 
 class ArenaEvalResult(BaseModel):
@@ -43,4 +46,4 @@ class ArenaEvalResult(BaseModel):
     eval_ms: float = Field(ge=0.0)
     used_fallback: bool = False
     fallback_reason: str | None = None
-    rubric: Literal["standard", "no_citations"] = "standard"
+    rubric: EvalRubric = "standard"

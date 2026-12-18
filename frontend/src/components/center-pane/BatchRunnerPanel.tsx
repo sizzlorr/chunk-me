@@ -26,6 +26,7 @@ export interface BatchQueueItem {
   id: string;
   query: string;
   expectedFacts: string[];
+  expectAbstention?: boolean;
   status: BatchItemStatus;
   run?: ArenaRunRead;
   error?: string;
@@ -55,11 +56,16 @@ interface BatchRunnerPanelProps {
   onClose: () => void;
 }
 
-function makeBatchItem(query: string, expectedFacts: string[] = []): BatchQueueItem {
+function makeBatchItem(
+  query: string,
+  expectedFacts: string[] = [],
+  expectAbstention = false
+): BatchQueueItem {
   return {
     id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
     query: query.trim(),
     expectedFacts,
+    expectAbstention,
     status: "pending",
   };
 }
@@ -77,6 +83,7 @@ interface RawJsonCase {
   query: string;
   filename?: string;
   expectedFacts: string[];
+  expectAbstention: boolean;
 }
 
 function extractRawCases(parsed: unknown): RawJsonCase[] {
@@ -87,7 +94,7 @@ function extractRawCases(parsed: unknown): RawJsonCase[] {
     if (typeof entry === "string") {
       const q = entry.trim();
       if (q) {
-        extracted.push({ query: q, expectedFacts: [] });
+        extracted.push({ query: q, expectedFacts: [], expectAbstention: false });
       }
       continue;
     }
@@ -102,6 +109,8 @@ function extractRawCases(parsed: unknown): RawJsonCase[] {
         query: rawQuery,
         filename: rawFilename,
         expectedFacts: normalizeFacts(record.expected_facts),
+        expectAbstention:
+          record.expect_abstention === true || record.category === "abstention_probe",
       });
     }
   }
@@ -149,7 +158,7 @@ export function parseBatchJsonImport(
   }
 
   return {
-    items: capped.map((c) => makeBatchItem(c.query, c.expectedFacts)),
+    items: capped.map((c) => makeBatchItem(c.query, c.expectedFacts, c.expectAbstention)),
     notice,
   };
 }
@@ -196,6 +205,7 @@ export function BatchRunnerPanel({
   }, [externalItemsKey]);
 
   const factsAttachedCount = items.filter((item) => item.expectedFacts.length > 0).length;
+  const abstentionCount = items.filter((item) => Boolean(item.expectAbstention)).length;
   const completedCount = items.filter(
     (item) => item.status === "done" || item.status === "skipped"
   ).length;
@@ -206,28 +216,53 @@ export function BatchRunnerPanel({
     setImportError(null);
     setDraftText(raw);
 
-    const lines = raw
+    const parsedLines = raw
       .split(/\r?\n/)
       .map((line) => line.trim())
       .filter(Boolean)
-      .slice(0, MAX_BATCH_QUERIES);
+      .slice(0, MAX_BATCH_QUERIES)
+      .map((line) => {
+        const match = line.match(/^(.*?)\s*\[abstention\]\s*$/i);
+        if (match && match[1].trim()) {
+          return { query: match[1].trim(), taggedAbstention: true };
+        }
+        return { query: line, taggedAbstention: false };
+      });
 
-    const nextKey = lines.join("\n");
+    const nextKey = parsedLines.map((entry) => entry.query).join("\n");
     lastParsedKeyRef.current = nextKey;
     if (nextKey === externalItemsKey) {
       return;
     }
 
     const existingFactsByQuery = new Map<string, string[]>();
+    const existingAbstentionByQuery = new Map<string, boolean>();
     for (const prev of items) {
+      const key = prev.query.toLowerCase();
       if (prev.expectedFacts.length > 0) {
-        existingFactsByQuery.set(prev.query.toLowerCase(), prev.expectedFacts);
+        existingFactsByQuery.set(key, prev.expectedFacts);
+      }
+      if (prev.expectAbstention) {
+        existingAbstentionByQuery.set(key, true);
       }
     }
 
     onReplaceItems(
-      lines.map((line) =>
-        makeBatchItem(line, existingFactsByQuery.get(line.toLowerCase()) ?? [])
+      parsedLines.map(({ query, taggedAbstention }) => {
+        const key = query.toLowerCase();
+        return makeBatchItem(
+          query,
+          existingFactsByQuery.get(key) ?? [],
+          taggedAbstention || (existingAbstentionByQuery.get(key) ?? false)
+        );
+      })
+    );
+  }
+
+  function handleToggleAbstention(itemId: string) {
+    onReplaceItems(
+      items.map((item) =>
+        item.id === itemId ? { ...item, expectAbstention: !item.expectAbstention } : item
       )
     );
   }
@@ -272,6 +307,11 @@ export function BatchRunnerPanel({
           {factsAttachedCount > 0 && (
             <span className="rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-200">
               {factsAttachedCount} with expected_facts
+            </span>
+          )}
+          {abstentionCount > 0 && (
+            <span className="rounded-full border border-amber-500/35 bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-200">
+              {abstentionCount} abstention
             </span>
           )}
         </div>
@@ -354,6 +394,41 @@ export function BatchRunnerPanel({
             }
             className="w-full resize-y rounded-xl border border-slate-800 bg-slate-950 p-2.5 text-xs leading-relaxed text-slate-100 placeholder:text-slate-600 focus:border-indigo-500 focus:outline-none"
           />
+
+          {items.length > 0 && (
+            <div className="space-y-1 rounded-xl border border-slate-800/80 bg-slate-950/60 p-2">
+              <div className="flex items-center justify-between text-[11px] text-slate-400">
+                <span>Tag unanswerable queries as abstention probes (or append [abstention]):</span>
+                <span className="font-mono text-[10px] text-slate-500">
+                  {items.length - abstentionCount} answerable · {abstentionCount} abstention
+                </span>
+              </div>
+              <div className="flex max-h-24 flex-wrap gap-1.5 overflow-y-auto pt-0.5">
+                {items.map((item, idx) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    aria-pressed={Boolean(item.expectAbstention)}
+                    onClick={() => handleToggleAbstention(item.id)}
+                    title={item.query}
+                    className={`inline-flex max-w-[260px] items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] transition ${
+                      item.expectAbstention
+                        ? "border-amber-500/45 bg-amber-500/15 text-amber-200"
+                        : "border-slate-800 bg-slate-900/70 text-slate-400 hover:border-slate-700 hover:text-slate-200"
+                    }`}
+                  >
+                    <span className="font-mono text-[10px] opacity-75">#{idx + 1}</span>
+                    <span className="truncate">{item.query}</span>
+                    {item.expectAbstention && (
+                      <span className="shrink-0 font-mono text-[9px] uppercase text-amber-300">
+                        Abst
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-xs">
             <div className="flex flex-wrap items-center gap-3">
@@ -521,6 +596,11 @@ export function BatchRunnerPanel({
                   <span className="h-2 w-2 shrink-0 rounded-full bg-slate-700" />
                 )}
                 <span className="min-w-0 flex-1 truncate">{item.query}</span>
+                {item.expectAbstention && (
+                  <span className="shrink-0 rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] text-amber-200">
+                    Abstention
+                  </span>
+                )}
                 <span className="shrink-0 font-mono text-[10px] uppercase text-slate-500">
                   {item.status}
                 </span>

@@ -48,6 +48,9 @@ To evaluate any enhancement honestly against zero-magic defaults, ChunkMe provid
 | `strategy` | Chunking Strategy | `"recursive"` \| `"parent_child"` \| `"semantic"` \| `"markdown"` | `"recursive"` *(Clean Baseline)* | Discriminator selecting the chunker implementation. |
 | `contextual_prefix` | Contextual Prefix | `boolean` | `false` | When `true`, prepends `[Document \| Section]` metadata context to each passage before embedding/indexing. |
 | `embedding_provider` | Embedding Model | `"gemini"` \| `"openrouter"` | `"gemini"` | Selects 768-dim embedding model: **Gemini** (`gemini-embedding-001`) or **OpenRouter** (`openai/text-embedding-3-small`). |
+| `strip_headers_footers` | Strip Headers & Footers | `boolean` | `false` | *(PDFs with detected repeating margins)* Indexes the spatially cleaned `cleaned_raw_text` instead of raw text. Baseline default (`false`) is omitted from `compute_config_hash()`. |
+| `normalize_dot_leaders` | Normalize Dot Leaders | `boolean` | `false` | Collapses PDF table-of-contents / statistical dot-leader runs into `" \| "` at index time without mutating stored raw text. Omitted from `compute_config_hash()` when `false`. |
+| `table_format` | Table Format | `"markdown"` \| `"key_value"` | `"markdown"` | When `"key_value"`, stitches page-split Markdown pipe tables and serializes rows as `Table: <caption/section>\n- Col: Val` (retaining `raw_table_markdown` in metadata). Omitted from `compute_config_hash()` when `"markdown"`. |
 
 ---
 
@@ -227,9 +230,10 @@ Models allowed for `model_a`, `model_b`, and `judge_model` ([catalog.py](../src/
 | Feature / Parameter | Type & Constraints | Default | Behavior |
 | :--- | :--- | :--- | :--- |
 | `run_eval` (`Run AI Judge`) | `bool` | `true` | When `false`, skips LLM-as-a-Judge after streaming for fast latency-only benchmarking (`eval_result` stays `null`). |
-| `judge_model` | `string \| null` (from `MODEL_CATALOG`) | `gemini-3.5-flash-lite` | Grades Side A and Side B independently in parallel; `standard` rubric (`0.45*F + 0.35*R + 0.20*C`) or `no_citations` (`0.55*F + 0.45*R`). |
+| `expect_abstention` *(Abstention Probe)* | `bool` | `false` | Tags unanswerable queries to use `rubric="abstention"`: two faithful refusals tie at `Abstention Accuracy = 1.0`, hallucinations are capped/penalized, and `BatchScorecard` / `/results` report **Abstention Pass Rate** separately from answerable verdicts. |
+| `judge_model` | `string \| null` (from `MODEL_CATALOG`) | `gemini-3.5-flash-lite` | Grades Side A and Side B independently in parallel across `standard` (`0.45*F + 0.35*R + 0.20*C`), `no_citations` (`0.55*F + 0.45*R`), or `abstention` rubrics. |
 | `force_refresh` *(Suggest Questions)* | `bool` | `false` | Regenerates 5 stratified test questions (`24h` Redis cache when `false`). |
-| Batch Queue (`MAX_BATCH_QUERIES`) | `1..10` items | — | Accepts manual lines, AI suggestions, or imported `.json` (`[{ "query": "...", "filename"?: "...", "expected_facts"?: ["..."] }]`). |
+| Batch Queue (`MAX_BATCH_QUERIES`) | `1..10` items | — | Accepts manual lines (supports trailing `[abstention]` tag), AI suggestions (auto-tags `abstention_probe`), per-query Abstention toggles, or imported `.json` (`[{ "query": "...", "filename"?: "...", "expected_facts"?: ["..."], "expect_abstention"?: true, "category"?: "abstention_probe" }]`). |
 | Batch Pacing (`pacingSeconds`) | `0 \| 3 \| 6` seconds | — | Cooldown delay between sequential batch queries to stay within provider RPM limits. |
 
 ### 5 Synthetic Question Categories (`QuestionCategory`)
@@ -252,6 +256,7 @@ Use this section when designing controlled RAG hypotheses, writing synthetic tes
    - Comparing chunking parameters/strategies -> `strategy_comparison` (identical model & pipeline config; set `max_context_tokens` when comparing different `chunk_size`s to isolate chunk quality from total context volume).
    - Comparing retrieval/prompt knobs -> `ablation` (identical model & index).
 3. **Inspect `near_miss_chunks` and `RetrievalTelemetry` alongside Judge scores:** A wrong answer may be a *retrieval miss* (`sparse_candidates == 0`, relevant chunk stuck in `near_miss_chunks` with `rerank_cutoff` or `token_budget`), not an LLM failure.
+4. **Split answerable vs. abstention evaluations:** Always tag unanswerable `abstention_probe` queries with `expect_abstention=true` so faithful refusals are scored on **Abstention Pass Rate** without distorting answerable win/tie counts or mean relevancy.
 
 ### Hypothesis -> Config -> Question -> Signal Matrix
 

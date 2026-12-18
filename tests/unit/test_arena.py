@@ -2853,3 +2853,175 @@ def test_build_leaderboard_sql_uses_mode_bind_parameter() -> None:
     )
     assert sql.count("AND ar.mode = :mode") == 2
     assert "'{mode}'" not in sql
+
+
+async def test_arena_expect_abstention_tags_langfuse_and_persists_rubric() -> None:
+    """ArenaService forwards expect_abstention to Langfuse trace, evaluator, and retry_side."""
+    from chunk_me.services.evaluator import ArenaEvaluator
+
+    doc_id = uuid4()
+    idx_a = uuid4()
+    saved_runs: list[ArenaRun] = []
+    recorded_traces: list[dict[str, Any]] = []
+
+    class _SpySpan:
+        def update(self, **_kwargs: Any) -> None:
+            return None
+
+        def end(self) -> None:
+            return None
+
+    class _SpyTrace:
+        trace_id = "trace-abst-1"
+
+        def start_span(self, *_args: Any, **_kwargs: Any) -> _SpySpan:
+            return _SpySpan()
+
+        def start_generation(self, *_args: Any, **_kwargs: Any) -> _SpySpan:
+            return _SpySpan()
+
+        def score(self, **_kwargs: Any) -> None:
+            return None
+
+        def update(self, **_kwargs: Any) -> None:
+            return None
+
+        def end(self) -> None:
+            return None
+
+    class _SpyObservability:
+        def start_trace(
+            self,
+            *,
+            name: str,
+            session_id: str | None = None,
+            tags: list[str] | None = None,
+            metadata: dict[str, Any] | None = None,
+            input_data: Any = None,
+        ) -> _SpyTrace:
+            recorded_traces.append(
+                {
+                    "name": name,
+                    "session_id": session_id,
+                    "tags": list(tags or []),
+                    "metadata": dict(metadata or {}),
+                    "input": dict(input_data or {}),
+                }
+            )
+            return _SpyTrace()
+
+        async def resolve_trace_url(self, trace_id: str) -> str:
+            return f"https://langfuse.test/traces/{trace_id}"
+
+    class _AbstainingJudge:
+        async def generate_structured(
+            self,
+            *,
+            prompt: str,
+            system_prompt: str,
+            response_model: type[Any],
+            model: str | None = None,
+            temperature: float = 0.0,
+        ) -> Any:
+            _ = (prompt, temperature)
+            assert "ABSTENTION PROBE" in system_prompt
+            from chunk_me.services.llm.base import LLMResult
+
+            parsed = response_model.model_validate(
+                {
+                    "abstention": "full" if "(Side A" in prompt else "partial",
+                    "unsupported_claims": [],
+                    "missing_details": [],
+                    "notes": "Honestly abstained.",
+                    "faithfulness": 1.0,
+                    "answer_relevancy": 0.1 if "(Side A" in prompt else 0.45,
+                    "citation_accuracy": 1.0,
+                }
+            )
+            return LLMResult(
+                parsed=parsed,
+                raw_text=parsed.model_dump_json(),
+                model=model or "gemini-3.5-flash-lite",
+                input_tokens=50,
+                output_tokens=30,
+            )
+
+    retrieval = _FakeRetrievalService(
+        {idx_a: _sample_retrieval_response(doc_id, idx_a, "parent_child")}
+    )
+    provider = _FakeStreamingProvider(
+        {
+            "gemini-3.5-flash-lite": ["I do not have Texas data [1]."],
+            "openai/gpt-4.1-mini": ["Texas data is missing from the context [1]."],
+        }
+    )
+    service = ArenaService(
+        session_factory=_make_recording_session_factory(saved_runs),
+        retrieval_service=retrieval,  # type: ignore[arg-type]
+        providers={"gemini": provider, "openrouter": provider},
+        evaluator=ArenaEvaluator(llm_provider=_AbstainingJudge()),
+        observability=_SpyObservability(),  # type: ignore[arg-type]
+    )
+
+    req = ArenaStreamRequest(
+        document_id=doc_id,
+        mode="model_comparison",
+        query="What was the Texas unemployment rate?",
+        index_a_id=idx_a,
+        model_a="gemini-3.5-flash-lite",
+        model_b="openai/gpt-4.1-mini",
+        expect_abstention=True,
+    )
+    raw_frames = [frame async for frame in service.stream_run(req, session_id="sess-abst")]
+    parsed = _parse_sse_frames("".join(raw_frames))
+    eval_payload = next(payload for name, payload in parsed if name == "eval_result")
+    assert eval_payload["rubric"] == "abstention"
+    assert eval_payload["winner"] == "tie"
+    assert eval_payload["side_a"]["abstained"] is True
+    assert eval_payload["side_b"]["abstained"] is True
+    assert eval_payload["side_a"]["answer_relevancy"] == 1.0
+    assert eval_payload["side_b"]["answer_relevancy"] == 1.0
+
+    assert len(recorded_traces) == 1
+    assert "abstention_probe" in recorded_traces[0]["tags"]
+    assert recorded_traces[0]["metadata"]["expect_abstention"] is True
+    assert recorded_traces[0]["input"]["expect_abstention"] is True
+
+    # Retry side preserves expect_abstention from stored eval_result.rubric == "abstention"
+    stored_run = saved_runs[0]
+
+    class _RetrySession:
+        async def scalar(self, _stmt: Any) -> ArenaRun | None:
+            return stored_run
+
+        async def commit(self) -> None:
+            return None
+
+    @asynccontextmanager
+    async def _retry_session_factory() -> AsyncIterator[Any]:
+        yield _RetrySession()
+
+    retry_service = ArenaService(
+        session_factory=_retry_session_factory,  # type: ignore[arg-type]
+        retrieval_service=retrieval,  # type: ignore[arg-type]
+        providers={"gemini": provider, "openrouter": provider},
+        evaluator=ArenaEvaluator(llm_provider=_AbstainingJudge()),
+        observability=_SpyObservability(),  # type: ignore[arg-type]
+    )
+    retry_frames = [
+        frame
+        async for frame in retry_service.stream_retry_side(
+            run_id=stored_run.id,
+            request=ArenaRetrySideRequest(side="b"),
+            session_id="sess-abst",
+        )
+    ]
+    retry_eval = next(
+        payload
+        for name, payload in _parse_sse_frames("".join(retry_frames))
+        if name == "eval_result"
+    )
+    assert retry_eval["rubric"] == "abstention"
+    assert retry_eval["winner"] == "tie"
+    assert "abstention_probe" in recorded_traces[1]["tags"]
+    assert recorded_traces[1]["metadata"]["expect_abstention"] is True
