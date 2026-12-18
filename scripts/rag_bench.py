@@ -12,10 +12,9 @@ from chunk_me.bench.client import (
     BenchClientError,
     BenchEnvSettings,
     RagBenchClient,
-    estimate_dry_run,
-    load_runs_from_experiment_dir,
-    merge_suggested_questions,
 )
+from chunk_me.bench.estimator import estimate_dry_run
+from chunk_me.bench.runner import load_runs_from_experiment_dir, merge_suggested_questions
 from chunk_me.bench.schemas import (
     BenchmarkQuestion,
     ExperimentConfig,

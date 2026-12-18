@@ -21,7 +21,10 @@ from chunk_me.bench.client import (
     merge_suggested_questions,
     resolve_passcode,
 )
+from chunk_me.bench.estimator import select_batches
 from chunk_me.bench.schemas import BenchmarkQuestion, ExperimentConfig, QuestionSet
+from chunk_me.bench.sse import SseRunAccumulator, consume_sse_lines
+from chunk_me.schemas.arena import ArenaStreamRequest
 from chunk_me.schemas.chunking import RecursiveConfig, compute_config_hash
 
 
@@ -1183,3 +1186,44 @@ async def test_client_shared_retrieval_sse_errors_stream_retries_and_demo_guard(
         # 4. Read-only demo document refuses missing index creation
         with pytest.raises(BenchClientError, match="read-only"):
             await client.ensure_indexes(doc_id, cfg.shared.indexes)
+
+
+def test_select_batches_filters_and_rejects_unknown_ids(tmp_path: Path) -> None:
+    cfg, _ = _sample_experiment(tmp_path, doc_id=uuid4())
+    selected = select_batches(cfg, ["b1"])
+    assert [batch.batch_id for batch in selected] == ["b1"]
+
+    with pytest.raises(KeyError, match="missing-batch"):
+        select_batches(cfg, ["missing-batch"])
+
+
+async def test_consume_sse_lines_builds_run_from_split_frames() -> None:
+    doc_id = uuid4()
+    idx_id = uuid4()
+    run_id = uuid4()
+    req = ArenaStreamRequest(
+        document_id=doc_id,
+        mode="ablation",
+        query="What is the default chunk size?",
+        index_a_id=idx_id,
+        model_a="gemini-3.5-flash-lite",
+    )
+    raw_sse = _make_sse_body(
+        run_id=run_id,
+        doc_id=doc_id,
+        index_id=idx_id,
+        query=req.query,
+    ).decode("utf-8")
+
+    async def _line_iter() -> Any:
+        yield ": heartbeat"
+        for line in raw_sse.splitlines():
+            yield line
+
+    acc = SseRunAccumulator(req)
+    await consume_sse_lines(_line_iter(), acc)
+    run = acc.to_arena_run_read()
+    assert run.id == run_id
+    assert run.response_a == "Chunk size is 512 [1]."
+    assert run.response_b == "Default chunk size is 512 tokens [1]."
+    assert run.langfuse_trace_id == "trace-123"
