@@ -22,6 +22,7 @@ import type {
   DocumentSummary,
   ModelCatalogItem,
   QuestionCategory,
+  SessionRole,
   SidePipelineConfig,
   SuggestQuestionsResponse,
 } from "../../api/types";
@@ -38,6 +39,7 @@ import {
 import { BatchScorecard } from "./BatchScorecard";
 import { resolveModelDisplay } from "./ModelSelect";
 import { PipelineConfigDrawer } from "./PipelineConfigDrawer";
+import { SaveBenchmarkReportModal } from "./SaveBenchmarkReportModal";
 import { useArenaStream } from "./useArenaStream";
 
 const ARENA_PAGE_SIZE = 10;
@@ -96,6 +98,7 @@ type PendingArenaConfirm =
 interface CenterArenaPaneProps {
   selectedDocument: DocumentSummary | null;
   selectedRunId?: string | null;
+  authRole?: SessionRole;
   openDrawer: ArenaOpenDrawer;
   onOpenDrawerChange: Dispatch<SetStateAction<ArenaOpenDrawer>>;
   onSelectRun?: (runId: string | null) => void;
@@ -106,17 +109,20 @@ interface CenterArenaPaneProps {
     evaluating: boolean
   ) => void;
   onSelectCitation?: (preview: ActiveCitationPreview | null) => void;
+  onOpenResultReport?: (idOrSlug: string) => void;
 }
 
 export function CenterArenaPane({
   selectedDocument,
   selectedRunId = null,
+  authRole = "demo",
   openDrawer,
   onOpenDrawerChange: setOpenDrawer,
   onSelectRun,
   onOpenTelemetry,
   onRunsChange,
   onSelectCitation,
+  onOpenResultReport,
 }: CenterArenaPaneProps) {
   const [models, setModels] = useState<ModelCatalogItem[]>([]);
   const [runs, setRuns] = useState<ArenaRunRead[]>([]);
@@ -148,6 +154,7 @@ export function CenterArenaPane({
   const [batchCountdown, setBatchCountdown] = useState<number | null>(null);
   const [batchPauseReason, setBatchPauseReason] = useState<string | null>(null);
   const [scorecardVisible, setScorecardVisible] = useState(false);
+  const [saveReportOpen, setSaveReportOpen] = useState(false);
 
   const [suggestionsByDoc, setSuggestionsByDoc] = useState<
     Record<string, SuggestQuestionsResponse>
@@ -404,6 +411,7 @@ export function CenterArenaPane({
     setBatchCountdown(null);
     setBatchPauseReason(null);
     setScorecardVisible(false);
+    setSaveReportOpen(false);
     setOpenDrawer((prev) => (prev === "batch" ? "none" : prev));
     setSuggestionsOpen(false);
     setSuggestError(null);
@@ -1143,6 +1151,16 @@ export function CenterArenaPane({
       : batchItems.length > 0
         ? String(batchItems.length)
         : null;
+  const completedBatchItems = batchItems.filter(
+    (item) => item.status === "done" && item.run !== undefined
+  );
+
+  function openSaveReportModal() {
+    if (!selectedDocument || completedBatchItems.length === 0) {
+      return;
+    }
+    setSaveReportOpen(true);
+  }
 
   return (
     <section className="flex h-full min-h-0 flex-col border-b border-slate-800/80 bg-slate-950 lg:border-b-0">
@@ -1285,6 +1303,7 @@ export function CenterArenaPane({
                     onResumeBatch={handleResumeBatch}
                     onSkipCurrent={handleSkipCurrentBatchItem}
                     onStopBatch={handleStopBatch}
+                    onOpenSaveReport={openSaveReportModal}
                     onClose={() => setOpenDrawer((prev) => (prev === "batch" ? "none" : prev))}
                   />
                 )}
@@ -1328,6 +1347,7 @@ export function CenterArenaPane({
             batchStatus={batchStatus}
             selectedRunId={selectedRunId}
             onSelectRun={handleSelectBatchRun}
+            onOpenSaveReport={openSaveReportModal}
             onDismiss={() => setScorecardVisible(false)}
           />
         )}
@@ -1651,6 +1671,23 @@ export function CenterArenaPane({
           }
           setPendingConfirm(null);
         }}
+      />
+
+      <SaveBenchmarkReportModal
+        open={saveReportOpen}
+        documentId={selectedDocument.id}
+        documentFilename={selectedDocument.filename}
+        mode={mode}
+        sideALabel={sideALabel}
+        sideBLabel={sideBLabel}
+        modelA={modelA}
+        modelB={modelB}
+        judgeModel={judgeModel}
+        runEval={runEval}
+        authRole={authRole}
+        completedItems={completedBatchItems}
+        onClose={() => setSaveReportOpen(false)}
+        onOpenResultReport={onOpenResultReport}
       />
     </section>
   );

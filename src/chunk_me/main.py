@@ -5,6 +5,7 @@ import contextlib
 import html
 import json
 import re
+import urllib.parse
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -38,6 +39,11 @@ from chunk_me.core.logging import configure_logging, get_logger
 from chunk_me.core.rate_limit import is_trusted_proxy
 from chunk_me.core.redis import create_redis_client
 from chunk_me.observability import ObservabilityClient
+from chunk_me.schemas.results import (
+    MAX_EXPERIMENT_META_BYTES,
+    MAX_REPORT_PAYLOAD_BYTES,
+    SLUG_PATTERN,
+)
 from chunk_me.services.arena import ArenaService
 from chunk_me.services.embeddings import GeminiEmbeddingService, OpenRouterEmbeddingService
 from chunk_me.services.evaluator import ArenaEvaluator
@@ -347,6 +353,45 @@ def _apply_security_headers(
         response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
 
 
+def _check_post_body_limit(
+    request: Request,
+    settings: Settings,
+    request_id: str,
+) -> JSONResponse | None:
+    if request.method != "POST":
+        return None
+    active_settings = cast(Settings, request.app.state.settings)
+    limits: dict[str, tuple[int, str]] = {
+        "/api/v1/documents/upload": (
+            active_settings.max_upload_bytes + 1_048_576,
+            (
+                "Request body exceeds maximum allowed limit "
+                f"({active_settings.max_upload_bytes} bytes)."
+            ),
+        ),
+        "/api/v1/results": (
+            MAX_REPORT_PAYLOAD_BYTES + MAX_EXPERIMENT_META_BYTES,
+            "Benchmark report payload exceeds the 10 MiB limit.",
+        ),
+    }
+    rule = limits.get(request.url.path)
+    if rule is None:
+        return None
+    raw_content_length = request.headers.get("content-length")
+    if raw_content_length is None:
+        return None
+    try:
+        content_length = int(raw_content_length)
+    except ValueError:
+        content_length = -1
+    max_bytes, detail = rule
+    if content_length <= max_bytes:
+        return None
+    early_response = JSONResponse(status_code=413, content={"detail": detail})
+    _apply_security_headers(early_response, settings, request_id, request.url.path)
+    return early_response
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     """Create and configure the ChunkMe FastAPI application."""
     resolved_settings = settings or get_settings()
@@ -388,31 +433,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             path=request.url.path,
         )
         try:
-            if request.method == "POST" and request.url.path == "/api/v1/documents/upload":
-                raw_content_length = request.headers.get("content-length")
-                if raw_content_length is not None:
-                    try:
-                        content_length = int(raw_content_length)
-                    except ValueError:
-                        content_length = -1
-                    active_settings = cast(Settings, request.app.state.settings)
-                    if content_length > active_settings.max_upload_bytes + 1_048_576:
-                        early_response = JSONResponse(
-                            status_code=413,
-                            content={
-                                "detail": (
-                                    "Request body exceeds maximum allowed limit "
-                                    f"({active_settings.max_upload_bytes} bytes)."
-                                )
-                            },
-                        )
-                        _apply_security_headers(
-                            early_response,
-                            resolved_settings,
-                            request_id,
-                            request.url.path,
-                        )
-                        return early_response
+            early_response = _check_post_body_limit(request, resolved_settings, request_id)
+            if early_response is not None:
+                return early_response
             response = await call_next(request)
             _apply_security_headers(
                 response,
@@ -500,6 +523,30 @@ def _render_seo_meta_block(path: str, origin: str) -> str:
         image_url = f"{origin}/og-results.png"
         image_alt = "ChunkMe Controlled RAG Chunking Strategy Benchmark Results"
         ld_payload: dict[str, str] = {
+            "@context": "https://schema.org",
+            "@type": "TechArticle",
+            "headline": title,
+            "description": description,
+            "url": canonical_url,
+            "image": image_url,
+        }
+    elif clean_path.startswith("/results/"):
+        report_ref = clean_path.removeprefix("/results/").strip("/")
+        safe_ref = urllib.parse.quote(report_ref, safe="-_")
+        title = (
+            f"Benchmark Report: {report_ref} — ChunkMe"
+            if SLUG_PATTERN.match(report_ref)
+            else "Benchmark Report — ChunkMe"
+        )
+        description = (
+            "Persisted ChunkMe RAG benchmark report with stage latency, cost Pareto, "
+            "failure taxonomy, and retrieved chunk / near-miss drill-down."
+        )
+        og_type = "article"
+        canonical_url = f"{origin}/results/{safe_ref}"
+        image_url = f"{origin}/og-results.png"
+        image_alt = "ChunkMe Persisted RAG Benchmark Report"
+        ld_payload = {
             "@context": "https://schema.org",
             "@type": "TechArticle",
             "headline": title,

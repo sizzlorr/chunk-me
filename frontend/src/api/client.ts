@@ -2,6 +2,10 @@ import type {
   AdminUsageResponse,
   ArenaBenchmarksResponse,
   ArenaRunRead,
+  BenchmarkReportCreate,
+  BenchmarkReportDetail,
+  BenchmarkReportSummary,
+  BenchmarkReportUpdate,
   ChunkingConfig,
   DocumentSummary,
   IndexJobStatus,
@@ -116,6 +120,35 @@ async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
     if (response.status === 401 && auth && unauthorizedHandler) {
       unauthorizedHandler();
     }
+    throw new ApiError(response.status, await parseErrorDetail(response));
+  }
+  if (response.status === 204) {
+    return undefined as T;
+  }
+  return (await response.json()) as T;
+}
+
+async function apiFetchOptionalAuth<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const auth = loadStoredAuth();
+  const headers = new Headers(init.headers);
+  const sentAuth = Boolean(auth && !headers.has("Authorization"));
+  if (auth && !headers.has("Authorization")) {
+    headers.set("Authorization", `Bearer ${auth.token}`);
+  }
+  if (!(init.body instanceof FormData) && init.body && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+
+  let response = await fetch(path, { ...init, headers });
+  if (response.status === 401 && sentAuth) {
+    if (unauthorizedHandler) {
+      unauthorizedHandler();
+    }
+    const anonymousHeaders = new Headers(init.headers);
+    anonymousHeaders.delete("Authorization");
+    response = await fetch(path, { ...init, headers: anonymousHeaders });
+  }
+  if (!response.ok) {
     throw new ApiError(response.status, await parseErrorDetail(response));
   }
   if (response.status === 204) {
@@ -243,5 +276,43 @@ export const apiClient = {
 
   async getAdminUsage(): Promise<AdminUsageResponse> {
     return apiFetch<AdminUsageResponse>("/api/v1/admin/usage");
+  },
+
+  async listResults(limit = 50): Promise<BenchmarkReportSummary[]> {
+    return apiFetchOptionalAuth<BenchmarkReportSummary[]>(
+      `/api/v1/results?limit=${encodeURIComponent(String(limit))}`
+    );
+  },
+
+  async getResult(idOrSlug: string): Promise<BenchmarkReportDetail> {
+    return apiFetchOptionalAuth<BenchmarkReportDetail>(
+      `/api/v1/results/${encodeURIComponent(idOrSlug)}`
+    );
+  },
+
+  async createResult(body: BenchmarkReportCreate): Promise<BenchmarkReportDetail> {
+    return apiFetch<BenchmarkReportDetail>("/api/v1/results", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  },
+
+  async updateResult(
+    idOrSlug: string,
+    body: BenchmarkReportUpdate
+  ): Promise<BenchmarkReportDetail> {
+    return apiFetch<BenchmarkReportDetail>(
+      `/api/v1/results/${encodeURIComponent(idOrSlug)}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(body),
+      }
+    );
+  },
+
+  async deleteResult(idOrSlug: string): Promise<void> {
+    await apiFetch<void>(`/api/v1/results/${encodeURIComponent(idOrSlug)}`, {
+      method: "DELETE",
+    });
   },
 };

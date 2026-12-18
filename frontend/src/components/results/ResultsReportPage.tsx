@@ -2,18 +2,22 @@ import {
   ArrowLeft,
   Award,
   BarChart3,
-  ChevronDown,
+  Check,
   Download,
   FileJson2,
+  FolderOpen,
+  Globe,
+  Link2,
   Loader2,
+  Lock,
+  Pencil,
   RotateCcw,
   Scale,
-  Search,
   Timer,
+  Trash2,
   Upload,
 } from "lucide-react";
 import {
-  Fragment,
   useCallback,
   useEffect,
   useMemo,
@@ -22,20 +26,28 @@ import {
   type ChangeEvent,
   type DragEvent,
 } from "react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { apiClient, type StoredAuth } from "../../api/client";
+import type { BenchmarkReportDetail, BenchmarkReportSummary } from "../../api/types";
 import { formatDurationMs } from "../../utils/format";
+import { ConfirmModal } from "../ui/ConfirmModal";
+import { copyText } from "../ui/CopyButton";
+import { ReportConclusionsCard } from "./ReportConclusionsCard";
 import {
-  SafeMarkdownImage,
-  SafeMarkdownLink,
-  safeMarkdownUrlTransform,
-} from "../../utils/safeMarkdown";
-import {
+  FailureTaxonomyChart,
+  QualityCostParetoChart,
   QuerySuiteHeatmap,
+  StageLatencyChart,
   SuiteLatencyChart,
   SuiteQualityChart,
   SuiteVerdictChart,
 } from "./ResultsCharts";
+import { SavedReportsDirectory } from "./SavedReportsDirectory";
+import {
+  TrialInspectorTable,
+  type QueryTypeFilter,
+  type SortKey,
+  type WinnerFilter,
+} from "./TrialInspectorTable";
 import {
   buildCsvExport,
   parseResultsPayload,
@@ -47,72 +59,33 @@ import {
 const MAX_RESULTS_JSON_BYTES = 10 * 1024 * 1024;
 
 interface ResultsReportPageProps {
+  reportIdOrSlug: string | null;
+  auth: StoredAuth | null;
+  onNavigate: (to: string) => void;
   onOpenWorkbench: () => void;
 }
-
-type SortKey = "default" | "relevancy_gap" | "latency" | "cost";
-type WinnerFilter = "all" | "a" | "tie" | "b";
-type QueryTypeFilter = "all" | "answerable" | "abstention";
 
 function pct(value: number | null): string {
   return value === null ? "—" : `${(value * 100).toFixed(1)}%`;
 }
 
-function pctInt(value: number | null): string {
-  return value === null ? "—" : `${Math.round(value * 100)}%`;
-}
-
-function WinnerBadge({
-  winner,
-  sideALabel,
-  sideBLabel,
-}: {
-  winner: "a" | "b" | "tie" | null;
-  sideALabel: string;
-  sideBLabel: string;
-}) {
-  const firstWordA = sideALabel.split(" ")[0];
-  const firstWordB = sideBLabel.split(" ")[0];
-  const sharesFirstWord = Boolean(firstWordA && firstWordA === firstWordB);
-
-  if (winner === "a") {
-    const text = sharesFirstWord ? "Side A" : `${firstWordA} (A)`;
-    return (
-      <span
-        title={sideALabel}
-        className="inline-flex max-w-[140px] items-center gap-1 truncate rounded-full border border-cyan-500/40 bg-cyan-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-cyan-200"
-      >
-        {text}
-      </span>
-    );
-  }
-  if (winner === "b") {
-    const text = sharesFirstWord ? "Side B" : `${firstWordB} (B)`;
-    return (
-      <span
-        title={sideBLabel}
-        className="inline-flex max-w-[140px] items-center gap-1 truncate rounded-full border border-indigo-500/40 bg-indigo-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-indigo-200"
-      >
-        {text}
-      </span>
-    );
-  }
-  if (winner === "tie") {
-    return (
-      <span className="inline-flex items-center rounded-full border border-slate-700 bg-slate-800/80 px-2 py-0.5 font-mono text-[11px] font-medium text-slate-300">
-        Tie
-      </span>
-    );
-  }
-  return <span className="text-xs text-slate-500">—</span>;
-}
-
-export function ResultsReportPage({ onOpenWorkbench }: ResultsReportPageProps) {
+export function ResultsReportPage({
+  reportIdOrSlug,
+  auth,
+  onNavigate,
+  onOpenWorkbench,
+}: ResultsReportPageProps) {
   const [dataset, setDataset] = useState<ParsedResultsDataset | null>(null);
+  const [reportDetail, setReportDetail] = useState<BenchmarkReportDetail | null>(null);
+  const [savedReports, setSavedReports] = useState<BenchmarkReportSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [isCustomDataset, setIsCustomDataset] = useState(false);
   const [draggingJson, setDraggingJson] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
+  const [editingReport, setEditingReport] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [deletingReport, setDeletingReport] = useState(false);
 
   const [sideALabel, setSideALabel] = useState("Recursive (fixed-window)");
   const [sideBLabel, setSideBLabel] = useState("Markdown Header");
@@ -126,35 +99,89 @@ export function ResultsReportPage({ onOpenWorkbench }: ResultsReportPageProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const dragDepthRef = useRef(0);
 
-  const loadDefaultDataset = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const response = await fetch("/data/results.json");
-      if (!response.ok) {
-        throw new Error(`HTTP ${response.status} loading default benchmark results.`);
-      }
-      const raw: unknown = await response.json();
-      const parsed = parseResultsPayload(raw, "data-tests/results.json");
-      setDataset(parsed);
-      setSideALabel(parsed.defaultSideALabel);
-      setSideBLabel(parsed.defaultSideBLabel);
-      setActiveSuiteKey("all");
-      setWinnerFilter("all");
-      setQueryTypeFilter("all");
-      setSearchQuery("");
-      setExpandedRunId(null);
-      setIsCustomDataset(false);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load benchmark results.");
-    } finally {
-      setLoading(false);
-    }
+  const resetTableControls = useCallback(() => {
+    setActiveSuiteKey("all");
+    setWinnerFilter("all");
+    setQueryTypeFilter("all");
+    setSearchQuery("");
+    setExpandedRunId(null);
   }, []);
 
+  const loadDirectoryView = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    setReportDetail(null);
+    setEditingReport(false);
+    const [showcaseResult, savedResult] = await Promise.allSettled([
+      fetch("/data/results.json").then(async (response) => {
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status} loading default benchmark results.`);
+        }
+        return (await response.json()) as unknown;
+      }),
+      apiClient.listResults(50),
+    ]);
+
+    if (savedResult.status === "fulfilled") {
+      setSavedReports(savedResult.value);
+    } else {
+      setSavedReports([]);
+    }
+
+    if (showcaseResult.status === "fulfilled") {
+      try {
+        const parsed = parseResultsPayload(showcaseResult.value, "data-tests/results.json");
+        setDataset(parsed);
+        setSideALabel(parsed.defaultSideALabel);
+        setSideBLabel(parsed.defaultSideBLabel);
+        resetTableControls();
+        setIsCustomDataset(false);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Failed to parse benchmark results.");
+      }
+    } else {
+      const reason = showcaseResult.reason;
+      setError(reason instanceof Error ? reason.message : "Failed to load benchmark results.");
+    }
+    setLoading(false);
+  }, [resetTableControls]);
+
+  const loadReportDetail = useCallback(
+    async (idOrSlug: string) => {
+      setLoading(true);
+      setError(null);
+      setDataset(null);
+      setReportDetail(null);
+      setEditingReport(false);
+      try {
+        const detail = await apiClient.getResult(idOrSlug);
+        const parsed = parseResultsPayload(
+          detail.payload,
+          detail.slug ? `/results/${detail.slug}` : detail.document_filename
+        );
+        setReportDetail(detail);
+        setDataset(parsed);
+        setSideALabel(parsed.defaultSideALabel);
+        setSideBLabel(parsed.defaultSideBLabel);
+        resetTableControls();
+        setIsCustomDataset(false);
+        document.title = `${detail.title} — ChunkMe`;
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Benchmark report could not be loaded.");
+      } finally {
+        setLoading(false);
+      }
+    },
+    [resetTableControls]
+  );
+
   useEffect(() => {
-    void loadDefaultDataset();
-  }, [loadDefaultDataset]);
+    if (reportIdOrSlug) {
+      void loadReportDetail(reportIdOrSlug);
+    } else {
+      void loadDirectoryView();
+    }
+  }, [loadDirectoryView, loadReportDetail, reportIdOrSlug]);
 
   async function loadJsonFile(file: File) {
     setError(null);
@@ -166,14 +193,11 @@ export function ResultsReportPage({ onOpenWorkbench }: ResultsReportPageProps) {
       const text = await file.text();
       const raw: unknown = JSON.parse(text);
       const parsed = parseResultsPayload(raw, file.name);
+      setReportDetail(null);
       setDataset(parsed);
       setSideALabel(parsed.defaultSideALabel);
       setSideBLabel(parsed.defaultSideBLabel);
-      setActiveSuiteKey("all");
-      setWinnerFilter("all");
-      setQueryTypeFilter("all");
-      setSearchQuery("");
-      setExpandedRunId(null);
+      resetTableControls();
       setIsCustomDataset(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not parse uploaded JSON file.");
@@ -189,7 +213,7 @@ export function ResultsReportPage({ onOpenWorkbench }: ResultsReportPageProps) {
   }
 
   function handleDragEnter(event: DragEvent<HTMLDivElement>) {
-    if (!Array.from(event.dataTransfer.types).includes("Files")) {
+    if (reportIdOrSlug !== null || !Array.from(event.dataTransfer.types).includes("Files")) {
       return;
     }
     event.preventDefault();
@@ -198,13 +222,13 @@ export function ResultsReportPage({ onOpenWorkbench }: ResultsReportPageProps) {
   }
 
   function handleDragOver(event: DragEvent<HTMLDivElement>) {
-    if (Array.from(event.dataTransfer.types).includes("Files")) {
+    if (reportIdOrSlug === null && Array.from(event.dataTransfer.types).includes("Files")) {
       event.preventDefault();
     }
   }
 
   function handleDragLeave(event: DragEvent<HTMLDivElement>) {
-    if (!Array.from(event.dataTransfer.types).includes("Files")) {
+    if (reportIdOrSlug !== null || !Array.from(event.dataTransfer.types).includes("Files")) {
       return;
     }
     event.preventDefault();
@@ -215,7 +239,7 @@ export function ResultsReportPage({ onOpenWorkbench }: ResultsReportPageProps) {
   }
 
   function handleDrop(event: DragEvent<HTMLDivElement>) {
-    if (!Array.from(event.dataTransfer.types).includes("Files")) {
+    if (reportIdOrSlug !== null || !Array.from(event.dataTransfer.types).includes("Files")) {
       return;
     }
     event.preventDefault();
@@ -320,6 +344,36 @@ export function ResultsReportPage({ onOpenWorkbench }: ResultsReportPageProps) {
     URL.revokeObjectURL(url);
   }
 
+  async function handleCopyShareLink() {
+    const ok = await copyText(window.location.href);
+    if (ok) {
+      setCopiedLink(true);
+      window.setTimeout(() => setCopiedLink(false), 1500);
+    }
+  }
+
+  async function handleConfirmDeleteReport() {
+    if (!reportDetail) {
+      return;
+    }
+    setDeletingReport(true);
+    try {
+      await apiClient.deleteResult(reportDetail.slug ?? reportDetail.id);
+      setConfirmDeleteOpen(false);
+      onNavigate("/results");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to delete benchmark report.");
+      setConfirmDeleteOpen(false);
+    } finally {
+      setDeletingReport(false);
+    }
+  }
+
+  const canManageReport = Boolean(
+    reportDetail && (reportDetail.is_owner || auth?.role === "admin")
+  );
+  const activeTaxonomy = reportDetail?.failure_taxonomy ?? dataset?.failureTaxonomy ?? null;
+
   return (
     <div
       onDragEnter={handleDragEnter}
@@ -340,7 +394,7 @@ export function ResultsReportPage({ onOpenWorkbench }: ResultsReportPageProps) {
         <div className="pointer-events-none fixed inset-4 z-50 flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-cyan-400 bg-slate-950/85 backdrop-blur-sm">
           <FileJson2 className="h-10 w-10 text-cyan-400" />
           <p className="text-base font-semibold text-cyan-100">
-            Drop Langfuse or Batch Scorecard JSON to visualize
+            Drop Benchmark Report, Langfuse, or Batch Scorecard JSON to visualize
           </p>
           <p className="text-xs text-slate-400">
             Processed 100% client-side in your browser
@@ -361,23 +415,74 @@ export function ResultsReportPage({ onOpenWorkbench }: ResultsReportPageProps) {
               <span>Workbench</span>
             </button>
 
+            {reportIdOrSlug !== null && (
+              <button
+                type="button"
+                onClick={() => onNavigate("/results")}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-300 transition hover:border-indigo-500/45 hover:text-indigo-200"
+              >
+                <FolderOpen className="h-3.5 w-3.5" />
+                <span>All Results</span>
+              </button>
+            )}
+
             <div className="flex items-center gap-2">
               <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-indigo-500/35 bg-indigo-500/15 text-indigo-300">
                 <BarChart3 className="h-4 w-4" />
               </span>
               <div>
-                <h1 className="text-sm font-bold tracking-tight text-slate-100 sm:text-base">
-                  ChunkMe Experiment Results
-                </h1>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h1 className="text-sm font-bold tracking-tight text-slate-100 sm:text-base">
+                    {reportDetail
+                      ? reportDetail.title
+                      : reportIdOrSlug !== null
+                        ? "Benchmark Report"
+                        : "ChunkMe Experiment Results"}
+                  </h1>
+                  {reportDetail && (
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                        reportDetail.is_public
+                          ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-200"
+                          : "border-slate-700 bg-slate-900 text-slate-300"
+                      }`}
+                    >
+                      {reportDetail.is_public ? (
+                        <Globe className="h-2.5 w-2.5" />
+                      ) : (
+                        <Lock className="h-2.5 w-2.5" />
+                      )}
+                      <span>{reportDetail.is_public ? "Public" : "Private"}</span>
+                    </span>
+                  )}
+                </div>
                 <p className="text-[11px] text-slate-400">
-                  Source:{" "}
-                  <span className="font-mono text-slate-300">
-                    {dataset?.sourceLabel ?? "data-tests/results.json"}
-                  </span>
+                  {reportDetail ? (
+                    <>
+                      Doc:{" "}
+                      <span className="font-mono text-slate-300">
+                        {reportDetail.document_filename}
+                      </span>
+                    </>
+                  ) : reportIdOrSlug !== null ? (
+                    <>
+                      Report:{" "}
+                      <span className="font-mono text-slate-300">{reportIdOrSlug}</span>
+                    </>
+                  ) : (
+                    <>
+                      Source:{" "}
+                      <span className="font-mono text-slate-300">
+                        {dataset?.sourceLabel ?? "data-tests/results.json"}
+                      </span>
+                    </>
+                  )}
                   {dataset?.modelsUsed.length ? (
                     <>
                       {" · Model: "}
-                      <span className="font-mono text-cyan-300">{dataset.modelsUsed.join(", ")}</span>
+                      <span className="font-mono text-cyan-300">
+                        {dataset.modelsUsed.join(", ")}
+                      </span>
                     </>
                   ) : null}
                   {dataset?.judgeModels.length ? (
@@ -394,23 +499,66 @@ export function ResultsReportPage({ onOpenWorkbench }: ResultsReportPageProps) {
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-xs">
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 font-medium text-slate-200 transition hover:border-indigo-500/50 hover:text-indigo-200"
-            >
-              <Upload className="h-3.5 w-3.5 text-indigo-400" />
-              <span>Load JSON</span>
-            </button>
-            {isCustomDataset && (
+            {reportDetail && (
               <button
                 type="button"
-                onClick={() => void loadDefaultDataset()}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 font-medium text-slate-300 transition hover:border-slate-700 hover:text-white"
+                onClick={() => void handleCopyShareLink()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 font-medium text-slate-200 transition hover:border-cyan-500/45 hover:text-cyan-200"
               >
-                <RotateCcw className="h-3.5 w-3.5" />
-                <span>Reset Default</span>
+                {copiedLink ? (
+                  <>
+                    <Check className="h-3.5 w-3.5 text-emerald-400" />
+                    <span className="text-emerald-300">Copied Link</span>
+                  </>
+                ) : (
+                  <>
+                    <Link2 className="h-3.5 w-3.5 text-cyan-400" />
+                    <span>Copy Link</span>
+                  </>
+                )}
               </button>
+            )}
+            {canManageReport && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setEditingReport((prev) => !prev)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 font-medium text-slate-200 transition hover:border-indigo-500/50 hover:text-indigo-200"
+                >
+                  <Pencil className="h-3.5 w-3.5 text-indigo-400" />
+                  <span>{editingReport ? "Close Editor" : "Edit Report"}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeleteOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/35 bg-rose-500/10 px-3 py-1.5 font-medium text-rose-200 transition hover:bg-rose-500/20"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>Delete</span>
+                </button>
+              </>
+            )}
+            {!reportIdOrSlug && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 font-medium text-slate-200 transition hover:border-indigo-500/50 hover:text-indigo-200"
+                >
+                  <Upload className="h-3.5 w-3.5 text-indigo-400" />
+                  <span>Load JSON</span>
+                </button>
+                {isCustomDataset && (
+                  <button
+                    type="button"
+                    onClick={() => void loadDirectoryView()}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 font-medium text-slate-300 transition hover:border-slate-700 hover:text-white"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    <span>Reset Default</span>
+                  </button>
+                )}
+              </>
             )}
             <button
               type="button"
@@ -429,10 +577,40 @@ export function ResultsReportPage({ onOpenWorkbench }: ResultsReportPageProps) {
         {error && (
           <div
             role="alert"
-            className="rounded-xl border border-rose-500/40 bg-rose-950/35 px-4 py-3 text-sm text-rose-200"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-500/40 bg-rose-950/35 px-4 py-3 text-sm text-rose-200"
           >
-            {error}
+            <span>{error}</span>
+            {reportIdOrSlug && (
+              <button
+                type="button"
+                onClick={() => onNavigate("/results")}
+                className="rounded-lg border border-rose-400/40 bg-rose-900/40 px-3 py-1 text-xs font-medium text-rose-100 hover:bg-rose-900/60"
+              >
+                Back to Results Directory
+              </button>
+            )}
           </div>
+        )}
+
+        {!reportIdOrSlug && (
+          <SavedReportsDirectory
+            reports={savedReports}
+            onSelectReport={(target) => onNavigate(`/results/${encodeURIComponent(target)}`)}
+          />
+        )}
+
+        {reportDetail && (
+          <ReportConclusionsCard
+            report={reportDetail}
+            editing={editingReport}
+            userRole={auth?.role ?? null}
+            onCancelEdit={() => setEditingReport(false)}
+            onUpdated={(updated) => {
+              setReportDetail(updated);
+              setEditingReport(false);
+              document.title = `${updated.title} — ChunkMe`;
+            }}
+          />
         )}
 
         {loading && !dataset ? (
@@ -639,6 +817,23 @@ export function ResultsReportPage({ onOpenWorkbench }: ResultsReportPageProps) {
                 selectedRunId={expandedRunId}
                 onSelectRun={handleSelectRunFromMatrix}
               />
+              <StageLatencyChart
+                suites={dataset.suites}
+                sideALabel={sideALabel}
+                sideBLabel={sideBLabel}
+              />
+              <QualityCostParetoChart
+                suites={dataset.suites}
+                sideALabel={sideALabel}
+                sideBLabel={sideBLabel}
+              />
+              {activeTaxonomy && (
+                <FailureTaxonomyChart
+                  taxonomy={activeTaxonomy}
+                  sideALabel={sideALabel}
+                  sideBLabel={sideBLabel}
+                />
+              )}
             </section>
 
             {/* Suite Comparison Summary Table */}
@@ -726,296 +921,41 @@ export function ResultsReportPage({ onOpenWorkbench }: ResultsReportPageProps) {
               </div>
             </section>
 
-            {/* Filterable & Expandable Per-Run Explorer */}
-            <section className="overflow-hidden rounded-2xl border border-slate-800/90 bg-slate-900/55">
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 px-4 py-3">
-                <div>
-                  <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-200">
-                    Per-Query Trial Inspector ({filteredRuns.length})
-                  </h2>
-                  <p className="text-[11px] text-slate-400">
-                    Click any row to compare Side A vs Side B responses, citations, and Judge notes
-                  </p>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2 text-xs">
-                  <div className="relative">
-                    <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
-                    <input
-                      type="text"
-                      value={searchQuery}
-                      onChange={(event) => setSearchQuery(event.target.value)}
-                      placeholder="Filter queries or answers..."
-                      className="h-8 w-52 rounded-lg border border-slate-800 bg-slate-950 pl-8 pr-2.5 text-xs text-slate-100 placeholder:text-slate-600 focus:border-cyan-500 focus:outline-none"
-                    />
-                  </div>
-
-                  <div className="inline-flex rounded-lg border border-slate-800 bg-slate-950 p-0.5 text-[11px]">
-                    {(
-                      [
-                        ["all", "All"],
-                        ["a", "Side A"],
-                        ["tie", "Tie"],
-                        ["b", "Side B"],
-                      ] as const
-                    ).map(([id, label]) => (
-                      <button
-                        key={id}
-                        type="button"
-                        onClick={() => setWinnerFilter(id)}
-                        className={`rounded-md px-2 py-1 font-medium transition ${
-                          winnerFilter === id
-                            ? "bg-indigo-500/20 text-indigo-200"
-                            : "text-slate-400 hover:text-slate-200"
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-
-                  {overallSummary.abstentionCount > 0 && (
-                    <div className="inline-flex rounded-lg border border-slate-800 bg-slate-950 p-0.5 text-[11px]">
-                      {(
-                        [
-                          ["all", "All Types"],
-                          ["answerable", "Answerable"],
-                          ["abstention", "Abstention"],
-                        ] as const
-                      ).map(([id, label]) => (
-                        <button
-                          key={id}
-                          type="button"
-                          onClick={() => setQueryTypeFilter(id)}
-                          className={`rounded-md px-2 py-1 font-medium transition ${
-                            queryTypeFilter === id
-                              ? "bg-amber-500/20 text-amber-200"
-                              : "text-slate-400 hover:text-slate-200"
-                          }`}
-                        >
-                          {label}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-
-                  <select
-                    aria-label="Sort trials"
-                    value={sortBy}
-                    onChange={(event) => setSortBy(event.target.value as SortKey)}
-                    className="h-8 rounded-lg border border-slate-800 bg-slate-950 px-2.5 text-xs text-slate-200 focus:border-cyan-500 focus:outline-none"
-                  >
-                    <option value="default">Sort: Suite &amp; Order</option>
-                    <option value="relevancy_gap">Sort: Relevancy Gap</option>
-                    <option value="latency">Sort: Slowest First</option>
-                    <option value="cost">Sort: Highest Cost</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead className="border-b border-slate-800/90 bg-slate-950/60 text-[11px] uppercase text-slate-400">
-                    <tr>
-                      <th className="w-8 px-3 py-2.5" />
-                      <th className="px-3 py-2.5">Suite</th>
-                      <th className="px-3 py-2.5">Query</th>
-                      <th className="px-3 py-2.5 text-center">Winner</th>
-                      <th className="px-3 py-2.5 text-right">Rel (A / B)</th>
-                      <th className="px-3 py-2.5 text-right">Faith (A / B)</th>
-                      <th className="px-3 py-2.5 text-right">Cit (A / B)</th>
-                      <th className="px-3 py-2.5 text-right">Total ms (A / B)</th>
-                      <th className="px-4 py-2.5 text-right">Cost</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-800/70">
-                    {filteredRuns.map((run) => {
-                      const isExpanded = expandedRunId === run.id;
-                      return (
-                        <Fragment key={run.id}>
-                          <tr
-                            data-result-run-id={run.id}
-                            onClick={() =>
-                              setExpandedRunId((prev) => (prev === run.id ? null : run.id))
-                            }
-                            className={`cursor-pointer transition hover:bg-slate-800/35 ${
-                              isExpanded ? "bg-slate-800/45" : ""
-                            }`}
-                          >
-                            <td className="px-3 py-2.5 text-slate-400">
-                              <ChevronDown
-                                className={`h-3.5 w-3.5 transition-transform ${
-                                  isExpanded ? "rotate-180 text-cyan-300" : ""
-                                }`}
-                              />
-                            </td>
-                            <td className="whitespace-nowrap px-3 py-2.5 font-mono text-[11px] text-slate-300">
-                              {run.suiteLabel}
-                            </td>
-                            <td className="max-w-md px-3 py-2.5 text-slate-100">
-                              <div className="line-clamp-2 leading-snug">
-                                {run.isAbstentionProbe && (
-                                  <span className="mr-1.5 inline-block rounded border border-amber-500/40 bg-amber-500/15 px-1 py-0.5 font-mono text-[10px] text-amber-200">
-                                    Abstention
-                                  </span>
-                                )}
-                                {run.query}
-                              </div>
-                            </td>
-                            <td className="whitespace-nowrap px-3 py-2.5 text-center">
-                              <WinnerBadge
-                                winner={run.winner}
-                                sideALabel={sideALabel}
-                                sideBLabel={sideBLabel}
-                              />
-                            </td>
-                            <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono">
-                              <span className="text-cyan-200">
-                                {pctInt(run.evalA?.answerRelevancy ?? null)}
-                              </span>
-                              <span className="text-slate-600"> / </span>
-                              <span className="text-indigo-200">
-                                {pctInt(run.evalB?.answerRelevancy ?? null)}
-                              </span>
-                            </td>
-                            <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono">
-                              <span className="text-cyan-200">
-                                {pctInt(run.evalA?.faithfulness ?? null)}
-                              </span>
-                              <span className="text-slate-600"> / </span>
-                              <span className="text-indigo-200">
-                                {pctInt(run.evalB?.faithfulness ?? null)}
-                              </span>
-                            </td>
-                            <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono">
-                              <span className="text-cyan-200">
-                                {pctInt(run.evalA?.citationAccuracy ?? null)}
-                              </span>
-                              <span className="text-slate-600"> / </span>
-                              <span className="text-indigo-200">
-                                {pctInt(run.evalB?.citationAccuracy ?? null)}
-                              </span>
-                            </td>
-                            <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono text-slate-300">
-                              {formatDurationMs(run.metricsA.totalMs)} /{" "}
-                              {formatDurationMs(run.metricsB.totalMs)}
-                            </td>
-                            <td className="whitespace-nowrap px-4 py-2.5 text-right font-mono text-emerald-300">
-                              ${runTotalCostUsd(run).toFixed(5)}
-                            </td>
-                          </tr>
-
-                          {isExpanded && (
-                            <tr className="bg-slate-950/75">
-                              <td colSpan={9} className="p-3 sm:p-4">
-                                <div className="sticky left-0 max-w-[calc(100vw-3rem)] space-y-3 md:static md:max-w-none">
-                                  {run.reasoning && (
-                                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-500/30 bg-indigo-950/25 px-3.5 py-2 text-xs">
-                                      <div className="text-slate-200">
-                                        <span className="font-semibold text-indigo-300">
-                                          Judge Verdict:{" "}
-                                        </span>
-                                        {run.reasoning}
-                                      </div>
-                                      <div className="font-mono text-[11px] text-slate-400">
-                                        {run.judgeModel && `${run.judgeModel} · `}
-                                        {run.evalMs !== null && formatDurationMs(run.evalMs)}
-                                        {run.traceId && ` · trace:${run.traceId.slice(0, 8)}`}
-                                      </div>
-                                    </div>
-                                  )}
-
-                                  <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-                                    <div className="space-y-2 rounded-xl border border-cyan-500/30 bg-slate-900/70 p-3.5">
-                                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
-                                        <span className="font-semibold text-cyan-200">
-                                          Side A · {sideALabel}
-                                        </span>
-                                        <span className="font-mono text-[11px] text-slate-400">
-                                          TTFT {run.metricsA.ttftMs ? formatDurationMs(run.metricsA.ttftMs) : "—"} ·{" "}
-                                          Total {formatDurationMs(run.metricsA.totalMs)} ·{" "}
-                                          {run.metricsA.inputTokens}→{run.metricsA.outputTokens} tok
-                                        </span>
-                                      </div>
-                                      <div className="prose prose-invert prose-sm max-w-none text-xs leading-relaxed text-slate-200">
-                                        <ReactMarkdown
-                                          remarkPlugins={[remarkGfm]}
-                                          skipHtml
-                                          urlTransform={safeMarkdownUrlTransform}
-                                          components={{
-                                            img: SafeMarkdownImage,
-                                            a: SafeMarkdownLink,
-                                          }}
-                                        >
-                                          {run.responseA || "_(No response captured in export)_"}
-                                        </ReactMarkdown>
-                                      </div>
-                                      {run.evalA && (
-                                        <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-2.5 text-[11px] text-slate-300">
-                                          <div className="mb-1 font-mono text-cyan-300">
-                                            Faith {pctInt(run.evalA.faithfulness)} · Rel{" "}
-                                            {pctInt(run.evalA.answerRelevancy)} · Cit{" "}
-                                            {pctInt(run.evalA.citationAccuracy)} ({run.evalA.totalCitations} refs)
-                                          </div>
-                                          <p className="leading-relaxed text-slate-400">
-                                            {run.evalA.notes}
-                                          </p>
-                                        </div>
-                                      )}
-                                    </div>
-
-                                    <div className="space-y-2 rounded-xl border border-indigo-500/30 bg-slate-900/70 p-3.5">
-                                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
-                                        <span className="font-semibold text-indigo-200">
-                                          Side B · {sideBLabel}
-                                        </span>
-                                        <span className="font-mono text-[11px] text-slate-400">
-                                          TTFT {run.metricsB.ttftMs ? formatDurationMs(run.metricsB.ttftMs) : "—"} ·{" "}
-                                          Total {formatDurationMs(run.metricsB.totalMs)} ·{" "}
-                                          {run.metricsB.inputTokens}→{run.metricsB.outputTokens} tok
-                                        </span>
-                                      </div>
-                                      <div className="prose prose-invert prose-sm max-w-none text-xs leading-relaxed text-slate-200">
-                                        <ReactMarkdown
-                                          remarkPlugins={[remarkGfm]}
-                                          skipHtml
-                                          urlTransform={safeMarkdownUrlTransform}
-                                          components={{
-                                            img: SafeMarkdownImage,
-                                            a: SafeMarkdownLink,
-                                          }}
-                                        >
-                                          {run.responseB || "_(No response captured in export)_"}
-                                        </ReactMarkdown>
-                                      </div>
-                                      {run.evalB && (
-                                        <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-2.5 text-[11px] text-slate-300">
-                                          <div className="mb-1 font-mono text-indigo-300">
-                                            Faith {pctInt(run.evalB.faithfulness)} · Rel{" "}
-                                            {pctInt(run.evalB.answerRelevancy)} · Cit{" "}
-                                            {pctInt(run.evalB.citationAccuracy)} ({run.evalB.totalCitations} refs)
-                                          </div>
-                                          <p className="leading-relaxed text-slate-400">
-                                            {run.evalB.notes}
-                                          </p>
-                                        </div>
-                                      )}
-                                    </div>
-                                  </div>
-                                </div>
-                              </td>
-                            </tr>
-                          )}
-                        </Fragment>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </section>
+            <TrialInspectorTable
+              runs={filteredRuns}
+              sideALabel={sideALabel}
+              sideBLabel={sideBLabel}
+              abstentionCount={overallSummary.abstentionCount}
+              expandedRunId={expandedRunId}
+              onToggleExpand={(runId) =>
+                setExpandedRunId((prev) => (prev === runId ? null : runId))
+              }
+              searchQuery={searchQuery}
+              onSearchQueryChange={setSearchQuery}
+              winnerFilter={winnerFilter}
+              onWinnerFilterChange={setWinnerFilter}
+              queryTypeFilter={queryTypeFilter}
+              onQueryTypeFilterChange={setQueryTypeFilter}
+              sortBy={sortBy}
+              onSortByChange={setSortBy}
+              onResetFilters={resetTableControls}
+            />
           </>
         ) : null}
       </main>
+
+      <ConfirmModal
+        open={confirmDeleteOpen}
+        title="Delete benchmark report?"
+        description={`Permanently delete "${reportDetail?.title ?? "this benchmark report"}"? Source Arena runs are unaffected, but this report URL will stop working.`}
+        confirmLabel={deletingReport ? "Deleting..." : "Delete Report"}
+        onCancel={() => {
+          if (!deletingReport) {
+            setConfirmDeleteOpen(false);
+          }
+        }}
+        onConfirm={() => void handleConfirmDeleteReport()}
+      />
     </div>
   );
 }

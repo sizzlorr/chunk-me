@@ -1,5 +1,6 @@
 import {
   AlertTriangle,
+  BarChart3,
   CheckCircle2,
   Clock,
   ListChecks,
@@ -53,6 +54,7 @@ interface BatchRunnerPanelProps {
   onResumeBatch: () => void;
   onSkipCurrent: () => void;
   onStopBatch: () => void;
+  onOpenSaveReport?: () => void;
   onClose: () => void;
 }
 
@@ -184,6 +186,7 @@ export function BatchRunnerPanel({
   onResumeBatch,
   onSkipCurrent,
   onStopBatch,
+  onOpenSaveReport,
   onClose,
 }: BatchRunnerPanelProps) {
   const [importNotice, setImportNotice] = useState<string | null>(null);
@@ -206,6 +209,9 @@ export function BatchRunnerPanel({
 
   const factsAttachedCount = items.filter((item) => item.expectedFacts.length > 0).length;
   const abstentionCount = items.filter((item) => Boolean(item.expectAbstention)).length;
+  const completedRunCount = items.filter(
+    (item) => item.status === "done" && item.run !== undefined
+  ).length;
   const completedCount = items.filter(
     (item) => item.status === "done" || item.status === "skipped"
   ).length;
@@ -296,21 +302,21 @@ export function BatchRunnerPanel({
       />
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 pb-2.5">
-        <div className="flex items-center gap-2">
-          <ListChecks className="h-4 w-4 text-indigo-400" />
+        <div className="flex flex-wrap items-center gap-2">
+          <ListChecks className="h-4 w-4 shrink-0 text-indigo-400" />
           <span className="text-xs font-semibold uppercase tracking-wider text-slate-200">
             Sequential Batch Evaluation Suite
           </span>
-          <span className="rounded-full border border-indigo-500/35 bg-indigo-500/15 px-2 py-0.5 font-mono text-[11px] font-medium text-indigo-200">
+          <span className="whitespace-nowrap rounded-full border border-indigo-500/35 bg-indigo-500/15 px-2 py-0.5 font-mono text-[11px] font-medium text-indigo-200">
             {items.length}/{MAX_BATCH_QUERIES}
           </span>
           {factsAttachedCount > 0 && (
-            <span className="rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-200">
+            <span className="whitespace-nowrap rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-200">
               {factsAttachedCount} with expected_facts
             </span>
           )}
           {abstentionCount > 0 && (
-            <span className="rounded-full border border-amber-500/35 bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-200">
+            <span className="whitespace-nowrap rounded-full border border-amber-500/35 bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-200">
               {abstentionCount} abstention
             </span>
           )}
@@ -472,6 +478,17 @@ export function BatchRunnerPanel({
                 <span>Run AI Judge: {runEval ? "On" : "Off"}</span>
               </button>
             </div>
+
+            {completedRunCount > 0 && onOpenSaveReport && (
+              <button
+                type="button"
+                onClick={onOpenSaveReport}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/45 bg-cyan-500/15 px-3 py-1.5 text-xs font-semibold text-cyan-200 transition hover:bg-cyan-500/25"
+              >
+                <BarChart3 className="h-3.5 w-3.5" />
+                <span>Save / Publish Report</span>
+              </button>
+            )}
 
             <button
               type="button"

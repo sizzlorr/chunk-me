@@ -39,9 +39,15 @@ interface WorkbenchShellProps {
   auth: StoredAuth;
   onLogout: () => void;
   onOpenResults: () => void;
+  onOpenResultReport?: (idOrSlug: string) => void;
 }
 
-export function WorkbenchShell({ auth, onLogout, onOpenResults }: WorkbenchShellProps) {
+export function WorkbenchShell({
+  auth,
+  onLogout,
+  onOpenResults,
+  onOpenResultReport,
+}: WorkbenchShellProps) {
   const [leftOpen, setLeftOpen] = useState<boolean>(() =>
     loadPanelOpen(LEFT_PANEL_STORAGE_KEY, 1024)
   );
@@ -189,12 +195,14 @@ export function WorkbenchShell({ auth, onLogout, onOpenResults }: WorkbenchShell
           <CenterArenaPane
             selectedDocument={selectedDocument}
             selectedRunId={selectedRunId}
+            authRole={auth.role}
             openDrawer={arenaDrawer}
             onOpenDrawerChange={setArenaDrawer}
             onSelectRun={setSelectedRunId}
             onOpenTelemetry={() => setRightOpen(true)}
             onRunsChange={handleRunsChange}
             onSelectCitation={handleSelectCitation}
+            onOpenResultReport={onOpenResultReport}
           />
 
           {!rightOpen && arenaDrawer === "none" && (

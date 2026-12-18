@@ -1,0 +1,121 @@
+"""CRUD API endpoints for persisted RAG benchmark reports."""
+
+from typing import cast
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from chunk_me.core.config import Settings
+from chunk_me.core.database import get_db_session
+from chunk_me.core.security import get_app_settings, get_current_session, get_optional_session
+from chunk_me.observability import ObservabilityClient
+from chunk_me.schemas.auth import SessionClaims
+from chunk_me.schemas.results import (
+    BenchmarkReportCreate,
+    BenchmarkReportDetail,
+    BenchmarkReportSummary,
+    BenchmarkReportUpdate,
+)
+from chunk_me.services.results import (
+    ReportNotFoundError,
+    ReportPayloadTooLargeError,
+    ReportPermissionError,
+    ReportRunsNotFoundError,
+    ReportSlugConflictError,
+    create_report,
+    delete_report,
+    get_report_for_session,
+    list_reports,
+    update_report,
+)
+
+router = APIRouter(prefix="/results", tags=["results"])
+
+
+@router.get("", response_model=list[BenchmarkReportSummary])
+async def list_benchmark_reports(
+    limit: int = Query(default=50, ge=1, le=200),
+    session: SessionClaims | None = Depends(get_optional_session),
+    db: AsyncSession = Depends(get_db_session),
+) -> list[BenchmarkReportSummary]:
+    """List public benchmark reports plus private reports belonging to the active session."""
+    return await list_reports(db, session=session, limit=limit)
+
+
+@router.get("/{id_or_slug}", response_model=BenchmarkReportDetail)
+async def get_benchmark_report(
+    id_or_slug: str,
+    session: SessionClaims | None = Depends(get_optional_session),
+    db: AsyncSession = Depends(get_db_session),
+) -> BenchmarkReportDetail:
+    """Return a single benchmark report by UUID or readable slug."""
+    try:
+        return await get_report_for_session(db, id_or_slug=id_or_slug, session=session)
+    except ReportNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.post("", response_model=BenchmarkReportDetail, status_code=status.HTTP_201_CREATED)
+async def create_benchmark_report(
+    body: BenchmarkReportCreate,
+    request: Request,
+    session: SessionClaims = Depends(get_current_session),
+    settings: Settings = Depends(get_app_settings),
+    db: AsyncSession = Depends(get_db_session),
+) -> BenchmarkReportDetail:
+    """Persist a self-contained benchmark report from ``arena_run_ids`` or a validated payload."""
+    raw_obs = getattr(request.app.state, "observability", None)
+    observability = cast(ObservabilityClient | None, raw_obs) if raw_obs is not None else None
+    try:
+        return await create_report(
+            db,
+            body=body,
+            session=session,
+            settings=settings,
+            observability=observability,
+        )
+    except ReportPermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    except ReportRunsNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ReportSlugConflictError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except ReportPayloadTooLargeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail=str(exc),
+        ) from exc
+
+
+@router.patch("/{id_or_slug}", response_model=BenchmarkReportDetail)
+async def update_benchmark_report(
+    id_or_slug: str,
+    body: BenchmarkReportUpdate,
+    session: SessionClaims = Depends(get_current_session),
+    db: AsyncSession = Depends(get_db_session),
+) -> BenchmarkReportDetail:
+    """Update a report's title, slug, visibility, conclusions, or metadata."""
+    try:
+        return await update_report(db, id_or_slug=id_or_slug, body=body, session=session)
+    except ReportNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ReportPermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    except ReportSlugConflictError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+
+
+@router.delete("/{id_or_slug}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_benchmark_report(
+    id_or_slug: str,
+    session: SessionClaims = Depends(get_current_session),
+    db: AsyncSession = Depends(get_db_session),
+) -> Response:
+    """Delete a benchmark report owned by the active session (or any report for admin)."""
+    try:
+        await delete_report(db, id_or_slug=id_or_slug, session=session)
+    except ReportNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ReportPermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

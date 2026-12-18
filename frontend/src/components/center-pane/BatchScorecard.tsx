@@ -1,4 +1,4 @@
-import { Award, Check, Copy, Download, X } from "lucide-react";
+import { Award, BarChart3, Check, Copy, Download, X } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import type { ArenaMode, EvalRubric, SideEvalScore } from "../../api/types";
 import { formatDurationMs } from "../../utils/format";
@@ -14,6 +14,7 @@ interface BatchScorecardProps {
   batchStatus: BatchRunnerStatus;
   selectedRunId?: string | null;
   onSelectRun: (runId: string) => void;
+  onOpenSaveReport?: () => void;
   onDismiss: () => void;
 }
 
@@ -57,6 +58,7 @@ export function BatchScorecard({
   batchStatus,
   selectedRunId = null,
   onSelectRun,
+  onOpenSaveReport,
   onDismiss,
 }: BatchScorecardProps) {
   const [copiedMd, setCopiedMd] = useState(false);
@@ -334,6 +336,16 @@ export function BatchScorecard({
             <Download className="h-3 w-3" />
             <span>Export JSON</span>
           </button>
+          {onOpenSaveReport && (
+            <button
+              type="button"
+              onClick={onOpenSaveReport}
+              className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/45 bg-cyan-500/15 px-2.5 py-1 font-medium text-cyan-200 transition hover:bg-cyan-500/25"
+            >
+              <BarChart3 className="h-3 w-3" />
+              <span>Save Report</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={onDismiss}

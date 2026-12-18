@@ -103,6 +103,22 @@ async def get_current_session(
     return decode_access_token(credentials.credentials, settings)
 
 
+async def get_optional_session(
+    credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme),
+    settings: Settings = Depends(get_app_settings),
+) -> SessionClaims | None:
+    """FastAPI dependency accepting optional Bearer JWT auth on public-or-owner routes."""
+    if credentials is None:
+        return None
+    if credentials.scheme.lower() != "bearer" or not credentials.credentials:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid Bearer authentication token",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return decode_access_token(credentials.credentials, settings)
+
+
 async def require_admin_session(
     session: SessionClaims = Depends(get_current_session),
 ) -> SessionClaims:
