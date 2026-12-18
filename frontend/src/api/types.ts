@@ -477,3 +477,116 @@ export interface AdminUsageResponse {
   total_arena_runs: number;
   generated_at: string;
 }
+
+export type FailureBucketName =
+  | "reranker_demotion"
+  | "cutoff_miss"
+  | "retrieval_or_chunking_miss"
+  | "synthesis_or_citation_error"
+  | "abstention_error";
+
+export interface FailureTaxonomyCounts {
+  reranker_demotion: number;
+  cutoff_miss: number;
+  retrieval_or_chunking_miss: number;
+  synthesis_or_citation_error: number;
+  abstention_error: number;
+  total_failures: number;
+}
+
+export interface FailureTaxonomySummary {
+  side_a: FailureTaxonomyCounts;
+  side_b: FailureTaxonomyCounts;
+  combined: FailureTaxonomyCounts;
+}
+
+export interface BenchmarkReportRunEntry {
+  id: string;
+  document_id?: string | null;
+  mode: ArenaMode;
+  query: string;
+  suite_key?: string | null;
+  suite_label?: string | null;
+  batch_id?: string | null;
+  batch_index?: number | null;
+  batch_size?: number | null;
+  index_a_id?: string | null;
+  index_b_id?: string | null;
+  model_a: string;
+  model_b: string;
+  retrieval_a?: RetrievalSnapshot | null;
+  retrieval_b?: RetrievalSnapshot | null;
+  response_a: string;
+  response_b: string;
+  metrics_a: SideMetrics;
+  metrics_b: SideMetrics;
+  eval_result?: ArenaEvalResult | null;
+  config_a?: SidePipelineConfig | null;
+  config_b?: SidePipelineConfig | null;
+  langfuse_trace_id?: string | null;
+  langfuse_trace_url?: string | null;
+  created_at?: string | null;
+  category?: string | null;
+  expect_abstention?: boolean;
+  expected_pages?: number[];
+  expected_facts?: string[];
+}
+
+export interface BenchmarkReportPayload {
+  schema_version: 1;
+  side_a_label?: string | null;
+  side_b_label?: string | null;
+  runs: BenchmarkReportRunEntry[];
+}
+
+export interface BenchmarkReportRunTag {
+  run_id: string;
+  category?: string | null;
+  expect_abstention?: boolean;
+  expected_pages?: number[];
+  expected_facts?: string[];
+  suite_key?: string | null;
+  suite_label?: string | null;
+}
+
+export interface BenchmarkReportCreate {
+  title: string;
+  slug?: string | null;
+  document_filename?: string | null;
+  is_public?: boolean;
+  conclusions_md?: string;
+  experiment_meta?: Record<string, unknown>;
+  side_a_label?: string | null;
+  side_b_label?: string | null;
+  arena_run_ids?: string[] | null;
+  run_tags?: BenchmarkReportRunTag[];
+  payload?: BenchmarkReportPayload | null;
+}
+
+export interface BenchmarkReportUpdate {
+  title?: string | null;
+  slug?: string | null;
+  is_public?: boolean | null;
+  conclusions_md?: string | null;
+  experiment_meta?: Record<string, unknown> | null;
+}
+
+export interface BenchmarkReportSummary {
+  id: string;
+  slug: string | null;
+  is_public: boolean;
+  is_owner: boolean;
+  title: string;
+  document_filename: string;
+  experiment_meta: Record<string, unknown>;
+  run_count: number;
+  total_cost_usd: number;
+  failure_taxonomy: FailureTaxonomySummary;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface BenchmarkReportDetail extends BenchmarkReportSummary {
+  payload: BenchmarkReportPayload;
+  conclusions_md: string;
+}

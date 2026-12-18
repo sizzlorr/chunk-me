@@ -19,9 +19,11 @@ import type {
   ArenaRunRead,
   ArenaSide,
   ArenaStreamRequest,
+  BenchmarkReportDetail,
   DocumentSummary,
   ModelCatalogItem,
   QuestionCategory,
+  SessionRole,
   SidePipelineConfig,
   SuggestQuestionsResponse,
 } from "../../api/types";
@@ -96,6 +98,7 @@ type PendingArenaConfirm =
 interface CenterArenaPaneProps {
   selectedDocument: DocumentSummary | null;
   selectedRunId?: string | null;
+  authRole?: SessionRole;
   openDrawer: ArenaOpenDrawer;
   onOpenDrawerChange: Dispatch<SetStateAction<ArenaOpenDrawer>>;
   onSelectRun?: (runId: string | null) => void;
@@ -106,17 +109,20 @@ interface CenterArenaPaneProps {
     evaluating: boolean
   ) => void;
   onSelectCitation?: (preview: ActiveCitationPreview | null) => void;
+  onOpenResultReport?: (idOrSlug: string) => void;
 }
 
 export function CenterArenaPane({
   selectedDocument,
   selectedRunId = null,
+  authRole = "demo",
   openDrawer,
   onOpenDrawerChange: setOpenDrawer,
   onSelectRun,
   onOpenTelemetry,
   onRunsChange,
   onSelectCitation,
+  onOpenResultReport,
 }: CenterArenaPaneProps) {
   const [models, setModels] = useState<ModelCatalogItem[]>([]);
   const [runs, setRuns] = useState<ArenaRunRead[]>([]);
@@ -148,6 +154,14 @@ export function CenterArenaPane({
   const [batchCountdown, setBatchCountdown] = useState<number | null>(null);
   const [batchPauseReason, setBatchPauseReason] = useState<string | null>(null);
   const [scorecardVisible, setScorecardVisible] = useState(false);
+  const [saveReportOpen, setSaveReportOpen] = useState(false);
+  const [saveReportTitle, setSaveReportTitle] = useState("");
+  const [saveReportSlug, setSaveReportSlug] = useState("");
+  const [saveReportConclusions, setSaveReportConclusions] = useState("");
+  const [saveReportIsPublic, setSaveReportIsPublic] = useState(false);
+  const [saveReportSubmitting, setSaveReportSubmitting] = useState(false);
+  const [saveReportError, setSaveReportError] = useState<string | null>(null);
+  const [savedReportResult, setSavedReportResult] = useState<BenchmarkReportDetail | null>(null);
 
   const [suggestionsByDoc, setSuggestionsByDoc] = useState<
     Record<string, SuggestQuestionsResponse>
@@ -1143,6 +1157,63 @@ export function CenterArenaPane({
       : batchItems.length > 0
         ? String(batchItems.length)
         : null;
+  const completedBatchItems = batchItems.filter(
+    (item) => item.status === "done" && item.run !== undefined
+  );
+
+  function openSaveReportModal() {
+    if (!selectedDocument || completedBatchItems.length === 0) {
+      return;
+    }
+    setSaveReportTitle(`${selectedDocument.filename} — ${sideALabel} vs ${sideBLabel}`);
+    setSaveReportSlug("");
+    setSaveReportConclusions("");
+    setSaveReportIsPublic(false);
+    setSaveReportError(null);
+    setSavedReportResult(null);
+    setSaveReportOpen(true);
+  }
+
+  async function handleSubmitSaveReport(event: FormEvent) {
+    event.preventDefault();
+    if (!selectedDocument || completedBatchItems.length === 0) {
+      return;
+    }
+    setSaveReportSubmitting(true);
+    setSaveReportError(null);
+    try {
+      const created = await apiClient.createResult({
+        title: saveReportTitle.trim(),
+        slug: saveReportSlug.trim() || null,
+        document_filename: selectedDocument.filename,
+        is_public: authRole === "admin" ? saveReportIsPublic : false,
+        conclusions_md: saveReportConclusions,
+        side_a_label: sideALabel,
+        side_b_label: sideBLabel,
+        arena_run_ids: completedBatchItems.map((item) => item.run!.id),
+        run_tags: completedBatchItems.map((item) => ({
+          run_id: item.run!.id,
+          expect_abstention: Boolean(item.expectAbstention),
+          expected_facts: item.expectedFacts,
+          category: item.expectAbstention ? "abstention_probe" : undefined,
+        })),
+        experiment_meta: {
+          mode,
+          model_a: modelA,
+          model_b: mode === "model_comparison" ? modelB : modelA,
+          judge_model: runEval ? judgeModel : null,
+          source: "batch_runner",
+        },
+      });
+      setSavedReportResult(created);
+    } catch (err) {
+      setSaveReportError(
+        err instanceof Error ? err.message : "Failed to save benchmark report."
+      );
+    } finally {
+      setSaveReportSubmitting(false);
+    }
+  }
 
   return (
     <section className="flex h-full min-h-0 flex-col border-b border-slate-800/80 bg-slate-950 lg:border-b-0">
@@ -1285,6 +1356,7 @@ export function CenterArenaPane({
                     onResumeBatch={handleResumeBatch}
                     onSkipCurrent={handleSkipCurrentBatchItem}
                     onStopBatch={handleStopBatch}
+                    onOpenSaveReport={openSaveReportModal}
                     onClose={() => setOpenDrawer((prev) => (prev === "batch" ? "none" : prev))}
                   />
                 )}
@@ -1328,6 +1400,7 @@ export function CenterArenaPane({
             batchStatus={batchStatus}
             selectedRunId={selectedRunId}
             onSelectRun={handleSelectBatchRun}
+            onOpenSaveReport={openSaveReportModal}
             onDismiss={() => setScorecardVisible(false)}
           />
         )}
@@ -1652,6 +1725,151 @@ export function CenterArenaPane({
           setPendingConfirm(null);
         }}
       />
+
+      {saveReportOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="save-report-modal-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm"
+        >
+          <div className="w-full max-w-lg rounded-2xl border border-slate-800 bg-slate-900 p-5 shadow-2xl">
+            <div className="mb-4 flex items-center justify-between gap-2">
+              <div>
+                <h2 id="save-report-modal-title" className="text-sm font-bold text-slate-100">
+                  Save / Publish Benchmark Report
+                </h2>
+                <p className="text-xs text-slate-400">
+                  Persist {completedBatchItems.length} completed batch{" "}
+                  {completedBatchItems.length === 1 ? "run" : "runs"} as a self-contained snapshot
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSaveReportOpen(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+                aria-label="Close save report modal"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {savedReportResult ? (
+              <div className="space-y-4">
+                <div className="rounded-xl border border-emerald-500/35 bg-emerald-950/25 p-3.5 text-xs text-emerald-100">
+                  <div className="font-semibold">Report saved successfully</div>
+                  <p className="mt-1 font-mono text-[11px] text-emerald-200/90">
+                    /results/{savedReportResult.slug ?? savedReportResult.id}
+                  </p>
+                </div>
+                <div className="flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSaveReportOpen(false)}
+                    className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-300 hover:text-white"
+                  >
+                    Close
+                  </button>
+                  {onOpenResultReport && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const target = savedReportResult.slug ?? savedReportResult.id;
+                        setSaveReportOpen(false);
+                        onOpenResultReport(target);
+                      }}
+                      className="rounded-lg bg-cyan-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-cyan-400"
+                    >
+                      Open Report →
+                    </button>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <form onSubmit={(e) => void handleSubmitSaveReport(e)} className="space-y-3">
+                {saveReportError && (
+                  <div className="rounded-lg border border-rose-500/40 bg-rose-950/35 px-3 py-2 text-xs text-rose-200">
+                    {saveReportError}
+                  </div>
+                )}
+
+                <label className="block space-y-1 text-xs">
+                  <span className="font-medium text-slate-300">Report Title</span>
+                  <input
+                    type="text"
+                    required
+                    maxLength={200}
+                    value={saveReportTitle}
+                    onChange={(e) => setSaveReportTitle(e.target.value)}
+                    className="w-full rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-slate-100 focus:border-cyan-500 focus:outline-none"
+                  />
+                </label>
+
+                <label className="block space-y-1 text-xs">
+                  <span className="font-medium text-slate-300">
+                    Custom URL Slug <span className="text-slate-500">(optional)</span>
+                  </span>
+                  <input
+                    type="text"
+                    maxLength={80}
+                    placeholder="auto-generated-from-title"
+                    value={saveReportSlug}
+                    onChange={(e) => setSaveReportSlug(e.target.value)}
+                    className="w-full rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 placeholder:text-slate-600 focus:border-cyan-500 focus:outline-none"
+                  />
+                </label>
+
+                <label className="block space-y-1 text-xs">
+                  <span className="font-medium text-slate-300">
+                    Conclusions (Markdown, optional)
+                  </span>
+                  <textarea
+                    rows={4}
+                    value={saveReportConclusions}
+                    onChange={(e) => setSaveReportConclusions(e.target.value)}
+                    placeholder="Summarize key findings, tradeoffs, and failure modes..."
+                    className="w-full rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 placeholder:text-slate-600 focus:border-cyan-500 focus:outline-none"
+                  />
+                </label>
+
+                {authRole === "admin" ? (
+                  <label className="inline-flex items-center gap-2 text-xs text-slate-300">
+                    <input
+                      type="checkbox"
+                      checked={saveReportIsPublic}
+                      onChange={(e) => setSaveReportIsPublic(e.target.checked)}
+                      className="rounded border-slate-700 bg-slate-950 text-cyan-500"
+                    />
+                    <span>Publish publicly (visible on /results without login)</span>
+                  </label>
+                ) : (
+                  <p className="text-[11px] text-slate-400">
+                    Demo sessions save reports privately to the active session.
+                  </p>
+                )}
+
+                <div className="flex items-center justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setSaveReportOpen(false)}
+                    className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-300 hover:text-white"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={saveReportSubmitting || !saveReportTitle.trim()}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-50"
+                  >
+                    {saveReportSubmitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                    <span>Save Report</span>
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        </div>
+      )}
     </section>
   );
 }

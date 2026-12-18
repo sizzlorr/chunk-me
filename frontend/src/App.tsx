@@ -52,15 +52,20 @@ export default function App() {
 
   useEffect(() => {
     const cleanPath = pathname.replace(/\/+$/, "") || "/";
-    const isResultsRoute = cleanPath === "/results";
-    document.title = isResultsRoute
-      ? "RAG Chunking Strategy Benchmark Results — ChunkMe"
-      : "ChunkMe — Adaptive RAG & Model Arena Workbench";
+    const isResultsIndex = cleanPath === "/results";
+    const isResultsDetail = cleanPath.startsWith("/results/");
+    document.title = isResultsDetail
+      ? "Benchmark Report — ChunkMe"
+      : isResultsIndex
+        ? "RAG Chunking Strategy Benchmark Results — ChunkMe"
+        : "ChunkMe — Adaptive RAG & Model Arena Workbench";
     const metaDesc = document.querySelector('meta[name="description"]');
     if (metaDesc instanceof HTMLMetaElement) {
-      metaDesc.content = isResultsRoute
-        ? "Interactive head-to-head RAG chunking benchmark across 6 strategies and 30 queries comparing faithfulness, answer relevancy, latency, and cost."
-        : "Side-by-side RAG experimentation workbench comparing chunking strategies, pgvector + BM25 hybrid retrieval, FlashRank reranking, and LLM-as-a-Judge evaluation.";
+      metaDesc.content = isResultsDetail
+        ? "Persisted ChunkMe RAG benchmark report with stage latency, cost Pareto, failure taxonomy, and retrieved chunk / near-miss drill-down."
+        : isResultsIndex
+          ? "Interactive head-to-head RAG chunking benchmark across 6 strategies and 30 queries comparing faithfulness, answer relevancy, latency, and cost."
+          : "Side-by-side RAG experimentation workbench comparing chunking strategies, pgvector + BM25 hybrid retrieval, FlashRank reranking, and LLM-as-a-Judge evaluation.";
     }
   }, [pathname]);
 
@@ -79,11 +84,21 @@ export default function App() {
     return () => setUnauthorizedHandler(null);
   }, [handleLogout]);
 
-  const isResultsRoute = pathname === "/results" || pathname === "/results/";
-  if (isResultsRoute) {
+  const cleanPath = pathname.replace(/\/+$/, "") || "/";
+  const isResultsIndex = cleanPath === "/results";
+  const reportIdOrSlug = cleanPath.startsWith("/results/")
+    ? decodeURIComponent(cleanPath.slice("/results/".length))
+    : null;
+
+  if (isResultsIndex || reportIdOrSlug !== null) {
     return (
       <Suspense fallback={<RouteLoadingFallback />}>
-        <ResultsReportPage onOpenWorkbench={() => navigate("/")} />
+        <ResultsReportPage
+          reportIdOrSlug={reportIdOrSlug}
+          auth={auth}
+          onNavigate={navigate}
+          onOpenWorkbench={() => navigate("/")}
+        />
       </Suspense>
     );
   }
@@ -98,6 +113,7 @@ export default function App() {
         auth={auth}
         onLogout={handleLogout}
         onOpenResults={() => navigate("/results")}
+        onOpenResultReport={(idOrSlug) => navigate(`/results/${encodeURIComponent(idOrSlug)}`)}
       />
     </Suspense>
   );

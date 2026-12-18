@@ -16,6 +16,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    func,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
@@ -199,3 +200,45 @@ class ArenaRun(TimestampMixin, Base):
     config_a: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     config_b: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     langfuse_trace_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+
+
+class BenchmarkReport(TimestampMixin, Base):
+    """Persisted self-contained RAG benchmark snapshot & Markdown conclusions."""
+
+    __tablename__ = "benchmark_reports"
+    __table_args__ = (
+        Index("uq_benchmark_reports_slug", "slug", unique=True),
+        Index("ix_benchmark_reports_created_at", "created_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
+    slug: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    session_id: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
+    is_public: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        server_default=text("false"),
+        nullable=False,
+        index=True,
+    )
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    document_filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    experiment_meta: Mapped[dict[str, Any]] = mapped_column(
+        JSONB,
+        default=dict,
+        server_default=text("'{}'::jsonb"),
+        nullable=False,
+    )
+    payload_json: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    conclusions_md: Mapped[str] = mapped_column(
+        Text,
+        default="",
+        server_default=text("''"),
+        nullable=False,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )

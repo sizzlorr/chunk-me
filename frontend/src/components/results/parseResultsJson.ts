@@ -1,4 +1,14 @@
-import type { ArenaMode, EvalRubric } from "../../api/types";
+import type {
+  ArenaMode,
+  EvalRubric,
+  FailureBucketName,
+  FailureTaxonomyCounts,
+  FailureTaxonomySummary,
+  RetrievalSnapshot,
+  RetrievalTelemetry,
+  RetrievedChunk,
+  SidePipelineConfig,
+} from "../../api/types";
 
 export interface ParsedSideMetrics {
   model: string;
@@ -17,6 +27,7 @@ export interface ParsedSideEval {
   notes: string;
   totalCitations: number;
   invalidCitations: number;
+  invalidIndices: number[];
   abstained: boolean | null;
 }
 
@@ -54,6 +65,16 @@ export interface ParsedArenaResultRun {
   rerankCostUsdB: number;
   evalA: ParsedSideEval | null;
   evalB: ParsedSideEval | null;
+  retrievalA: RetrievalSnapshot | null;
+  retrievalB: RetrievalSnapshot | null;
+  configA: SidePipelineConfig | null;
+  configB: SidePipelineConfig | null;
+  langfuseTraceUrl: string | null;
+  category: string | null;
+  expectedPages: number[];
+  expectedFacts: string[];
+  failureA: FailureBucketName | null;
+  failureB: FailureBucketName | null;
 }
 
 export interface SuiteSummary {
@@ -82,8 +103,18 @@ export interface SuiteSummary {
   avgTtftB: number | null;
   avgTotalMsA: number;
   avgTotalMsB: number;
+  avgEmbedMsA: number | null;
+  avgEmbedMsB: number | null;
+  avgDbSearchMsA: number | null;
+  avgDbSearchMsB: number | null;
+  avgRerankMsA: number | null;
+  avgRerankMsB: number | null;
+  avgGenTailMsA: number | null;
+  avgGenTailMsB: number | null;
   avgInputTokensA: number;
   avgInputTokensB: number;
+  totalCostUsdA: number;
+  totalCostUsdB: number;
   totalCostUsd: number;
 }
 
@@ -97,6 +128,8 @@ export interface ParsedResultsDataset {
   judgeModels: string[];
   modelsUsed: string[];
   timeRange: { start: string; end: string } | null;
+  failureTaxonomy: FailureTaxonomySummary;
+  hasRetrievalSnapshots: boolean;
 }
 
 const KNOWN_STRATEGY_LABELS: Record<string, string> = {
@@ -193,7 +226,7 @@ function parseSideEval(raw: Record<string, unknown> | null): ParsedSideEval | nu
   }
   const citationCheck = asRecord(raw.citation_check);
   const invalidList = Array.isArray(citationCheck?.invalid_indices)
-    ? citationCheck.invalid_indices
+    ? citationCheck.invalid_indices.filter((n): n is number => typeof n === "number" && Number.isFinite(n))
     : [];
   return {
     faithfulness: numVal(raw.faithfulness, 0),
@@ -202,8 +235,252 @@ function parseSideEval(raw: Record<string, unknown> | null): ParsedSideEval | nu
     notes: strVal(raw.notes, ""),
     totalCitations: numVal(citationCheck?.total_citations, 0),
     invalidCitations: invalidList.length,
+    invalidIndices: invalidList,
     abstained: typeof raw.abstained === "boolean" ? raw.abstained : null,
   };
+}
+
+function parseRetrievedChunk(raw: unknown): RetrievedChunk | null {
+  const rec = asRecord(raw);
+  if (!rec) {
+    return null;
+  }
+  const chunkId = strVal(rec.chunk_id, "");
+  const sourceChunkId = strVal(rec.source_chunk_id, chunkId);
+  if (!chunkId) {
+    return null;
+  }
+  const levelRaw = strVal(rec.chunk_level, "standard");
+  const chunkLevel: "standard" | "parent" | "child" =
+    levelRaw === "parent" || levelRaw === "child" ? levelRaw : "standard";
+  return {
+    chunk_id: chunkId,
+    source_chunk_id: sourceChunkId,
+    parent_chunk_id: typeof rec.parent_chunk_id === "string" ? rec.parent_chunk_id : null,
+    chunk_level: chunkLevel,
+    chunk_index: Math.round(numVal(rec.chunk_index, 0)),
+    content: strVal(rec.content, ""),
+    matched_excerpt: typeof rec.matched_excerpt === "string" ? rec.matched_excerpt : null,
+    token_count: Math.round(numVal(rec.token_count, 0)),
+    page_number: optNumVal(rec.page_number),
+    section_path: typeof rec.section_path === "string" ? rec.section_path : null,
+    dense_score: optNumVal(rec.dense_score),
+    sparse_score: optNumVal(rec.sparse_score),
+    rrf_score: numVal(rec.rrf_score, 0),
+    rerank_score: optNumVal(rec.rerank_score),
+    raw_rank: Math.max(1, Math.round(numVal(rec.raw_rank, 1))),
+    final_rank: Math.max(1, Math.round(numVal(rec.final_rank, 1))),
+    matched_child_count: optNumVal(rec.matched_child_count) ?? undefined,
+  };
+}
+
+function parseRetrievalSnapshot(raw: unknown): RetrievalSnapshot | null {
+  const rec = asRecord(raw);
+  if (!rec) {
+    return null;
+  }
+  const telRec = asRecord(rec.telemetry);
+  if (!telRec) {
+    return null;
+  }
+  const chunks = (Array.isArray(rec.chunks) ? rec.chunks : [])
+    .map(parseRetrievedChunk)
+    .filter((c): c is RetrievedChunk => c !== null);
+  const nearMissChunks = (Array.isArray(rec.near_miss_chunks) ? rec.near_miss_chunks : [])
+    .map(parseRetrievedChunk)
+    .filter((c): c is RetrievedChunk => c !== null);
+
+  const retrievalModeRaw = strVal(telRec.retrieval_mode, "hybrid_rrf");
+  const retrievalMode: RetrievalTelemetry["retrieval_mode"] =
+    retrievalModeRaw === "dense_only" || retrievalModeRaw === "sparse_only"
+      ? retrievalModeRaw
+      : "hybrid_rrf";
+
+  const telemetry: RetrievalTelemetry = {
+    embed_ms: numVal(telRec.embed_ms, 0),
+    db_search_ms: numVal(telRec.db_search_ms, 0),
+    rerank_ms: numVal(telRec.rerank_ms, 0),
+    total_ms: numVal(telRec.total_ms, 0),
+    dense_candidates: Math.round(numVal(telRec.dense_candidates, 0)),
+    sparse_candidates: Math.round(numVal(telRec.sparse_candidates, 0)),
+    fused_candidates: Math.round(numVal(telRec.fused_candidates, 0)),
+    hydrated_candidates: Math.round(numVal(telRec.hydrated_candidates, 0)),
+    reranker_enabled: boolVal(telRec.reranker_enabled, false),
+    rerank_candidates: optNumVal(telRec.rerank_candidates) ?? undefined,
+    reranker_model: typeof telRec.reranker_model === "string" ? telRec.reranker_model : null,
+    llm_reranker_model:
+      typeof telRec.llm_reranker_model === "string" ? telRec.llm_reranker_model : null,
+    reranker_max_length: optNumVal(telRec.reranker_max_length),
+    rerank_timed_out: boolVal(telRec.rerank_timed_out, false),
+    rerank_input_tokens: optNumVal(telRec.rerank_input_tokens) ?? undefined,
+    rerank_output_tokens: optNumVal(telRec.rerank_output_tokens) ?? undefined,
+    rerank_cost_usd: numVal(telRec.rerank_cost_usd, 0),
+    strategy: strVal(telRec.strategy, "unknown"),
+    retrieval_mode: retrievalMode,
+    hydration_enabled:
+      typeof telRec.hydration_enabled === "boolean" ? telRec.hydration_enabled : undefined,
+    context_tokens: optNumVal(telRec.context_tokens) ?? undefined,
+  };
+
+  return {
+    chunks,
+    near_miss_chunks: nearMissChunks,
+    telemetry,
+  };
+}
+
+function parseIntList(raw: unknown): number[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  return raw.filter((v): v is number => typeof v === "number" && Number.isFinite(v));
+}
+
+function parseStrList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  return raw.filter((v): v is string => typeof v === "string" && v.trim().length > 0);
+}
+
+function chunkMatchesGroundTruth(
+  chunk: RetrievedChunk,
+  expectedPages: number[],
+  expectedFacts: string[]
+): boolean {
+  if (expectedPages.length > 0 && chunk.page_number !== null && expectedPages.includes(chunk.page_number)) {
+    return true;
+  }
+  if (expectedFacts.length > 0) {
+    const lowered = chunk.content.toLowerCase();
+    return expectedFacts.some((fact) => fact.trim() && lowered.includes(fact.trim().toLowerCase()));
+  }
+  return false;
+}
+
+export function classifySideFailureClient(
+  run: Omit<ParsedArenaResultRun, "failureA" | "failureB">,
+  side: "a" | "b"
+): FailureBucketName | null {
+  const evalSide = side === "a" ? run.evalA : run.evalB;
+  const metrics = side === "a" ? run.metricsA : run.metricsB;
+  const retrieval = side === "a" ? run.retrievalA : run.retrievalB ?? run.retrievalA;
+  const isAbstention = run.isAbstentionProbe || run.rubric === "abstention";
+
+  if (isAbstention) {
+    if (!evalSide) {
+      return metrics.error ? "abstention_error" : null;
+    }
+    const passed =
+      evalSide.faithfulness >= 0.8 &&
+      (run.rubric === "abstention" ? evalSide.answerRelevancy >= 0.8 : evalSide.abstained === true);
+    return passed ? null : "abstention_error";
+  }
+
+  if (!evalSide) {
+    return null;
+  }
+
+  const hasInvalidCit = evalSide.invalidIndices.length > 0;
+  const falseAbstained = evalSide.abstained === true;
+  const isFailure =
+    evalSide.faithfulness < 0.7 ||
+    evalSide.answerRelevancy < 0.7 ||
+    hasInvalidCit ||
+    falseAbstained;
+
+  if (!isFailure) {
+    return null;
+  }
+
+  const chunks = retrieval?.chunks ?? [];
+  const nearMisses = retrieval?.near_miss_chunks ?? [];
+  const rerankerEnabled = Boolean(retrieval?.telemetry.reranker_enabled);
+  const topK = Math.max(chunks.length, 1);
+
+  if (run.expectedPages.length > 0 || run.expectedFacts.length > 0) {
+    const inChunks = chunks.some((c) =>
+      chunkMatchesGroundTruth(c, run.expectedPages, run.expectedFacts)
+    );
+    const matchingNear = nearMisses.filter((c) =>
+      chunkMatchesGroundTruth(c, run.expectedPages, run.expectedFacts)
+    );
+    if (!inChunks && matchingNear.length > 0) {
+      if (rerankerEnabled && matchingNear.some((c) => c.raw_rank <= topK)) {
+        return "reranker_demotion";
+      }
+      return "cutoff_miss";
+    }
+    if (!inChunks) {
+      return "retrieval_or_chunking_miss";
+    }
+    if (falseAbstained) {
+      return "abstention_error";
+    }
+    return "synthesis_or_citation_error";
+  }
+
+  if (falseAbstained) {
+    if (rerankerEnabled && nearMisses.some((c) => c.raw_rank <= topK)) {
+      return "reranker_demotion";
+    }
+    if (chunks.length === 0) {
+      return "retrieval_or_chunking_miss";
+    }
+    return "abstention_error";
+  }
+
+  if (hasInvalidCit || (evalSide.faithfulness < 0.7 && evalSide.answerRelevancy >= 0.7)) {
+    return "synthesis_or_citation_error";
+  }
+
+  if (evalSide.answerRelevancy < 0.7) {
+    if (rerankerEnabled && nearMisses.some((c) => c.raw_rank <= topK)) {
+      return "reranker_demotion";
+    }
+    if (nearMisses.some((c) => c.final_rank <= topK + 5)) {
+      return "cutoff_miss";
+    }
+    if (evalSide.faithfulness >= 0.8 || chunks.length === 0) {
+      return "retrieval_or_chunking_miss";
+    }
+  }
+
+  return "synthesis_or_citation_error";
+}
+
+function emptyCounts(): FailureTaxonomyCounts {
+  return {
+    reranker_demotion: 0,
+    cutoff_miss: 0,
+    retrieval_or_chunking_miss: 0,
+    synthesis_or_citation_error: 0,
+    abstention_error: 0,
+    total_failures: 0,
+  };
+}
+
+export function computeFailureTaxonomyClient(runs: ParsedArenaResultRun[]): FailureTaxonomySummary {
+  const sideA = emptyCounts();
+  const sideB = emptyCounts();
+  const combined = emptyCounts();
+
+  for (const run of runs) {
+    if (run.failureA) {
+      sideA[run.failureA] += 1;
+      sideA.total_failures += 1;
+      combined[run.failureA] += 1;
+      combined.total_failures += 1;
+    }
+    if (run.failureB) {
+      sideB[run.failureB] += 1;
+      sideB.total_failures += 1;
+      combined[run.failureB] += 1;
+      combined.total_failures += 1;
+    }
+  }
+
+  return { side_a: sideA, side_b: sideB, combined };
 }
 
 function parseRubric(value: unknown): EvalRubric {
@@ -236,6 +513,16 @@ function parseMode(value: unknown): ArenaMode {
     return value;
   }
   return "strategy_comparison";
+}
+
+function withFailures(
+  base: Omit<ParsedArenaResultRun, "failureA" | "failureB">
+): ParsedArenaResultRun {
+  return {
+    ...base,
+    failureA: classifySideFailureClient(base, "a"),
+    failureB: classifySideFailureClient(base, "b"),
+  };
 }
 
 function parseLangfuseRow(row: Record<string, unknown>, idx: number): ParsedArenaResultRun | null {
@@ -278,7 +565,7 @@ function parseLangfuseRow(row: Record<string, unknown>, idx: number): ParsedAren
     rubric === "abstention" ||
     hasAbstentionTag(row.tags);
 
-  return {
+  return withFailures({
     id: strVal(row.id, `run-${idx}`),
     traceId: strVal(row.traceId, ""),
     runId: strVal(meta?.run_id, strVal(row.id, `run-${idx}`)),
@@ -312,7 +599,15 @@ function parseLangfuseRow(row: Record<string, unknown>, idx: number): ParsedAren
     rerankCostUsdB: numVal(output.rerank_cost_usd_b, 0),
     evalA: parseSideEval(asRecord(evalRaw?.side_a)),
     evalB: parseSideEval(asRecord(evalRaw?.side_b)),
-  };
+    retrievalA: parseRetrievalSnapshot(output.retrieval_a),
+    retrievalB: parseRetrievalSnapshot(output.retrieval_b),
+    configA: (cfgA as SidePipelineConfig | null) ?? null,
+    configB: (asRecord(input.config_b) as SidePipelineConfig | null) ?? null,
+    langfuseTraceUrl: null,
+    category: null,
+    expectedPages: [],
+    expectedFacts: [],
+  });
 }
 
 function parseBatchScorecardPayload(
@@ -344,41 +639,52 @@ function parseBatchScorecardPayload(
       rec.category === "abstention_probe" ||
       rubric === "abstention";
 
-    runs.push({
-      id: strVal(rec.run_id, `batch-${idx}`),
-      traceId: "",
-      runId: strVal(rec.run_id, `batch-${idx}`),
-      startTime: "",
-      endTime: "",
-      totalSpanMs: Math.max(metricsA.totalMs, metricsB.totalMs),
-      query: strVal(rec.query, `Query ${idx + 1}`),
-      mode,
-      rubric,
-      isAbstentionProbe,
-      suiteKey: "batch_suite",
-      suiteLabel: strVal(obj.document_filename, "Batch Suite") || "Batch Suite",
-      retrievalMode: "batch",
-      useReranker: true,
-      topK: 0,
-      maxContextTokens: null,
-      indexAId: "",
-      indexBId: "",
-      modelA: metricsA.model,
-      modelB: metricsB.model,
-      judgeModel: strVal(evalRaw?.judge_model, ""),
-      evalMs: optNumVal(evalRaw?.eval_ms),
-      usedFallback: boolVal(evalRaw?.used_fallback, false),
-      winner: parseWinner(evalRaw?.winner ?? rec.winner),
-      reasoning: strVal(evalRaw?.reasoning, ""),
-      responseA: "",
-      responseB: "",
-      metricsA,
-      metricsB,
-      rerankCostUsdA: numVal(rec.rerank_cost_usd_a, 0),
-      rerankCostUsdB: numVal(rec.rerank_cost_usd_b, 0),
-      evalA: parseSideEval(asRecord(evalRaw?.side_a)),
-      evalB: parseSideEval(asRecord(evalRaw?.side_b)),
-    });
+    runs.push(
+      withFailures({
+        id: strVal(rec.run_id, `batch-${idx}`),
+        traceId: "",
+        runId: strVal(rec.run_id, `batch-${idx}`),
+        startTime: "",
+        endTime: "",
+        totalSpanMs: Math.max(metricsA.totalMs, metricsB.totalMs),
+        query: strVal(rec.query, `Query ${idx + 1}`),
+        mode,
+        rubric,
+        isAbstentionProbe,
+        suiteKey: "batch_suite",
+        suiteLabel: strVal(obj.document_filename, "Batch Suite") || "Batch Suite",
+        retrievalMode: "batch",
+        useReranker: true,
+        topK: 0,
+        maxContextTokens: null,
+        indexAId: "",
+        indexBId: "",
+        modelA: metricsA.model,
+        modelB: metricsB.model,
+        judgeModel: strVal(evalRaw?.judge_model, ""),
+        evalMs: optNumVal(evalRaw?.eval_ms),
+        usedFallback: boolVal(evalRaw?.used_fallback, false),
+        winner: parseWinner(evalRaw?.winner ?? rec.winner),
+        reasoning: strVal(evalRaw?.reasoning, ""),
+        responseA: strVal(rec.response_a, ""),
+        responseB: strVal(rec.response_b, ""),
+        metricsA,
+        metricsB,
+        rerankCostUsdA: numVal(rec.rerank_cost_usd_a, 0),
+        rerankCostUsdB: numVal(rec.rerank_cost_usd_b, 0),
+        evalA: parseSideEval(asRecord(evalRaw?.side_a)),
+        evalB: parseSideEval(asRecord(evalRaw?.side_b)),
+        retrievalA: parseRetrievalSnapshot(rec.retrieval_a),
+        retrievalB: parseRetrievalSnapshot(rec.retrieval_b),
+        configA: (asRecord(rec.config_a) as SidePipelineConfig | null) ?? null,
+        configB: (asRecord(rec.config_b) as SidePipelineConfig | null) ?? null,
+        langfuseTraceUrl:
+          typeof rec.langfuse_trace_url === "string" ? rec.langfuse_trace_url : null,
+        category: typeof rec.category === "string" ? rec.category : null,
+        expectedPages: parseIntList(rec.expected_pages),
+        expectedFacts: parseStrList(rec.expected_facts),
+      })
+    );
   });
 
   if (runs.length === 0) {
@@ -386,6 +692,118 @@ function parseBatchScorecardPayload(
   }
 
   return finalizeDataset(runs, sourceLabel, sideALabel, sideBLabel);
+}
+
+function parseNativeBenchmarkPayload(
+  obj: Record<string, unknown>,
+  sourceLabel: string
+): ParsedResultsDataset {
+  const rawRuns = Array.isArray(obj.runs) ? obj.runs : [];
+  const explicitSideA = typeof obj.side_a_label === "string" && obj.side_a_label ? obj.side_a_label : undefined;
+  const explicitSideB = typeof obj.side_b_label === "string" && obj.side_b_label ? obj.side_b_label : undefined;
+
+  const runs: ParsedArenaResultRun[] = [];
+  rawRuns.forEach((entry, idx) => {
+    const rec = asRecord(entry);
+    if (!rec) {
+      return;
+    }
+    const metricsARaw = asRecord(rec.metrics_a);
+    const metricsBRaw = asRecord(rec.metrics_b);
+    if (!metricsARaw || !metricsBRaw) {
+      return;
+    }
+    const retrievalA = parseRetrievalSnapshot(rec.retrieval_a);
+    const retrievalB = parseRetrievalSnapshot(rec.retrieval_b);
+    const cfgARec = asRecord(rec.config_a);
+    const cfgBRec = asRecord(rec.config_b);
+    const retrievalMode = strVal(
+      cfgARec?.retrieval_mode,
+      retrievalA?.telemetry.retrieval_mode ?? "hybrid_rrf"
+    );
+    const useReranker = boolVal(
+      cfgARec?.use_reranker,
+      retrievalA?.telemetry.reranker_enabled ?? true
+    );
+    const topK = Math.max(
+      1,
+      Math.round(numVal(cfgARec?.top_k, retrievalA?.chunks.length || 5))
+    );
+    const maxContextTokens = optNumVal(cfgARec?.max_context_tokens);
+    const derivedSuite = buildSuiteDescriptor(
+      retrievalMode,
+      useReranker,
+      topK,
+      maxContextTokens
+    );
+    const suiteKey = strVal(rec.suite_key, derivedSuite.suiteKey) || derivedSuite.suiteKey;
+    const suiteLabel = strVal(rec.suite_label, derivedSuite.suiteLabel) || derivedSuite.suiteLabel;
+
+    const modelA = strVal(rec.model_a, strVal(metricsARaw.model, "Side A"));
+    const modelB = strVal(rec.model_b, strVal(metricsBRaw.model, "Side B"));
+    const metricsA = parseSideMetrics(metricsARaw, modelA);
+    const metricsB = parseSideMetrics(metricsBRaw, modelB);
+    const evalRaw = asRecord(rec.eval_result);
+    const rubric = parseRubric(evalRaw?.rubric);
+    const isAbstentionProbe =
+      rec.expect_abstention === true ||
+      rec.category === "abstention_probe" ||
+      rubric === "abstention";
+    const runId = strVal(rec.id, `report-run-${idx}`);
+
+    runs.push(
+      withFailures({
+        id: runId,
+        traceId: strVal(rec.langfuse_trace_id, ""),
+        runId,
+        startTime: strVal(rec.created_at, ""),
+        endTime: strVal(rec.created_at, ""),
+        totalSpanMs: Math.max(metricsA.totalMs, metricsB.totalMs),
+        query: strVal(rec.query, `Query ${idx + 1}`),
+        mode: parseMode(rec.mode),
+        rubric,
+        isAbstentionProbe,
+        suiteKey,
+        suiteLabel,
+        retrievalMode,
+        useReranker,
+        topK,
+        maxContextTokens,
+        indexAId: strVal(rec.index_a_id, ""),
+        indexBId: strVal(rec.index_b_id, ""),
+        modelA,
+        modelB,
+        judgeModel: strVal(evalRaw?.judge_model, ""),
+        evalMs: optNumVal(evalRaw?.eval_ms),
+        usedFallback: boolVal(evalRaw?.used_fallback, false),
+        winner: parseWinner(evalRaw?.winner),
+        reasoning: strVal(evalRaw?.reasoning, ""),
+        responseA: strVal(rec.response_a, ""),
+        responseB: strVal(rec.response_b, ""),
+        metricsA,
+        metricsB,
+        rerankCostUsdA: retrievalA?.telemetry.rerank_cost_usd ?? 0,
+        rerankCostUsdB: retrievalB?.telemetry.rerank_cost_usd ?? 0,
+        evalA: parseSideEval(asRecord(evalRaw?.side_a)),
+        evalB: parseSideEval(asRecord(evalRaw?.side_b)),
+        retrievalA,
+        retrievalB,
+        configA: (cfgARec as SidePipelineConfig | null) ?? null,
+        configB: (cfgBRec as SidePipelineConfig | null) ?? null,
+        langfuseTraceUrl:
+          typeof rec.langfuse_trace_url === "string" ? rec.langfuse_trace_url : null,
+        category: typeof rec.category === "string" ? rec.category : null,
+        expectedPages: parseIntList(rec.expected_pages),
+        expectedFacts: parseStrList(rec.expected_facts),
+      })
+    );
+  });
+
+  if (runs.length === 0) {
+    throw new Error("No valid benchmark runs were found in this report payload.");
+  }
+
+  return finalizeDataset(runs, sourceLabel, explicitSideA, explicitSideB);
 }
 
 function sortSuites(a: SuiteSummary, b: SuiteSummary): number {
@@ -440,8 +858,18 @@ export function summarizeRuns(
   const ttftB: number[] = [];
   const totalMsA: number[] = [];
   const totalMsB: number[] = [];
+  const embedMsA: number[] = [];
+  const embedMsB: number[] = [];
+  const dbSearchMsA: number[] = [];
+  const dbSearchMsB: number[] = [];
+  const rerankMsA: number[] = [];
+  const rerankMsB: number[] = [];
+  const genTailMsA: number[] = [];
+  const genTailMsB: number[] = [];
   const inTokA: number[] = [];
   const inTokB: number[] = [];
+  let totalCostUsdA = 0;
+  let totalCostUsdB = 0;
   let totalCostUsd = 0;
 
   for (const run of runs) {
@@ -475,10 +903,29 @@ export function summarizeRuns(
 
     if (run.metricsA.ttftMs !== null && run.metricsA.ttftMs > 0) ttftA.push(run.metricsA.ttftMs);
     if (run.metricsB.ttftMs !== null && run.metricsB.ttftMs > 0) ttftB.push(run.metricsB.ttftMs);
-    if (run.metricsA.totalMs > 0) totalMsA.push(run.metricsA.totalMs);
-    if (run.metricsB.totalMs > 0) totalMsB.push(run.metricsB.totalMs);
+    if (run.metricsA.totalMs > 0) {
+      totalMsA.push(run.metricsA.totalMs);
+      genTailMsA.push(Math.max(0, run.metricsA.totalMs - (run.metricsA.ttftMs ?? 0)));
+    }
+    if (run.metricsB.totalMs > 0) {
+      totalMsB.push(run.metricsB.totalMs);
+      genTailMsB.push(Math.max(0, run.metricsB.totalMs - (run.metricsB.ttftMs ?? 0)));
+    }
+    if (run.retrievalA) {
+      embedMsA.push(run.retrievalA.telemetry.embed_ms);
+      dbSearchMsA.push(run.retrievalA.telemetry.db_search_ms);
+      rerankMsA.push(run.retrievalA.telemetry.rerank_ms);
+    }
+    const retB = run.retrievalB ?? run.retrievalA;
+    if (retB) {
+      embedMsB.push(retB.telemetry.embed_ms);
+      dbSearchMsB.push(retB.telemetry.db_search_ms);
+      rerankMsB.push(retB.telemetry.rerank_ms);
+    }
     inTokA.push(run.metricsA.inputTokens);
     inTokB.push(run.metricsB.inputTokens);
+    totalCostUsdA += run.metricsA.costUsd + run.rerankCostUsdA;
+    totalCostUsdB += run.metricsB.costUsd + run.rerankCostUsdB;
     totalCostUsd += runTotalCostUsd(run);
   }
 
@@ -508,8 +955,18 @@ export function summarizeRuns(
     avgTtftB: meanOf(ttftB),
     avgTotalMsA: meanOf(totalMsA) ?? 0,
     avgTotalMsB: meanOf(totalMsB) ?? 0,
+    avgEmbedMsA: meanOf(embedMsA),
+    avgEmbedMsB: meanOf(embedMsB),
+    avgDbSearchMsA: meanOf(dbSearchMsA),
+    avgDbSearchMsB: meanOf(dbSearchMsB),
+    avgRerankMsA: meanOf(rerankMsA),
+    avgRerankMsB: meanOf(rerankMsB),
+    avgGenTailMsA: meanOf(genTailMsA),
+    avgGenTailMsB: meanOf(genTailMsB),
     avgInputTokensA: meanOf(inTokA) ?? 0,
     avgInputTokensB: meanOf(inTokB) ?? 0,
+    totalCostUsdA,
+    totalCostUsdB,
     totalCostUsd,
   };
 }
@@ -599,6 +1056,10 @@ function finalizeDataset(
     judgeModels: Array.from(judgeModelsSet),
     modelsUsed: Array.from(modelsUsedSet),
     timeRange: times.length >= 2 ? { start: times[0], end: times[times.length - 1] } : null,
+    failureTaxonomy: computeFailureTaxonomyClient(orderedRuns),
+    hasRetrievalSnapshots: orderedRuns.some(
+      (run) => run.retrievalA !== null || run.retrievalB !== null
+    ),
   };
 }
 
@@ -622,12 +1083,15 @@ export function parseResultsPayload(raw: unknown, sourceLabel: string): ParsedRe
   }
 
   const obj = asRecord(raw);
+  if (obj && obj.schema_version === 1 && Array.isArray(obj.runs)) {
+    return parseNativeBenchmarkPayload(obj, sourceLabel);
+  }
   if (obj && Array.isArray(obj.runs)) {
     return parseBatchScorecardPayload(obj, sourceLabel);
   }
 
   throw new Error(
-    "Unsupported JSON format. Expected a Langfuse Arena export array or a ChunkMe Batch Scorecard JSON file."
+    "Unsupported JSON format. Expected a ChunkMe Benchmark Report, Langfuse Arena export array, or Batch Scorecard JSON file."
   );
 }
 
