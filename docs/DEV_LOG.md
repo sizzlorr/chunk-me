@@ -788,3 +788,46 @@ cd frontend && npm run build
 ### 6. Future Improvements
 - **Single-Handle PDF Parse & Spatial Pass:** Share a single opened `pymupdf.Document` handle inside `_parse_pdf_sync()` (copying or redacting only after raw Markdown extraction) to halve PDF decode overhead on large multi-hundred-page manuals.
 - **In-Place Re-Parse Endpoint for Pre-M14 PDFs:** Expose an optional admin/session re-parse endpoint to backfill `cleaned_raw_text` on historical PDFs uploaded prior to migration `0003` without requiring re-upload.
+
+---
+
+## Milestone 18: Persisted Benchmark Reports, `/api/v1/results` API & `/results/{id}` Analytics UI
+
+### 1. Architectural Decisions & Trade-offs
+- **TTL-Independent Self-Contained JSONB Snapshots (`benchmark_reports`):** Stored persisted benchmark payloads (`payload_json`), summary metadata (`experiment_meta`), and Markdown conclusions (`conclusions_md`) in a dedicated `benchmark_reports` table with **no** `ON DELETE CASCADE` foreign keys to `documents` or `arena_runs`. When `SessionCleanupWorker` purges expired temporary guest uploads after 24 hours, saved reports remain intact and self-contained (preserving retrieved chunks, near-miss cutoff chunks, telemetry, judge scores, and Langfuse trace URLs).
+- **Optional Bearer Auth & Existence-Leakage Prevention:** Added `get_optional_session` (`src/chunk_me/core/security.py`) and `apiFetchOptionalAuth` (`frontend/src/api/client.ts`) so `/results` and `/results/{id_or_slug}` work anonymously for `is_public=True` reports while seamlessly granting access to session-owned private reports (and recovering cleanly by clearing stale expired JWTs from `sessionStorage` and retrying anonymously). Private reports accessed by non-owners return `HTTP 404` rather than `403` to prevent existence leakage; only `admin` sessions may publish `is_public=True` (`demo` sessions receive `HTTP 403`).
+- **Server-Enforced Summary Stats & Deterministic 5-Bucket Failure Taxonomy:** Implemented `classify_side_failure` / `compute_failure_taxonomy` across 5 mutually prioritized root-cause buckets (`reranker_demotion`, `cutoff_miss`, `retrieval_or_chunking_miss`, `synthesis_or_citation_error`, `abstention_error`) and mirrored it in `parseResultsJson.ts`, keeping Answerable Quality separate from Abstention Pass Rate. `_enrich_experiment_meta` overwrites any caller-supplied `run_count`, `total_cost_usd`, or `failure_taxonomy` keys, and `_extract_summary_stats` guards against boolean/negative values before falling back to payload recomputation.
+- **Native Schema (`schema_version: 1`) + Legacy Compatibility & XSS Hardening:** Extended `parseResultsJson.ts` to detect native `BenchmarkReportPayload` (`schema_version: 1`) while preserving backward compatibility for legacy Langfuse Arena export arrays (`/data/results.json`) and Batch Scorecard JSON drops. Validated `langfuse_trace_url` (`http://`/`https://` only) in `BenchmarkReportRunEntry` and added `sanitizeExternalHttpUrl` in `safeMarkdown.tsx` alongside existing `skipHtml` / image-beacon protections.
+- **Modular Frontend Decomposition & Baseline-First Configurability:** Persisting reports is strictly opt-in via `POST /api/v1/results` or the Batch Runner **Save / Publish Report** modal (`SaveBenchmarkReportModal.tsx`), leaving baseline ingestion, retrieval, and Arena workflows untouched. Extracted `SavedReportsDirectory.tsx`, `ReportConclusionsCard.tsx`, and `TrialInspectorTable.tsx` from `ResultsReportPage.tsx` to keep components focused and maintainable.
+
+### 2. File Structure & Data Flow Walkthrough
+- **Specs & Plans:** [spec.md](features/m18-benchmark-reports/spec.md), [plan.md](features/m18-benchmark-reports/plan.md), [milestone-18-benchmark-reports.md](plan/milestone-18-benchmark-reports.md).
+- **Database & Migration:** [0004_benchmark_reports.py](../alembic/versions/0004_benchmark_reports.py), [models.py](../src/chunk_me/db/models.py), [db/\_\_init\_\_.py](../src/chunk_me/db/__init__.py).
+- **Backend Core, Schemas, Services, Routes & SEO:** [security.py](../src/chunk_me/core/security.py), [results.py (schemas)](../src/chunk_me/schemas/results.py), [schemas/\_\_init\_\_.py](../src/chunk_me/schemas/__init__.py), [results.py (service)](../src/chunk_me/services/results.py), [results.py (API)](../src/chunk_me/api/v1/results.py), [router.py](../src/chunk_me/api/v1/router.py), and [main.py](../src/chunk_me/main.py) (path-scoped `_check_post_body_limit` + route-aware canonical SEO tags for `/results/{id_or_slug}` omitting `/data/results.json` preload).
+- **Frontend API, Parser, Charts & UI:** [types.ts](../frontend/src/api/types.ts), [client.ts](../frontend/src/api/client.ts), [safeMarkdown.tsx](../frontend/src/utils/safeMarkdown.tsx), [App.tsx](../frontend/src/App.tsx), [parseResultsJson.ts](../frontend/src/components/results/parseResultsJson.ts), [ResultsCharts.tsx](../frontend/src/components/results/ResultsCharts.tsx) (`StageLatencyChart`, `QualityCostParetoChart`, `FailureTaxonomyChart`), [ResultsReportPage.tsx](../frontend/src/components/results/ResultsReportPage.tsx), [SavedReportsDirectory.tsx](../frontend/src/components/results/SavedReportsDirectory.tsx), [ReportConclusionsCard.tsx](../frontend/src/components/results/ReportConclusionsCard.tsx), [TrialInspectorTable.tsx](../frontend/src/components/results/TrialInspectorTable.tsx), [WorkbenchShell.tsx](../frontend/src/components/WorkbenchShell.tsx), [BatchRunnerPanel.tsx](../frontend/src/components/center-pane/BatchRunnerPanel.tsx), [BatchScorecard.tsx](../frontend/src/components/center-pane/BatchScorecard.tsx), [CenterArenaPane.tsx](../frontend/src/components/center-pane/CenterArenaPane.tsx), and [SaveBenchmarkReportModal.tsx](../frontend/src/components/center-pane/SaveBenchmarkReportModal.tsx).
+- **Tests:** [test_results_api.py](../tests/unit/test_results_api.py) and [test_results_db.py](../tests/integration/test_results_db.py).
+
+### 3. Applied Python & AI Engineering Patterns
+- **Dual-Source Snapshot Builder (`arena_run_ids` vs Bounded Direct Payload):** `BenchmarkReportCreate` enforces mutually exclusive `arena_run_ids` or `payload` with strict 10 MiB payload / 1 MiB metadata byte guards mirrored in `_check_post_body_limit` middleware.
+- **Slug Normalization & Collision Suffixing:** `slugify_title` ASCII-folds titles, enforces `^[a-z0-9][a-z0-9-]{2,79}$`, avoids reserved route words (`new`, `data`, `api`, `assets`, `edit`, `compare`), and `resolve_unique_slug` retries `-2..99` (plus `IntegrityError` handling) on collisions.
+- **Deterministic Root-Cause Attribution:** Ground-truth-aware (`expected_pages`, `expected_facts`) and heuristic fallback classifiers isolate retrieval/reranking failures (`reranker_demotion`, `cutoff_miss`, `retrieval_or_chunking_miss`) from generation/prompting failures (`synthesis_or_citation_error`, `abstention_error`).
+
+### 4. Verification Steps
+```bash
+uv run alembic upgrade head
+uv run pytest tests/unit/test_results_api.py tests/unit/test_static_serving.py tests/unit/test_auth.py tests/integration/test_results_db.py -v
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy .
+uv run pytest -v
+cd frontend && npm run build
+```
+
+### 5. Agent's Critical Reflection & Trade-offs
+- **Client/Server Failure Classifier Duplication:** `classifySideFailureClient` in `parseResultsJson.ts` mirrors `classify_side_failure` in `src/chunk_me/services/results.py` so dropped local JSON files still populate `FailureTaxonomyChart` and per-row badges without a backend round-trip. Any future change to bucket thresholds must update both modules in lockstep.
+- **Unbound List Endpoint & Synchronous `tsconfig.tsbuildinfo`:** `GET /api/v1/results` uses a bounded `limit` (`1..200`, default `50`) rather than cursor pagination for v1 simplicity. Two minor `LOW` frontend nits remain logged from review (`decodeURIComponent` guard on malformed `/results/%ZZ` paths in `App.tsx`, and request-sequence cancellation in `ResultsReportPage.tsx`).
+
+### 6. Future Improvements
+- **Cursor Pagination & Search on `/api/v1/results`:** Add cursor-based pagination and filename/title search filters as the saved report archive grows beyond 50–200 experiments.
+- **Cross-Report Side-by-Side Diff View:** Allow comparing two persisted `/results/{slug}` snapshots across shared `questions.json` IDs (wired into Milestone 19's `rag_bench.py` experiment workflow).
+- **Dynamic Server-Side OG Metadata for Public Slugs:** Lookup public `BenchmarkReport` title and summary stats inside `_render_seo_meta_block` so shared public `/results/{slug}` links render report-specific Open Graph descriptions.
