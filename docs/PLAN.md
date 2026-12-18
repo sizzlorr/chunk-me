@@ -1,4 +1,4 @@
-# IMPLEMENTATION PLAN: ChunkMe — Master Index & Architecture (Milestones 1–19)
+# IMPLEMENTATION PLAN: ChunkMe — Master Index & Architecture (Milestones 1–20)
 
 This document is the master index and cross-cutting architecture reference for **ChunkMe**, aligned with [SPEC.md](SPEC.md) and [AGENTS.md](../AGENTS.md). Detailed per-milestone blueprints live under [docs/plan/](plan/).
 
@@ -28,7 +28,7 @@ chunk_me/
 │   ├── DEV_LOG.md
 │   ├── ENGINEERING_CHALLENGES.md
 │   ├── PLAN.md                   # Master index & cross-cutting contracts (this file)
-│   └── plan/                     # Upcoming milestone blueprints (M9, M10, M12, M15, M17, M18, M19)
+│   └── plan/                     # Upcoming milestone blueprints (M9, M10, M12, M15, M17, M20)
 ├── scripts/
 │   └── seed_demo.py              # Pre-seeded read-only demo docs (M4+)
 ├── src/
@@ -52,7 +52,7 @@ chunk_me/
 ```
 
 ### 0.2 Core PostgreSQL Schema Summary
-Introduced cleanly via Alembic in Milestone 2 (extended with `arena_runs` in Milestone 5, `documents.custom_instructions` in Milestone 9, `documents.cleaned_raw_text` / `cleaned_page_map` in Milestone 14, `document_figures` in Milestone 15, and `benchmark_reports` in Milestone 18; Milestones 8, 10, 11, 12, 13, 16, and 19 require zero new database tables):
+Introduced cleanly via Alembic in Milestone 2 (extended with `arena_runs` in Milestone 5, `documents.custom_instructions` in Milestone 9, `documents.cleaned_raw_text` / `cleaned_page_map` in Milestone 14, `document_figures` in Milestone 15, and `benchmark_reports` in Milestone 18; Milestones 8, 10, 11, 12, 13, 16, 19, and 20 require zero new database tables):
 
 | Table | Purpose | Key Columns & Indexes |
 | :--- | :--- | :--- |
@@ -111,3 +111,4 @@ Introduced cleanly via Alembic in Milestone 2 (extended with `arena_runs` in Mil
 | **Milestone 17** | Needs Discussion | Permission-Aware RAG (RBAC & Pre-Retrieval Metadata Filtering — high risk / open design decisions) | [milestone-17-permission-aware-rag.md](plan/milestone-17-permission-aware-rag.md) |
 | **Milestone 18** | Done | Persisted Benchmark Reports, `/api/v1/results` API & `/results/{id}` Analytics UI | — *(see [DEV_LOG.md](DEV_LOG.md))* |
 | **Milestone 19** | Done | CLI RAG Benchmark Runner & `rag-design` / `rag-run` Experiment Skills | — *(see [DEV_LOG.md](DEV_LOG.md))* |
+| **Milestone 20** | Planned | Codebase Modular Refactoring — Decompose Oversized (>800L) Backend, Frontend & Test Modules | [milestone-20-modular-refactoring.md](plan/milestone-20-modular-refactoring.md) |
