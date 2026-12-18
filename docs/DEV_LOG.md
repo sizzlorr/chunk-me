@@ -831,3 +831,45 @@ cd frontend && npm run build
 - **Cursor Pagination & Search on `/api/v1/results`:** Add cursor-based pagination and filename/title search filters as the saved report archive grows beyond 50–200 experiments.
 - **Cross-Report Side-by-Side Diff View:** Allow comparing two persisted `/results/{slug}` snapshots across shared `questions.json` IDs (wired into Milestone 19's `rag_bench.py` experiment workflow).
 - **Dynamic Server-Side OG Metadata for Public Slugs:** Lookup public `BenchmarkReport` title and summary stats inside `_render_seo_meta_block` so shared public `/results/{slug}` links render report-specific Open Graph descriptions.
+
+---
+
+## Milestone 19: CLI RAG Benchmark Runner & `rag-design` / `rag-run` Experiment Skills
+
+### 1. Architectural Decisions & Trade-offs
+- **Pure HTTP/SSE Runner With Zero New Dependencies (`src/chunk_me/bench/`, `scripts/rag_bench.py`):** Built the benchmark runner strictly over ChunkMe's existing HTTP/SSE API using `httpx`, `pydantic`, and `pydantic-settings` (no direct database or LLM imports, zero new runtime or dev dependencies). This keeps `rag_bench.py` runnable against local dev servers, staging containers, or Hugging Face Spaces deployments identically while honoring server-side auth, rate limits, and daily USD budget caps.
+- **Shared + Per-Batch `configs.json` Inheritance & Baseline-First Enforcement (`schemas.py`):** `ExperimentConfig` resolves `shared.indexes`, `shared.pipeline_defaults`, and per-side `pipeline_overrides` into concrete `ResolvedBatchSpec` instances, inherits `index_a_key` when `side_b.index` is omitted in `model_comparison` or `ablation` modes, validates every batch offline against `ArenaStreamRequest` invariants using deterministic placeholder UUIDs, enforces explicit Baseline-First designation (`is_baseline=true`, `"baseline"` in label, or baseline index), and surfaces `baseline_warnings()` if a baseline index enables non-default ingestion flags (`contextual_prefix`, `strip_headers_footers`, `normalize_dot_leaders`, `table_format != "markdown"`).
+- **M18 Single-Source-of-Truth Failure Attribution (`analysis.py`, `services/results.py`):** Rather than duplicating the 5-bucket failure taxonomy or abstention thresholds, promoted `is_abstention_entry` in `src/chunk_me/services/results.py` and delegated `classify_benchmark_side`, `_abstention_side_passed`, `compute_failure_taxonomy`, and `compute_report_total_cost` directly to `services/results.py`. CLI `analyze` reports and `/results/{slug}` UI analytics stay 100% consistent.
+- **`pydantic-settings` Credentials, Atomic Checkpointing & `--max-usd` Guard (`client.py`):** `BenchEnvSettings` loads `ADMIN_PASSCODE` / `DEMO_PASSCODE` (and `ADMIN_ACCESS_PASSCODE` / `DEMO_ACCESS_PASSCODE`) without direct `os.environ` access and never prints tokens or passcodes. `atomic_write_model` / `atomic_write_text` write `.state.json` and `runs/<batch_id>/<question_id>.json` safely after each query, supporting `--max-usd` halting before launching the next query and scoped `--batch ... --no-resume` re-runs without wiping sibling batch checkpoints.
+- **Paired Human-in-the-Loop Skills (`.agents/skills/rag-design/SKILL.md`, `.agents/skills/rag-run/SKILL.md`):** Separated experiment design (`goal.md`, hybrid `questions.json`, `configs.json`, optional `retrieve` probes, offline `validate` + `dry-run` stop gate) from execution (`run --max-usd`, `analyze`, failure-slice inspection, grounded `conclusions.md`, `publish` to `/results/{slug}`).
+
+### 2. File Structure & Data Flow Walkthrough
+- **Specs, Plans & Ignore Rules:** [spec.md](features/m19-cli-rag-bench/spec.md), [plan.md](features/m19-cli-rag-bench/plan.md), [milestone-19-cli-rag-bench.md](plan/milestone-19-cli-rag-bench.md), [.gitignore](../.gitignore) (ignoring `experiments/**/*.pdf`, `experiments/**/runs/`, and `experiments/**/.state.json`).
+- **Benchmark Package (`src/chunk_me/bench/`):** [__init__.py](../src/chunk_me/bench/__init__.py), [schemas.py](../src/chunk_me/bench/schemas.py) (`ExperimentConfig`, `QuestionSet`, `RunState`, `DryRunEstimate`, `AnalysisSummary`, `build_retrieve_request`, `atomic_write_model`), [analysis.py](../src/chunk_me/bench/analysis.py) (`compute_percentile`, `compute_retrieval_ground_truth`, `analyze_experiment`, `build_report_payload`), [client.py](../src/chunk_me/bench/client.py) (`BenchEnvSettings`, `estimate_dry_run`, `merge_suggested_questions`, `RagBenchClient`).
+- **Shared Results Helper & CLI:** [results.py](../src/chunk_me/services/results.py) (`is_abstention_entry`), [rag_bench.py](../scripts/rag_bench.py) (`validate`, `dry-run`, `suggest-questions`, `retrieve`, `run`, `analyze`, `publish`).
+- **Project Skills:** [rag-design/SKILL.md](../.agents/skills/rag-design/SKILL.md), [rag-run/SKILL.md](../.agents/skills/rag-run/SKILL.md).
+- **Tests:** [test_bench_schemas.py](../tests/unit/test_bench_schemas.py), [test_bench_analysis.py](../tests/unit/test_bench_analysis.py), [test_bench_client.py](../tests/unit/test_bench_client.py) (offline schema, 5-bucket classifier, `Recall@K`, `httpx.MockTransport` HTTP/SSE retry/budget/resume/publish, and CLI `main()` coverage).
+
+### 3. Applied Python & AI Engineering Patterns
+- **Dry-Run & Invariant Validation Without Spend:** Validates `configs.json` against `ArenaStreamRequest` and `SidePipelineConfig` schemas and computes per-batch USD/time bounds from `MODEL_CATALOG` before making any network call.
+- **Resilient HTTP/SSE Execution:** `RagBenchClient` shares `_retry_delay_for_response` across `authenticate`, `_request_with_retry`, and `stream_arena_run` (`429 Retry-After` pacing, `5xx` + `TransportError` exponential backoff), decouples `401` token refresh from backoff attempts, resets `_SseRunAccumulator` per retry attempt, preserves caller headers across retries, and enforces read-only protection when `is_demo=True` documents lack a requested index.
+- **Distilled Failure Slicing:** `analyze_experiment` collapses raw chunk payloads into compact `top_failure_slices` (rank, page, section, RRF/rerank scores, judge notes) capped at 25 slices so experiment analysis stays within agent context budgets.
+
+### 4. Verification Steps
+```bash
+uv run pytest tests/unit/test_bench_schemas.py tests/unit/test_bench_analysis.py tests/unit/test_bench_client.py tests/unit/test_results_api.py -v
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy .
+uv run pytest -v
+uv run python scripts/rag_bench.py --help
+cd frontend && npm run build
+```
+
+### 5. Agent's Critical Reflection & Trade-offs
+- **Persisted Run Lookup Fallback vs. Premature Clean SSE EOF (Waived Round-3 Nit):** `_SseRunAccumulator.to_arena_run_read()` requires `run_id` and `retrieval_a` when `GET /api/v1/arena/runs` does not return the persisted run. As surfaced in Round 3 review, if a proxy closes an SSE stream cleanly (without `TransportError`) after `run_started` + `retrieval` but before `done`, and the persisted run lookup misses, `stream_arena_run()` could checkpoint a truncated fallback snapshot. Enforcing a `done_received` check in `_SseRunAccumulator.to_arena_run_read()` is a straightforward hardening follow-up.
+- **Sequential Batch Query Execution:** `run_experiment` executes queries sequentially (with optional `--delay`) rather than fanning out concurrent Arena streams, trading wall-clock speed for predictable rate-limit pacing and exact `--max-usd` stopping.
+
+### 6. Future Improvements
+- **Require `done` Frame in `_SseRunAccumulator`:** Reject premature clean SSE EOF before `event: done` so truncated proxy responses trigger a retry rather than being checkpointed.
+- **Multi-Experiment Comparison Reports:** Extend `rag_bench.py` / `/results` to diff two `analysis_summary.json` snapshots across shared `question_id` sets.
