@@ -1,0 +1,95 @@
+{
+  "schema_version": 1,
+  "shared": {
+    "slug": "template-rag-experiment",
+    "title": "Template RAG Experiment: Baseline Recursive vs Parent-Child",
+    "document": {
+      "path": "./document.pdf"
+    },
+    "indexes": {
+      "baseline": {
+        "strategy": "recursive",
+        "chunk_size": 512,
+        "chunk_overlap": 64,
+        "separators": ["\n\n", "\n", ". ", " ", ""],
+        "contextual_prefix": false,
+        "embedding_provider": "gemini",
+        "strip_headers_footers": false,
+        "normalize_dot_leaders": false,
+        "table_format": "markdown"
+      },
+      "parent_child": {
+        "strategy": "parent_child",
+        "parent_chunk_size": 1200,
+        "parent_overlap": 0,
+        "child_chunk_size": 256,
+        "child_overlap": 32,
+        "contextual_prefix": false,
+        "embedding_provider": "gemini",
+        "strip_headers_footers": false,
+        "normalize_dot_leaders": false,
+        "table_format": "markdown"
+      }
+    },
+    "baseline_index": "baseline",
+    "model": "gemini-3.5-flash",
+    "judge_model": "gemini-3.5-flash",
+    "run_eval": true,
+    "pipeline_defaults": {
+      "retrieval_mode": "hybrid_rrf",
+      "use_reranker": true,
+      "top_k": 5,
+      "hydrate_parents": true,
+      "rerank_target": "child",
+      "parent_score_aggregation": "max",
+      "rrf_k": 60,
+      "dense_weight": 1.0,
+      "sparse_weight": 1.0,
+      "fts_mode": "strict_with_or_fallback",
+      "fts_length_norm": false,
+      "strict_citations": true,
+      "context_order": "relevance",
+      "include_metadata_headers": true,
+      "temperature": 0.2,
+      "max_tokens": 2048
+    }
+  },
+  "batches": [
+    {
+      "id": "b1-strategy",
+      "label": "Strategy Comparison: Baseline Recursive (512/64) vs Parent-Child (1200/256)",
+      "mode": "strategy_comparison",
+      "side_a": {
+        "label": "Baseline (Recursive 512/64)",
+        "index": "baseline",
+        "is_baseline": true
+      },
+      "side_b": {
+        "label": "Parent-Child (1200/256)",
+        "index": "parent_child",
+        "is_baseline": false
+      }
+    },
+    {
+      "id": "b2-rerank-ablation",
+      "label": "Reranker Ablation: Hybrid RRF Raw vs FlashRank Reranker",
+      "mode": "ablation",
+      "side_a": {
+        "label": "Baseline (No Reranker)",
+        "index": "baseline",
+        "is_baseline": true,
+        "pipeline_overrides": {
+          "use_reranker": false
+        }
+      },
+      "side_b": {
+        "label": "FlashRank Reranker",
+        "index": "baseline",
+        "is_baseline": false,
+        "pipeline_overrides": {
+          "use_reranker": true
+        }
+      }
+    }
+  ]
+}

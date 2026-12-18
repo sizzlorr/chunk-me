@@ -1,0 +1,52 @@
+[
+  {
+    "id": "q1",
+    "question": "What is the primary objective, scope, or problem statement described in the opening section of the document?",
+    "category": "fact_lookup",
+    "expect_abstention": false,
+    "rationale": "Baseline single-fact lookup from the introductory section.",
+    "source": "targeted",
+    "expected_pages": [1],
+    "expected_facts": ["objective", "scope"]
+  },
+  {
+    "id": "q2",
+    "question": "How do the main components, stages, or requirements interact across different sections of the document?",
+    "category": "multi_chunk_synthesis",
+    "expect_abstention": false,
+    "rationale": "Requires synthesizing evidence spread across multiple chunks.",
+    "source": "targeted",
+    "expected_pages": [2, 3],
+    "expected_facts": []
+  },
+  {
+    "id": "q3",
+    "question": "What specific numerical thresholds, limits, or configuration parameters appear near the end or appendix of the document?",
+    "category": "tail_retrieval",
+    "expect_abstention": false,
+    "rationale": "Tests tail retrieval recall for late-page constraints and tables.",
+    "source": "targeted",
+    "expected_pages": [],
+    "expected_facts": []
+  },
+  {
+    "id": "q4",
+    "question": "What are the key differences or trade-offs between the primary options, methods, or tiers compared in the document?",
+    "category": "comparison",
+    "expect_abstention": false,
+    "rationale": "Evaluates comparative synthesis without conflating distinct options.",
+    "source": "targeted",
+    "expected_pages": [],
+    "expected_facts": []
+  },
+  {
+    "id": "q5",
+    "question": "What is the document's SLA penalty refund schedule for quantum-encrypted satellite failover?",
+    "category": "abstention_probe",
+    "expect_abstention": true,
+    "rationale": "Out-of-scope probe verifying the pipeline abstains instead of hallucinating.",
+    "source": "targeted",
+    "expected_pages": [],
+    "expected_facts": []
+  }
+]
