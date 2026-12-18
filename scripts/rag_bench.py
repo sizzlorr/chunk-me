@@ -12,7 +12,6 @@ from chunk_me.bench.client import (
     BenchClientError,
     BenchEnvSettings,
     RagBenchClient,
-    _atomic_write_model,
     estimate_dry_run,
     load_runs_from_experiment_dir,
     merge_suggested_questions,
@@ -21,12 +20,13 @@ from chunk_me.bench.schemas import (
     BenchmarkQuestion,
     ExperimentConfig,
     QuestionSet,
+    atomic_write_model,
+    build_retrieve_request,
     load_experiment_config,
     load_question_set,
     save_question_set,
     validate_experiment_cross_refs,
 )
-from chunk_me.schemas.retrieval import RetrieveRequest
 
 
 def _load_config_and_questions(experiment_dir: Path) -> tuple[ExperimentConfig, QuestionSet]:
@@ -88,6 +88,7 @@ async def _cmd_suggest_questions(args: argparse.Namespace) -> int:
 
     env_settings = BenchEnvSettings()
     base_url = args.base_url or env_settings.bench_base_url
+
     async with RagBenchClient(base_url=base_url, passcode=args.passcode) as client:
         doc = await client.ensure_document(config.shared.document, experiment_dir)
         resp = await client.suggest_questions(doc.id, force_refresh=args.force_refresh)
@@ -134,7 +135,6 @@ async def _cmd_retrieve(args: argparse.Namespace) -> int:
     if index_key not in config.shared.indexes:
         raise ValueError(f"Unknown index '{index_key}' in configs.json.")
 
-    top_k = args.top_k if args.top_k is not None else pipeline_cfg.top_k
     env_settings = BenchEnvSettings()
     base_url = args.base_url or env_settings.bench_base_url
 
@@ -144,26 +144,11 @@ async def _cmd_retrieve(args: argparse.Namespace) -> int:
             doc.id,
             {index_key: config.shared.indexes[index_key]},
         )
-        req = RetrieveRequest(
+        req = build_retrieve_request(
+            pipeline_cfg,
             query=question_text,
             index_id=index_ids[index_key],
-            top_k=top_k,
-            use_reranker=pipeline_cfg.use_reranker,
-            reranker_model=pipeline_cfg.reranker_model,
-            llm_reranker_model=pipeline_cfg.llm_reranker_model,
-            rrf_k=pipeline_cfg.rrf_k,
-            retrieval_mode=pipeline_cfg.retrieval_mode,
-            dense_weight=pipeline_cfg.dense_weight,
-            sparse_weight=pipeline_cfg.sparse_weight,
-            hydrate_parents=pipeline_cfg.hydrate_parents,
-            rerank_target=pipeline_cfg.rerank_target,
-            parent_score_aggregation=pipeline_cfg.parent_score_aggregation,
-            fts_mode=pipeline_cfg.fts_mode,
-            fts_length_norm=pipeline_cfg.fts_length_norm,
-            candidate_multiplier=pipeline_cfg.candidate_multiplier,
-            min_candidates=pipeline_cfg.min_candidates,
-            rerank_pool_size=pipeline_cfg.rerank_pool_size,
-            max_context_tokens=pipeline_cfg.max_context_tokens,
+            top_k_override=args.top_k,
         )
         resp = await client.retrieve(doc.id, req)
 
@@ -239,7 +224,7 @@ def _cmd_analyze(args: argparse.Namespace) -> int:
     out_path = (
         Path(args.output) if args.output else experiment_dir / "runs" / "analysis_summary.json"
     )
-    _atomic_write_model(out_path, summary)
+    atomic_write_model(out_path, summary)
     print(f"ANALYSIS SAVED: {out_path}")
     print(
         f"  Total runs: {summary.total_runs} | Total cost: ${summary.total_cost_usd:.6f} | "

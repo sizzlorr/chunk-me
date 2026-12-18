@@ -127,7 +127,8 @@ def _chunk_matches_ground_truth(
     return False
 
 
-def _is_abstention_entry(entry: BenchmarkReportRunEntry) -> bool:
+def is_abstention_entry(entry: BenchmarkReportRunEntry) -> bool:
+    """Return True if a run entry is an abstention probe under any rubric/category flag."""
     rubric = entry.eval_result.rubric if entry.eval_result is not None else "standard"
     return entry.expect_abstention or entry.category == "abstention_probe" or rubric == "abstention"
 
@@ -216,7 +217,7 @@ def classify_side_failure(
     metrics = entry.metrics_a if side == "a" else entry.metrics_b
     retrieval = entry.retrieval_a if side == "a" else (entry.retrieval_b or entry.retrieval_a)
 
-    if _is_abstention_entry(entry):
+    if is_abstention_entry(entry):
         return _classify_abstention_failure(entry, eval_side, metrics)
 
     if eval_side is None:
@@ -509,7 +510,7 @@ def _enrich_experiment_meta(
     models_used = sorted(
         {model for entry in payload.runs for model in (entry.model_a, entry.model_b) if model}
     )
-    answerable_count = sum(1 for entry in payload.runs if not _is_abstention_entry(entry))
+    answerable_count = sum(1 for entry in payload.runs if not is_abstention_entry(entry))
     abstention_count = len(payload.runs) - answerable_count
     computed: dict[str, Any] = {
         "run_count": len(payload.runs),

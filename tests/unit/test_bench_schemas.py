@@ -10,11 +10,13 @@ from pydantic import ValidationError
 from chunk_me.bench.schemas import (
     BenchmarkQuestion,
     ExperimentConfig,
+    build_retrieve_request,
     load_experiment_config,
     load_question_set,
     save_question_set,
     validate_experiment_cross_refs,
 )
+from chunk_me.schemas.arena import SidePipelineConfig
 
 
 def _base_config_dict() -> dict[str, object]:
@@ -262,3 +264,64 @@ def test_question_set_loading_abstention_and_cross_refs(tmp_path: Path) -> None:
     cfg = load_experiment_config(cfg_path)
     with pytest.raises(ValueError, match="missing_q"):
         validate_experiment_cross_refs(cfg, loaded)
+
+
+def test_model_comparison_rejects_distinct_indexes_and_duplicate_qids() -> None:
+    raw = _base_config_dict()
+    raw["batches"] = [
+        {
+            "id": "b_bad_model_idx",
+            "label": "Baseline vs Flash",
+            "mode": "model_comparison",
+            "side_a": {
+                "label": "Baseline",
+                "index": "baseline",
+                "model": "gemini-3.5-flash-lite",
+                "is_baseline": True,
+            },
+            "side_b": {
+                "label": "Flash",
+                "index": "treatment",
+                "model": "gemini-3.5-flash",
+            },
+        }
+    ]
+    with pytest.raises(ValidationError, match="model_comparison"):
+        ExperimentConfig.model_validate(raw)
+
+    raw_dup = _base_config_dict()
+    batches = raw_dup["batches"]
+    assert isinstance(batches, list)
+    assert isinstance(batches[0], dict)
+    batches[0]["question_ids"] = ["q1", "q1"]
+    with pytest.raises(ValidationError, match="Duplicate question_id"):
+        ExperimentConfig.model_validate(raw_dup)
+
+
+def test_build_retrieve_request_forwards_pipeline_fields() -> None:
+    pipeline = SidePipelineConfig(
+        retrieval_mode="dense_only",
+        use_reranker=False,
+        top_k=8,
+        fts_mode="always_or",
+        fts_length_norm=True,
+        dense_weight=1.5,
+        sparse_weight=0.5,
+        rerank_pool_size=30,
+        max_context_tokens=4000,
+    )
+    req = build_retrieve_request(
+        pipeline,
+        query="Check dynamic mapping",
+        index_id=uuid4(),
+        top_k_override=4,
+    )
+    assert req.top_k == 4
+    assert req.retrieval_mode == "dense_only"
+    assert req.use_reranker is False
+    assert req.fts_mode == "always_or"
+    assert req.fts_length_norm is True
+    assert req.dense_weight == 1.5
+    assert req.sparse_weight == 0.5
+    assert req.rerank_pool_size == 30
+    assert req.max_context_tokens == 4000

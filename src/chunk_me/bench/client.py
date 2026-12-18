@@ -4,9 +4,7 @@ import asyncio
 import hashlib
 import json
 import mimetypes
-import os
 import re
-import tempfile
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -16,7 +14,7 @@ from typing import Any
 from uuid import UUID
 
 import httpx
-from pydantic import BaseModel, SecretStr
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from chunk_me.bench.analysis import build_report_payload, compute_run_cost_usd
@@ -30,6 +28,7 @@ from chunk_me.bench.schemas import (
     QuestionSet,
     ResolvedBatchSpec,
     RunState,
+    atomic_write_model,
 )
 from chunk_me.core.model_catalog import calculate_cost_usd
 from chunk_me.schemas.arena import (
@@ -102,24 +101,6 @@ def resolve_passcode(
         "No access passcode provided. Pass --passcode or configure ADMIN_PASSCODE / "
         "DEMO_PASSCODE (or ADMIN_ACCESS_PASSCODE / DEMO_ACCESS_PASSCODE) in .env."
     )
-
-
-def _atomic_write_text(path: Path, content: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
-    tmp_path = Path(tmp_name)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(content)
-        os.replace(tmp_path, path)
-    except Exception:
-        if tmp_path.exists():
-            tmp_path.unlink(missing_ok=True)
-        raise
-
-
-def _atomic_write_model(path: Path, model: BaseModel) -> None:
-    _atomic_write_text(path, model.model_dump_json(indent=2) + "\n")
 
 
 def load_run_state(state_path: Path) -> RunState:
@@ -552,6 +533,29 @@ class RagBenchClient:
         assert self._token is not None
         return {"Authorization": f"Bearer {self._token}"}
 
+    def _retry_delay_for_response(
+        self,
+        response: httpx.Response,
+        attempt: int,
+        *,
+        method: str,
+        path: str,
+    ) -> float | None:
+        if response.status_code == 429:
+            if attempt >= self._max_retries:
+                raise BenchClientError(
+                    f"{method} {path} rate-limited (429): {_extract_error_detail(response)}"
+                )
+            return _parse_retry_after(response.headers.get("retry-after"), attempt)
+        if response.status_code in RETRYABLE_STATUS_CODES:
+            if attempt >= self._max_retries:
+                raise BenchClientError(
+                    f"{method} {path} failed with HTTP {response.status_code}: "
+                    f"{_extract_error_detail(response)}"
+                )
+            return float(min(30.0, 1.0 * (2**attempt)))
+        return None
+
     async def _request_with_retry(
         self,
         method: str,
@@ -559,10 +563,13 @@ class RagBenchClient:
         **kwargs: Any,
     ) -> httpx.Response:
         reauthed = False
-        for attempt in range(self._max_retries + 1):
+        attempt = 0
+        raw_headers = kwargs.pop("headers", None)
+        extra_headers = dict(raw_headers) if raw_headers is not None else {}
+
+        while True:
             headers = await self._auth_headers()
-            extra_headers = kwargs.pop("headers", None)
-            merged_headers = {**headers, **(extra_headers or {})}
+            merged_headers = {**headers, **extra_headers}
             try:
                 response = await self._client.request(
                     method,
@@ -575,37 +582,31 @@ class RagBenchClient:
                     raise BenchClientError(
                         f"{method} {path} failed after {self._max_retries + 1} attempts: {exc}"
                     ) from exc
-                await self._sleep_fn(min(30.0, 1.0 * (2**attempt)))
+                await self._sleep_fn(float(min(30.0, 1.0 * (2**attempt))))
+                attempt += 1
                 continue
 
-            if response.status_code == 401 and not reauthed:
-                reauthed = True
-                await self.authenticate()
+            if response.status_code == 401:
+                if not reauthed:
+                    reauthed = True
+                    await self.authenticate()
+                    continue
+                raise BenchAuthError(f"{method} {path} unauthorized (401) after token refresh.")
+
+            retry_delay = self._retry_delay_for_response(
+                response, attempt, method=method, path=path
+            )
+            if retry_delay is not None:
+                await self._sleep_fn(retry_delay)
+                attempt += 1
                 continue
-            if response.status_code == 429:
-                if attempt >= self._max_retries:
-                    raise BenchClientError(
-                        f"{method} {path} rate-limited (429): {_extract_error_detail(response)}"
-                    )
-                delay = _parse_retry_after(response.headers.get("retry-after"), attempt)
-                await self._sleep_fn(delay)
-                continue
-            if response.status_code in RETRYABLE_STATUS_CODES:
-                if attempt >= self._max_retries:
-                    raise BenchClientError(
-                        f"{method} {path} failed with HTTP {response.status_code}: "
-                        f"{_extract_error_detail(response)}"
-                    )
-                await self._sleep_fn(min(30.0, 1.0 * (2**attempt)))
-                continue
+
             if response.status_code >= 400:
                 raise BenchClientError(
                     f"{method} {path} failed with HTTP {response.status_code}: "
                     f"{_extract_error_detail(response)}"
                 )
             return response
-
-        raise BenchClientError(f"{method} {path} exceeded retry limit.")
 
     async def get_document(self, document_id: UUID) -> DocumentSummary:
         """Fetch metadata and index list for one accessible document."""
@@ -757,9 +758,10 @@ class RagBenchClient:
         """Execute one Arena query over SSE and return the persisted ``ArenaRunRead``."""
         payload_json = request.model_dump(mode="json")
         reauthed = False
-        accumulator = _SseRunAccumulator(request)
+        attempt = 0
 
-        for attempt in range(self._max_retries + 1):
+        while True:
+            accumulator = _SseRunAccumulator(request)
             headers = await self._auth_headers()
             try:
                 async with self._client.stream(
@@ -768,29 +770,29 @@ class RagBenchClient:
                     headers=headers,
                     json=payload_json,
                 ) as response:
-                    if response.status_code == 401 and not reauthed:
-                        reauthed = True
-                        await self.authenticate()
-                        continue
-                    if response.status_code == 429:
+                    if response.status_code == 401:
                         await response.aread()
-                        if attempt >= self._max_retries:
-                            raise BenchClientError(
-                                "POST /api/v1/arena/stream rate-limited (429): "
-                                f"{_extract_error_detail(response)}"
-                            )
-                        delay = _parse_retry_after(response.headers.get("retry-after"), attempt)
-                        await self._sleep_fn(delay)
-                        continue
-                    if response.status_code in RETRYABLE_STATUS_CODES:
+                        if not reauthed:
+                            reauthed = True
+                            await self.authenticate()
+                            continue
+                        raise BenchAuthError(
+                            "POST /api/v1/arena/stream unauthorized (401) after token refresh."
+                        )
+
+                    if (
+                        response.status_code == 429
+                        or response.status_code in RETRYABLE_STATUS_CODES
+                    ):
                         await response.aread()
-                        if attempt >= self._max_retries:
-                            raise BenchClientError(
-                                f"POST /api/v1/arena/stream failed with HTTP "
-                                f"{response.status_code}: {_extract_error_detail(response)}"
-                            )
-                        await self._sleep_fn(min(30.0, 1.0 * (2**attempt)))
-                        continue
+                        retry_delay = self._retry_delay_for_response(
+                            response, attempt, method="POST", path="/api/v1/arena/stream"
+                        )
+                        if retry_delay is not None:
+                            await self._sleep_fn(retry_delay)
+                            attempt += 1
+                            continue
+
                     if response.status_code >= 400:
                         await response.aread()
                         raise BenchClientError(
@@ -823,7 +825,8 @@ class RagBenchClient:
                         f"POST /api/v1/arena/stream failed after {self._max_retries + 1} "
                         f"attempts: {exc}"
                     ) from exc
-                await self._sleep_fn(min(30.0, 1.0 * (2**attempt)))
+                await self._sleep_fn(float(min(30.0, 1.0 * (2**attempt))))
+                attempt += 1
                 continue
 
         fallback_run = accumulator.to_arena_run_read()
@@ -868,7 +871,21 @@ class RagBenchClient:
                 raise BenchClientError(f"Unknown batch_id(s): {', '.join(unknown)}")
 
         state_path = experiment_dir / ".state.json"
-        state = load_run_state(state_path) if resume else RunState()
+        if resume:
+            state = load_run_state(state_path)
+        elif selected_batch_ids is not None:
+            state = load_run_state(state_path)
+            state.completed = {
+                key: rec
+                for key, rec in state.completed.items()
+                if rec.batch_id not in selected_batch_ids
+            }
+            state.total_spent_usd = round(
+                sum(item.cost_usd for item in state.completed.values()),
+                8,
+            )
+        else:
+            state = RunState()
         state.halted_reason = None
 
         doc = await self.ensure_document(config.shared.document, experiment_dir)
@@ -885,7 +902,7 @@ class RagBenchClient:
         index_ids_by_key = await self.ensure_indexes(doc.id, needed_indexes)
         state.index_ids.update(index_ids_by_key)
         state.updated_at = datetime.now(tz=UTC).isoformat()
-        _atomic_write_model(state_path, state)
+        atomic_write_model(state_path, state)
 
         pending_items: list[tuple[ResolvedBatchSpec, int, int, BenchmarkQuestion]] = []
         skipped_count = 0
@@ -909,7 +926,7 @@ class RagBenchClient:
                     f"--max-usd ${max_usd:.6f}."
                 )
                 state.updated_at = datetime.now(tz=UTC).isoformat()
-                _atomic_write_model(state_path, state)
+                atomic_write_model(state_path, state)
                 return RunExecutionResult(
                     state=state,
                     executed_count=executed_count,
@@ -930,7 +947,7 @@ class RagBenchClient:
             run_cost = compute_run_cost_usd(run)
 
             rel_snapshot = Path("runs") / resolved.batch_id / f"{question.id}.json"
-            _atomic_write_model(experiment_dir / rel_snapshot, run)
+            atomic_write_model(experiment_dir / rel_snapshot, run)
 
             state_key = RunState.key_for(resolved.batch_id, question.id)
             state.completed[state_key] = CompletedQueryRecord(
@@ -946,7 +963,7 @@ class RagBenchClient:
                 8,
             )
             state.updated_at = datetime.now(tz=UTC).isoformat()
-            _atomic_write_model(state_path, state)
+            atomic_write_model(state_path, state)
             executed_count += 1
 
             if delay_seconds > 0 and pos + 1 < len(pending_items):

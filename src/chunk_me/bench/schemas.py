@@ -1,7 +1,9 @@
 """Pydantic v2 schemas for CLI RAG benchmark experiments, questions, run state, and analysis."""
 
 import json
+import os
 import re
+import tempfile
 from pathlib import Path
 from typing import Any, Literal
 from uuid import NAMESPACE_DNS, UUID, uuid5
@@ -24,6 +26,7 @@ from chunk_me.schemas.results import (
     FailureTaxonomySummary,
     validate_report_slug,
 )
+from chunk_me.schemas.retrieval import RetrieveRequest
 
 BATCH_ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 QUESTION_ID_PATTERN = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$")
@@ -177,6 +180,19 @@ class ExperimentBatchConfig(BaseModel):
             raise ValueError("batch label must not be blank.")
         return stripped
 
+    @field_validator("question_ids")
+    @classmethod
+    def validate_unique_question_ids(cls, value: list[str] | None) -> list[str] | None:
+        """Reject duplicate question IDs inside one batch."""
+        if value is None:
+            return None
+        seen: set[str] = set()
+        for qid in value:
+            if qid in seen:
+                raise ValueError(f"Duplicate question_id '{qid}' in batch question_ids.")
+            seen.add(qid)
+        return value
+
     @field_validator("judge_model")
     @classmethod
     def validate_judge_model(cls, value: str | None) -> str | None:
@@ -280,6 +296,15 @@ class ExperimentConfig(BaseModel):
         index_b_key = _resolve_side_index_key(
             batch.side_b, self.shared, batch_id=batch.id, side_name="side_b"
         )
+        if (
+            batch.mode == "model_comparison"
+            and batch.side_b.index is not None
+            and index_b_key != index_a_key
+        ):
+            raise ValueError(
+                f"Batch '{batch.id}' uses mode='model_comparison' so side_b.index "
+                f"('{index_b_key}') must match side_a.index ('{index_a_key}')."
+            )
         model_a = batch.side_a.model or self.shared.model
         model_b = batch.side_b.model or self.shared.model
         config_a = _merge_side_pipeline_config(
@@ -741,6 +766,44 @@ class AnalysisSummary(BaseModel):
     top_failure_slices: list[FailureClassification] = Field(default_factory=list)
 
 
+def atomic_write_text(path: Path, content: str) -> None:
+    """Atomically write UTF-8 text via a sibling temporary file and ``os.replace``."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(content)
+        os.replace(tmp_path, path)
+    except Exception:
+        if tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def atomic_write_model(path: Path, model: BaseModel) -> None:
+    """Atomically serialize a Pydantic model as formatted JSON."""
+    atomic_write_text(path, model.model_dump_json(indent=2) + "\n")
+
+
+def build_retrieve_request(
+    pipeline_cfg: SidePipelineConfig,
+    *,
+    query: str,
+    index_id: UUID,
+    top_k_override: int | None = None,
+) -> RetrieveRequest:
+    """Build a ``RetrieveRequest`` from ``SidePipelineConfig`` without manual field drift."""
+    shared_fields = set(RetrieveRequest.model_fields) - {"query", "index_id", "top_k"}
+    kwargs = pipeline_cfg.model_dump(mode="python", include=shared_fields)
+    return RetrieveRequest(
+        query=query,
+        index_id=index_id,
+        top_k=top_k_override if top_k_override is not None else pipeline_cfg.top_k,
+        **kwargs,
+    )
+
+
 def load_experiment_config(path: Path) -> ExperimentConfig:
     """Load and strictly validate ``configs.json``."""
     raw = json.loads(path.read_text(encoding="utf-8"))
@@ -762,7 +825,7 @@ def save_question_set(path: Path, questions: list[BenchmarkQuestion]) -> None:
     """Write validated questions as a canonical formatted JSON array."""
     validated = QuestionSet(questions=questions)
     serialized = [item.model_dump(mode="json") for item in validated.questions]
-    path.write_text(json.dumps(serialized, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    atomic_write_text(path, json.dumps(serialized, indent=2, ensure_ascii=False) + "\n")
 
 
 def validate_experiment_cross_refs(

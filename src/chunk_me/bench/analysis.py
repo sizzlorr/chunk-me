@@ -28,6 +28,7 @@ from chunk_me.services.results import (
     classify_side_failure,
     compute_failure_taxonomy,
     compute_report_total_cost,
+    is_abstention_entry,
 )
 
 MAX_FAILURE_SLICES = 25
@@ -181,11 +182,6 @@ def _mean_rounded(values: Sequence[float], digits: int = 4) -> float | None:
     return round(sum(values) / len(values), digits)
 
 
-def _is_abstention_entry(entry: BenchmarkReportRunEntry) -> bool:
-    rubric = entry.eval_result.rubric if entry.eval_result is not None else "standard"
-    return entry.expect_abstention or entry.category == "abstention_probe" or rubric == "abstention"
-
-
 def _stage_stats(values: Sequence[float]) -> StageLatencyStats:
     return StageLatencyStats(
         count=len(values),
@@ -311,11 +307,7 @@ def _compute_answerable_summary(entries: Sequence[BenchmarkReportRunEntry]) -> A
 def _abstention_side_passed(entry: BenchmarkReportRunEntry, side: ArenaSide) -> bool:
     if entry.eval_result is None:
         return False
-    eval_side = entry.eval_result.side_a if side == "a" else entry.eval_result.side_b
-    rubric = entry.eval_result.rubric
-    return eval_side.faithfulness >= 0.8 and (
-        eval_side.answer_relevancy >= 0.8 if rubric == "abstention" else eval_side.abstained is True
-    )
+    return classify_side_failure(entry, side) != "abstention_error"
 
 
 def _compute_abstention_summary(entries: Sequence[BenchmarkReportRunEntry]) -> AbstentionSummary:
@@ -452,8 +444,8 @@ def analyze_experiment(
         entries = [entry for _, entry in batch_pairs]
         all_entries.extend(entries)
 
-        answerable_entries = [entry for entry in entries if not _is_abstention_entry(entry)]
-        abstention_entries = [entry for entry in entries if _is_abstention_entry(entry)]
+        answerable_entries = [entry for entry in entries if not is_abstention_entry(entry)]
+        abstention_entries = [entry for entry in entries if is_abstention_entry(entry)]
         batch_payload = BenchmarkReportPayload(
             schema_version=1,
             side_a_label=resolved.side_a_label,
