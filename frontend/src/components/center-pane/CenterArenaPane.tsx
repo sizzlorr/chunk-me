@@ -129,6 +129,7 @@ export function CenterArenaPane({
   const [loadingRuns, setLoadingRuns] = useState(false);
   const [loadingMoreRuns, setLoadingMoreRuns] = useState(false);
   const [hasMoreRuns, setHasMoreRuns] = useState(false);
+  const [expandedRunIds, setExpandedRunIds] = useState<Set<string>>(() => new Set());
   const [clearingHistory, setClearingHistory] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
 
@@ -293,6 +294,29 @@ export function CenterArenaPane({
   activeDocIdRef.current = selectedDocumentId;
 
   // Load newest Arena history page when switching documents or changing index set.
+  const toggleRunExpanded = useCallback((runId: string) => {
+    setExpandedRunIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(runId)) {
+        next.delete(runId);
+      } else {
+        next.add(runId);
+      }
+      return next;
+    });
+  }, []);
+
+  const expandRun = useCallback((runId: string) => {
+    setExpandedRunIds((prev) => {
+      if (prev.has(runId)) {
+        return prev;
+      }
+      const next = new Set(prev);
+      next.add(runId);
+      return next;
+    });
+  }, []);
+
   const loadHistory = useCallback(async (documentId: string) => {
     const reqSeq = ++requestSeqRef.current;
     loadingMoreRef.current = false;
@@ -303,6 +327,7 @@ export function CenterArenaPane({
     setHasMoreRuns(false);
     setHistoryError(null);
     setRuns([]);
+    setExpandedRunIds(new Set());
 
     try {
       const history = await apiClient.listArenaRuns(documentId, {
@@ -315,6 +340,9 @@ export function CenterArenaPane({
       setHasMoreRuns(history.length > ARENA_PAGE_SIZE);
       // Display oldest -> newest so the latest trial sits at the bottom.
       setRuns(nextRuns);
+      setExpandedRunIds(
+        nextRuns.length > 0 ? new Set([nextRuns[nextRuns.length - 1].id]) : new Set()
+      );
       onSelectRun?.(nextRuns[nextRuns.length - 1]?.id ?? null);
     } catch (err) {
       if (reqSeq !== requestSeqRef.current) {
@@ -390,6 +418,7 @@ export function CenterArenaPane({
     if (!selectedDocumentId) {
       requestSeqRef.current += 1;
       setRuns([]);
+      setExpandedRunIds(new Set());
       setHasMoreRuns(false);
       setLoadingMoreRuns(false);
       onSelectRun?.(null);
@@ -581,6 +610,7 @@ export function CenterArenaPane({
     await startStream(requestPayload, {
       onComplete: (completedRun) => {
         setRuns((prev) => [...prev, completedRun]);
+        setExpandedRunIds(new Set([completedRun.id]));
         onSelectRun?.(completedRun.id);
         clearActiveRun();
       },
@@ -743,6 +773,7 @@ export function CenterArenaPane({
       const outcome = await startStream(req, {
         onComplete: (completedRun) => {
           setRuns((prev) => [...prev, completedRun]);
+          setExpandedRunIds(new Set([completedRun.id]));
           onSelectRun?.(completedRun.id);
           clearActiveRun();
         },
@@ -906,11 +937,14 @@ export function CenterArenaPane({
   }
 
   function handleSelectBatchRun(runId: string) {
+    expandRun(runId);
     onSelectRun?.(runId);
-    const card = window.document.querySelector(`[data-run-id="${runId}"]`);
-    if (card instanceof HTMLElement) {
-      card.scrollIntoView({ behavior: "smooth", block: "nearest" });
-    }
+    window.requestAnimationFrame(() => {
+      const card = window.document.querySelector(`[data-run-id="${runId}"]`);
+      if (card instanceof HTMLElement) {
+        card.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }
+    });
   }
 
   function getFallbackRetryModel(
@@ -940,6 +974,7 @@ export function CenterArenaPane({
       return;
     }
 
+    expandRun(runId);
     const targetRun = runs.find((run) => run.id === runId);
     const storedSideConfig =
       side === "a" ? targetRun?.config_a : (targetRun?.config_b ?? targetRun?.config_a);
@@ -1071,6 +1106,7 @@ export function CenterArenaPane({
     try {
       await apiClient.clearArenaRuns(selectedDocument.id);
       setRuns([]);
+      setExpandedRunIds(new Set());
       setHasMoreRuns(false);
       setLoadingMoreRuns(false);
       clearActiveRun();
@@ -1092,6 +1128,14 @@ export function CenterArenaPane({
     try {
       await apiClient.deleteArenaRun(runId);
       setRuns((prev) => prev.filter((item) => item.id !== runId));
+      setExpandedRunIds((prev) => {
+        if (!prev.has(runId)) {
+          return prev;
+        }
+        const next = new Set(prev);
+        next.delete(runId);
+        return next;
+      });
       if (selectedRunId === runId) {
         onSelectRun?.(null);
         onSelectCitation?.(null);
@@ -1395,7 +1439,7 @@ export function CenterArenaPane({
           </div>
         ) : (
           <>
-            <div ref={topSentinelRef} className="flex justify-center">
+            <div ref={topSentinelRef} className="flex flex-wrap items-center justify-center gap-2">
               {loadingMoreRuns ? (
                 <div className="inline-flex items-center gap-2 rounded-full border border-slate-800 bg-slate-900/70 px-3 py-1 text-xs text-slate-400">
                   <Loader2 className="h-3.5 w-3.5 animate-spin text-cyan-400" />
@@ -1412,6 +1456,22 @@ export function CenterArenaPane({
               ) : runs.length > ARENA_PAGE_SIZE ? (
                 <span className="text-xs text-slate-600">Beginning of Arena history</span>
               ) : null}
+              {runs.length > 1 && (() => {
+                const allRunsExpanded = runs.every((r) => expandedRunIds.has(r.id));
+                return (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setExpandedRunIds(
+                        allRunsExpanded ? new Set() : new Set(runs.map((r) => r.id))
+                      )
+                    }
+                    className="rounded-full border border-slate-800 bg-slate-900/60 px-3 py-1 text-xs text-slate-400 transition hover:border-cyan-500/40 hover:text-cyan-200"
+                  >
+                    {allRunsExpanded ? "Collapse all" : `Expand all (${runs.length})`}
+                  </button>
+                );
+              })()}
             </div>
 
             {runs.map((run) => (
@@ -1423,6 +1483,8 @@ export function CenterArenaPane({
                   streaming={false}
                   evaluating={retryingTarget?.runId === run.id && evaluating}
                   selected={selectedRunId === run.id}
+                  collapsed={!expandedRunIds.has(run.id)}
+                  onToggleCollapse={() => toggleRunExpanded(run.id)}
                   retryingSide={retryingTarget?.runId === run.id ? retryingTarget.side : null}
                   retryDisabled={streaming || isBatchBusy}
                   rerunDisabled={streaming || evaluating || isBatchBusy || !isConfigValid}

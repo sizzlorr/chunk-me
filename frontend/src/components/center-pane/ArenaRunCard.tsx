@@ -1,8 +1,10 @@
 import {
-  Activity,
+  AlertTriangle,
   Award,
   BookOpen,
   Check,
+  ChevronDown,
+  ChevronRight,
   Copy,
   ExternalLink,
   FileJson2,
@@ -61,6 +63,8 @@ interface ArenaRunCardProps {
   streaming: boolean;
   evaluating?: boolean;
   selected?: boolean;
+  collapsed?: boolean;
+  onToggleCollapse?: () => void;
   retryingSide?: ArenaSide | null;
   retryDisabled?: boolean;
   rerunDisabled?: boolean;
@@ -83,6 +87,8 @@ export function ArenaRunCard({
   streaming,
   evaluating = false,
   selected = false,
+  collapsed = false,
+  onToggleCollapse,
   retryingSide = null,
   retryDisabled = false,
   rerunDisabled = false,
@@ -91,7 +97,6 @@ export function ArenaRunCard({
   fallbackModelA = null,
   fallbackModelB = null,
   onSelectRun,
-  onOpenTelemetry,
   onRerun,
   onDelete,
   onRetrySide,
@@ -179,31 +184,95 @@ export function ArenaRunCard({
   const displayB = resolveModelDisplay(run.model_b, models);
   const runDiffPills = describeActiveCustomizations(run.config_a, run.config_b);
   const safeTraceUrl = sanitizeExternalHttpUrl(run.langfuse_trace_url);
+  const isCollapsed = Boolean(collapsed && !streaming && onToggleCollapse);
+  const hasError = Boolean(run.metrics_a.error || run.metrics_b.error);
+  const modeLabel =
+    run.mode === "model_comparison"
+      ? "Model A vs B"
+      : run.mode === "strategy_comparison"
+        ? "Strategy A vs B"
+        : "Pipeline Ablation";
+  const timeLabel = new Date(run.created_at).toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  const comparisonSummary =
+    run.mode === "model_comparison"
+      ? `${displayA.label} vs ${displayB.label}`
+      : strategyA !== strategyB
+        ? `${strategyA} vs ${strategyB}`
+        : `${displayA.label} · ${strategyA}`;
+  const metaLine = isCollapsed
+    ? `${modeLabel} · ${comparisonSummary} · ${timeLabel}`
+    : `${modeLabel} · ${timeLabel}`;
 
   return (
     <article
-      onClick={() => onSelectRun?.()}
-      className={`space-y-3 rounded-2xl border p-4 transition ${
+      onClick={() => {
+        onSelectRun?.();
+        if (isCollapsed) {
+          onToggleCollapse?.();
+        }
+      }}
+      className={`rounded-2xl border transition ${
+        isCollapsed ? "cursor-pointer px-4 py-2.5" : "space-y-3 p-4"
+      } ${
         selected
-          ? "border-cyan-500/45 border-l-2 border-l-cyan-400 bg-slate-900/60 ring-1 ring-cyan-500/20"
+          ? "border-cyan-400/70 bg-cyan-950/20 ring-1 ring-cyan-400/30"
           : "border-slate-800/90 bg-slate-900/35 hover:border-slate-700/80"
       }`}
     >
       <div className="flex flex-col gap-2 md:flex-row md:items-start md:justify-between md:gap-4">
-        <p className="min-w-0 flex-1 text-base font-semibold text-slate-100">{run.query}</p>
-        <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 text-xs">
-          {selected && (
-            <button
-              type="button"
-              onClick={(event) => {
-                event.stopPropagation();
-                onOpenTelemetry?.();
-              }}
-              className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-cyan-500/40 bg-cyan-500/15 px-2 py-0.5 font-medium text-cyan-200 transition hover:border-cyan-400/70 hover:bg-cyan-500/25"
-            >
-              <Activity className="h-3 w-3" />
-              <span>Inspecting</span>
-            </button>
+        {onToggleCollapse && !streaming ? (
+          <button
+            type="button"
+            aria-expanded={!isCollapsed}
+            aria-label={isCollapsed ? "Expand Arena run" : "Collapse Arena run"}
+            onClick={(event) => {
+              event.stopPropagation();
+              onSelectRun?.();
+              onToggleCollapse();
+            }}
+            className="group flex min-w-0 flex-1 cursor-pointer items-start gap-2 text-left"
+          >
+            {isCollapsed ? (
+              <ChevronRight className="mt-0.5 h-4 w-4 shrink-0 text-slate-400 transition group-hover:text-cyan-300" />
+            ) : (
+              <ChevronDown className="mt-0.5 h-4 w-4 shrink-0 text-slate-400 transition group-hover:text-cyan-300" />
+            )}
+            <div className="min-w-0 flex-1">
+              <p
+                title={isCollapsed ? run.query : undefined}
+                className={
+                  isCollapsed
+                    ? "line-clamp-1 text-sm font-medium text-slate-200 transition group-hover:text-white"
+                    : "text-base font-semibold text-slate-100"
+                }
+              >
+                {run.query}
+              </p>
+              <p className="mt-0.5 truncate font-mono text-[11px] text-slate-500">{metaLine}</p>
+            </div>
+          </button>
+        ) : (
+          <div className="min-w-0 flex-1">
+            <p className="text-base font-semibold text-slate-100">{run.query}</p>
+            <p className="mt-0.5 truncate font-mono text-[11px] text-slate-500">{metaLine}</p>
+          </div>
+        )}
+        <div
+          onClick={(event) => {
+            if (isCollapsed) {
+              event.stopPropagation();
+            }
+          }}
+          className="flex shrink-0 items-center justify-end gap-1.5 text-xs"
+        >
+          {isCollapsed && hasError && (
+            <span className="inline-flex items-center gap-1 rounded-full border border-rose-500/40 bg-rose-500/10 px-2 py-0.5 font-medium text-rose-300">
+              <AlertTriangle className="h-3 w-3" />
+              <span>Error</span>
+            </span>
           )}
           {evaluating && !run.eval_result ? (
             <span className="inline-flex items-center gap-1 rounded-full border border-indigo-500/40 bg-indigo-500/15 px-2 py-0.5 font-medium text-indigo-200">
@@ -228,28 +297,15 @@ export function ArenaRunCard({
                 <Award className="h-3 w-3" />
                 <span>
                   {run.eval_result.winner === "a"
-                    ? "Side A wins"
+                    ? "A"
                     : run.eval_result.winner === "b"
-                      ? "Side B wins"
+                      ? "B"
                       : "Tie"}
                 </span>
               </span>
             </Tooltip>
           ) : null}
 
-          <span className="rounded-full border border-slate-700 bg-slate-900 px-2 py-0.5 font-medium text-slate-300">
-            {run.mode === "model_comparison"
-              ? "Model A vs B"
-              : run.mode === "strategy_comparison"
-                ? "Strategy A vs B"
-                : "Pipeline Ablation"}
-          </span>
-          <span className="font-mono text-slate-500">
-            {new Date(run.created_at).toLocaleTimeString([], {
-              hour: "2-digit",
-              minute: "2-digit",
-            })}
-          </span>
           {!streaming && (
             <div ref={menuRef} className="relative">
               <button
@@ -262,10 +318,10 @@ export function ArenaRunCard({
                   event.stopPropagation();
                   setMenuOpen((prev) => !prev);
                 }}
-                className={`inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-full border transition ${
+                className={`inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg transition ${
                   menuOpen
-                    ? "border-cyan-500/50 bg-cyan-500/15 text-cyan-200"
-                    : "border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-600 hover:bg-slate-800 hover:text-slate-100"
+                    ? "bg-slate-800 text-cyan-200"
+                    : "text-slate-400 hover:bg-slate-800/80 hover:text-slate-100"
                 }`}
               >
                 <MoreVertical className="h-3.5 w-3.5" />
@@ -376,20 +432,22 @@ export function ArenaRunCard({
         </div>
       </div>
 
-      {runDiffPills.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5">
-          {runDiffPills.map((pill) => (
-            <span
-              key={pill}
-              className="rounded-full border border-cyan-500/25 bg-cyan-500/10 px-2 py-0.5 font-mono text-[11px] text-cyan-200"
-            >
-              {pill}
-            </span>
-          ))}
-        </div>
-      )}
+      {!isCollapsed && (
+        <>
+          {runDiffPills.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {runDiffPills.map((pill) => (
+                <span
+                  key={pill}
+                  className="rounded-full border border-cyan-500/25 bg-cyan-500/10 px-2 py-0.5 font-mono text-[11px] text-cyan-200"
+                >
+                  {pill}
+                </span>
+              ))}
+            </div>
+          )}
 
-      <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
         <StreamColumn
           side="a"
           title={displayA.label}
@@ -480,11 +538,13 @@ export function ArenaRunCard({
               {selectedCite.chunk.content}
             </p>
           ) : (
-            <p className="text-xs text-rose-300">
-              Out-of-range citation [{selectedCite.num}] — no matching chunk was retrieved.
-            </p>
-          )}
-        </div>
+              <p className="text-xs text-rose-300">
+                Out-of-range citation [{selectedCite.num}] — no matching chunk was retrieved.
+              </p>
+            )}
+          </div>
+        )}
+        </>
       )}
 
       {exportOpen && (
