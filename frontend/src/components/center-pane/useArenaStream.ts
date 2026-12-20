@@ -249,6 +249,9 @@ export function useArenaStream() {
         eval_result: null,
         config_a: request.config_a ?? null,
         config_b: request.config_b ?? null,
+        batch_id: request.batch_id ?? null,
+        batch_index: request.batch_index ?? null,
+        batch_size: request.batch_size ?? null,
         created_at: new Date().toISOString(),
       };
       let globalSseError: string | null = null;

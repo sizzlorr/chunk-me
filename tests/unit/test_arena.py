@@ -24,6 +24,7 @@ from chunk_me.schemas.arena import (
     ArenaBenchmarksResponse,
     ArenaModeCounts,
     ArenaRetrySideRequest,
+    ArenaRunRead,
     ArenaStreamRequest,
     BenchmarkBucket,
     RetrievalSnapshot,
@@ -3137,3 +3138,53 @@ async def test_arena_records_judge_spend_and_sanitizes_sse_errors() -> None:
     assert "[REDACTED]" in error_events[0]["message"]
     assert len(budget.recorded) == 1
     assert budget.recorded[0] > 0.0
+
+
+async def test_arena_service_persists_batch_metadata_on_arena_run() -> None:
+    saved_runs: list[ArenaRun] = []
+    doc_id = uuid4()
+    idx_a = uuid4()
+
+    class _SimpleProvider:
+        async def stream(self, **_kwargs: Any) -> AsyncIterator[LLMStreamEvent]:
+            yield LLMStreamEvent(delta="Answer [1].", is_final=False)
+            yield LLMStreamEvent(
+                delta="",
+                is_final=True,
+                input_tokens=50,
+                output_tokens=10,
+                finish_reason="stop",
+            )
+
+    class _SimpleRetrieval:
+        async def retrieve(self, *_args: Any, **_kwargs: Any) -> RetrieveResponse:
+            return _sample_retrieval_response(doc_id, idx_a, "recursive")
+
+    service = ArenaService(
+        session_factory=_make_recording_session_factory(saved_runs),
+        retrieval_service=_SimpleRetrieval(),  # type: ignore[arg-type]
+        providers={"gemini": _SimpleProvider()},
+    )
+    req = ArenaStreamRequest(
+        document_id=doc_id,
+        mode="model_comparison",
+        query="What is chunking?",
+        index_a_id=idx_a,
+        model_a="gemini-3.5-flash-lite",
+        model_b="gemini-3.5-flash-lite",
+        run_eval=False,
+        batch_id="batch-abc123",
+        batch_index=1,
+        batch_size=5,
+    )
+    _ = [frame async for frame in service.stream_run(req, session_id="sess-batch")]
+
+    assert len(saved_runs) == 1
+    persisted = saved_runs[0]
+    assert persisted.batch_id == "batch-abc123"
+    assert persisted.batch_index == 1
+    assert persisted.batch_size == 5
+    parsed = ArenaRunRead.model_validate(persisted)
+    assert parsed.batch_id == "batch-abc123"
+    assert parsed.batch_index == 1
+    assert parsed.batch_size == 5

@@ -30,8 +30,11 @@ import type {
 import { getIndexDisplayName } from "../../utils/format";
 import { createSideConfig } from "../../utils/pipelineConfig";
 import { ConfirmModal } from "../ui/ConfirmModal";
+import { ArenaBatchGroupCard } from "./ArenaBatchGroupCard";
 import { ArenaControls } from "./ArenaControls";
+import { ArenaFeedDivider } from "./ArenaFeedDivider";
 import { ArenaRunCard, type RetryModelOverride } from "./ArenaRunCard";
+import { buildArenaFeedEntries } from "./arenaFeedGroups";
 import {
   BatchRunnerPanel,
   type BatchPacingSeconds,
@@ -138,6 +141,7 @@ export function CenterArenaPane({
   const [loadingMoreRuns, setLoadingMoreRuns] = useState(false);
   const [hasMoreRuns, setHasMoreRuns] = useState(false);
   const [expandedRunIds, setExpandedRunIds] = useState<Set<string>>(() => new Set());
+  const [expandedBatchIds, setExpandedBatchIds] = useState<Set<string>>(() => new Set());
   const [clearingHistory, setClearingHistory] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
 
@@ -313,6 +317,48 @@ export function CenterArenaPane({
       return next;
     });
   }, []);
+
+  const toggleBatchExpanded = useCallback((batchId: string) => {
+    setExpandedBatchIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(batchId)) {
+        next.delete(batchId);
+      } else {
+        next.add(batchId);
+      }
+      return next;
+    });
+  }, []);
+
+  const activeBatchId = activeRun?.batch_id?.trim() || null;
+
+  useEffect(() => {
+    setExpandedBatchIds(new Set());
+  }, [selectedDocumentId]);
+
+  useEffect(() => {
+    if (!activeBatchId) {
+      return;
+    }
+    setExpandedBatchIds((prev) => {
+      if (prev.has(activeBatchId)) {
+        return prev;
+      }
+      const next = new Set(prev);
+      next.add(activeBatchId);
+      return next;
+    });
+  }, [activeBatchId]);
+
+  const feedEntries = useMemo(
+    () => buildArenaFeedEntries(runs, activeRun, models, indexNameById),
+    [runs, activeRun, models, indexNameById]
+  );
+
+  const batchIdsInFeed = useMemo(
+    () => feedEntries.filter((entry) => entry.kind === "batch").map((entry) => entry.batchId),
+    [feedEntries]
+  );
 
   const expandRun = useCallback((runId: string) => {
     setExpandedRunIds((prev) => {
@@ -1474,15 +1520,21 @@ export function CenterArenaPane({
                 <span className="text-xs text-slate-600">Beginning of Arena history</span>
               ) : null}
               {runs.length > 1 && (() => {
-                const allRunsExpanded = runs.every((r) => expandedRunIds.has(r.id));
+                const allRunsExpanded =
+                  runs.every((r) => expandedRunIds.has(r.id)) &&
+                  batchIdsInFeed.every((id) => expandedBatchIds.has(id));
                 return (
                   <button
                     type="button"
-                    onClick={() =>
-                      setExpandedRunIds(
-                        allRunsExpanded ? new Set() : new Set(runs.map((r) => r.id))
-                      )
-                    }
+                    onClick={() => {
+                      if (allRunsExpanded) {
+                        setExpandedRunIds(new Set());
+                        setExpandedBatchIds(new Set());
+                      } else {
+                        setExpandedRunIds(new Set(runs.map((r) => r.id)));
+                        setExpandedBatchIds(new Set(batchIdsInFeed));
+                      }
+                    }}
                     className="rounded-full border border-slate-800 bg-slate-900/60 px-3 py-1 text-xs text-slate-400 transition hover:border-cyan-500/40 hover:text-cyan-200"
                   >
                     {allRunsExpanded ? "Collapse all" : `Expand all (${runs.length})`}
@@ -1491,58 +1543,115 @@ export function CenterArenaPane({
               })()}
             </div>
 
-            {runs.map((run) => (
-              <div key={run.id} data-run-id={run.id}>
-                <ArenaRunCard
-                  run={run}
-                  documentFilename={selectedDocument.filename}
-                  models={models}
-                  indexNameById={indexNameById}
-                  streaming={false}
-                  evaluating={retryingTarget?.runId === run.id && evaluating}
-                  selected={selectedRunId === run.id}
-                  collapsed={!expandedRunIds.has(run.id)}
-                  onToggleCollapse={() => toggleRunExpanded(run.id)}
-                  retryingSide={retryingTarget?.runId === run.id ? retryingTarget.side : null}
-                  retryDisabled={streaming || isBatchBusy}
-                  rerunDisabled={streaming || evaluating || isBatchBusy || !isConfigValid}
-                  deleting={deletingRunId === run.id}
-                  deleteDisabled={streaming || evaluating || isBatchBusy || deletingRunId !== null}
-                  fallbackModelA={getFallbackRetryModel(run.model_a, run.metrics_a.error, modelA)}
-                  fallbackModelB={getFallbackRetryModel(run.model_b, run.metrics_b.error, modelB)}
-                  onSelectRun={() => onSelectRun?.(run.id)}
-                  onOpenTelemetry={onOpenTelemetry}
-                  onRerun={() => void submitQuery(run.query)}
-                  onDelete={() => {
-                    const trimmed = run.query.trim();
-                    const preview =
-                      trimmed.length > 120 ? `${trimmed.slice(0, 117).trimEnd()}...` : trimmed;
-                    setPendingConfirm({
-                      kind: "delete_run",
-                      runId: run.id,
-                      queryPreview: preview,
-                    });
-                  }}
-                  onRetrySide={handleRetrySide}
-                  onSelectCitation={onSelectCitation}
-                />
-              </div>
-            ))}
-            {activeRun && (
-              <ArenaRunCard
-                key={activeRun.id}
-                run={activeRun}
-                documentFilename={selectedDocument.filename}
-                models={models}
-                indexNameById={indexNameById}
-                streaming={streaming}
-                evaluating={evaluating}
-                selected={selectedRunId === activeRun.id}
-                onSelectRun={() => onSelectRun?.(activeRun.id)}
-                onOpenTelemetry={onOpenTelemetry}
-                onSelectCitation={onSelectCitation}
-              />
-            )}
+            {feedEntries.map((entry) => {
+              const renderRunCard = (
+                run: ArenaRunRead,
+                runNumber: number,
+                isRunStreaming: boolean,
+                batchPositionLabel?: string
+              ) => (
+                <div key={run.id} data-run-id={run.id}>
+                  <ArenaRunCard
+                    run={run}
+                    documentFilename={selectedDocument.filename}
+                    models={models}
+                    indexNameById={indexNameById}
+                    runNumber={runNumber}
+                    batchPositionLabel={batchPositionLabel}
+                    streaming={isRunStreaming && streaming}
+                    evaluating={
+                      isRunStreaming ? evaluating : retryingTarget?.runId === run.id && evaluating
+                    }
+                    selected={selectedRunId === run.id}
+                    collapsed={isRunStreaming ? false : !expandedRunIds.has(run.id)}
+                    onToggleCollapse={isRunStreaming ? undefined : () => toggleRunExpanded(run.id)}
+                    retryingSide={
+                      !isRunStreaming && retryingTarget?.runId === run.id
+                        ? retryingTarget.side
+                        : null
+                    }
+                    retryDisabled={streaming || isBatchBusy}
+                    rerunDisabled={streaming || evaluating || isBatchBusy || !isConfigValid}
+                    deleting={deletingRunId === run.id}
+                    deleteDisabled={
+                      streaming || evaluating || isBatchBusy || deletingRunId !== null
+                    }
+                    fallbackModelA={getFallbackRetryModel(run.model_a, run.metrics_a.error, modelA)}
+                    fallbackModelB={getFallbackRetryModel(run.model_b, run.metrics_b.error, modelB)}
+                    onSelectRun={() => onSelectRun?.(run.id)}
+                    onOpenTelemetry={onOpenTelemetry}
+                    onRerun={isRunStreaming ? undefined : () => void submitQuery(run.query)}
+                    onDelete={
+                      isRunStreaming
+                        ? undefined
+                        : () => {
+                            const trimmed = run.query.trim();
+                            const preview =
+                              trimmed.length > 120
+                                ? `${trimmed.slice(0, 117).trimEnd()}...`
+                                : trimmed;
+                            setPendingConfirm({
+                              kind: "delete_run",
+                              runId: run.id,
+                              queryPreview: preview,
+                            });
+                          }
+                    }
+                    onRetrySide={isRunStreaming ? undefined : handleRetrySide}
+                    onSelectCitation={onSelectCitation}
+                  />
+                </div>
+              );
+
+              return (
+                <div key={entry.key} className="space-y-3">
+                  {entry.showDivider && (
+                    <ArenaFeedDivider setup={entry.setup} reason={entry.dividerReason} />
+                  )}
+                  {entry.kind === "batch" ? (
+                    <ArenaBatchGroupCard
+                      batchId={entry.batchId}
+                      queryCount={entry.runs.length}
+                      stats={entry.stats}
+                      setup={entry.setup}
+                      expanded={expandedBatchIds.has(entry.batchId)}
+                      allChildrenExpanded={entry.runs.every((item) =>
+                        item.isStreaming || expandedRunIds.has(item.run.id)
+                      )}
+                      onToggleExpanded={() => toggleBatchExpanded(entry.batchId)}
+                      onToggleAllChildren={() => {
+                        const completedIds = entry.runs
+                          .filter((item) => !item.isStreaming)
+                          .map((item) => item.run.id);
+                        const allExpanded = completedIds.every((id) => expandedRunIds.has(id));
+                        setExpandedRunIds((prev) => {
+                          const next = new Set(prev);
+                          for (const id of completedIds) {
+                            if (allExpanded) {
+                              next.delete(id);
+                            } else {
+                              next.add(id);
+                            }
+                          }
+                          return next;
+                        });
+                      }}
+                    >
+                      {entry.runs.map((item, idx) =>
+                        renderRunCard(
+                          item.run,
+                          item.runNumber,
+                          item.isStreaming,
+                          `Q${(item.run.batch_index ?? idx) + 1}/${entry.stats.expectedSize}`
+                        )
+                      )}
+                    </ArenaBatchGroupCard>
+                  ) : (
+                    renderRunCard(entry.run, entry.runNumber, entry.isStreaming)
+                  )}
+                </div>
+              );
+            })}
           </>
         )}
         <div ref={feedBottomRef} />
