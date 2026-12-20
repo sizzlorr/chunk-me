@@ -157,3 +157,54 @@ Arena live evaluation using `anthropic/claude-haiku-5.5` via OpenRouter (`OpenRo
 ### Verification / Impact
 - Updated `test_openrouter_generate_structured_retries_without_response_format_on_404_400` and added `test_openrouter_generate_structured_repairs_validation_failure_and_sums_tokens` and `test_single_side_judge_output_flattens_nested_scores_dict` in [tests/unit/test_evaluator.py](../tests/unit/test_evaluator.py).
 - Verified `uv run ruff format --check .`, `uv run ruff check .`, `uv run mypy .`, and `uv run pytest -v`.
+
+
+---
+
+## Case #6: Two-Row Table Header Flattening, Alphanumeric Captions & HTML `<br>` Artifacts in KV Compression
+
+### Context
+Benchmarking `table_format="key_value"` (`recursive_norm_kv`) in `experiments/2026-12-18-kv-reranker-ablation` on the 39-page BLS report (`US-THE-EMPLOYMENT-SITUATION-NOV-2026.pdf`), comparing FlashRank ONNX against `LLMListwiseReranker` (`openai/gpt-4.1-mini` generator and judge).
+
+### Symptom
+On `Table A-5` (`q3` and `q5`, Run `054c60cb-b5a3-429a-8f89-185d71906598`, Langfuse Trace `d92b44cb5cc23e27d87c54e05f04178e`), both the generator and `LLM-as-a-Judge` misread column-to-year and column-to-demographic mappings (e.g., swapping `Nov. 2025` vs. `Nov. 2026` or interpreting `37` as "unemployed men only"). On `q5`, this produced a false-positive win for FlashRank ONNX (`1.0 / 1.0`) over `LLMListwiseReranker` (`0.8 / 0.8`), even though `LLMListwiseReranker` retrieved `5/5` chunks from `Table A-5` including the column header chunk at `final_rank=1`.
+
+### Root Cause
+1. **Single-row header assumption (`../src/chunk_me/services/table_compressor.py`):** `_serialize_kv_table()` mapped cells exclusively against the single Markdown line above `|---|...|`. On merged two-row PDF headers (`||Total<br>||Men<br>||Wom<br>|en<br>|` above `|Employment status|Nov. 2025|Nov. 2026|...`), sub-columns fell back to positional placeholders (`Col3`, `Col5`) while the period sub-header became a separate body row (`Total<br>: 38 | Col3: 37 | Men<br>: 35 | Col5: 33 | Wom<br>: 2.4 | en<br>: 2.7`).
+2. **Naive forward-fill insufficiency across shifted PDF headers:** Auditing all 32 tables showed `pymupdf4llm` also shifts and splits super-headers mid-word across adjacent columns (e.g., `| | | Not season | ally adjusted | ...`, `| | I | ndex of ag | gregate we | ekly hours |`).
+3. **Leaking HTML & dot residuals:** Residual `<br>`, `<sup>...</sup>`, `<mark>...</mark>`, and leading `..` dot-leader fragments leaked into KV keys and values.
+4. **Numeric-only caption regex:** `_TABLE_CAPTION_RE` (`Table\s+\d+`) missed alphanumeric captions (`Table A-5`, `Table B-1`, `Summary table A`), falling back to generic `HOUSEHOLD DATA` / `ESTABLISHMENT DATA` captions.
+
+### Solution
+1. **HTML/Layout Cell Normalization ([src/chunk_me/services/table_compressor.py](../src/chunk_me/services/table_compressor.py)):** Added `_clean_table_cell()` to normalize `<br>` to spaces, strip `<mark>`, `<sup>...</sup>`, bold `**`/`__` in headers, and leading 2–4-dot PDF residuals before numbers (`.. 41` → `41`) while preserving decimals.
+2. **Cycle-Driven Two-Row Header Flattening:** Added `_is_subheader_row()`, `_join_header_fragments()`, and `_flatten_two_row_headers()` to detect two-row headers, infer super-column spans from repeating sub-headers (e.g. `Nov. 2025`) with a contiguous-span fallback, stitch mid-word splits (`Wom` + `en` → `Women`, `Not season` + `ally adjusted` → `Not seasonally adjusted`), and emit semantic keys like `Total (Nov. 2025)` and `Women (Nov. 2026)`.
+3. **Alphanumeric Table Caption Resolution:** Expanded `_TABLE_CAPTION_RE` and `_resolve_table_caption()` (4-line lookback skipping `[ Numbers in thousands ]` and generic `HOUSEHOLD DATA` / `ESTABLISHMENT DATA` headers) while keeping `raw_table_markdown` intact in chunk metadata.
+
+### Verification / Impact
+- Added `test_compress_markdown_tables_flattens_two_row_headers_and_strips_html_artifacts` and `test_compress_markdown_tables_flattens_shifted_headers_and_ignores_wrapped_row_labels` in [tests/unit/test_table_compressor.py](../tests/unit/test_table_compressor.py).
+- Verified across all 32 tables of `US-THE-EMPLOYMENT-SITUATION-NOV-2026.pdf`: `0` HTML tag leaks (`<br>`, `<sup>`, `<mark>`) and `0` anonymous `ColN:` placeholders.
+- **Operational Note:** Because `compute_config_hash()` hashes `ChunkingConfig` parameters rather than parser code, existing PostgreSQL `recursive_norm_kv` indexes created prior to this fix must be deleted and re-indexed to regenerate clean chunks.
+
+
+---
+
+## Case #7: Orphaned Table Sub-Section Header Split Across 512-Token Chunk Boundary
+
+### Context
+`Table A-5` (`q5`, Run `054c60cb-b5a3-429a-8f89-185d71906598`, Langfuse Trace `d92b44cb5cc23e27d87c54e05f04178e`) on `table_format="key_value"` with `RecursiveConfig(chunk_size=512)`.
+
+### Symptom
+When querying November 2026 `NONVETERANS` unemployment figures (`5,864` unemployed, `3.7%` rate), neither `FlashRank` nor `LLMListwiseReranker` surfaced the target rows in `top-5`. Both retrieved `chunk_index=76` ending with `- Col1: **NONVETERANS, 18 years and over**` plus population/labor-force rows, while the `Unemployed` and `Unemployment rate` rows landed in `chunk_index=77` without the `NONVETERANS` keyword—causing both models to substitute numbers from the preceding veteran subgroup (`38` / `37` thousand).
+
+### Root Cause
+1. **Sub-section-blind token splitting ([src/chunk_me/services/chunkers/kv_tables.py](../src/chunk_me/services/chunkers/kv_tables.py)):** `split_kv_table_row_groups()` grouped serialized KV lines strictly by `count_tokens(...) <= budget` without recognizing intra-table group headers, allowing chunks to terminate right after a group header or detach continuation rows from their active group label.
+2. **Wrapped industry names vs. true sub-headers:** Auditing all 32 BLS tables showed that wrapped multi-line row labels (e.g., `Securities, commodity contracts, funds,<br>trustsandotherfinancialvehicles` in `Table B-1`) also appear as single-populated-cell pipe rows and must not be misclassified as sub-section headers.
+
+### Solution
+1. **Filtered Sub-Section Detection ([src/chunk_me/services/table_compressor.py](../src/chunk_me/services/table_compressor.py)):** Added `_is_subsection_header_row()` emitting `Sub-section: <label>` for bold (`**...**`/`__...__`), ALL-CAPS, or `Continued` single-cell rows while rejecting wrapped fragments (trailing `,`/`-`/`and`/`or` or smashed lowercase tokens).
+2. **Orphan Avoidance & Active Sub-Section Propagation ([src/chunk_me/services/chunkers/kv_tables.py](../src/chunk_me/services/chunkers/kv_tables.py)):** Updated `split_kv_table_row_groups()` (shared by both `Recursive` and `ParentChild`) to carry trailing 0-row or 1-row sub-section headers forward onto the next chunk and prepend the active `Sub-section: <group>` line beneath `Table: <caption>` on continuation chunks within token budget.
+
+### Verification / Impact
+- Added `test_split_kv_table_rows_avoids_orphan_subsection_and_propagates_active_header` in [tests/unit/test_table_compressor.py](../tests/unit/test_table_compressor.py) covering both `RecursiveConfig` and `ParentChildConfig`.
+- Verified on `US-THE-EMPLOYMENT-SITUATION-NOV-2026.pdf`: `Table A-5` `NONVETERANS` rows (`5,864` and `3.7`) now reside in a continuation chunk explicitly prefixed with `Table: Table A-5...` and `Sub-section: NONVETERANS, 18 years and over`.
+- Verified `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy .`, and `uv run pytest`.

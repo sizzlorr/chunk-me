@@ -30,7 +30,14 @@ export function SavedReportsDirectory({
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
         {reports.map((item) => {
           const target = item.slug ?? item.id;
-          const failTotal = item.failure_taxonomy.combined.total_failures;
+          const failA = item.failure_taxonomy.side_a.total_failures;
+          const failB = item.failure_taxonomy.side_b.total_failures;
+          const missToneClass =
+            (failA === 0 && failB === 0) || failB < failA
+              ? "text-emerald-300"
+              : failB === failA
+                ? "text-amber-300"
+                : "text-rose-300";
           return (
             <button
               key={item.id}
@@ -66,8 +73,11 @@ export function SavedReportsDirectory({
                 <span>
                   {item.run_count} runs · ${item.total_cost_usd.toFixed(4)}
                 </span>
-                <span className={failTotal > 0 ? "text-rose-300" : "text-emerald-300"}>
-                  {failTotal > 0 ? `${failTotal} failures` : "0 failures"}
+                <span
+                  className={missToneClass}
+                  title={`RAG quality misses across ${item.run_count} A/B runs (${item.run_count * 2} side evals): Side A ${failA} vs Side B ${failB}`}
+                >
+                  {failA === 0 && failB === 0 ? "0 misses" : `A ${failA} → B ${failB} misses`}
                 </span>
               </div>
             </button>

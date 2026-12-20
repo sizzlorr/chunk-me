@@ -278,3 +278,118 @@ async def test_markdown_chunker_with_kv_tables_preserves_post_table_section_path
     pullup_chunk = next(d for d in drafts if "Internal 50k pull-ups" in d.content)
     assert gp0_notes.section_path == "Hardware > Pinout"
     assert pullup_chunk.section_path == "Hardware > Pinout > Pull-up Resistors"
+
+
+def test_compress_markdown_tables_flattens_two_row_headers_and_strips_html_artifacts() -> None:
+    """Two-row merged PDF headers flatten into semantic keys without <br>, <sup>, or ColN."""
+    doc = (
+        "#### **HOUSEHOLD DATA**\n\n"
+        "#### **Table A-5. Employment status by veteran status and sex** "
+        "<mark>[</mark> Numbers in thousands <mark>]</mark>\n\n"
+        "||Total<br>||Men<br>||Wom<br>|en<br>|\n"
+        "|---|---|---|---|---|---|---|\n"
+        "|Employment status|Nov.<br>2025|Nov.<br>2026|Nov.<br>2025|Nov.<br>2026|"
+        "Nov.<br>2025|Nov.<br>2026|\n"
+        "|**VETERANS, 18 years and over**|||||||\n"
+        "|Civilian labor force|<br>8,225|8,162|7,061|6,934|1,164|1,228|\n"
+        "|Unemployed|.. <br>279|265|250|232|29|33|\n"
+        "|Unemployment rate|3.4|3.2|3.5|3.3|2.5|2.7|\n"
+    )
+    compressed = compress_markdown_tables(doc)
+    assert len(compressed.table_segments) == 1
+    seg = compressed.table_segments[0]
+    assert seg.caption.startswith("Table A-5. Employment status")
+    joined = seg.header_line + "\n" + "\n".join(seg.row_lines)
+    assert "<br>" not in joined
+    assert "<mark>" not in joined
+    assert "Col3" not in joined
+    assert "Col5" not in joined
+    assert seg.row_lines[0] == "Sub-section: VETERANS, 18 years and over"
+    expected_row0 = (
+        "- Employment status: Civilian labor force | Total (Nov. 2025): 8,225 | "
+        "Total (Nov. 2026): 8,162 | Men (Nov. 2025): 7,061 | Men (Nov. 2026): 6,934 | "
+        "Women (Nov. 2025): 1,164 | Women (Nov. 2026): 1,228"
+    )
+    assert seg.row_lines[1] == expected_row0
+    assert seg.row_lines[2].startswith("- Employment status: Unemployed | Total (Nov. 2025): 279 |")
+
+
+def test_compress_markdown_tables_flattens_shifted_headers_and_ignores_wrapped_row_labels() -> None:
+    """Shifted two-row headers flatten cleanly and wrapped labels are not sub-sections."""
+    doc = (
+        "#### **ESTABLISHMENT DATA**\n\n"
+        "#### **Table B-1. Employees on nonfarm payrolls by industry sector**\n\n"
+        "|||Not season|ally adjusted|||Se|asonally adju|sted|Change|\n"
+        "|---|---|---|---|---|---|---|---|---|---|\n"
+        "|Industry|Nov.<br>2025|Sept.<br>2026|Oct.<br>2026<sup>p</sup>|"
+        "Nov.<br>2026<sup>p</sup>|Nov.<br>2025|Sept.<br>2026|"
+        "Oct.<br>2026<sup>p</sup>|Nov.<br>2026<sup>p</sup>|"
+        "from:<br>Oct.2026 -<br>Nov.2026<sup>p</sup>|\n"
+        "|Credit intermediation and related -<br>Continued||||||||||\n"
+        "|Commercial banking|1,367.3|1,344.6|1,342.2|1,342.9|"
+        "1,369.9|1,347.3|1,345.9|1,344.7|-1.2|\n"
+        "|Securities, commodity contracts, funds,<br>trustsandotherfinancialvehicles||||||||||\n"
+        "|,   i ,<br>investments, and related activities|1,158.8|1,172.0|1,185.0|1,184.7|"
+        "1,154.1|1,174.3|1,178.8|1,180.6|1.8|\n"
+    )
+    compressed = compress_markdown_tables(doc)
+    assert len(compressed.table_segments) == 1
+    seg = compressed.table_segments[0]
+    assert seg.caption == "Table B-1. Employees on nonfarm payrolls by industry sector"
+    assert seg.row_lines[0] == "Sub-section: Credit intermediation and related - Continued"
+    assert "<sup>" not in seg.row_lines[1]
+    assert "Not seasonally adjusted (Nov. 2025): 1,367.3" in seg.row_lines[1]
+    assert "Seasonally adjusted (Nov. 2026): 1,344.7" in seg.row_lines[1]
+    assert "Change from: Oct.2026 - Nov.2026: -1.2" in seg.row_lines[1]
+    assert not any(line.startswith("Sub-section: Securities") for line in seg.row_lines)
+
+
+async def test_split_kv_table_rows_avoids_orphan_subsection_and_propagates_active_header() -> None:
+    """KV chunking avoids orphaned sub-section headers and repeats active Sub-section: on splits."""
+    doc = (
+        "**Table A-5. Employment status by veteran status**\n\n"
+        "|Employment status|Total (Nov. 2025)|Total (Nov. 2026)|\n"
+        "|---|---|---|\n"
+        "|**Other service-period veterans**|||\n"
+        "|Civilian labor force|1,196|1,011|\n"
+        "|Employed|1,158|974|\n"
+        "|Unemployed|38|37|\n"
+        "|Unemployment rate|3.2|3.6|\n"
+        "|**NONVETERANS, 18 years and over**|||\n"
+        "|Civilian noninstitutional population|248,161|249,691|\n"
+        "|Civilian labor force|161,013|160,127|\n"
+        "|Participation rate|64.9|64.1|\n"
+        "|Employed|154,262|154,263|\n"
+        "|Unemployed|6,751|5,864|\n"
+        "|Unemployment rate|4.2|3.7|\n"
+    )
+    compressed = compress_markdown_tables(doc)
+
+    # 1. Recursive small window splitting inside NONVETERANS
+    rec_cfg = RecursiveConfig(chunk_size=120, chunk_overlap=16, table_format="key_value")
+    rec_drafts = await chunk_with_kv_tables(
+        compressed, config=rec_cfg, chunker=create_chunker(rec_cfg)
+    )
+    assert len(rec_drafts) >= 2
+    for draft in rec_drafts:
+        lines = draft.content.splitlines()
+        assert not lines[-1].startswith("Sub-section:")
+    target_chunks = [d for d in rec_drafts if "5,864" in d.content]
+    assert len(target_chunks) == 1
+    assert "Sub-section: NONVETERANS, 18 years and over" in target_chunks[0].content
+    assert "3.7" in target_chunks[0].content
+
+    # 2. Parent-Child propagation onto child continuation chunks
+    pc_cfg = ParentChildConfig(
+        parent_chunk_size=300,
+        child_chunk_size=110,
+        child_overlap=16,
+        table_format="key_value",
+    )
+    pc_drafts = await chunk_with_kv_tables(
+        compressed, config=pc_cfg, chunker=create_chunker(pc_cfg)
+    )
+    pc_children = [d for d in pc_drafts if d.chunk_level == "child"]
+    target_children = [d for d in pc_children if "5,864" in d.content]
+    assert len(target_children) == 1
+    assert "Sub-section: NONVETERANS, 18 years and over" in target_children[0].content

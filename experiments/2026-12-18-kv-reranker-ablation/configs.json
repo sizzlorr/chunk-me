@@ -1,0 +1,86 @@
+{
+  "schema_version": 1,
+  "shared": {
+    "slug": "kv-reranker-ablation",
+    "title": "KV Table Reranker Ablation: FlashRank ONNX vs Raw RRF vs LLM Listwise",
+    "document": {
+      "path": "../../data-tests/tests-src/US-THE-EMPLOYMENT-SITUATION-NOV-2026.pdf"
+    },
+    "indexes": {
+      "recursive_norm_kv": {
+        "strategy": "recursive",
+        "chunk_size": 512,
+        "chunk_overlap": 64,
+        "separators": ["\n\n", "\n", ". ", " ", ""],
+        "contextual_prefix": false,
+        "embedding_provider": "openrouter",
+        "strip_headers_footers": false,
+        "normalize_dot_leaders": true,
+        "table_format": "key_value"
+      }
+    },
+    "baseline_index": "recursive_norm_kv",
+    "model": "openai/gpt-4.1-mini",
+    "judge_model": "openai/gpt-4.1-mini",
+    "run_eval": true,
+    "pipeline_defaults": {
+      "retrieval_mode": "hybrid_rrf",
+      "use_reranker": true,
+      "reranker_model": "ms-marco-MiniLM-L-12-v2",
+      "top_k": 5,
+      "hydrate_parents": true,
+      "rerank_target": "child",
+      "parent_score_aggregation": "max",
+      "rrf_k": 60,
+      "dense_weight": 1.0,
+      "sparse_weight": 1.0,
+      "fts_mode": "strict_with_or_fallback",
+      "fts_length_norm": false,
+      "strict_citations": true,
+      "context_order": "relevance",
+      "include_metadata_headers": true,
+      "temperature": 0.2,
+      "max_tokens": 2048
+    }
+  },
+  "batches": [
+    {
+      "id": "b1-kv-no-rerank",
+      "label": "KV + FlashRank (ONNX) vs KV + No Reranker (Raw Hybrid RRF)",
+      "mode": "ablation",
+      "side_a": {
+        "label": "H3 Baseline (KV + FlashRank ONNX)",
+        "index": "recursive_norm_kv",
+        "is_baseline": true
+      },
+      "side_b": {
+        "label": "KV + No Reranker (Raw Hybrid RRF)",
+        "index": "recursive_norm_kv",
+        "is_baseline": false,
+        "pipeline_overrides": {
+          "use_reranker": false
+        }
+      }
+    },
+    {
+      "id": "b2-kv-llm-listwise",
+      "label": "KV + FlashRank (ONNX) vs KV + LLM Listwise Reranker",
+      "mode": "ablation",
+      "side_a": {
+        "label": "H3 Baseline (KV + FlashRank ONNX)",
+        "index": "recursive_norm_kv",
+        "is_baseline": true
+      },
+      "side_b": {
+        "label": "KV + LLM Listwise (GPT-4.1 Mini)",
+        "index": "recursive_norm_kv",
+        "is_baseline": false,
+        "pipeline_overrides": {
+          "use_reranker": true,
+          "reranker_model": "llm_listwise",
+          "llm_reranker_model": "openai/gpt-4.1-mini"
+        }
+      }
+    }
+  ]
+}

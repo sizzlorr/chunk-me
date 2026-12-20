@@ -1,0 +1,112 @@
+{
+  "schema_version": 1,
+  "shared": {
+    "slug": "kv-v2-dot-leaders-stress",
+    "title": "KV v2 + Dot-Leader Stress Benchmark: Recursive KV Ablation vs Parent-Child Full Stack",
+    "document": {
+      "path": "../../data-tests/tests-src/US-THE-EMPLOYMENT-SITUATION-NOV-2026.pdf"
+    },
+    "indexes": {
+      "baseline": {
+        "strategy": "recursive",
+        "chunk_size": 512,
+        "chunk_overlap": 64,
+        "separators": ["\n\n", "\n", ". ", " ", ""],
+        "contextual_prefix": false,
+        "embedding_provider": "openrouter",
+        "strip_headers_footers": false,
+        "normalize_dot_leaders": false,
+        "table_format": "markdown"
+      },
+      "recursive_kv_raw_dots": {
+        "strategy": "recursive",
+        "chunk_size": 512,
+        "chunk_overlap": 64,
+        "separators": ["\n\n", "\n", ". ", " ", ""],
+        "contextual_prefix": false,
+        "embedding_provider": "openrouter",
+        "strip_headers_footers": false,
+        "normalize_dot_leaders": false,
+        "table_format": "key_value"
+      },
+      "recursive_kv_norm_dots": {
+        "strategy": "recursive",
+        "chunk_size": 512,
+        "chunk_overlap": 64,
+        "separators": ["\n\n", "\n", ". ", " ", ""],
+        "contextual_prefix": false,
+        "embedding_provider": "openrouter",
+        "strip_headers_footers": false,
+        "normalize_dot_leaders": true,
+        "table_format": "key_value"
+      },
+      "pc_kv_norm_dots": {
+        "strategy": "parent_child",
+        "parent_chunk_size": 1200,
+        "parent_overlap": 0,
+        "child_chunk_size": 256,
+        "child_overlap": 32,
+        "contextual_prefix": false,
+        "embedding_provider": "openrouter",
+        "strip_headers_footers": false,
+        "normalize_dot_leaders": true,
+        "table_format": "key_value"
+      }
+    },
+    "baseline_index": "baseline",
+    "model": "openai/gpt-4.1-mini",
+    "judge_model": "openai/gpt-4.1-mini",
+    "run_eval": true,
+    "pipeline_defaults": {
+      "retrieval_mode": "hybrid_rrf",
+      "use_reranker": true,
+      "reranker_model": "ms-marco-MiniLM-L-12-v2",
+      "top_k": 5,
+      "hydrate_parents": true,
+      "rerank_target": "child",
+      "parent_score_aggregation": "max",
+      "rrf_k": 60,
+      "dense_weight": 1.0,
+      "sparse_weight": 1.0,
+      "fts_mode": "strict_with_or_fallback",
+      "fts_length_norm": false,
+      "strict_citations": true,
+      "context_order": "relevance",
+      "include_metadata_headers": true,
+      "temperature": 0.2,
+      "max_tokens": 2048
+    }
+  },
+  "batches": [
+    {
+      "id": "b1-kv-v2-dot-leaders-ablation",
+      "label": "H5: KV v2 Dot-Leader Ablation (Raw Dots vs Normalized Dots)",
+      "mode": "strategy_comparison",
+      "side_a": {
+        "label": "Recursive 512/64 + KV v2 (Raw Dots)",
+        "index": "recursive_kv_raw_dots",
+        "is_baseline": true
+      },
+      "side_b": {
+        "label": "Recursive 512/64 + KV v2 + Dot-Leader Norm",
+        "index": "recursive_kv_norm_dots",
+        "is_baseline": false
+      }
+    },
+    {
+      "id": "b2-baseline-vs-pc-kv-v2-norm",
+      "label": "H6: Clean Baseline vs Parent-Child (1200/256) + KV v2 + Dot-Leader Norm",
+      "mode": "strategy_comparison",
+      "side_a": {
+        "label": "Clean Baseline (Recursive 512/64, Raw MD)",
+        "index": "baseline",
+        "is_baseline": true
+      },
+      "side_b": {
+        "label": "Parent-Child 1200/256 + KV v2 + Dot-Leader Norm",
+        "index": "pc_kv_norm_dots",
+        "is_baseline": false
+      }
+    }
+  ]
+}

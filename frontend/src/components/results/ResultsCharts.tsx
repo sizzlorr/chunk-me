@@ -10,6 +10,67 @@ import {
 type QualityMetricKey = "relevancy" | "faithfulness" | "citation" | "composite";
 type SpeedMetricKey = "ttft" | "total_ms" | "input_tokens";
 
+const SVG_SANS_FONT =
+  "ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif";
+const SVG_MONO_FONT =
+  "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+
+function wrapAxisLabel(
+  label: string,
+  maxCharsPerLine: number,
+  maxLines = 2
+): string[] {
+  const cleaned = label.trim();
+  if (!cleaned) return [""];
+
+  const words = cleaned.split(/\s+/);
+  const lines: string[] = [];
+  let current = "";
+
+  for (let i = 0; i < words.length; i += 1) {
+    const word = words[i];
+    const candidate = current ? `${current} ${word}` : word;
+    if (candidate.length <= maxCharsPerLine) {
+      current = candidate;
+      continue;
+    }
+
+    if (current) {
+      lines.push(current);
+      if (lines.length >= maxLines) {
+        const prev = lines[maxLines - 1];
+        lines[maxLines - 1] =
+          prev.length >= maxCharsPerLine
+            ? `${prev.slice(0, Math.max(1, maxCharsPerLine - 1))}…`
+            : `${prev}…`;
+        return lines;
+      }
+      current =
+        word.length > maxCharsPerLine
+          ? `${word.slice(0, Math.max(1, maxCharsPerLine - 1))}…`
+          : word;
+    } else {
+      current =
+        word.length > maxCharsPerLine
+          ? `${word.slice(0, Math.max(1, maxCharsPerLine - 1))}…`
+          : word;
+      if (maxLines === 1) {
+        return [current];
+      }
+    }
+
+    if (word.length > maxCharsPerLine && i < words.length - 1 && lines.length + 1 >= maxLines) {
+      lines.push(current);
+      return lines;
+    }
+  }
+
+  if (current) {
+    lines.push(current);
+  }
+  return lines.slice(0, maxLines);
+}
+
 function pct(value: number | null): number {
   return value === null ? 0 : Math.round(value * 1000) / 10;
 }
@@ -49,13 +110,13 @@ export function SuiteQualityChart({
     { id: "composite", label: "Composite" },
   ];
 
-  const chartH = 210;
-  const padTop = 22;
-  const padBottom = 42;
-  const padLeft = 36;
-  const padRight = 16;
+  const chartH = 232;
+  const padTop = 24;
+  const padBottom = 56;
+  const padLeft = 42;
+  const padRight = 20;
   const plotH = chartH - padTop - padBottom;
-  const groupW = Math.max(130, Math.floor(540 / Math.max(1, suites.length)));
+  const groupW = Math.max(150, Math.floor(540 / Math.max(1, suites.length)));
   const chartW = padLeft + padRight + suites.length * groupW;
   const barW = 30;
   const gap = 8;
@@ -96,7 +157,7 @@ export function SuiteQualityChart({
       <div className="w-full overflow-x-auto">
         <svg
           viewBox={`0 0 ${chartW} ${chartH}`}
-          className="h-56 w-full min-w-[420px]"
+          className="h-60 w-full min-w-[440px]"
           role="img"
           aria-label="Judge Score by Retrieval Suite grouped bar chart"
         >
@@ -117,8 +178,8 @@ export function SuiteQualityChart({
                   y={y + 3}
                   textAnchor="end"
                   fill="#94a3b8"
-                  fontSize="10"
-                  fontFamily="ui-monospace, monospace"
+                  fontSize="11"
+                  fontFamily={SVG_MONO_FONT}
                 >
                   {tick}%
                 </text>
@@ -138,6 +199,8 @@ export function SuiteQualityChart({
             const yA = padTop + plotH - hA;
             const yB = padTop + plotH - hB;
             const isHovered = hoveredIdx === idx;
+            const maxChars = Math.max(16, Math.floor((groupW - 20) / 6.4));
+            const labelLines = wrapAxisLabel(suite.suiteLabel, maxChars, 2);
 
             return (
               <g
@@ -168,9 +231,9 @@ export function SuiteQualityChart({
                   y={yA - 5}
                   textAnchor="middle"
                   fill="#67e8f9"
-                  fontSize="10"
+                  fontSize="10.5"
                   fontWeight="600"
-                  fontFamily="ui-monospace, monospace"
+                  fontFamily={SVG_MONO_FONT}
                 >
                   {pair.a === null ? "—" : `${valA.toFixed(1)}%`}
                 </text>
@@ -189,9 +252,9 @@ export function SuiteQualityChart({
                   y={yB - 5}
                   textAnchor="middle"
                   fill="#a5b4fc"
-                  fontSize="10"
+                  fontSize="10.5"
                   fontWeight="600"
-                  fontFamily="ui-monospace, monospace"
+                  fontFamily={SVG_MONO_FONT}
                 >
                   {pair.b === null ? "—" : `${valB.toFixed(1)}%`}
                 </text>
@@ -203,8 +266,14 @@ export function SuiteQualityChart({
                   fill="#e2e8f0"
                   fontSize="11"
                   fontWeight="500"
+                  fontFamily={SVG_SANS_FONT}
                 >
-                  {suite.suiteLabel}
+                  <title>{suite.suiteLabel}</title>
+                  {labelLines.map((line, lineIdx) => (
+                    <tspan key={lineIdx} x={cx} dy={lineIdx === 0 ? 0 : 14}>
+                      {line}
+                    </tspan>
+                  ))}
                 </text>
               </g>
             );
@@ -225,7 +294,7 @@ export function SuiteQualityChart({
         </div>
 
         {hoveredSuite && hoveredPair && hoveredPair.a !== null && hoveredPair.b !== null ? (
-          <span className="font-mono text-slate-300">
+          <span className="font-mono text-slate-300" title={hoveredSuite.suiteLabel}>
             {hoveredSuite.suiteLabel}: Δ ={" "}
             <strong
               className={
@@ -268,7 +337,7 @@ export function SuiteVerdictChart({
             Win / Tie / Loss Split by Suite
           </h3>
           <p className="text-[11px] text-slate-400">
-            Head-to-head LLM Judge outcome distribution across each 10-query suite
+            Head-to-head LLM Judge outcome distribution across each suite
           </p>
         </div>
 
@@ -519,8 +588,13 @@ export function QuerySuiteHeatmap({
             <tr className="border-b border-slate-800 text-[11px] text-slate-400">
               <th className="py-2 pr-3 font-medium">Question ({queries.length})</th>
               {suites.map((suite) => (
-                <th key={suite.suiteKey} className="whitespace-nowrap px-2 py-2 text-center font-medium">
-                  {suite.suiteLabel}
+                <th
+                  key={suite.suiteKey}
+                  className="max-w-[180px] px-2 py-2 text-center font-medium leading-tight"
+                >
+                  <span className="line-clamp-2" title={suite.suiteLabel}>
+                    {suite.suiteLabel}
+                  </span>
                 </th>
               ))}
             </tr>
@@ -714,7 +788,10 @@ export function StageLatencyChart({
               className="space-y-1 rounded-xl border border-slate-800/80 bg-slate-950/60 p-2.5 text-xs"
             >
               <div className="flex items-center justify-between gap-2 text-[11px]">
-                <span className="truncate font-medium text-slate-200">
+                <span
+                  className="truncate font-medium text-slate-200"
+                  title={`${row.side} · ${row.sideLabel} · ${row.suiteLabel}`}
+                >
                   <span className={row.side === "A" ? "text-cyan-300" : "text-indigo-300"}>
                     {row.side} · {row.sideLabel}
                   </span>
@@ -815,11 +892,11 @@ export function QualityCostParetoChart({
 
   const maxCost = Math.max(0.0001, ...points.map((p) => p.costUsd * 1.12));
   const chartW = 540;
-  const chartH = 220;
+  const chartH = 226;
   const padTop = 18;
-  const padBottom = 34;
-  const padLeft = 42;
-  const padRight = 20;
+  const padBottom = 38;
+  const padLeft = 46;
+  const padRight = 24;
   const plotW = chartW - padLeft - padRight;
   const plotH = chartH - padTop - padBottom;
   const hovered = points.find((p) => p.id === hoveredId) ?? null;
@@ -876,8 +953,8 @@ export function QualityCostParetoChart({
                     y={y + 3}
                     textAnchor="end"
                     fill="#94a3b8"
-                    fontSize="10"
-                    fontFamily="ui-monospace, monospace"
+                    fontSize="11"
+                    fontFamily={SVG_MONO_FONT}
                   >
                     {tick}%
                   </text>
@@ -895,8 +972,8 @@ export function QualityCostParetoChart({
                   y={chartH - 10}
                   textAnchor={frac === 0 ? "start" : frac === 1 ? "end" : "middle"}
                   fill="#94a3b8"
-                  fontSize="10"
-                  fontFamily="ui-monospace, monospace"
+                  fontSize="11"
+                  fontFamily={SVG_MONO_FONT}
                 >
                   ${val.toFixed(4)}
                 </text>

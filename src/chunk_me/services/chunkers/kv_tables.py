@@ -20,9 +20,14 @@ from chunk_me.services.chunkers.base import (
     resolve_page_number,
 )
 from chunk_me.services.table_compressor import (
+    KV_SUBSECTION_PREFIX,
     CompressedDocument,
     CompressedTableSegment,
 )
+
+
+def _is_subsection_line(line: str) -> bool:
+    return line.startswith(KV_SUBSECTION_PREFIX)
 
 
 def split_kv_table_row_groups(
@@ -31,21 +36,45 @@ def split_kv_table_row_groups(
     *,
     max_tokens: int,
 ) -> list[list[str]]:
-    """Group Key-Value table rows strictly on row boundaries without exceeding ``max_tokens``."""
+    """Group KV rows on boundaries, avoiding orphan headers and propagating sub-sections."""
     if not row_lines:
         return []
 
     budget = max(16, max_tokens)
     groups: list[list[str]] = []
     current_rows: list[str] = []
+    active_subsection: str | None = None
 
     for row in row_lines:
         candidate = f"{header_line}\n" + "\n".join([*current_rows, row])
         if current_rows and count_tokens(candidate) > budget:
+            trailing: list[str] = []
+            if len(current_rows) >= 2 and _is_subsection_line(current_rows[-1]):
+                trailing = [current_rows.pop()]
+            elif (
+                len(current_rows) >= 3
+                and _is_subsection_line(current_rows[-2])
+                and not _is_subsection_line(current_rows[-1])
+            ):
+                carried_candidate = f"{header_line}\n" + "\n".join(
+                    [current_rows[-2], current_rows[-1], row]
+                )
+                if count_tokens(carried_candidate) <= budget:
+                    trailing = current_rows[-2:]
+                    del current_rows[-2:]
+
             groups.append(current_rows)
-            current_rows = [row]
+            next_rows = [*trailing, row]
+            if active_subsection is not None and not _is_subsection_line(next_rows[0]):
+                with_sub = f"{header_line}\n" + "\n".join([active_subsection, *next_rows])
+                if count_tokens(with_sub) <= budget:
+                    next_rows = [active_subsection, *next_rows]
+            current_rows = next_rows
         else:
             current_rows.append(row)
+
+        if _is_subsection_line(row):
+            active_subsection = row
 
     if current_rows:
         groups.append(current_rows)

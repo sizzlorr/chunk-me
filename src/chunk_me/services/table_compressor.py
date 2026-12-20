@@ -11,8 +11,94 @@ _ATX_HEADER_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
 _DOT_LEADER_RUN_RE = re.compile(r"(?:\.[ \t]*){4,}")
 _DOT_LEADER_SPAN_RE = re.compile(r"[ \t]*(?:\.[ \t]*){4,}")
 _PIPE_SEPARATOR_RE = re.compile(r"^\s*\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?\s*$")
-_TABLE_CAPTION_RE = re.compile(r"^(?:\*\*|__)?Table\s+\d+(?:[.:]\s*|\s+-\s*|\s+)\S", re.IGNORECASE)
+_TABLE_CAPTION_RE = re.compile(
+    r"^(?:Summary\s+)?Table\s+[A-Z0-9]+(?:[-.][A-Z0-9]+)*(?:[.:]\s*|\s+[-—]\s*|\s+)\S",
+    re.IGNORECASE,
+)
 _BOLD_CAPTION_RE = re.compile(r"^\s*\*\*([^*\n]{2,140})\*\*\s*$")
+_BR_TAG_RE = re.compile(r"<br\s*/?>", re.IGNORECASE)
+_MARK_TAG_RE = re.compile(r"</?mark>", re.IGNORECASE)
+_SUP_FOOTNOTE_RE = re.compile(r"<sup>[^<]{1,6}</sup>", re.IGNORECASE)
+_SUP_TAG_RE = re.compile(r"</?sup>", re.IGNORECASE)
+_LEADING_DOT_RESIDUAL_RE = re.compile(r"^(?:\.(?:\s*\.){1,4}\s+|,\s+)(?=[-+$€£¥]?\d)")
+_NUMERIC_CELL_RE = re.compile(r"^[-+($€£¥]?\s*\d[\d,]*(?:\.\d+)?%?\)?$")
+_UNIT_LINE_RE = re.compile(r"^[\[(]\s*(?:numbers?\s+)?in\s+\w+[\])]$", re.IGNORECASE)
+_GENERIC_SECTION_RE = re.compile(
+    r"^(?:HOUSEHOLD DATA|ESTABLISHMENT DATA)$",
+    re.IGNORECASE,
+)
+
+KV_SUBSECTION_PREFIX = "Sub-section: "
+
+_COMPLETE_HEADER_WORDS: frozenset[str] = frozenset(
+    {
+        "a",
+        "an",
+        "of",
+        "in",
+        "no",
+        "to",
+        "by",
+        "or",
+        "on",
+        "at",
+        "for",
+        "and",
+        "the",
+        "with",
+        "from",
+        "not",
+        "all",
+        "per",
+        "sex",
+        "age",
+        "men",
+        "women",
+        "total",
+        "people",
+        "change",
+        "percent",
+        "index",
+        "indexes",
+        "average",
+        "weekly",
+        "hourly",
+        "monthly",
+        "annual",
+        "seasonally",
+        "adjusted",
+        "unadjusted",
+        "civilian",
+        "labor",
+        "force",
+        "rate",
+        "rates",
+        "ratio",
+        "employees",
+        "workers",
+        "hours",
+        "earnings",
+        "payrolls",
+        "industry",
+        "category",
+        "status",
+        "employment",
+        "unemployment",
+    }
+)
+
+
+def _clean_table_cell(raw: str, *, is_header: bool = False) -> str:
+    """Normalize HTML layout tags, superscripts, whitespace, and dot-leader residuals."""
+    cleaned = _BR_TAG_RE.sub(" ", raw)
+    cleaned = _MARK_TAG_RE.sub("", cleaned)
+    cleaned = _SUP_FOOTNOTE_RE.sub("", cleaned)
+    cleaned = _SUP_TAG_RE.sub("", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    if is_header:
+        cleaned = re.sub(r"\*\*|__", "", cleaned)
+        return re.sub(r"\s+", " ", cleaned).strip()
+    return _LEADING_DOT_RESIDUAL_RE.sub("", cleaned).strip()
 
 
 @dataclass(frozen=True, slots=True)
@@ -246,22 +332,36 @@ def _resolve_table_caption(
 ) -> str:
     checked = 0
     idx = table_start_line - 1
-    while idx >= 0 and checked < 2:
-        candidate = lines_no_eol[idx].strip()
+    first_bold_caption: str | None = None
+    while idx >= 0 and checked < 4:
+        raw_candidate = lines_no_eol[idx].strip()
         idx -= 1
-        if not candidate:
+        if not raw_candidate:
             continue
         checked += 1
-        if _ATX_HEADER_RE.match(candidate) or _is_pipe_row(candidate):
+        if _is_pipe_row(raw_candidate):
             break
-        if _TABLE_CAPTION_RE.match(candidate):
-            return candidate.strip("*_ ").strip()
-        bold_match = _BOLD_CAPTION_RE.match(candidate)
-        if bold_match:
-            return bold_match.group(1).strip()
 
+        cleaned = _clean_table_cell(re.sub(r"^#{1,6}\s+", "", raw_candidate), is_header=True)
+        cleaned = cleaned.strip("*_ ").strip()
+        if not cleaned or _UNIT_LINE_RE.match(cleaned) or _GENERIC_SECTION_RE.match(cleaned):
+            continue
+
+        if _TABLE_CAPTION_RE.match(cleaned):
+            return cleaned
+
+        bold_match = _BOLD_CAPTION_RE.match(raw_candidate)
+        if bold_match and first_bold_caption is None:
+            bold_clean = _clean_table_cell(bold_match.group(1), is_header=True)
+            if bold_clean and not _GENERIC_SECTION_RE.match(bold_clean):
+                first_bold_caption = bold_clean
+
+    if first_bold_caption:
+        return first_bold_caption
     if nearest_heading:
-        return nearest_heading
+        cleaned_heading = _clean_table_cell(nearest_heading, is_header=True)
+        if cleaned_heading:
+            return cleaned_heading
     return "Untitled"
 
 
@@ -438,14 +538,166 @@ def _scan_markdown_tables(
     return tables
 
 
+def _join_header_fragments(fragments: Sequence[str]) -> str:
+    """Reassemble super-header cells split mid-word across Markdown columns."""
+    parts = [part for part in (_clean_table_cell(f, is_header=True) for f in fragments) if part]
+    if not parts:
+        return ""
+    acc = parts[0]
+    for frag in parts[1:]:
+        prev_match = re.search(r"([A-Za-z]+)$", acc)
+        next_match = re.match(r"^([A-Za-z]+)", frag)
+        prev_word = prev_match.group(1) if prev_match else ""
+        next_word = next_match.group(1) if next_match else ""
+        should_glue = bool(
+            frag[0].islower()
+            and prev_word
+            and (
+                prev_word.lower() not in _COMPLETE_HEADER_WORDS
+                or (len(next_word) <= 3 and next_word.lower() not in _COMPLETE_HEADER_WORDS)
+            )
+        )
+        acc = f"{acc}{frag}" if should_glue else f"{acc} {frag}"
+    return re.sub(r"\s+", " ", acc).strip()
+
+
+def _is_subheader_row(raw_headers: Sequence[str], first_row: Sequence[str]) -> bool:
+    """Detect whether ``first_row`` holds sub-column headers beneath a merged top header row."""
+    if len(raw_headers) < 3 or len(first_row) != len(raw_headers):
+        return False
+    clean_super = [_clean_table_cell(h, is_header=True) for h in raw_headers]
+    clean_sub = [_clean_table_cell(c, is_header=True) for c in first_row]
+
+    super_has_merge_signal = any(cell == "" for cell in clean_super)
+
+    non_empty_sub = [cell for cell in clean_sub if cell]
+    min_required = max(2, (len(clean_sub) * 7 + 9) // 10)
+    if len(non_empty_sub) < min_required:
+        return False
+    if any(_NUMERIC_CELL_RE.match(cell) for cell in non_empty_sub):
+        return False
+
+    sub_tail = [c.lower() for c in clean_sub[1:] if c]
+    sub_has_repeats = len(sub_tail) >= 3 and len(set(sub_tail)) <= len(sub_tail) // 2
+    return super_has_merge_signal or sub_has_repeats
+
+
+def _fallback_super_spans(super_cells: Sequence[str]) -> list[tuple[int, int]]:
+    ncols = len(super_cells)
+    non_empty_idx = [idx for idx in range(1, ncols) if super_cells[idx]]
+    if not non_empty_idx:
+        return [(1, ncols)]
+    spans: list[tuple[int, int]] = []
+    start = 1
+    for pos, idx in enumerate(non_empty_idx):
+        if pos == 0:
+            continue
+        if idx == non_empty_idx[pos - 1] + 1:
+            continue
+        spans.append((start, idx))
+        start = idx
+    # If all non-empty cells were adjacent (e.g. a single split phrase), keep one span.
+    spans.append((start, ncols))
+    return spans
+
+
+def _flatten_two_row_headers(
+    raw_headers: Sequence[str],
+    first_row: Sequence[str],
+) -> list[str]:
+    """Flatten a merged two-row PDF pipe-table header into clean semantic column keys."""
+    super_cells = [_clean_table_cell(h, is_header=True) for h in raw_headers]
+    sub_cells = [_clean_table_cell(c, is_header=True) for c in first_row]
+    ncols = len(super_cells)
+
+    col0 = sub_cells[0] or super_cells[0] or "Category"
+    anchor = sub_cells[1].lower()
+    cycle_starts = (
+        [idx for idx in range(1, ncols) if sub_cells[idx].lower() == anchor] if anchor else []
+    )
+    if len(cycle_starts) >= 2:
+        spans: list[tuple[int, int]] = [
+            (cycle_starts[i], cycle_starts[i + 1]) for i in range(len(cycle_starts) - 1)
+        ]
+        spans.append((cycle_starts[-1], ncols))
+        last_start, last_end = spans[-1]
+        last_idx = ncols - 1
+        if (
+            last_end - last_start >= 2
+            and super_cells[last_idx]
+            and sub_cells[last_idx].lower().startswith("from:")
+        ):
+            spans[-1] = (last_start, last_idx)
+            spans.append((last_idx, ncols))
+    else:
+        spans = _fallback_super_spans(super_cells)
+
+    flattened = [col0]
+    for start, end in spans:
+        group_label = _join_header_fragments(super_cells[start:end])
+        for col_idx in range(start, end):
+            sub_label = sub_cells[col_idx]
+            if group_label and sub_label:
+                if sub_label.lower().startswith("from:"):
+                    flattened.append(f"{group_label} {sub_label}")
+                else:
+                    flattened.append(f"{group_label} ({sub_label})")
+            else:
+                flattened.append(group_label or sub_label or f"Col{col_idx + 1}")
+    return flattened
+
+
+def _is_subsection_header_row(raw_row: Sequence[str]) -> str | None:
+    """Return a normalized sub-section title if ``raw_row`` is an intra-table group header."""
+    if len(raw_row) < 2 or not raw_row[0].strip():
+        return None
+    if any(_clean_table_cell(cell, is_header=False) for cell in raw_row[1:]):
+        return None
+
+    raw_first = raw_row[0]
+    label = _clean_table_cell(raw_first, is_header=True)
+    if not label or _NUMERIC_CELL_RE.match(label):
+        return None
+
+    lowered = label.lower()
+    if lowered.endswith((",", " and", " or", " of", " for")):
+        return None
+    if label.endswith("-") and not lowered.endswith("continued"):
+        return None
+    if any(len(tok) > 22 and tok.isalpha() and tok.islower() for tok in label.split()):
+        return None
+
+    has_bold = "**" in raw_first or "__" in raw_first
+    is_continued = lowered.endswith("continued")
+    is_all_caps = label == label.upper() and sum(ch.isalpha() for ch in label) >= 2
+    if has_bold or is_continued or is_all_caps:
+        return label
+    return None
+
+
 def _serialize_kv_table(table: _ParsedPipeTable) -> tuple[str, list[str]]:
     header_line = f"Table: {table.caption}"
-    col_names = [h.strip() or f"Col{i + 1}" for i, h in enumerate(table.headers)]
-    row_lines: list[str] = []
-    for row in table.rows:
-        pairs = [
-            f"{col}: {val.strip()}" for col, val in zip(col_names, row, strict=True) if val.strip()
+    if table.rows and _is_subheader_row(table.headers, table.rows[0]):
+        col_names = _flatten_two_row_headers(table.headers, table.rows[0])
+        data_rows = table.rows[1:]
+    else:
+        col_names = [
+            _clean_table_cell(h, is_header=True) or f"Col{i + 1}"
+            for i, h in enumerate(table.headers)
         ]
+        data_rows = table.rows
+
+    row_lines: list[str] = []
+    for row in data_rows:
+        sub_label = _is_subsection_header_row(row)
+        if sub_label is not None:
+            row_lines.append(f"{KV_SUBSECTION_PREFIX}{sub_label}")
+            continue
+        pairs: list[str] = []
+        for col, val in zip(col_names, row, strict=True):
+            cleaned_val = _clean_table_cell(val, is_header=False)
+            if cleaned_val:
+                pairs.append(f"{col}: {cleaned_val}")
         if pairs:
             row_lines.append(f"- {' | '.join(pairs)}")
     return header_line, row_lines

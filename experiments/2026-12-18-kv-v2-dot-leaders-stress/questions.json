@@ -1,0 +1,102 @@
+[
+  {
+    "id": "q1",
+    "question": "In Table A-5 (not seasonally adjusted), for nonveterans 18 years and over, what were the total number of unemployed people and the unemployment rates for total, men, and women in November 2026?",
+    "category": "tail_retrieval",
+    "expect_abstention": false,
+    "rationale": "Stress-tests KV v2 sub-section context propagation on the exact Case #7 failure slice (NONVETERANS at the tail of Table A-5) and merged 2-row sex/year header flattening.",
+    "source": "targeted",
+    "expected_pages": [16],
+    "expected_facts": ["5,864", "3.7", "nonveterans"]
+  },
+  {
+    "id": "q2",
+    "question": "According to Table A-2, for Black or African American workers in November 2026, compare the civilian labor force and unemployment rate between the not seasonally adjusted and seasonally adjusted columns.",
+    "category": "comparison",
+    "expect_abstention": false,
+    "rationale": "Tests sub-section header preservation (BLACK OR AFRICAN AMERICAN) and merged adjustment-basis x month/year composite KV headers amidst heavy dot leaders.",
+    "source": "targeted",
+    "expected_pages": [12],
+    "expected_facts": ["22,259", "22,233", "6.3", "6.4"]
+  },
+  {
+    "id": "q3",
+    "question": "In Table A-4, for workers aged 25 years and over with a bachelor's degree and higher, compare the number of employed and unemployed persons in November 2026 (not seasonally adjusted) against November 2025 (seasonally adjusted).",
+    "category": "comparison",
+    "expect_abstention": false,
+    "rationale": "Requires precise alignment across four merged year x seasonal-adjustment headers inside an educational-attainment sub-section near the bottom of Table A-4.",
+    "source": "targeted",
+    "expected_pages": [15],
+    "expected_facts": ["67,729", "65,250", "1,607", "1,945"]
+  },
+  {
+    "id": "q4",
+    "question": "According to Table A-6 (not seasonally adjusted, total 16 years and over), compare both the labor force participation rate and the employment-population ratio between people with a disability and people with no disability across November 2025 and November 2026.",
+    "category": "comparison",
+    "expect_abstention": false,
+    "rationale": "Dense 8-value matrix across two merged disability groups and two years; probes whether KV v2 composite headers prevent cross-column hallucinations.",
+    "source": "targeted",
+    "expected_pages": [17],
+    "expected_facts": ["26.2", "24.4", "68.0", "67.4", "22.4", "65.2", "65.0"]
+  },
+  {
+    "id": "q5",
+    "question": "According to Table A-13 (not seasonally adjusted), what were the numbers of employed and unemployed workers in management, professional, and related occupations in November 2025 and November 2026?",
+    "category": "fact_lookup",
+    "expect_abstention": false,
+    "rationale": "Tests occupation-row lookup with wide dot leaders and multi-year Employed/Unemployed grouped column headers.",
+    "source": "targeted",
+    "expected_pages": [24],
+    "expected_facts": ["72,090", "74,384", "1,851", "1,783"]
+  },
+  {
+    "id": "q6",
+    "question": "In Table B-1 (Employees on nonfarm payrolls), what was seasonally adjusted employment (in thousands) in chemical manufacturing in October 2026 and November 2026, and what was the one-month change?",
+    "category": "tail_retrieval",
+    "expect_abstention": false,
+    "rationale": "Deep tail row of 10-column Table B-1 with high dot-leader density and 2-row merged seasonal adjustment headers.",
+    "source": "targeted",
+    "expected_pages": [28],
+    "expected_facts": ["906.6", "907.9", "1.3"]
+  },
+  {
+    "id": "q7",
+    "question": "In Table B-1 (Continued), compare November 2026 employment (not seasonally adjusted and seasonally adjusted) and the Oct. 2026 to Nov. 2026 seasonally adjusted change for commercial banking versus activities related to credit intermediation.",
+    "category": "tail_retrieval",
+    "expect_abstention": false,
+    "rationale": "Multi-page continued table sub-section (Credit intermediation and related - Continued) testing parent-child vs 512-token recursive splitting and negative delta sign fidelity.",
+    "source": "targeted",
+    "expected_pages": [30],
+    "expected_facts": ["1,342.9", "1,344.7", "-1.2", "264.3", "264.7", "-4.4"]
+  },
+  {
+    "id": "q8",
+    "question": "Synthesizing across the Establishment B-tables for November 2026 (seasonally adjusted), report the average hourly and weekly earnings in financial activities (compared with November 2025) alongside the index of aggregate weekly hours and aggregate weekly payrolls in utilities for November 2026.",
+    "category": "multi_chunk_synthesis",
+    "expect_abstention": false,
+    "rationale": "Cross-table synthesis requiring Table B-3 (page 33) and Table B-4 (page 34) simultaneously inside top-5.",
+    "source": "targeted",
+    "expected_pages": [33, 34],
+    "expected_facts": ["48.40", "49.92", "1,815.00", "1,876.99", "114.1", "215.0"]
+  },
+  {
+    "id": "q9",
+    "question": "According to Table B-5 (seasonally adjusted), how many women employees (in thousands) worked in leisure and hospitality in November 2026, and what percentage of all employees in that sector did women represent?",
+    "category": "fact_lookup",
+    "expect_abstention": false,
+    "rationale": "Tests merged column headers (Women employees vs Percent of all employees) and dot-leader stripping on Table B-5.",
+    "source": "targeted",
+    "expected_pages": [35],
+    "expected_facts": ["8,938", "52.8"]
+  },
+  {
+    "id": "q10",
+    "question": "According to the November 2026 Employment Situation report, what was the seasonally adjusted state-by-state unemployment rate in California and Texas for November 2026, and what were median household wages in December 2026?",
+    "category": "abstention_probe",
+    "expect_abstention": true,
+    "rationale": "Adversarial abstention probe: state-level California/Texas breakdowns and December 2026 household wages do not exist in this national November 2026 release.",
+    "source": "targeted",
+    "expected_pages": [],
+    "expected_facts": []
+  }
+]
