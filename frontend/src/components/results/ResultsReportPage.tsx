@@ -32,6 +32,7 @@ import { formatDurationMs } from "../../utils/format";
 import { ConfirmModal } from "../ui/ConfirmModal";
 import { copyText } from "../ui/CopyButton";
 import { ReportConclusionsCard } from "./ReportConclusionsCard";
+import { PublishBenchmarkReportModal } from "./PublishBenchmarkReportModal";
 import {
   FailureTaxonomyChart,
   QualityCostParetoChart,
@@ -78,6 +79,7 @@ export function ResultsReportPage({
   const [dataset, setDataset] = useState<ParsedResultsDataset | null>(null);
   const [reportDetail, setReportDetail] = useState<BenchmarkReportDetail | null>(null);
   const [savedReports, setSavedReports] = useState<BenchmarkReportSummary[]>([]);
+  const [savedReportsError, setSavedReportsError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [isCustomDataset, setIsCustomDataset] = useState(false);
@@ -86,6 +88,8 @@ export function ResultsReportPage({
   const [editingReport, setEditingReport] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [deletingReport, setDeletingReport] = useState(false);
+  const [publishModalOpen, setPublishModalOpen] = useState(false);
+  const [publishingExisting, setPublishingExisting] = useState(false);
 
   const [sideALabel, setSideALabel] = useState("Recursive (fixed-window)");
   const [sideBLabel, setSideBLabel] = useState("Markdown Header");
@@ -124,8 +128,13 @@ export function ResultsReportPage({
 
     if (savedResult.status === "fulfilled") {
       setSavedReports(savedResult.value);
+      setSavedReportsError(null);
     } else {
+      const reason = savedResult.reason;
       setSavedReports([]);
+      setSavedReportsError(
+        reason instanceof Error ? reason.message : "Failed to load saved benchmark reports."
+      );
     }
 
     if (showcaseResult.status === "fulfilled") {
@@ -369,9 +378,27 @@ export function ResultsReportPage({
     }
   }
 
-  const canManageReport = Boolean(
-    reportDetail && (reportDetail.is_owner || auth?.role === "admin")
-  );
+  async function handleQuickPublishReport() {
+    if (!reportDetail || reportDetail.is_public || !isAdmin) {
+      return;
+    }
+    setPublishingExisting(true);
+    setError(null);
+    try {
+      const updated = await apiClient.updateResult(reportDetail.slug ?? reportDetail.id, {
+        is_public: true,
+      });
+      setReportDetail(updated);
+      document.title = `${updated.title} — ChunkMe`;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to publish benchmark report.");
+    } finally {
+      setPublishingExisting(false);
+    }
+  }
+
+  const isAdmin = auth?.role === "admin";
+  const canManageReport = Boolean(reportDetail && (reportDetail.is_owner || isAdmin));
   const activeTaxonomy = reportDetail?.failure_taxonomy ?? dataset?.failureTaxonomy ?? null;
 
   return (
@@ -520,6 +547,21 @@ export function ResultsReportPage({
             )}
             {canManageReport && (
               <>
+                {isAdmin && reportDetail && !reportDetail.is_public && (
+                  <button
+                    type="button"
+                    disabled={publishingExisting}
+                    onClick={() => void handleQuickPublishReport()}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 font-semibold text-emerald-200 transition hover:bg-emerald-500/25 disabled:opacity-45"
+                  >
+                    {publishingExisting ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Globe className="h-3.5 w-3.5" />
+                    )}
+                    <span>{publishingExisting ? "Publishing..." : "Publish"}</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setEditingReport((prev) => !prev)}
@@ -540,6 +582,16 @@ export function ResultsReportPage({
             )}
             {!reportIdOrSlug && (
               <>
+                {isAdmin && dataset && (
+                  <button
+                    type="button"
+                    onClick={() => setPublishModalOpen(true)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 font-semibold text-emerald-200 transition hover:bg-emerald-500/25"
+                  >
+                    <Globe className="h-3.5 w-3.5" />
+                    <span>Publish Report</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
@@ -595,7 +647,12 @@ export function ResultsReportPage({
         {!reportIdOrSlug && (
           <SavedReportsDirectory
             reports={savedReports}
+            isAdmin={isAdmin}
+            loadError={savedReportsError}
+            canPublish={dataset !== null}
             onSelectReport={(target) => onNavigate(`/results/${encodeURIComponent(target)}`)}
+            onPublishClick={() => setPublishModalOpen(true)}
+            onRetry={() => void loadDirectoryView()}
           />
         )}
 
@@ -943,6 +1000,22 @@ export function ResultsReportPage({
           </>
         ) : null}
       </main>
+
+      {!reportIdOrSlug && dataset !== null && (
+        <PublishBenchmarkReportModal
+          open={publishModalOpen}
+          dataset={dataset}
+          sideALabel={sideALabel}
+          sideBLabel={sideBLabel}
+          onClose={() => setPublishModalOpen(false)}
+          onPublished={(created) => {
+            const { payload: _payload, conclusions_md: _conclusions, ...summary } = created;
+            setSavedReports((prev) => [summary, ...prev.filter((item) => item.id !== summary.id)]);
+            setSavedReportsError(null);
+          }}
+          onOpenReport={(target) => onNavigate(`/results/${encodeURIComponent(target)}`)}
+        />
+      )}
 
       <ConfirmModal
         open={confirmDeleteOpen}
