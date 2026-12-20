@@ -1,7 +1,14 @@
 import { ChevronDown, Loader2, Play } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
-import type { ChunkingConfig, ChunkingStrategy, EmbeddingProvider } from "../../api/types";
+import type {
+  ChunkingConfig,
+  ChunkingStrategy,
+  ConfigPreset,
+  EmbeddingProvider,
+  SessionRole,
+} from "../../api/types";
 import { ProviderIcon } from "../center-pane/ModelSelect";
+import { PresetBar } from "../presets/PresetBar";
 import { Tooltip } from "../ui/Tooltip";
 
 export interface EmbeddingProviderAvailability {
@@ -11,11 +18,15 @@ export interface EmbeddingProviderAvailability {
 
 interface StrategyFormProps {
   initialConfig: ChunkingConfig;
+  initialName?: string;
   submitLabel: string;
   submitting: boolean;
   hasCleanedText?: boolean;
   providerAvailability?: EmbeddingProviderAvailability;
-  onSubmit: (config: ChunkingConfig) => void;
+  presets?: ConfigPreset[];
+  authRole?: SessionRole;
+  onPresetsChanged?: () => void;
+  onSubmit: (config: ChunkingConfig, name: string | null) => void;
   onCancel?: () => void;
 }
 
@@ -163,13 +174,18 @@ function validateConfig(config: ChunkingConfig): string | null {
 
 export function StrategyForm({
   initialConfig,
+  initialName = "",
   submitLabel,
   submitting,
   hasCleanedText = false,
   providerAvailability = { gemini: true, openrouter: true },
+  presets = [],
+  authRole = "demo",
+  onPresetsChanged,
   onSubmit,
   onCancel,
 }: StrategyFormProps) {
+  const [strategyName, setStrategyName] = useState(initialName);
   const [config, setConfig] = useState<ChunkingConfig>(() => ({
     ...initialConfig,
     embedding_provider: initialConfig.embedding_provider ?? "gemini",
@@ -187,6 +203,7 @@ export function StrategyForm({
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    setStrategyName(initialName);
     setConfig({
       ...initialConfig,
       embedding_provider: initialConfig.embedding_provider ?? "gemini",
@@ -201,7 +218,45 @@ export function StrategyForm({
     }
     setSeparatorsError(null);
     setError(null);
-  }, [hasCleanedText, initialConfig]);
+  }, [hasCleanedText, initialConfig, initialName]);
+
+  function handleApplyPreset(preset: ConfigPreset) {
+    if (preset.kind !== "chunking") {
+      return;
+    }
+    const presetConfig = preset.config;
+    const requestedProvider: EmbeddingProvider = presetConfig.embedding_provider ?? "gemini";
+    let resolvedProvider: EmbeddingProvider = requestedProvider;
+    let fallbackNotice: string | null = null;
+    if (!providerAvailability[requestedProvider]) {
+      if (providerAvailability.gemini) {
+        resolvedProvider = "gemini";
+      } else if (providerAvailability.openrouter) {
+        resolvedProvider = "openrouter";
+      }
+      if (resolvedProvider !== requestedProvider) {
+        fallbackNotice = `Preset requested ${requestedProvider} embeddings (unavailable here); switched to ${resolvedProvider}.`;
+      }
+    }
+    const nextConfig: ChunkingConfig = {
+      ...presetConfig,
+      embedding_provider: resolvedProvider,
+      strip_headers_footers: hasCleanedText
+        ? (presetConfig.strip_headers_footers ?? false)
+        : false,
+      normalize_dot_leaders: presetConfig.normalize_dot_leaders ?? false,
+      table_format: presetConfig.table_format ?? "markdown",
+    };
+    setConfig(nextConfig);
+    setStrategyName(preset.name.slice(0, 120));
+    if (nextConfig.strategy === "recursive") {
+      setSeparatorsText(JSON.stringify(nextConfig.separators));
+    } else {
+      setSeparatorsText(JSON.stringify(DEFAULT_RECURSIVE_SEPARATORS));
+    }
+    setSeparatorsError(null);
+    setError(fallbackNotice);
+  }
 
   function handleStrategyChange(nextStrategy: ChunkingStrategy) {
     if (nextStrategy === config.strategy) {
@@ -245,11 +300,43 @@ export function StrategyForm({
       return;
     }
     setError(null);
-    onSubmit(config);
+    const cleanedName = strategyName.trim() ? strategyName.trim().slice(0, 120) : null;
+    onSubmit(config, cleanedName);
   }
 
   return (
     <form onSubmit={handleSubmit} className="space-y-3">
+      {onPresetsChanged && (
+        <PresetBar
+          kind="chunking"
+          presets={presets}
+          currentConfig={config}
+          authRole={authRole}
+          label="Presets"
+          disabled={submitting}
+          onApply={handleApplyPreset}
+          onPresetsChanged={onPresetsChanged}
+        />
+      )}
+
+      <div>
+        <label
+          htmlFor="strategy-name-input"
+          className="mb-1 block text-xs font-medium text-slate-400"
+        >
+          Strategy Name <span className="text-slate-500">(optional)</span>
+        </label>
+        <input
+          id="strategy-name-input"
+          type="text"
+          maxLength={120}
+          value={strategyName}
+          onChange={(event) => setStrategyName(event.target.value)}
+          placeholder="Optional custom name (defaults to strategy type)"
+          className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm text-slate-100 placeholder:text-slate-500 focus:border-cyan-500 focus:outline-none"
+        />
+      </div>
+
       <div>
         <label
           htmlFor="strategy-select"

@@ -14,6 +14,7 @@ import chunk_me.core.cleanup as cleanup_module
 from chunk_me.core.cleanup import (
     SessionCleanupWorker,
     purge_expired_demo_arena_runs,
+    purge_expired_private_presets,
     purge_expired_private_reports,
     purge_expired_session_documents,
     recover_stale_indexes,
@@ -172,3 +173,18 @@ async def test_purge_expired_demo_arena_runs_and_private_reports_compile_safely(
     assert "benchmark_reports.is_public IS false" in reports_sql
     assert "benchmark_reports.session_id IS NOT NULL" in reports_sql
     assert "benchmark_reports.session_id !=" in reports_sql
+
+    presets_session = _StubCleanupSession([uuid4()])
+    presets_factory = cast(async_sessionmaker[AsyncSession], lambda: presets_session)
+    deleted_presets = await purge_expired_private_presets(
+        presets_factory, ttl_days=30, now=fixed_now
+    )
+    assert deleted_presets == 1
+    assert presets_session.committed is True
+    presets_sql = str(
+        presets_session.statements[0].compile(dialect=cast(Any, postgresql.dialect)())
+    )
+    assert "DELETE FROM config_presets" in presets_sql
+    assert "config_presets.is_public IS false" in presets_sql
+    assert "config_presets.session_id IS NOT NULL" in presets_sql
+    assert "config_presets.session_id !=" in presets_sql

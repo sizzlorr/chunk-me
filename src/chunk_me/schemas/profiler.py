@@ -3,10 +3,10 @@
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from chunk_me.schemas.chunking import ChunkingConfig
-from chunk_me.schemas.documents import DocumentSummary
+from chunk_me.schemas.documents import DocumentSummary, normalize_optional_strategy_name
 
 ConfidenceTier = Literal["high", "medium", "low"]
 
@@ -66,6 +66,13 @@ class ApproveIndexRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     config: ChunkingConfig
+    name: str | None = Field(default=None, max_length=120)
+
+    @field_validator("name")
+    @classmethod
+    def normalize_name(cls, value: str | None) -> str | None:
+        """Strip whitespace and normalize blank strategy names to ``None``."""
+        return normalize_optional_strategy_name(value)
 
 
 class CreateIndexRequest(BaseModel):
@@ -74,6 +81,13 @@ class CreateIndexRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     config: ChunkingConfig
+    name: str | None = Field(default=None, max_length=120)
+
+    @field_validator("name")
+    @classmethod
+    def normalize_name(cls, value: str | None) -> str | None:
+        """Strip whitespace and normalize blank strategy names to ``None``."""
+        return normalize_optional_strategy_name(value)
 
 
 class UploadDocumentResponse(BaseModel):

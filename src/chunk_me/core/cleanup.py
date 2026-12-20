@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from chunk_me.core.logging import get_logger
 from chunk_me.core.security import ADMIN_SESSION_ID
-from chunk_me.db.models import ArenaRun, BenchmarkReport, Document, DocumentIndex
+from chunk_me.db.models import ArenaRun, BenchmarkReport, ConfigPreset, Document, DocumentIndex
 
 _LOGGER = get_logger(__name__)
 
@@ -148,6 +148,36 @@ async def purge_expired_private_reports(
     return deleted_count
 
 
+async def purge_expired_private_presets(
+    session_factory: async_sessionmaker[AsyncSession],
+    *,
+    ttl_days: int = 30,
+    now: datetime | None = None,
+) -> int:
+    """Delete expired non-admin private config presets while keeping public & admin presets."""
+    cutoff = (now or datetime.now(tz=UTC)) - timedelta(days=max(1, ttl_days))
+    stmt = (
+        delete(ConfigPreset)
+        .where(
+            ConfigPreset.is_public.is_(False),
+            ConfigPreset.session_id.is_not(None),
+            ConfigPreset.session_id != ADMIN_SESSION_ID,
+            ConfigPreset.created_at < cutoff,
+        )
+        .returning(ConfigPreset.id)
+    )
+    async with session_factory() as session:
+        deleted_ids = list((await session.scalars(stmt)).all())
+        await session.commit()
+
+    deleted_count = len(deleted_ids)
+    if deleted_count > 0:
+        _LOGGER.info("private_presets_cleanup_completed", deleted_count=deleted_count)
+    else:
+        _LOGGER.debug("private_presets_cleanup_completed", deleted_count=0)
+    return deleted_count
+
+
 class SessionCleanupWorker:
     """Periodic asyncio background task purging expired session-scoped documents."""
 
@@ -203,6 +233,10 @@ class SessionCleanupWorker:
                     )
                 if self._private_report_ttl_days > 0:
                     await purge_expired_private_reports(
+                        self._session_factory,
+                        ttl_days=self._private_report_ttl_days,
+                    )
+                    await purge_expired_private_presets(
                         self._session_factory,
                         ttl_days=self._private_report_ttl_days,
                     )

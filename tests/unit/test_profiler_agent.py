@@ -71,12 +71,14 @@ class _StubIndexingService:
         *,
         document_id: UUID,
         config: ChunkingConfig,
+        name: str | None = None,
     ) -> tuple[DocumentIndex, bool]:
         self.created_configs.append(config)
         row = DocumentIndex(
             id=uuid4(),
             document_id=document_id,
             config_hash="h" * 64,
+            name=name,
             strategy=config.strategy,
             config=config.model_dump(mode="json"),
             status="pending",

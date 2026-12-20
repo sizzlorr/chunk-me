@@ -19,6 +19,7 @@ import type {
   ArenaRunRead,
   ArenaSide,
   ArenaStreamRequest,
+  ConfigPreset,
   DocumentSummary,
   ModelCatalogItem,
   QuestionCategory,
@@ -26,6 +27,7 @@ import type {
   SidePipelineConfig,
   SuggestQuestionsResponse,
 } from "../../api/types";
+import { getIndexDisplayName } from "../../utils/format";
 import { createSideConfig } from "../../utils/pipelineConfig";
 import { ConfirmModal } from "../ui/ConfirmModal";
 import { ArenaControls } from "./ArenaControls";
@@ -99,6 +101,9 @@ interface CenterArenaPaneProps {
   selectedDocument: DocumentSummary | null;
   selectedRunId?: string | null;
   authRole?: SessionRole;
+  pipelinePresets?: ConfigPreset[];
+  onPresetsChanged?: () => void;
+  indexNameById?: ReadonlyMap<string, string>;
   openDrawer: ArenaOpenDrawer;
   onOpenDrawerChange: Dispatch<SetStateAction<ArenaOpenDrawer>>;
   onSelectRun?: (runId: string | null) => void;
@@ -116,6 +121,9 @@ export function CenterArenaPane({
   selectedDocument,
   selectedRunId = null,
   authRole = "demo",
+  pipelinePresets = [],
+  onPresetsChanged,
+  indexNameById,
   openDrawer,
   onOpenDrawerChange: setOpenDrawer,
   onSelectRun,
@@ -1181,11 +1189,17 @@ export function CenterArenaPane({
     : null;
   const sideALabel =
     mode === "strategy_comparison"
-      ? (readyIndexes.find((idx) => idx.id === indexAId)?.strategy.replace("_", "-") ?? "Side A")
+      ? getIndexDisplayName(
+          readyIndexes.find((idx) => idx.id === indexAId),
+          "Side A"
+        )
       : resolveModelDisplay(modelA, models).label;
   const sideBLabel =
     mode === "strategy_comparison"
-      ? (readyIndexes.find((idx) => idx.id === indexBId)?.strategy.replace("_", "-") ?? "Side B")
+      ? getIndexDisplayName(
+          readyIndexes.find((idx) => idx.id === indexBId),
+          "Side B"
+        )
       : mode === "ablation"
         ? `${resolveModelDisplay(modelA, models).label} (B)`
         : resolveModelDisplay(modelB, models).label;
@@ -1317,6 +1331,9 @@ export function CenterArenaPane({
                     onJudgeModelChange={setJudgeModel}
                     onRunEvalChange={setRunEval}
                     disabled={streaming || isBatchBusy}
+                    pipelinePresets={pipelinePresets}
+                    authRole={authRole}
+                    onPresetsChanged={onPresetsChanged}
                     onClose={() => setOpenDrawer("none")}
                   />
                 )}
@@ -1480,6 +1497,7 @@ export function CenterArenaPane({
                   run={run}
                   documentFilename={selectedDocument.filename}
                   models={models}
+                  indexNameById={indexNameById}
                   streaming={false}
                   evaluating={retryingTarget?.runId === run.id && evaluating}
                   selected={selectedRunId === run.id}
@@ -1516,6 +1534,7 @@ export function CenterArenaPane({
                 run={activeRun}
                 documentFilename={selectedDocument.filename}
                 models={models}
+                indexNameById={indexNameById}
                 streaming={streaming}
                 evaluating={evaluating}
                 selected={selectedRunId === activeRun.id}

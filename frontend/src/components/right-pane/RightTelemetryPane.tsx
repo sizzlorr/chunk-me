@@ -1,6 +1,7 @@
 import { Activity, BarChart3, Layers, PanelRightClose } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { ActiveCitationPreview, ArenaRunRead } from "../../api/types";
+import { formatStrategyType } from "../../utils/format";
 import { Tooltip } from "../ui/Tooltip";
 import { ChunksInspector } from "./ChunksInspector";
 import { EvalVerdictCard } from "./EvalVerdictCard";
@@ -13,6 +14,7 @@ interface RightTelemetryPaneProps {
   runs: ArenaRunRead[];
   evaluating: boolean;
   highlightedCitation: ActiveCitationPreview | null;
+  indexNameById?: ReadonlyMap<string, string>;
   onCollapse?: () => void;
 }
 
@@ -24,6 +26,7 @@ export function RightTelemetryPane({
   runs,
   evaluating,
   highlightedCitation,
+  indexNameById,
   onCollapse,
 }: RightTelemetryPaneProps) {
   const [tab, setTab] = useState<TelemetryTab>("inspector");
@@ -37,17 +40,28 @@ export function RightTelemetryPane({
   const latestRun = runs[runs.length - 1];
   const benchmarksRefreshKey = `${runs.length}:${latestRun?.id ?? ""}:${latestRun?.eval_result?.eval_ms ?? ""}:${evaluating ? "1" : "0"}`;
 
+  const strategyNameA = selectedRun
+    ? (indexNameById?.get(selectedRun.index_a_id) ??
+      formatStrategyType(selectedRun.retrieval_a.telemetry.strategy || "Strategy A"))
+    : "Strategy A";
+  const strategyNameB = selectedRun
+    ? ((selectedRun.index_b_id ? indexNameById?.get(selectedRun.index_b_id) : undefined) ??
+      formatStrategyType(
+        (selectedRun.retrieval_b ?? selectedRun.retrieval_a).telemetry.strategy || "Strategy B"
+      ))
+    : "Strategy B";
+
   const labelA =
     selectedRun?.mode === "strategy_comparison"
-      ? (selectedRun.retrieval_a.telemetry.strategy || "Strategy A").replace(/_/g, "-")
+      ? strategyNameA
       : selectedRun?.mode === "ablation"
-        ? `${selectedRun.model_a} (${(selectedRun.retrieval_a.telemetry.strategy || "A").replace(/_/g, "-")})`
+        ? `${selectedRun.model_a} (${strategyNameA})`
         : selectedRun?.model_a || "Side A";
   const labelB =
     selectedRun?.mode === "strategy_comparison"
-      ? (selectedRun.retrieval_b?.telemetry.strategy || "Strategy B").replace(/_/g, "-")
+      ? strategyNameB
       : selectedRun?.mode === "ablation"
-        ? `${selectedRun.model_b} (${((selectedRun.retrieval_b ?? selectedRun.retrieval_a).telemetry.strategy || "B").replace(/_/g, "-")})`
+        ? `${selectedRun.model_b} (${strategyNameB})`
         : selectedRun?.model_b || "Side B";
 
   return (
@@ -132,7 +146,11 @@ export function RightTelemetryPane({
               strictCitationsA={selectedRun.config_a?.strict_citations ?? true}
               strictCitationsB={selectedRun.config_b?.strict_citations ?? true}
             />
-            <LatencyBreakdown run={selectedRun} />
+            <LatencyBreakdown
+              run={selectedRun}
+              strategyNameA={strategyNameA}
+              strategyNameB={strategyNameB}
+            />
             <ChunksInspector run={selectedRun} highlightedCitation={highlightedCitation} />
           </>
         )}

@@ -9,6 +9,7 @@ from uuid import UUID
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import selectinload
 
 from chunk_me.core.logging import get_logger
 from chunk_me.db.models import Chunk, Document, DocumentIndex
@@ -41,6 +42,45 @@ def _apply_contextual_prefix(draft: ChunkDraft, *, filename: str) -> ChunkDraft:
 
 class DocumentNotFoundError(LookupError):
     """Raised when attempting to index a non-existent ``Document``."""
+
+
+class IndexNotFoundError(LookupError):
+    """Raised when a ``DocumentIndex`` does not exist or is not accessible to the session."""
+
+
+class DemoDocumentReadOnlyError(PermissionError):
+    """Raised when attempting to mutate or delete an index belonging to a demo document."""
+
+
+async def rename_index(
+    db: AsyncSession,
+    *,
+    index_id: UUID,
+    session_id: str,
+    name: str | None,
+    update_name: bool,
+) -> DocumentIndex:
+    """Load an accessible ``DocumentIndex`` and update its custom name on non-demo docs."""
+    stmt = (
+        select(DocumentIndex)
+        .options(selectinload(DocumentIndex.document))
+        .join(Document, DocumentIndex.document_id == Document.id)
+        .where(
+            DocumentIndex.id == index_id,
+            Document.is_demo.is_(True) | (Document.session_id == session_id),
+        )
+    )
+    index_row = await db.scalar(stmt)
+    if index_row is None:
+        raise IndexNotFoundError(f"Index {index_id} was not found.")
+    if index_row.document.is_demo:
+        raise DemoDocumentReadOnlyError(
+            "Demo documents are read-only and their indexes cannot be modified."
+        )
+    if update_name:
+        index_row.name = name
+        await db.commit()
+    return index_row
 
 
 class IndexingService:
@@ -91,6 +131,7 @@ class IndexingService:
         *,
         document_id: UUID,
         config: ChunkingConfig,
+        name: str | None = None,
     ) -> tuple[DocumentIndex, bool]:
         """Return an existing ``DocumentIndex`` or create a new ``pending`` one.
 
@@ -98,6 +139,7 @@ class IndexingService:
         an index for ``(document_id, config_hash)`` is already ``ready``, ``pending``,
         or ``running``. Failed indexes are reset and re-queued.
         """
+        cleaned_name = name.strip()[:120] if name and name.strip() else None
         if config.strip_headers_footers:
             has_cleaned = await session.scalar(
                 select(Document.cleaned_raw_text.is_not(None)).where(Document.id == document_id)
@@ -111,14 +153,19 @@ class IndexingService:
         )
         existing = await session.scalar(stmt)
         if existing is not None:
+            if cleaned_name is not None:
+                existing.name = cleaned_name
             if existing.status == "failed":
                 await self.retry_failed_index(session, index_row=existing)
                 return existing, True
+            if cleaned_name is not None:
+                await session.flush()
             return existing, False
 
         created = DocumentIndex(
             document_id=document_id,
             config_hash=config_hash,
+            name=cleaned_name,
             strategy=config.strategy,
             config=config.model_dump(mode="json"),
             status="pending",
@@ -133,6 +180,9 @@ class IndexingService:
             raced = await session.scalar(stmt)
             if raced is None:
                 raise
+            if cleaned_name is not None:
+                raced.name = cleaned_name
+                await session.flush()
             return raced, False
         return created, True
 
@@ -141,6 +191,7 @@ class IndexingService:
         *,
         document_id: UUID,
         config: ChunkingConfig,
+        name: str | None = None,
     ) -> DocumentIndex:
         """Chunk, embed, and persist chunks for ``(document_id, config)`` idempotently."""
         async with self._session_factory() as session:
@@ -152,6 +203,7 @@ class IndexingService:
                 session,
                 document_id=document_id,
                 config=config,
+                name=name,
             )
             await session.commit()
             if not should_process:
