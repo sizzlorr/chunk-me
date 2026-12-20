@@ -873,3 +873,46 @@ cd frontend && npm run build
 ### 6. Future Improvements
 - **Require `done` Frame in `_SseRunAccumulator`:** Reject premature clean SSE EOF before `event: done` so truncated proxy responses trigger a retry rather than being checkpointed.
 - **Multi-Experiment Comparison Reports:** Extend `rag_bench.py` / `/results` to diff two `analysis_summary.json` snapshots across shared `question_id` sets.
+
+---
+
+## Feature: Custom Strategy Names & Document-Agnostic Config Presets CRUD
+
+### 1. Architectural Decisions & Trade-offs
+- **Custom Strategy Name Excluded from `config_hash` (`DocumentIndex.name`):** Added nullable `name VARCHAR(120)` to `document_indexes` outside `compute_config_hash()`. Identical chunking configurations still deduplicate without re-embedding, creating an existing config with a non-empty name updates the label in place (including on `IntegrityError` race recovery), and existing indexes can be renamed or cleared via `PATCH /api/v1/indexes/{index_id}` (`model_fields_set`-gated so `{}` is a no-op; `403` on read-only `is_demo=True` documents).
+- **Atomic Profiler HITL `name` Persistence:** Passed optional `name` through `ProfilerAgent.approve_and_enqueue` using a backward-compatible `__chunkme_approve__` resume sentinel so `DocumentIndex.name` is stored before background indexing starts, avoiding an extra post-commit update in `approve_document_index`.
+- **Document-Agnostic Config Presets (`config_presets`):** Stored presets purely as reusable JSONB config templates (`kind IN ('chunking', 'pipeline')`) with **zero** foreign-key coupling to `DocumentIndex`. Deleting or TTL-expiring a document never breaks presets, and any preset applies cleanly across any uploaded or demo document.
+- **Session Isolation, Admin Public Presets & Cleanup:** Modeled preset visibility after `benchmark_reports`: private per session (`MAX_PRESETS_PER_SESSION = 50`, fail-closed session + IP write rate limits, expired by `purge_expired_private_presets`) plus admin-only `is_public=true` global presets. `_load_visible_preset` bypasses session scoping for admins (matching `services/results.py`), while `list_presets` stays scoped to `is_public | own` and skips any corrupted stored row instead of throwing `500`.
+- **Discriminated Union Parity & Portaled UI:** Modeled `ConfigPresetCreate`/`ConfigPresetRead` as Pydantic v2 discriminated unions on `kind` (reusing `ChunkingConfigAdapter`) mirrored in `frontend/src/api/types.ts` and `PresetBarProps`. Portaled both the Save Preset modal and `ManagePresetsModal` to `document.body` via `createPortal` (preventing `LeftPane` transform clipping and `Header` stacking overlap), guarded `PipelineConfigDrawer`'s capture-phase `Escape` listener against open dialogs, and used `ConfirmModal` before destructive preset deletes.
+
+### 2. File Structure & Data Flow Walkthrough
+- **DB & Migration:** [models.py](../src/chunk_me/db/models.py) (`DocumentIndex.name`, `ConfigPreset`), [0005_names_and_presets.py](../alembic/versions/0005_names_and_presets.py) *(22-char revision ID fitting `alembic_version.version_num VARCHAR(32)`)*, [cleanup.py](../src/chunk_me/core/cleanup.py) (`purge_expired_private_presets`).
+- **Backend Schemas, Services & Routes:** [documents.py](../src/chunk_me/schemas/documents.py) (`IndexJobStatus.name`, `UpdateIndexRequest`, shared `normalize_optional_strategy_name`), [profiler.py](../src/chunk_me/schemas/profiler.py) (`ApproveIndexRequest.name`, `CreateIndexRequest.name`), [presets.py](../src/chunk_me/schemas/presets.py), [indexing.py](../src/chunk_me/services/indexing.py) (`rename_index`, `IndexNotFoundError`, `DemoDocumentReadOnlyError`, `name` in `get_or_create_index`), [presets.py](../src/chunk_me/services/presets.py), [profiler.py](../src/chunk_me/agents/profiler.py), [documents.py](../src/chunk_me/api/v1/documents.py), [indexes.py](../src/chunk_me/api/v1/indexes.py), [presets.py](../src/chunk_me/api/v1/presets.py), [router.py](../src/chunk_me/api/v1/router.py).
+- **Frontend API, Helpers & UI:** [types.ts](../frontend/src/api/types.ts), [client.ts](../frontend/src/api/client.ts), [format.ts](../frontend/src/utils/format.ts) (`formatStrategyType`, `getIndexDisplayName`), [PresetBar.tsx](../frontend/src/components/presets/PresetBar.tsx), [ManagePresetsModal.tsx](../frontend/src/components/presets/ManagePresetsModal.tsx), [StrategyForm.tsx](../frontend/src/components/left-pane/StrategyForm.tsx) (optional Strategy Name input, chunking PresetBar, embedding provider availability fallback), [IndexList.tsx](../frontend/src/components/left-pane/IndexList.tsx) (custom name display, strategy badge, inline rename), [LeftPane.tsx](../frontend/src/components/left-pane/LeftPane.tsx), [WorkbenchShell.tsx](../frontend/src/components/WorkbenchShell.tsx), [ArenaControls.tsx](../frontend/src/components/center-pane/ArenaControls.tsx), [PipelineConfigDrawer.tsx](../frontend/src/components/center-pane/PipelineConfigDrawer.tsx) (per-side pipeline PresetBar + Escape guard), [CenterArenaPane.tsx](../frontend/src/components/center-pane/CenterArenaPane.tsx), [ArenaRunCard.tsx](../frontend/src/components/center-pane/ArenaRunCard.tsx), [RightTelemetryPane.tsx](../frontend/src/components/right-pane/RightTelemetryPane.tsx), [LatencyBreakdown.tsx](../frontend/src/components/right-pane/LatencyBreakdown.tsx).
+- **Tests:** [test_presets_api.py](../tests/unit/test_presets_api.py), [test_documents_api.py](../tests/unit/test_documents_api.py), [test_profiler_agent.py](../tests/unit/test_profiler_agent.py), [test_cleanup.py](../tests/unit/test_cleanup.py).
+
+### 3. Applied Python / AI Engineering Patterns
+- **Canonical Discriminated Unions & Partial PATCH Semantics:** `Field(discriminator="kind")` on backend preset DTOs and `model_fields_set` gating on `PATCH /api/v1/indexes/{id}` eliminate silent field-wiping and ambiguous union errors.
+- **Router -> Service Layering:** `update_index` and `/api/v1/presets` delegate DB queries and authorization invariants to `services/indexing.py` and `services/presets.py`, mapping domain exceptions (`IndexNotFoundError`, `DemoDocumentReadOnlyError`, `PresetPermissionError`, `PresetLimitExceededError`) to HTTP statuses.
+- **Portal Isolation & Nested Escape Handling:** `createPortal(..., document.body)` + `useId()` + capture-phase `[role="dialog"][aria-modal="true"]` checks + inline-edit-first `Escape` handling guarantee predictable modal UX inside transformed/layered panes.
+
+### 4. Exact CLI Commands to Verify
+```bash
+uv run alembic upgrade head
+uv run pytest tests/unit/test_documents_api.py tests/unit/test_presets_api.py tests/unit/test_profiler_agent.py tests/unit/test_cleanup.py tests/integration/test_indexing_db.py -v
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy .
+uv run pytest -v
+cd frontend && npm run build
+```
+
+### 5. Agent's Critical Reflection & Trade-offs
+- **Soft Session Cap Check on `create_preset`:** `MAX_PRESETS_PER_SESSION = 50` uses `SELECT COUNT(*)` before `INSERT` without a transaction-scoped advisory lock, meaning concurrent bursts in the same session could briefly exceed 50 (bounded by the 30/min session+IP rate limit).
+- **Pre-Existing `indexes.py` Sibling Routes:** `rename_index` was extracted into `services/indexing.py`, while pre-existing `get_index_status`, `delete_index`, and `retry_failed_index` still query directly inside the router to keep this PR tightly scoped.
+- **Minor Logged Review Nits (`LOW`):** Reusing `normalize_optional_strategy_name` inside `services/indexing.py` for direct non-HTTP callers, guarding `setEditingIndexId` with `(prev) => (prev === indexId ? null : prev)` in `IndexList.tsx`, tightening `ManagePresetsModalProps` generically on `<T extends ConfigPreset>`, and moving `MAX_PRESETS_PER_SESSION` onto `Settings`.
+
+### 6. Future Improvements
+- **Index `config_presets.updated_at`:** Add a composite index on `(is_public DESC, updated_at DESC, id DESC)` in a follow-up migration if preset catalogs grow large.
+- **Advisory Lock for Strict Cap Enforcement:** Wrap the count + insert inside `create_preset` with `pg_advisory_xact_lock` keyed on `session_id` if strict hard caps become necessary.
+- **Container-Query Layout in `PipelineConfigDrawer`:** Switch `Reranker Model` / `Reranker LLM` grids in 3-pane `1440x900` Ablation mode to `@container` queries to prevent select label truncation.
