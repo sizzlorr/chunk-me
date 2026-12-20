@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from chunk_me.schemas.chunking import ChunkingConfig
 
@@ -54,6 +54,7 @@ class IndexJobStatus(BaseModel):
     id: UUID
     document_id: UUID
     config_hash: str
+    name: str | None = None
     strategy: str
     config: ChunkingConfig
     status: IndexStatus
@@ -80,3 +81,25 @@ class DocumentSummary(BaseModel):
     profiler_thread_id: str | None = None
     created_at: datetime
     indexes: list[IndexJobStatus] = Field(default_factory=list)
+
+
+def normalize_optional_strategy_name(value: str | None) -> str | None:
+    """Strip whitespace and normalize blank strategy names to ``None``."""
+    if value is None:
+        return None
+    stripped = value.strip()
+    return stripped or None
+
+
+class UpdateIndexRequest(BaseModel):
+    """Request body for renaming an existing ``DocumentIndex``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = Field(default=None, max_length=120)
+
+    @field_validator("name")
+    @classmethod
+    def normalize_name(cls, value: str | None) -> str | None:
+        """Strip whitespace and normalize blank strategy names to ``None``."""
+        return normalize_optional_strategy_name(value)

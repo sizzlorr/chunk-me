@@ -10,10 +10,13 @@ import {
 import { ApiError, apiClient } from "../../api/client";
 import type {
   ChunkingConfig,
+  ConfigPreset,
   DocumentSummary,
   IndexJobStatus,
   ProfilerRecommendation,
+  SessionRole,
 } from "../../api/types";
+import { getIndexDisplayName } from "../../utils/format";
 import { ConfirmModal } from "../ui/ConfirmModal";
 import { Tooltip } from "../ui/Tooltip";
 import { DocumentSelector } from "./DocumentSelector";
@@ -64,6 +67,9 @@ interface LeftPaneProps {
   onSelectDocument: (documentId: string | null) => void;
   onDocumentChange?: (document: DocumentSummary | null) => void;
   onCollapse?: () => void;
+  chunkingPresets?: ConfigPreset[];
+  authRole?: SessionRole;
+  onPresetsChanged?: () => void;
 }
 
 export function LeftPane({
@@ -71,6 +77,9 @@ export function LeftPane({
   onSelectDocument,
   onDocumentChange,
   onCollapse,
+  chunkingPresets = [],
+  authRole = "demo",
+  onPresetsChanged,
 }: LeftPaneProps) {
   const [documents, setDocuments] = useState<DocumentSummary[]>([]);
   const [loading, setLoading] = useState(true);
@@ -272,11 +281,11 @@ export function LeftPane({
     );
   }, []);
 
-  async function handleApprove(documentId: string, config: ChunkingConfig) {
+  async function handleApprove(documentId: string, config: ChunkingConfig, name: string | null) {
     setApproving(true);
     setError(null);
     try {
-      const createdIndex = await apiClient.approveDocumentIndex(documentId, config);
+      const createdIndex = await apiClient.approveDocumentIndex(documentId, config, name);
       upsertIndexOnDocument(createdIndex);
       setUseAlternativeConfig(false);
       setUseCleanBaseline(false);
@@ -287,16 +296,32 @@ export function LeftPane({
     }
   }
 
-  async function handleAddStrategy(documentId: string, config: ChunkingConfig) {
+  async function handleAddStrategy(
+    documentId: string,
+    config: ChunkingConfig,
+    name: string | null
+  ) {
     setAddingStrategy(true);
     setError(null);
     try {
-      const createdIndex = await apiClient.createDocumentIndex(documentId, config);
+      const createdIndex = await apiClient.createDocumentIndex(documentId, config, name);
       upsertIndexOnDocument(createdIndex);
     } catch (err) {
       setError(err instanceof ApiError ? err.detail : "Failed to enqueue strategy.");
     } finally {
       setAddingStrategy(false);
+    }
+  }
+
+  async function handleRenameIndex(indexId: string, name: string | null): Promise<boolean> {
+    setError(null);
+    try {
+      const updated = await apiClient.updateIndex(indexId, { name });
+      upsertIndexOnDocument(updated);
+      return true;
+    } catch (err) {
+      setError(err instanceof ApiError ? err.detail : "Failed to rename strategy.");
+      return false;
     }
   }
 
@@ -566,7 +591,10 @@ export function LeftPane({
                   submitting={approving}
                   hasCleanedText={selectedDocument.has_cleaned_text ?? false}
                   providerAvailability={providerAvailability}
-                  onSubmit={(cfg) => void handleApprove(selectedDocument.id, cfg)}
+                  presets={chunkingPresets}
+                  authRole={authRole}
+                  onPresetsChanged={onPresetsChanged}
+                  onSubmit={(cfg, name) => void handleApprove(selectedDocument.id, cfg, name)}
                 />
               </div>
             )}
@@ -574,7 +602,8 @@ export function LeftPane({
             <IndexList
               document={selectedDocument}
               onIndexUpdated={upsertIndexOnDocument}
-              onAddStrategy={(cfg) => handleAddStrategy(selectedDocument.id, cfg)}
+              onAddStrategy={(cfg, name) => handleAddStrategy(selectedDocument.id, cfg, name)}
+              onRenameIndex={handleRenameIndex}
               addingStrategy={addingStrategy}
               onDeleteIndex={(indexId) => {
                 const targetIdx = selectedDocument.indexes.find((idx) => idx.id === indexId);
@@ -585,7 +614,7 @@ export function LeftPane({
                   kind: "index",
                   documentId: selectedDocument.id,
                   indexId: targetIdx.id,
-                  strategyLabel: targetIdx.strategy.replace("_", "-"),
+                  strategyLabel: getIndexDisplayName(targetIdx),
                   chunkCount: targetIdx.total_chunks,
                 });
               }}
@@ -593,6 +622,9 @@ export function LeftPane({
               onRetryIndex={(indexId) => void handleRetryIndex(indexId)}
               retryingIndexId={retryingIndexId}
               providerAvailability={providerAvailability}
+              presets={chunkingPresets}
+              authRole={authRole}
+              onPresetsChanged={onPresetsChanged}
             />
           </div>
         )}

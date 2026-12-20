@@ -23,7 +23,7 @@ import type {
   RetrievalSnapshot,
   RetrievedChunk,
 } from "../../api/types";
-import { formatDurationMs } from "../../utils/format";
+import { formatDurationMs, formatStrategyType } from "../../utils/format";
 import { describeActiveCustomizations, formatRetrievalModeShort } from "../../utils/pipelineConfig";
 import { sanitizeExternalHttpUrl } from "../../utils/safeMarkdown";
 import { CopyButton, copyText } from "../ui/CopyButton";
@@ -60,6 +60,7 @@ interface ArenaRunCardProps {
   run: ArenaRunRead;
   documentFilename?: string;
   models?: ModelCatalogItem[];
+  indexNameById?: ReadonlyMap<string, string>;
   streaming: boolean;
   evaluating?: boolean;
   selected?: boolean;
@@ -84,6 +85,7 @@ export function ArenaRunCard({
   run,
   documentFilename = "document.md",
   models = [],
+  indexNameById,
   streaming,
   evaluating = false,
   selected = false,
@@ -178,8 +180,14 @@ export function ArenaRunCard({
   }
 
   const snapshotB = run.retrieval_b ?? run.retrieval_a;
-  const strategyA = run.retrieval_a.telemetry.strategy || "index-a";
-  const strategyB = run.retrieval_b?.telemetry.strategy || strategyA;
+  const strategyA =
+    indexNameById?.get(run.index_a_id) ??
+    formatStrategyType(run.retrieval_a.telemetry.strategy || "index-a");
+  const strategyB =
+    (run.index_b_id ? indexNameById?.get(run.index_b_id) : undefined) ??
+    (run.retrieval_b
+      ? formatStrategyType(run.retrieval_b.telemetry.strategy || "index-b")
+      : strategyA);
   const displayA = resolveModelDisplay(run.model_a, models);
   const displayB = resolveModelDisplay(run.model_b, models);
   const runDiffPills = describeActiveCustomizations(run.config_a, run.config_b);

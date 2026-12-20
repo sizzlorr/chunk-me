@@ -7,6 +7,8 @@ import { Tooltip } from "../ui/Tooltip";
 
 interface LatencyBreakdownProps {
   run: ArenaRunRead;
+  strategyNameA?: string;
+  strategyNameB?: string;
 }
 
 interface SpeedBadge {
@@ -327,7 +329,11 @@ function HeadToHeadLatencyRow({
   );
 }
 
-export function LatencyBreakdown({ run }: LatencyBreakdownProps) {
+export function LatencyBreakdown({
+  run,
+  strategyNameA,
+  strategyNameB,
+}: LatencyBreakdownProps) {
   const [expanded, setExpanded] = useState(true);
   const hasDualRetrieval = run.retrieval_b !== null;
   const retA = run.retrieval_a.telemetry;
@@ -368,14 +374,14 @@ export function LatencyBreakdown({ run }: LatencyBreakdownProps) {
             )}
           </div>
           <RetrievalWaterfallRow
-            heading={`A · ${retA.strategy}`}
+            heading={`A · ${strategyNameA ?? retA.strategy}`}
             headingAccent="text-cyan-200"
             telemetry={retA}
             maxTotalMs={maxRetrievalMs}
           />
           <div className="border-t border-slate-800/70 pt-2.5">
             <RetrievalWaterfallRow
-              heading={`B · ${retB.strategy}`}
+              heading={`B · ${strategyNameB ?? retB.strategy}`}
               headingAccent="text-indigo-200"
               telemetry={retB}
               maxTotalMs={maxRetrievalMs}
@@ -385,7 +391,7 @@ export function LatencyBreakdown({ run }: LatencyBreakdownProps) {
       ) : (
         <div className="rounded-lg border border-slate-800/80 bg-slate-950/60 p-2.5">
           <RetrievalWaterfallRow
-            heading={`Shared Retrieval · ${retA.strategy || "index"}`}
+            heading={`Shared Retrieval · ${strategyNameA ?? (retA.strategy || "index")}`}
             telemetry={retA}
             maxTotalMs={maxRetrievalMs}
           />

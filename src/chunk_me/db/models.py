@@ -84,6 +84,7 @@ class DocumentIndex(TimestampMixin, Base):
         index=True,
     )
     config_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    name: Mapped[str | None] = mapped_column(String(120), nullable=True)
     strategy: Mapped[str] = mapped_column(String(32), nullable=False)
     config: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
     status: Mapped[str] = mapped_column(String(16), default="pending", nullable=False)
@@ -236,6 +237,43 @@ class BenchmarkReport(TimestampMixin, Base):
         server_default=text("''"),
         nullable=False,
     )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
+
+
+class ConfigPreset(TimestampMixin, Base):
+    """Document-agnostic reusable chunking or retrieval/pipeline configuration preset."""
+
+    __tablename__ = "config_presets"
+    __table_args__ = (
+        CheckConstraint("kind IN ('chunking', 'pipeline')", name="kind_valid"),
+        Index("ix_config_presets_kind", "kind"),
+        Index("ix_config_presets_session_id", "session_id"),
+        Index("ix_config_presets_is_public", "is_public"),
+        Index("ix_config_presets_created_at", "created_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
+    session_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    is_public: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        server_default=text("false"),
+        nullable=False,
+    )
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    description: Mapped[str] = mapped_column(
+        Text,
+        default="",
+        server_default=text("''"),
+        nullable=False,
+    )
+    config: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=func.now(),

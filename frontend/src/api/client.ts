@@ -7,9 +7,13 @@ import type {
   BenchmarkReportSummary,
   BenchmarkReportUpdate,
   ChunkingConfig,
+  ConfigPreset,
+  ConfigPresetCreate,
+  ConfigPresetUpdate,
   DocumentSummary,
   IndexJobStatus,
   ModelCatalogItem,
+  PresetKind,
   ProfilerStateResponse,
   SessionRole,
   SuggestQuestionsResponse,
@@ -192,17 +196,27 @@ export const apiClient = {
     });
   },
 
-  async approveDocumentIndex(documentId: string, config: ChunkingConfig): Promise<IndexJobStatus> {
+  async approveDocumentIndex(
+    documentId: string,
+    config: ChunkingConfig,
+    name?: string | null
+  ): Promise<IndexJobStatus> {
+    const cleanedName = name?.trim() ? name.trim() : null;
     return apiFetch<IndexJobStatus>(`/api/v1/documents/${documentId}/approve`, {
       method: "POST",
-      body: JSON.stringify({ config }),
+      body: JSON.stringify(cleanedName ? { config, name: cleanedName } : { config }),
     });
   },
 
-  async createDocumentIndex(documentId: string, config: ChunkingConfig): Promise<IndexJobStatus> {
+  async createDocumentIndex(
+    documentId: string,
+    config: ChunkingConfig,
+    name?: string | null
+  ): Promise<IndexJobStatus> {
+    const cleanedName = name?.trim() ? name.trim() : null;
     return apiFetch<IndexJobStatus>(`/api/v1/documents/${documentId}/indexes`, {
       method: "POST",
-      body: JSON.stringify({ config }),
+      body: JSON.stringify(cleanedName ? { config, name: cleanedName } : { config }),
     });
   },
 
@@ -221,6 +235,13 @@ export const apiClient = {
 
   async getIndexStatus(indexId: string): Promise<IndexJobStatus> {
     return apiFetch<IndexJobStatus>(`/api/v1/indexes/${indexId}`);
+  },
+
+  async updateIndex(indexId: string, body: { name: string | null }): Promise<IndexJobStatus> {
+    return apiFetch<IndexJobStatus>(`/api/v1/indexes/${indexId}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    });
   },
 
   async deleteIndex(indexId: string): Promise<void> {
@@ -312,6 +333,31 @@ export const apiClient = {
 
   async deleteResult(idOrSlug: string): Promise<void> {
     await apiFetch<void>(`/api/v1/results/${encodeURIComponent(idOrSlug)}`, {
+      method: "DELETE",
+    });
+  },
+
+  async listPresets(kind?: PresetKind): Promise<ConfigPreset[]> {
+    const query = kind ? `?kind=${encodeURIComponent(kind)}` : "";
+    return apiFetch<ConfigPreset[]>(`/api/v1/presets${query}`);
+  },
+
+  async createPreset(body: ConfigPresetCreate): Promise<ConfigPreset> {
+    return apiFetch<ConfigPreset>("/api/v1/presets", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  },
+
+  async updatePreset(presetId: string, body: ConfigPresetUpdate): Promise<ConfigPreset> {
+    return apiFetch<ConfigPreset>(`/api/v1/presets/${encodeURIComponent(presetId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    });
+  },
+
+  async deletePreset(presetId: string): Promise<void> {
+    await apiFetch<void>(`/api/v1/presets/${encodeURIComponent(presetId)}`, {
       method: "DELETE",
     });
   },

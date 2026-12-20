@@ -1,12 +1,26 @@
-import { AlertCircle, CheckCircle2, Layers, Loader2, Plus, RefreshCw, Trash2 } from "lucide-react";
+import {
+  AlertCircle,
+  Check,
+  CheckCircle2,
+  Layers,
+  Loader2,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Trash2,
+  X,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { apiClient } from "../../api/client";
 import type {
   ChunkingConfig,
+  ConfigPreset,
   DocumentSummary,
   EmbeddingProvider,
   IndexJobStatus,
+  SessionRole,
 } from "../../api/types";
+import { formatStrategyType, getIndexDisplayName } from "../../utils/format";
 import { ProviderIcon } from "../center-pane/ModelSelect";
 import { formatChunkingAdvancedTags } from "../../utils/pipelineConfig";
 import { Tooltip } from "../ui/Tooltip";
@@ -15,13 +29,17 @@ import { StrategyForm, type EmbeddingProviderAvailability } from "./StrategyForm
 interface IndexListProps {
   document: DocumentSummary;
   onIndexUpdated: (updated: IndexJobStatus) => void;
-  onAddStrategy: (config: ChunkingConfig) => Promise<void>;
+  onAddStrategy: (config: ChunkingConfig, name: string | null) => Promise<void>;
+  onRenameIndex?: (indexId: string, name: string | null) => Promise<boolean>;
   addingStrategy: boolean;
   onDeleteIndex: (indexId: string) => void;
   deletingIndexId: string | null;
   onRetryIndex?: (indexId: string) => void;
   retryingIndexId?: string | null;
   providerAvailability?: EmbeddingProviderAvailability;
+  presets?: ConfigPreset[];
+  authRole?: SessionRole;
+  onPresetsChanged?: () => void;
 }
 
 const DEFAULT_SECOND_STRATEGY: ChunkingConfig = {
@@ -106,14 +124,21 @@ export function IndexList({
   document,
   onIndexUpdated,
   onAddStrategy,
+  onRenameIndex,
   addingStrategy,
   onDeleteIndex,
   deletingIndexId,
   onRetryIndex,
   retryingIndexId = null,
   providerAvailability = { gemini: true, openrouter: true },
+  presets = [],
+  authRole = "demo",
+  onPresetsChanged,
 }: IndexListProps) {
   const [showAddForm, setShowAddForm] = useState(false);
+  const [editingIndexId, setEditingIndexId] = useState<string | null>(null);
+  const [editingName, setEditingName] = useState("");
+  const [savingRenameId, setSavingRenameId] = useState<string | null>(null);
   const onIndexUpdatedRef = useRef(onIndexUpdated);
   onIndexUpdatedRef.current = onIndexUpdated;
 
@@ -165,7 +190,24 @@ export function IndexList({
 
   useEffect(() => {
     setShowAddForm(false);
+    setEditingIndexId(null);
   }, [document.id]);
+
+  async function handleSaveRename(indexId: string) {
+    if (!onRenameIndex) {
+      return;
+    }
+    setSavingRenameId(indexId);
+    try {
+      const cleaned = editingName.trim() ? editingName.trim().slice(0, 120) : null;
+      const ok = await onRenameIndex(indexId, cleaned);
+      if (ok) {
+        setEditingIndexId(null);
+      }
+    } finally {
+      setSavingRenameId(null);
+    }
+  }
 
   return (
     <div className="space-y-2.5">
@@ -212,8 +254,11 @@ export function IndexList({
             submitting={addingStrategy}
             hasCleanedText={document.has_cleaned_text ?? false}
             providerAvailability={providerAvailability}
-            onSubmit={async (cfg) => {
-              await onAddStrategy(cfg);
+            presets={presets}
+            authRole={authRole}
+            onPresetsChanged={onPresetsChanged}
+            onSubmit={async (cfg, name) => {
+              await onAddStrategy(cfg, name);
               setShowAddForm(false);
             }}
             onCancel={() => setShowAddForm(false)}
@@ -240,21 +285,84 @@ export function IndexList({
               embProvider === "openrouter"
                 ? "Embedded with OpenRouter (openai/text-embedding-3-small · 768d)"
                 : "Embedded with Google Gemini (gemini-embedding-001 · 768d)";
+            const displayName = getIndexDisplayName(idx);
+            const strategyType = formatStrategyType(idx.strategy);
+            const hasCustomName = Boolean(idx.name?.trim());
+            const isRenaming = editingIndexId === idx.id;
             return (
               <li
                 key={idx.id}
                 className="rounded-xl border border-slate-800 bg-slate-900/60 p-3 text-sm"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <div className="flex min-w-0 items-center gap-2">
+                  <div className="flex min-w-0 flex-1 items-center gap-2">
                     <Tooltip align="left" position="top" content={embTooltip}>
                       <span className="inline-flex shrink-0 cursor-help items-center">
                         <ProviderIcon provider={embProvider} />
                       </span>
                     </Tooltip>
-                    <span className="truncate whitespace-nowrap font-semibold text-slate-100">
-                      {idx.strategy.replace("_", "-")}
-                    </span>
+                    {isRenaming ? (
+                      <div className="flex min-w-0 flex-1 items-center gap-1">
+                        <input
+                          type="text"
+                          maxLength={120}
+                          autoFocus
+                          disabled={savingRenameId === idx.id}
+                          value={editingName}
+                          onChange={(e) => setEditingName(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (savingRenameId === idx.id) {
+                              return;
+                            }
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              void handleSaveRename(idx.id);
+                            } else if (e.key === "Escape") {
+                              setEditingIndexId(null);
+                            }
+                          }}
+                          placeholder={strategyType}
+                          aria-label={`Rename ${strategyType} strategy`}
+                          className="min-w-0 flex-1 rounded border border-cyan-500/60 bg-slate-950 px-1.5 py-0.5 text-xs text-slate-100 focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          disabled={savingRenameId === idx.id}
+                          onClick={() => void handleSaveRename(idx.id)}
+                          aria-label="Save strategy name"
+                          className="rounded p-0.5 text-emerald-300 hover:bg-emerald-950/60 disabled:opacity-50"
+                        >
+                          {savingRenameId === idx.id ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Check className="h-3.5 w-3.5" />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={savingRenameId === idx.id}
+                          onClick={() => setEditingIndexId(null)}
+                          aria-label="Cancel rename"
+                          className="rounded p-0.5 text-slate-400 hover:bg-slate-800 hover:text-slate-200 disabled:opacity-50"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <span
+                          className="truncate font-semibold text-slate-100"
+                          title={displayName}
+                        >
+                          {displayName}
+                        </span>
+                        {hasCustomName && (
+                          <span className="shrink-0 rounded bg-slate-800/90 px-1.5 py-0.5 font-mono text-[10px] font-medium text-slate-400">
+                            {strategyType}
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   <div className="flex shrink-0 items-center gap-1.5">
@@ -288,7 +396,7 @@ export function IndexList({
                         type="button"
                         onClick={() => onRetryIndex(idx.id)}
                         disabled={retryingIndexId === idx.id || deletingIndexId === idx.id}
-                        aria-label={`Retry ${idx.strategy} strategy`}
+                        aria-label={`Retry ${displayName} strategy`}
                         title="Retry failed indexing"
                         className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-950/40 px-2 py-0.5 text-[11px] font-medium text-amber-200 transition hover:border-amber-400 hover:bg-amber-900/50 disabled:opacity-50"
                       >
@@ -299,12 +407,27 @@ export function IndexList({
                       </button>
                     )}
 
+                    {!document.is_demo && onRenameIndex && !isRenaming && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingIndexId(idx.id);
+                          setEditingName(idx.name ?? "");
+                        }}
+                        aria-label={`Rename ${displayName} strategy`}
+                        title="Rename strategy"
+                        className="rounded-lg p-1 text-slate-500 transition hover:bg-slate-800 hover:text-cyan-300"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+
                     {!document.is_demo && (
                       <button
                         type="button"
                         onClick={() => onDeleteIndex(idx.id)}
                         disabled={deletingIndexId === idx.id || isActiveJob}
-                        aria-label={`Delete ${idx.strategy} strategy`}
+                        aria-label={`Delete ${displayName} strategy`}
                         title={
                           isActiveJob
                             ? "Wait for indexing to finish before deleting"

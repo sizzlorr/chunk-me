@@ -353,6 +353,7 @@ async def approve_document_index(
     index_id = await profiler_agent.approve_and_enqueue(
         thread_id=thread_id,
         approved_config=payload.config,
+        name=payload.name,
     )
     doc.profiler_thread_id = None
     await db.commit()
@@ -399,6 +400,7 @@ async def create_document_index(
         db,
         document_id=doc.id,
         config=payload.config,
+        name=payload.name,
     )
     await db.commit()
     if should_process:

@@ -10,6 +10,7 @@ import type {
   ModelCatalogItem,
   SidePipelineConfig,
 } from "../../api/types";
+import { getIndexDisplayName } from "../../utils/format";
 import {
   describeActiveCustomizations,
   formatChunkingAdvancedTags,
@@ -144,11 +145,14 @@ export function ArenaControls({
   const modeOptions = getArenaModeOptions(canCompareStrategies);
   const activeModeOption = modeOptions.find((opt) => opt.id === mode) ?? modeOptions[0];
 
+  const indexAName = getIndexDisplayName(indexA, "");
+  const indexBName = getIndexDisplayName(indexB, "");
+
   const strategyDiffPill =
     mode === "strategy_comparison" && indexA && indexB && indexA.id !== indexB.id
-      ? indexA.strategy !== indexB.strategy
-        ? `Strategy: ${indexA.strategy.replace("_", "-")} vs ${indexB.strategy.replace("_", "-")}`
-        : `${indexA.strategy.replace("_", "-")}: ${formatSameStrategyTag(indexA)} vs ${formatSameStrategyTag(indexB)}`
+      ? indexAName !== indexBName
+        ? `Strategy: ${indexAName} vs ${indexBName}`
+        : `${indexAName}: ${formatSameStrategyTag(indexA)} vs ${formatSameStrategyTag(indexB)}`
       : null;
 
   const activePills = [
@@ -252,7 +256,7 @@ export function ArenaControls({
                   </span>
                   {indexA && (
                     <span className="shrink-0 font-mono text-[11px] text-slate-400">
-                      {indexA.strategy.replace("_", "-")}
+                      {indexAName}
                     </span>
                   )}
                 </>
@@ -261,7 +265,9 @@ export function ArenaControls({
                 <>
                   <span className="min-w-0 flex-1 truncate text-xs font-medium text-slate-200">
                     {indexA
-                      ? `${indexA.strategy.replace("_", "-")} (${formatSameStrategyTag(indexA)})`
+                      ? indexA.name?.trim()
+                        ? indexAName
+                        : `${indexAName} (${formatSameStrategyTag(indexA)})`
                       : "Select index"}
                   </span>
                   <span className="hidden shrink-0 items-center gap-1 text-[11px] text-slate-400 sm:inline-flex">
@@ -296,7 +302,7 @@ export function ArenaControls({
                   </span>
                   {indexB && (
                     <span className="shrink-0 font-mono text-[11px] text-slate-400">
-                      {indexB.strategy.replace("_", "-")}
+                      {indexBName}
                     </span>
                   )}
                 </>
@@ -305,7 +311,9 @@ export function ArenaControls({
                 <>
                   <span className="min-w-0 flex-1 truncate text-xs font-medium text-slate-200">
                     {indexB
-                      ? `${indexB.strategy.replace("_", "-")} (${formatSameStrategyTag(indexB)})`
+                      ? indexB.name?.trim()
+                        ? indexBName
+                        : `${indexBName} (${formatSameStrategyTag(indexB)})`
                       : "Select index"}
                   </span>
                   <span className="hidden shrink-0 items-center gap-1 text-[11px] text-slate-400 sm:inline-flex">
@@ -321,7 +329,7 @@ export function ArenaControls({
                   </span>
                   {indexA && (
                     <span className="hidden shrink-0 font-mono text-[11px] text-slate-400 sm:inline-block">
-                      {indexA.strategy.replace("_", "-")}
+                      {indexAName}
                     </span>
                   )}
                 </>

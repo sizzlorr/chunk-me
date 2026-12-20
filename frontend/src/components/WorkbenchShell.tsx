@@ -1,7 +1,13 @@
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
-import { type StoredAuth } from "../api/client";
-import type { ActiveCitationPreview, ArenaRunRead, DocumentSummary } from "../api/types";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { apiClient, type StoredAuth } from "../api/client";
+import type {
+  ActiveCitationPreview,
+  ArenaRunRead,
+  ConfigPreset,
+  DocumentSummary,
+} from "../api/types";
+import { getIndexDisplayName } from "../utils/format";
 import { Header } from "./Header";
 import { CenterArenaPane, type ArenaOpenDrawer } from "./center-pane/CenterArenaPane";
 import { LeftPane } from "./left-pane/LeftPane";
@@ -64,6 +70,38 @@ export function WorkbenchShell({
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [citationPreview, setCitationPreview] = useState<ActiveCitationPreview | null>(null);
   const [arenaDrawer, setArenaDrawer] = useState<ArenaOpenDrawer>("none");
+  const [presets, setPresets] = useState<ConfigPreset[]>([]);
+
+  const refreshPresets = useCallback(async () => {
+    try {
+      const list = await apiClient.listPresets();
+      setPresets(list);
+    } catch {
+      // Keep existing presets visible on transient errors.
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshPresets();
+  }, [refreshPresets]);
+
+  const chunkingPresets = useMemo(
+    () => presets.filter((preset) => preset.kind === "chunking"),
+    [presets]
+  );
+  const pipelinePresets = useMemo(
+    () => presets.filter((preset) => preset.kind === "pipeline"),
+    [presets]
+  );
+  const indexNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    if (selectedDocument) {
+      for (const idx of selectedDocument.indexes) {
+        map.set(idx.id, getIndexDisplayName(idx));
+      }
+    }
+    return map;
+  }, [selectedDocument]);
 
   useEffect(() => {
     try {
@@ -159,6 +197,9 @@ export function WorkbenchShell({
               onSelectDocument={setSelectedDocumentId}
               onDocumentChange={setSelectedDocument}
               onCollapse={() => setLeftOpen(false)}
+              chunkingPresets={chunkingPresets}
+              authRole={auth.role}
+              onPresetsChanged={() => void refreshPresets()}
             />
             {arenaDrawer !== "none" && (
               <div
@@ -196,6 +237,9 @@ export function WorkbenchShell({
             selectedDocument={selectedDocument}
             selectedRunId={selectedRunId}
             authRole={auth.role}
+            pipelinePresets={pipelinePresets}
+            onPresetsChanged={() => void refreshPresets()}
+            indexNameById={indexNameById}
             openDrawer={arenaDrawer}
             onOpenDrawerChange={setArenaDrawer}
             onSelectRun={setSelectedRunId}
@@ -246,6 +290,7 @@ export function WorkbenchShell({
               runs={arenaRuns}
               evaluating={evaluating}
               highlightedCitation={citationPreview}
+              indexNameById={indexNameById}
               onCollapse={() => setRightOpen(false)}
             />
             {arenaDrawer !== "none" && (

@@ -79,6 +79,7 @@ export interface IndexJobStatus {
   id: string;
   document_id: string;
   config_hash: string;
+  name?: string | null;
   strategy: ChunkingStrategy;
   config: ChunkingConfig;
   status: IndexStatus;
@@ -589,4 +590,53 @@ export interface BenchmarkReportSummary {
 export interface BenchmarkReportDetail extends BenchmarkReportSummary {
   payload: BenchmarkReportPayload;
   conclusions_md: string;
+}
+
+export type PresetKind = "chunking" | "pipeline";
+
+interface BaseConfigPreset {
+  id: string;
+  name: string;
+  description: string;
+  is_public: boolean;
+  is_owner: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ChunkingPreset extends BaseConfigPreset {
+  kind: "chunking";
+  config: ChunkingConfig;
+}
+
+export interface PipelinePreset extends BaseConfigPreset {
+  kind: "pipeline";
+  config: SidePipelineConfig;
+}
+
+export type ConfigPreset = ChunkingPreset | PipelinePreset;
+
+export interface ChunkingPresetCreate {
+  kind: "chunking";
+  name: string;
+  description?: string;
+  is_public?: boolean;
+  config: ChunkingConfig;
+}
+
+export interface PipelinePresetCreate {
+  kind: "pipeline";
+  name: string;
+  description?: string;
+  is_public?: boolean;
+  config: SidePipelineConfig;
+}
+
+export type ConfigPresetCreate = ChunkingPresetCreate | PipelinePresetCreate;
+
+export interface ConfigPresetUpdate {
+  name?: string | null;
+  description?: string | null;
+  is_public?: boolean | null;
+  config?: ChunkingConfig | SidePipelineConfig | null;
 }

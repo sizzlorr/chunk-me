@@ -75,6 +75,7 @@ class ProfilerState(TypedDict, total=False):
     features: dict[str, Any]
     recommendation: dict[str, Any]
     approved_config: dict[str, Any]
+    approved_name: str | None
     index_id: str
     index_status: str
 
@@ -331,8 +332,18 @@ class ProfilerAgent:
                 "reasoning": recommendation["reasoning"],
             }
         )
-        approved = ChunkingConfigAdapter.validate_python(approved_payload)
-        return {"approved_config": approved.model_dump(mode="json")}
+        approved_name: str | None = None
+        if isinstance(approved_payload, dict) and "__chunkme_approve__" in approved_payload:
+            approved = ChunkingConfigAdapter.validate_python(approved_payload["config"])
+            raw_name = approved_payload.get("name")
+            if isinstance(raw_name, str) and raw_name.strip():
+                approved_name = raw_name.strip()[:120]
+        else:
+            approved = ChunkingConfigAdapter.validate_python(approved_payload)
+        return {
+            "approved_config": approved.model_dump(mode="json"),
+            "approved_name": approved_name,
+        }
 
     async def _node_enqueue_indexing_job(self, state: ProfilerState) -> dict[str, Any]:
         document_id = UUID(state["document_id"])
@@ -350,6 +361,7 @@ class ProfilerAgent:
                     session,
                     document_id=document_id,
                     config=approved,
+                    name=state.get("approved_name"),
                 )
                 await session.commit()
                 index_id = index_row.id
@@ -428,14 +440,24 @@ class ProfilerAgent:
         *,
         thread_id: str,
         approved_config: ChunkingConfig,
+        name: str | None = None,
     ) -> UUID:
         """Resume a paused Profiler thread with human-approved config and enqueue indexing."""
         if self._ensure_ready is not None:
             await self._ensure_ready()
+        resume_payload: dict[str, Any] = (
+            {
+                "__chunkme_approve__": True,
+                "config": approved_config.model_dump(mode="json"),
+                "name": name,
+            }
+            if name is not None
+            else approved_config.model_dump(mode="json")
+        )
         result = cast(
             dict[str, Any],
             await self._graph.ainvoke(
-                cast(Any, Command(resume=approved_config.model_dump(mode="json"))),
+                cast(Any, Command(resume=resume_payload)),
                 config={"configurable": {"thread_id": thread_id}},
             ),
         )

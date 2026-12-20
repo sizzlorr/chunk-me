@@ -14,8 +14,13 @@ from chunk_me.core.rate_limit import require_ip_rate_limit, require_session_rate
 from chunk_me.core.security import get_current_session
 from chunk_me.db.models import Document, DocumentIndex
 from chunk_me.schemas.auth import SessionClaims
-from chunk_me.schemas.documents import IndexJobStatus
-from chunk_me.services.indexing import IndexingService
+from chunk_me.schemas.documents import IndexJobStatus, UpdateIndexRequest
+from chunk_me.services.indexing import (
+    DemoDocumentReadOnlyError,
+    IndexingService,
+    IndexNotFoundError,
+    rename_index,
+)
 
 router = APIRouter(prefix="/indexes", tags=["indexes"])
 
@@ -46,6 +51,29 @@ async def get_index_status(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Index {index_id} was not found.",
         )
+    return IndexJobStatus.model_validate(index_row)
+
+
+@router.patch("/{index_id}", response_model=IndexJobStatus)
+async def update_index(
+    index_id: UUID,
+    payload: UpdateIndexRequest,
+    session: SessionClaims = Depends(get_current_session),
+    db: AsyncSession = Depends(get_db_session),
+) -> IndexJobStatus:
+    """Rename a chunking strategy index on a non-demo document."""
+    try:
+        index_row = await rename_index(
+            db,
+            index_id=index_id,
+            session_id=session.session_id,
+            name=payload.name,
+            update_name="name" in payload.model_fields_set,
+        )
+    except IndexNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except DemoDocumentReadOnlyError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
     return IndexJobStatus.model_validate(index_row)
 
 

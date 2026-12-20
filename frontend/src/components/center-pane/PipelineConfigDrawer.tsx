@@ -13,6 +13,7 @@ import {
   RERANKER_MODELS,
   type ArenaMode,
   type ChunkingConfig,
+  type ConfigPreset,
   type ContextOrder,
   type FtsMode,
   type IndexJobStatus,
@@ -21,8 +22,11 @@ import {
   type RerankerModel,
   type RerankTarget,
   type RetrievalMode,
+  type SessionRole,
   type SidePipelineConfig,
 } from "../../api/types";
+import { formatStrategyType, getIndexDisplayName } from "../../utils/format";
+import { PresetBar } from "../presets/PresetBar";
 import {
   areSideConfigsEqual,
   createCleanBaselineSideConfig,
@@ -59,6 +63,9 @@ interface PipelineConfigDrawerProps {
   onJudgeModelChange: (id: string) => void;
   onRunEvalChange?: (next: boolean) => void;
   disabled?: boolean;
+  pipelinePresets?: ConfigPreset[];
+  authRole?: SessionRole;
+  onPresetsChanged?: () => void;
   onClose: () => void;
 }
 
@@ -82,12 +89,13 @@ function formatCompactStrategyParams(config: ChunkingConfig): string {
 }
 
 function formatIndexOption(idx: IndexJobStatus, showParams: boolean): string {
-  const name = idx.strategy.replace("_", "-");
+  const name = getIndexDisplayName(idx);
+  const customTypeSuffix = idx.name?.trim() ? ` [${formatStrategyType(idx.strategy)}]` : "";
   const providerTag = idx.config.embedding_provider === "openrouter" ? " · OpenRouter" : "";
   if (showParams) {
-    return `${name}${providerTag} (${formatCompactStrategyParams(idx.config)} · ${idx.total_chunks} chunks)`;
+    return `${name}${customTypeSuffix}${providerTag} (${formatCompactStrategyParams(idx.config)} · ${idx.total_chunks} chunks)`;
   }
-  return `${name}${providerTag} · ${idx.total_chunks} chunks`;
+  return `${name}${customTypeSuffix}${providerTag} · ${idx.total_chunks} chunks`;
 }
 
 function StyledSelect({
@@ -220,6 +228,9 @@ function PipelineSettingsPanel({
   disabled,
   showAdvanced,
   onToggleAdvanced,
+  presets,
+  authRole,
+  onPresetsChanged,
 }: {
   sideLabel?: string;
   accent: "cyan" | "indigo";
@@ -233,6 +244,9 @@ function PipelineSettingsPanel({
   disabled: boolean;
   showAdvanced: boolean;
   onToggleAdvanced: () => void;
+  presets?: ConfigPreset[];
+  authRole?: SessionRole;
+  onPresetsChanged?: () => void;
 }) {
   const isSideB = accent === "indigo";
   const isHybrid = config.retrieval_mode === "hybrid_rrf";
@@ -265,6 +279,19 @@ function PipelineSettingsPanel({
           </span>
           <span aria-hidden="true" className={`h-px flex-1 ${headerRuleCls}`} />
         </div>
+      )}
+
+      {onPresetsChanged && (
+        <PresetBar
+          kind="pipeline"
+          presets={presets ?? []}
+          currentConfig={config}
+          authRole={authRole ?? "demo"}
+          label={sideLabel ? `${sideLabel} Presets` : "Pipeline Presets"}
+          disabled={disabled}
+          onApply={(preset) => onChange({ ...preset.config })}
+          onPresetsChanged={onPresetsChanged}
+        />
       )}
 
       {/* Group 1: Retrieval */}
@@ -980,6 +1007,9 @@ export function PipelineConfigDrawer({
   onJudgeModelChange,
   onRunEvalChange,
   disabled = false,
+  pipelinePresets = [],
+  authRole = "demo",
+  onPresetsChanged,
   onClose,
 }: PipelineConfigDrawerProps) {
   const [showAdvanced, setShowAdvanced] = useState(false);
@@ -990,7 +1020,10 @@ export function PipelineConfigDrawer({
       if (event.key !== "Escape" || event.defaultPrevented) {
         return;
       }
-      if (drawerRef.current?.querySelector('[role="listbox"]')) {
+      if (
+        drawerRef.current?.querySelector('[role="listbox"]') ||
+        document.querySelector('[role="dialog"][aria-modal="true"]')
+      ) {
         return;
       }
       onClose();
@@ -1273,6 +1306,9 @@ export function PipelineConfigDrawer({
                 disabled={disabled}
                 showAdvanced={showAdvanced}
                 onToggleAdvanced={() => setShowAdvanced((prev) => !prev)}
+                presets={pipelinePresets}
+                authRole={authRole}
+                onPresetsChanged={onPresetsChanged}
               />
               <PipelineSettingsPanel
                 sideLabel="Side B"
@@ -1287,6 +1323,9 @@ export function PipelineConfigDrawer({
                 disabled={disabled}
                 showAdvanced={showAdvanced}
                 onToggleAdvanced={() => setShowAdvanced((prev) => !prev)}
+                presets={pipelinePresets}
+                authRole={authRole}
+                onPresetsChanged={onPresetsChanged}
               />
             </div>
           </>
@@ -1378,6 +1417,9 @@ export function PipelineConfigDrawer({
               disabled={disabled}
               showAdvanced={showAdvanced}
               onToggleAdvanced={() => setShowAdvanced((prev) => !prev)}
+              presets={pipelinePresets}
+              authRole={authRole}
+              onPresetsChanged={onPresetsChanged}
             />
           </>
         )}
@@ -1476,6 +1518,9 @@ export function PipelineConfigDrawer({
               disabled={disabled}
               showAdvanced={showAdvanced}
               onToggleAdvanced={() => setShowAdvanced((prev) => !prev)}
+              presets={pipelinePresets}
+              authRole={authRole}
+              onPresetsChanged={onPresetsChanged}
             />
           </>
         )}
