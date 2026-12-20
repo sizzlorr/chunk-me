@@ -421,6 +421,9 @@ export interface ArenaRunRead {
   eval_result: ArenaEvalResult | null;
   config_a?: SidePipelineConfig | null;
   config_b?: SidePipelineConfig | null;
+  batch_id?: string | null;
+  batch_index?: number | null;
+  batch_size?: number | null;
   langfuse_trace_id?: string | null;
   langfuse_trace_url?: string | null;
   created_at: string;

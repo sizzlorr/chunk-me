@@ -61,6 +61,8 @@ interface ArenaRunCardProps {
   documentFilename?: string;
   models?: ModelCatalogItem[];
   indexNameById?: ReadonlyMap<string, string>;
+  runNumber?: number;
+  batchPositionLabel?: string;
   streaming: boolean;
   evaluating?: boolean;
   selected?: boolean;
@@ -86,6 +88,8 @@ export function ArenaRunCard({
   documentFilename = "document.md",
   models = [],
   indexNameById,
+  runNumber,
+  batchPositionLabel,
   streaming,
   evaluating = false,
   selected = false,
@@ -213,6 +217,19 @@ export function ArenaRunCard({
   const metaLine = isCollapsed
     ? `${modeLabel} · ${comparisonSummary} · ${timeLabel}`
     : `${modeLabel} · ${timeLabel}`;
+  const verdictAccentCls =
+    streaming || (evaluating && !run.eval_result)
+      ? "border-l-amber-400/80"
+      : hasError
+        ? "border-l-rose-500/85"
+        : run.eval_result?.winner === "a"
+          ? "border-l-cyan-400/85"
+          : run.eval_result?.winner === "b"
+            ? "border-l-indigo-400/85"
+            : run.eval_result?.winner === "tie"
+              ? "border-l-slate-400/70"
+              : "border-l-slate-700";
+  const badgeLabel = batchPositionLabel ?? (runNumber !== undefined ? `#${runNumber}` : null);
 
   return (
     <article
@@ -222,7 +239,7 @@ export function ArenaRunCard({
           onToggleCollapse?.();
         }
       }}
-      className={`rounded-2xl border transition ${
+      className={`rounded-2xl border border-l-[3px] transition ${verdictAccentCls} ${
         isCollapsed ? "cursor-pointer px-4 py-2.5" : "space-y-3 p-4"
       } ${
         selected
@@ -249,22 +266,36 @@ export function ArenaRunCard({
               <ChevronDown className="mt-0.5 h-4 w-4 shrink-0 text-slate-400 transition group-hover:text-cyan-300" />
             )}
             <div className="min-w-0 flex-1">
-              <p
-                title={isCollapsed ? run.query : undefined}
-                className={
-                  isCollapsed
-                    ? "line-clamp-1 text-sm font-medium text-slate-200 transition group-hover:text-white"
-                    : "text-base font-semibold text-slate-100"
-                }
-              >
-                {run.query}
-              </p>
+              <div className="flex min-w-0 items-baseline gap-2">
+                {badgeLabel && (
+                  <span className="shrink-0 rounded bg-slate-800/90 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-400">
+                    {badgeLabel}
+                  </span>
+                )}
+                <p
+                  title={isCollapsed ? run.query : undefined}
+                  className={
+                    isCollapsed
+                      ? "line-clamp-1 min-w-0 text-sm font-medium text-slate-200 transition group-hover:text-white"
+                      : "min-w-0 text-base font-semibold text-slate-100"
+                  }
+                >
+                  {run.query}
+                </p>
+              </div>
               <p className="mt-0.5 truncate font-mono text-[11px] text-slate-500">{metaLine}</p>
             </div>
           </button>
         ) : (
           <div className="min-w-0 flex-1">
-            <p className="text-base font-semibold text-slate-100">{run.query}</p>
+            <div className="flex min-w-0 items-baseline gap-2">
+              {badgeLabel && (
+                <span className="shrink-0 rounded bg-slate-800/90 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-400">
+                  {badgeLabel}
+                </span>
+              )}
+              <p className="min-w-0 text-base font-semibold text-slate-100">{run.query}</p>
+            </div>
             <p className="mt-0.5 truncate font-mono text-[11px] text-slate-500">{metaLine}</p>
           </div>
         )}

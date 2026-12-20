@@ -200,6 +200,9 @@ class ArenaRun(TimestampMixin, Base):
     eval_result: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     config_a: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     config_b: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    batch_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    batch_index: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    batch_size: Mapped[int | None] = mapped_column(Integer, nullable=True)
     langfuse_trace_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
 
 

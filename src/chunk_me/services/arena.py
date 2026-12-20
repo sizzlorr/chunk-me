@@ -1554,6 +1554,9 @@ class ArenaService:
                         ),
                         config_a=config_a,
                         config_b=config_b,
+                        batch_id=request.batch_id,
+                        batch_index=request.batch_index,
+                        batch_size=request.batch_size,
                         langfuse_trace_id=langfuse_trace_id,
                         created_at=created_at,
                     )
