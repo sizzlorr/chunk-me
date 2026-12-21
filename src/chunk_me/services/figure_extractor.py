@@ -232,6 +232,107 @@ def _render_jpeg_thumbnail(
     return best_bytes, best_w, best_h
 
 
+def _collect_page_rasters(
+    doc: Any,
+    page: Any,
+    *,
+    page_num: int,
+    bounds: tuple[float, float, float, float],
+    page_size: tuple[float, float],
+    xref_pages: dict[int, set[int]],
+    xref_raw_hash: dict[int, str],
+    raw_hash_pages: dict[str, set[int]],
+) -> list[_RectCandidate]:
+    """Enumerate raster image rects on a page and track repeated xref / raw-stream hashes."""
+    page_x0, page_y0, page_x1, page_y1 = bounds
+    page_w, page_h = page_size
+    rasters: list[_RectCandidate] = []
+    try:
+        images = page.get_images(full=True) or []
+    except Exception as exc:
+        _logger.debug("figure_get_images_failed", page_number=page_num, error=str(exc))
+        return rasters
+
+    for img in images:
+        xref = int(img[0])
+        try:
+            rects = page.get_image_rects(xref) or []
+        except Exception as exc:
+            _logger.debug(
+                "figure_get_image_rects_failed",
+                page_number=page_num,
+                xref=xref,
+                error=str(exc),
+            )
+            continue
+        kept_any = False
+        for r in rects:
+            cand = _RectCandidate(
+                page_number=page_num,
+                x0=max(page_x0, float(r.x0)),
+                y0=max(page_y0, float(r.y0)),
+                x1=min(page_x1, float(r.x1)),
+                y1=min(page_y1, float(r.y1)),
+                source_type="raster",
+                xref=xref,
+            )
+            rasters.append(cand)
+            if (
+                cand.width >= _MIN_SIDE_PTS
+                and cand.height >= _MIN_SIDE_PTS
+                and not (
+                    cand.width > page_w * _FULL_PAGE_RATIO
+                    and cand.height > page_h * _FULL_PAGE_RATIO
+                )
+            ):
+                kept_any = True
+        if not kept_any:
+            continue
+        xref_pages.setdefault(xref, set()).add(page_num)
+        if len(xref_pages[xref]) > _MAX_REPEAT_PAGES:
+            continue
+        if xref not in xref_raw_hash:
+            try:
+                extracted = doc.extract_image(xref)
+                raw_img_bytes = extracted.get("image") if isinstance(extracted, dict) else None
+                if isinstance(raw_img_bytes, (bytes, bytearray)) and raw_img_bytes:
+                    xref_raw_hash[xref] = hashlib.sha256(raw_img_bytes).hexdigest()
+            except Exception as exc:
+                _logger.debug("figure_extract_image_failed", xref=xref, error=str(exc))
+        raw_digest = xref_raw_hash.get(xref)
+        if raw_digest is not None:
+            raw_hash_pages.setdefault(raw_digest, set()).add(page_num)
+    return rasters
+
+
+def _collect_page_vectors(
+    page: Any,
+    *,
+    page_num: int,
+    bounds: tuple[float, float, float, float],
+) -> list[_RectCandidate]:
+    """Enumerate clustered vector drawing rects clipped to page bounds."""
+    if not hasattr(page, "cluster_drawings"):
+        return []
+    page_x0, page_y0, page_x1, page_y1 = bounds
+    try:
+        clusters = page.cluster_drawings() or []
+    except Exception as exc:
+        _logger.debug("figure_cluster_drawings_failed", page_number=page_num, error=str(exc))
+        return []
+    return [
+        _RectCandidate(
+            page_number=page_num,
+            x0=max(page_x0, float(c.x0)),
+            y0=max(page_y0, float(c.y0)),
+            x1=min(page_x1, float(c.x1)),
+            y1=min(page_y1, float(c.y1)),
+            source_type="vector",
+        )
+        for c in clusters
+    ]
+
+
 def _gather_page_candidates(
     doc: Any,
 ) -> tuple[
@@ -251,93 +352,22 @@ def _gather_page_candidates(
         page_num = zero_idx + 1
         page = doc[zero_idx]
         rect = page.rect
-        page_x0 = float(rect.x0)
-        page_y0 = float(rect.y0)
-        page_x1 = float(rect.x1)
-        page_y1 = float(rect.y1)
-        page_w = float(rect.width)
-        page_h = float(rect.height)
-        page_sizes[page_num] = (page_w, page_h)
+        bounds = (float(rect.x0), float(rect.y0), float(rect.x1), float(rect.y1))
+        page_size = (float(rect.width), float(rect.height))
+        page_sizes[page_num] = page_size
         page_tables[page_num] = _extract_table_rects(page)
         page_text_blocks[page_num] = _extract_text_blocks(page)
-
-        rasters: list[_RectCandidate] = []
-        try:
-            images = page.get_images(full=True) or []
-        except Exception as exc:
-            _logger.debug("figure_get_images_failed", page_number=page_num, error=str(exc))
-            images = []
-        for img in images:
-            xref = int(img[0])
-            xref_pages.setdefault(xref, set()).add(page_num)
-            try:
-                rects = page.get_image_rects(xref) or []
-            except Exception as exc:
-                _logger.debug(
-                    "figure_get_image_rects_failed",
-                    page_number=page_num,
-                    xref=xref,
-                    error=str(exc),
-                )
-                continue
-            kept_any = False
-            for r in rects:
-                cand = _RectCandidate(
-                    page_number=page_num,
-                    x0=max(page_x0, float(r.x0)),
-                    y0=max(page_y0, float(r.y0)),
-                    x1=min(page_x1, float(r.x1)),
-                    y1=min(page_y1, float(r.y1)),
-                    source_type="raster",
-                    xref=xref,
-                )
-                rasters.append(cand)
-                if (
-                    cand.width >= _MIN_SIDE_PTS
-                    and cand.height >= _MIN_SIDE_PTS
-                    and not (
-                        cand.width > page_w * _FULL_PAGE_RATIO
-                        and cand.height > page_h * _FULL_PAGE_RATIO
-                    )
-                ):
-                    kept_any = True
-            if kept_any and len(xref_pages[xref]) <= _MAX_REPEAT_PAGES:
-                if xref not in xref_raw_hash:
-                    try:
-                        extracted = doc.extract_image(xref)
-                        raw_img_bytes = (
-                            extracted.get("image") if isinstance(extracted, dict) else None
-                        )
-                        if isinstance(raw_img_bytes, (bytes, bytearray)) and raw_img_bytes:
-                            xref_raw_hash[xref] = hashlib.sha256(raw_img_bytes).hexdigest()
-                    except Exception as exc:
-                        _logger.debug("figure_extract_image_failed", xref=xref, error=str(exc))
-                raw_digest = xref_raw_hash.get(xref)
-                if raw_digest is not None:
-                    raw_hash_pages.setdefault(raw_digest, set()).add(page_num)
-        page_rasters[page_num] = rasters
-
-        vectors: list[_RectCandidate] = []
-        if hasattr(page, "cluster_drawings"):
-            try:
-                clusters = page.cluster_drawings() or []
-            except Exception as exc:
-                _logger.debug(
-                    "figure_cluster_drawings_failed", page_number=page_num, error=str(exc)
-                )
-                clusters = []
-            for c in clusters:
-                vectors.append(
-                    _RectCandidate(
-                        page_number=page_num,
-                        x0=max(page_x0, float(c.x0)),
-                        y0=max(page_y0, float(c.y0)),
-                        x1=min(page_x1, float(c.x1)),
-                        y1=min(page_y1, float(c.y1)),
-                        source_type="vector",
-                    )
-                )
-        page_vectors[page_num] = vectors
+        page_rasters[page_num] = _collect_page_rasters(
+            doc,
+            page,
+            page_num=page_num,
+            bounds=bounds,
+            page_size=page_size,
+            xref_pages=xref_pages,
+            xref_raw_hash=xref_raw_hash,
+            raw_hash_pages=raw_hash_pages,
+        )
+        page_vectors[page_num] = _collect_page_vectors(page, page_num=page_num, bounds=bounds)
 
     repeated_raw_hashes = {
         digest for digest, pages in raw_hash_pages.items() if len(pages) > _MAX_REPEAT_PAGES

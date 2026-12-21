@@ -2,11 +2,12 @@
 
 import asyncio
 from collections.abc import Mapping
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from functools import partial
 from uuid import UUID
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
@@ -39,6 +40,22 @@ def _apply_contextual_prefix(draft: ChunkDraft, *, filename: str) -> ChunkDraft:
         parts.append(f"Section: {draft.section_path}")
     enriched = f"[{' | '.join(parts)}]\n{draft.content}"
     return replace(draft, content=enriched, token_count=count_tokens(enriched))
+
+
+@dataclass(frozen=True, slots=True)
+class _FigureSnapshot:
+    """Immutable snapshot of ``DocumentFigure`` fields safe to read across async tasks."""
+
+    id: UUID
+    figure_id: str
+    page_number: int
+    source_type: str
+    image_sha256: str
+    image_bytes: bytes
+    media_type: str
+    nearby_caption: str | None
+    vision_description: str | None
+    vision_model: str | None
 
 
 class DocumentNotFoundError(LookupError):
@@ -381,6 +398,22 @@ class IndexingService:
         suffix = fig.figure_id.rsplit("-", 1)[-1]
         return (fig.page_number, int(suffix) if suffix.isdigit() else 9999, fig.figure_id)
 
+    async def _persist_figure_caption(
+        self,
+        description: str,
+        model: str,
+        *,
+        figure_db_id: UUID,
+    ) -> None:
+        """Persist a resolved Vision caption in an isolated session."""
+        async with self._session_factory() as caption_session:
+            await caption_session.execute(
+                update(DocumentFigure)
+                .where(DocumentFigure.id == figure_db_id)
+                .values(vision_description=description, vision_model=model)
+            )
+            await caption_session.commit()
+
     async def _build_figure_drafts(
         self,
         session: AsyncSession,
@@ -399,76 +432,73 @@ class IndexingService:
             return []
         figures.sort(key=self._figure_sort_key)
 
-        descriptions: dict[UUID, tuple[str | None, bool]] = {
-            fig.id: (
-                fig.vision_description,
-                bool(fig.vision_description and fig.vision_description.strip()),
+        snapshots = [
+            _FigureSnapshot(
+                id=fig.id,
+                figure_id=fig.figure_id,
+                page_number=fig.page_number,
+                source_type=fig.source_type,
+                image_sha256=fig.image_sha256,
+                image_bytes=fig.image_bytes,
+                media_type=fig.media_type,
+                nearby_caption=fig.nearby_caption,
+                vision_description=fig.vision_description,
+                vision_model=fig.vision_model,
             )
             for fig in figures
+        ]
+
+        descriptions: dict[UUID, tuple[str | None, bool]] = {
+            snap.id: (
+                snap.vision_description,
+                bool(snap.vision_description and snap.vision_description.strip()),
+            )
+            for snap in snapshots
         }
         if self._vision_captioner is not None:
             captioner = self._vision_captioner
 
-            async def _caption_one(
-                fig: DocumentFigure,
-            ) -> tuple[DocumentFigure, str | None, str | None, bool, str]:
+            async def _caption_one(snap: _FigureSnapshot) -> tuple[UUID, str | None, bool]:
                 res = await captioner.caption_figure(
                     document_id=str(document_id),
                     filename=filename,
-                    figure_id=fig.figure_id,
-                    page_number=fig.page_number,
-                    image_sha256=fig.image_sha256,
-                    image_bytes=fig.image_bytes,
-                    media_type=fig.media_type,
-                    nearby_caption=fig.nearby_caption,
-                    existing_description=fig.vision_description,
-                    existing_model=fig.vision_model,
-                    persist_fn=None,
+                    figure_id=snap.figure_id,
+                    page_number=snap.page_number,
+                    image_sha256=snap.image_sha256,
+                    image_bytes=snap.image_bytes,
+                    media_type=snap.media_type,
+                    nearby_caption=snap.nearby_caption,
+                    existing_description=snap.vision_description,
+                    existing_model=snap.vision_model,
+                    persist_fn=partial(self._persist_figure_caption, figure_db_id=snap.id),
                 )
-                return (
-                    fig,
-                    res.vision_description,
-                    res.vision_model,
-                    res.vision_described,
-                    res.cache_source,
-                )
+                return snap.id, res.vision_description, res.vision_described
 
-            tasks = [asyncio.create_task(_caption_one(fig)) for fig in figures]
+            tasks = [asyncio.create_task(_caption_one(snap)) for snap in snapshots]
             try:
-                for completed in asyncio.as_completed(tasks):
-                    fig, desc, model, described, cache_source = await completed
-                    descriptions[fig.id] = (desc, described)
-                    if desc and cache_source in {"llm", "redis"}:
-                        fig.vision_description = desc
-                        fig.vision_model = model
-                        try:
-                            await session.commit()
-                        except Exception as exc:
-                            await session.rollback()
-                            self._logger.warning(
-                                "figure_caption_commit_failed",
-                                document_id=str(document_id),
-                                figure_id=fig.figure_id,
-                                error=sanitize_fallback_reason(str(exc), max_len=240),
-                            )
+                for snap_id, desc, described in await asyncio.gather(*tasks):
+                    descriptions[snap_id] = (desc, described)
             finally:
-                for task in tasks:
-                    if not task.done():
-                        task.cancel()
+                pending = [task for task in tasks if not task.done()]
+                for task in pending:
+                    task.cancel()
+                if pending:
+                    await asyncio.gather(*pending, return_exceptions=True)
 
         drafts: list[ChunkDraft] = []
         next_idx = start_chunk_index
-        for fig in figures:
-            vision_desc, vision_described = descriptions[fig.id]
+        for snap in snapshots:
+            vision_desc, vision_described = descriptions[snap.id]
 
-            lines = [f"[Figure {fig.figure_id} | Page {fig.page_number}]"]
-            if fig.nearby_caption:
-                lines.append(f"Caption: {fig.nearby_caption}")
+            lines = [f"[Figure {snap.figure_id} | Page {snap.page_number}]"]
+            if snap.nearby_caption:
+                lines.append(f"Caption: {snap.nearby_caption}")
             if vision_desc:
                 lines.append(f"Visual Summary: {vision_desc}")
-            elif not fig.nearby_caption:
+            elif not snap.nearby_caption:
                 lines.append(
-                    f"Visual Summary: Embedded {fig.source_type} diagram on page {fig.page_number}."
+                    f"Visual Summary: Embedded {snap.source_type} diagram on page "
+                    f"{snap.page_number}."
                 )
             content = "\n".join(lines)
             draft = ChunkDraft(
@@ -476,15 +506,15 @@ class IndexingService:
                 chunk_index=next_idx,
                 content=content,
                 token_count=count_tokens(content),
-                page_number=fig.page_number,
-                section_path=f"Figure {fig.figure_id}",
+                page_number=snap.page_number,
+                section_path=f"Figure {snap.figure_id}",
                 start_char=0,
                 end_char=0,
                 metadata={
                     "is_figure": True,
-                    "figure_id": fig.figure_id,
-                    "figure_db_id": str(fig.id),
-                    "nearby_caption": fig.nearby_caption,
+                    "figure_id": snap.figure_id,
+                    "figure_db_id": str(snap.id),
+                    "nearby_caption": snap.nearby_caption,
                     "vision_described": vision_described,
                 },
             )
