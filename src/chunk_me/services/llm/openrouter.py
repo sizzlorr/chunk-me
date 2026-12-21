@@ -382,9 +382,11 @@ class OpenRouterProvider:
         model: str | None = None,
         temperature: float = 0.0,
         max_tokens: int = 512,
+        timeout_seconds: float | None = None,
     ) -> VisionResult:
         """Describe an image via OpenRouter base64 ``image_url`` data URI."""
         target_model = model or "openai/gpt-4.1-mini"
+        attempt_timeout = timeout_seconds if timeout_seconds is not None else self._timeout_seconds
         client = self._get_client()
         encoded = base64.b64encode(image_bytes).decode("ascii")
         data_uri = f"data:{media_type};base64,{encoded}"
@@ -399,15 +401,15 @@ class OpenRouterProvider:
             },
         ]
         try:
-            async with asyncio.timeout(self._timeout_seconds):
-                completion: openai.types.chat.ChatCompletion | None = None
-                async for attempt in AsyncRetrying(
-                    retry=retry_if_exception(_is_retryable_error),
-                    stop=stop_after_attempt(self._max_retries),
-                    wait=wait_exponential_jitter(initial=0.5, max=4.0),
-                    reraise=True,
-                ):
-                    with attempt:
+            completion: openai.types.chat.ChatCompletion | None = None
+            async for attempt in AsyncRetrying(
+                retry=retry_if_exception(_is_retryable_error),
+                stop=stop_after_attempt(self._max_retries),
+                wait=wait_exponential_jitter(initial=0.5, max=4.0),
+                reraise=True,
+            ):
+                with attempt:
+                    async with asyncio.timeout(attempt_timeout):
                         completion = await client.chat.completions.create(
                             model=target_model,
                             messages=messages,

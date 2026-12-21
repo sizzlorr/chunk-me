@@ -144,9 +144,11 @@ class GeminiProvider:
         model: str | None = None,
         temperature: float = 0.0,
         max_tokens: int = 512,
+        timeout_seconds: float | None = None,
     ) -> VisionResult:
         """Describe an image via Gemini multimodal ``Part.from_bytes``."""
         target_model = model or self._default_model
+        attempt_timeout = timeout_seconds if timeout_seconds is not None else self._timeout_seconds
         client = self._get_client()
         config = genai_types.GenerateContentConfig(
             system_instruction=system_prompt,
@@ -162,7 +164,7 @@ class GeminiProvider:
                 reraise=True,
             ):
                 with attempt:
-                    async with asyncio.timeout(self._timeout_seconds):
+                    async with asyncio.timeout(attempt_timeout):
                         response = await client.aio.models.generate_content(
                             model=target_model,
                             contents=[image_part, prompt],

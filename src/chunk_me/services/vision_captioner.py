@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import json
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Literal
@@ -13,7 +14,7 @@ from chunk_me.core.logging import get_logger
 from chunk_me.core.prompt_safety import UNTRUSTED_CONTEXT_RULE, wrap_untrusted_context
 from chunk_me.core.sanitization import sanitize_fallback_reason
 from chunk_me.observability import ObservabilityClient
-from chunk_me.services.llm.base import VisionLLMProvider
+from chunk_me.services.llm.base import VisionLLMProvider, VisionResult
 from chunk_me.services.llm.catalog import calculate_cost_usd, get_model_spec
 
 _VISION_SYSTEM_PROMPT = (
@@ -72,28 +73,63 @@ class VisionCaptioner:
         self._cache_ttl_seconds = max(60, cache_ttl_seconds)
         self._logger = get_logger(__name__)
 
-    async def _read_redis_cache(self, cache_key: str) -> str | None:
+    async def _read_redis_cache(self, cache_key: str) -> tuple[str, str] | None:
+        """Read ``(description, model)`` JSON entry, falling back to legacy plain text."""
         if self._redis_client is None:
             return None
         try:
             raw = await self._redis_client.get(cache_key)
             if isinstance(raw, bytes):
                 text = raw.decode("utf-8", errors="ignore").strip()
-                return text or None
-            if isinstance(raw, str):
+            elif isinstance(raw, str):
                 text = raw.strip()
-                return text or None
+            else:
+                return None
+            if not text:
+                return None
+            if text.startswith("{"):
+                with contextlib.suppress(json.JSONDecodeError, ValueError):
+                    payload = json.loads(text)
+                    if isinstance(payload, dict):
+                        desc = str(payload.get("description") or "").strip()
+                        model = str(payload.get("model") or "").strip() or self._primary_model
+                        if desc:
+                            return desc, model
+                        return None
+            return text, self._primary_model
         except Exception as exc:
             self._logger.warning("vision_cache_read_failed", error=str(exc))
         return None
 
-    async def _write_redis_cache(self, cache_key: str, description: str) -> None:
+    async def _write_redis_cache(self, cache_key: str, description: str, model: str) -> None:
         if self._redis_client is None or not description.strip():
             return
+        payload = json.dumps({"description": description.strip(), "model": model})
         try:
-            await self._redis_client.set(cache_key, description.strip(), ex=self._cache_ttl_seconds)
+            await self._redis_client.set(cache_key, payload, ex=self._cache_ttl_seconds)
         except Exception as exc:
             self._logger.warning("vision_cache_write_failed", error=str(exc))
+
+    async def _persist_safely(
+        self,
+        persist_fn: Callable[[str, str], Awaitable[None]] | None,
+        *,
+        document_id: str,
+        figure_id: str,
+        description: str,
+        model: str,
+    ) -> None:
+        if persist_fn is None:
+            return
+        try:
+            await persist_fn(description, model)
+        except Exception as exc:
+            self._logger.warning(
+                "vision_caption_persist_failed",
+                document_id=document_id,
+                figure_id=figure_id,
+                error=sanitize_fallback_reason(str(exc) or type(exc).__name__, max_len=240),
+            )
 
     def _candidate_models(self) -> list[tuple[str, VisionLLMProvider]]:
         ordered: list[tuple[str, VisionLLMProvider]] = []
@@ -110,6 +146,91 @@ class VisionCaptioner:
             seen.add(model_id)
             ordered.append((model_id, provider))
         return ordered
+
+    async def _caption_with_fallback(
+        self,
+        *,
+        candidates: list[tuple[str, VisionLLMProvider]],
+        document_id: str,
+        figure_id: str,
+        page_number: int,
+        image_sha256: str,
+        image_bytes: bytes,
+        media_type: str,
+        nearby_caption: str | None,
+        prompt: str,
+    ) -> tuple[VisionResult | None, float, str | None]:
+        """Run semaphore-bounded Vision LLM attempts with per-attempt timeout and tracing."""
+        trace = self._observability.start_trace(
+            name="vision_figure_caption",
+            tags=["vision", "indexing"],
+            metadata={
+                "document_id": document_id,
+                "figure_id": figure_id,
+                "page_number": page_number,
+                "image_sha256": image_sha256[:12],
+            },
+        )
+        total_cost = 0.0
+        last_error: str | None = None
+        try:
+            async with self._semaphore:
+                for model_id, provider in candidates:
+                    gen_span = trace.start_generation(
+                        "vision_figure_caption",
+                        model=model_id,
+                        input_data={
+                            "figure_id": figure_id,
+                            "page_number": page_number,
+                            "media_type": media_type,
+                            "has_caption": bool(nearby_caption),
+                        },
+                    )
+                    try:
+                        result = await provider.generate_from_image(
+                            image_bytes=image_bytes,
+                            media_type=media_type,
+                            prompt=prompt,
+                            system_prompt=_VISION_SYSTEM_PROMPT,
+                            model=model_id,
+                            temperature=0.0,
+                            timeout_seconds=self._timeout_seconds,
+                        )
+                        cost_usd = calculate_cost_usd(
+                            result.model,
+                            input_tokens=result.input_tokens,
+                            output_tokens=result.output_tokens,
+                        )
+                        total_cost += cost_usd
+                        gen_span.update(
+                            model=result.model,
+                            output=result.text,
+                            usage_details={
+                                "input": result.input_tokens,
+                                "output": result.output_tokens,
+                                "total": result.input_tokens + result.output_tokens,
+                            },
+                            cost_details={"total": cost_usd},
+                        )
+                        return result, total_cost, None
+                    except Exception as exc:
+                        last_error = sanitize_fallback_reason(
+                            str(exc) or type(exc).__name__,
+                            max_len=300,
+                        )
+                        gen_span.update(level="WARNING", status_message=last_error)
+                        self._logger.warning(
+                            "vision_provider_attempt_failed",
+                            document_id=document_id,
+                            figure_id=figure_id,
+                            model=model_id,
+                            error=last_error,
+                        )
+                    finally:
+                        gen_span.end()
+        finally:
+            trace.end()
+        return None, total_cost, last_error
 
     async def caption_figure(
         self,
@@ -138,11 +259,17 @@ class VisionCaptioner:
         cache_key = build_vision_cache_key(image_sha256)
         cached = await self._read_redis_cache(cache_key)
         if cached is not None:
-            if persist_fn is not None:
-                await persist_fn(cached, self._primary_model)
+            cached_desc, cached_model = cached
+            await self._persist_safely(
+                persist_fn,
+                document_id=document_id,
+                figure_id=figure_id,
+                description=cached_desc,
+                model=cached_model,
+            )
             return FigureCaptionResult(
-                vision_description=cached,
-                vision_model=self._primary_model,
+                vision_description=cached_desc,
+                vision_model=cached_model,
                 vision_described=True,
                 cache_source="redis",
             )
@@ -194,87 +321,42 @@ class VisionCaptioner:
             f"{wrap_untrusted_context(chr(10).join(context_lines))}"
         )
 
-        trace = self._observability.start_trace(
-            name="vision_figure_caption",
-            tags=["vision", "indexing"],
-            metadata={
-                "document_id": document_id,
-                "figure_id": figure_id,
-                "page_number": page_number,
-                "image_sha256": image_sha256[:12],
-            },
-        )
-        actual_cost = 0.0
+        result: VisionResult | None = None
+        total_cost = 0.0
         last_error: str | None = None
         try:
-            async with self._semaphore:
-                for model_id, provider in candidates:
-                    gen_span = trace.start_generation(
-                        "vision_figure_caption",
-                        model=model_id,
-                        input_data={
-                            "figure_id": figure_id,
-                            "page_number": page_number,
-                            "media_type": media_type,
-                            "has_caption": bool(nearby_caption),
-                        },
-                    )
-                    try:
-                        async with asyncio.timeout(self._timeout_seconds):
-                            result = await provider.generate_from_image(
-                                image_bytes=image_bytes,
-                                media_type=media_type,
-                                prompt=prompt,
-                                system_prompt=_VISION_SYSTEM_PROMPT,
-                                model=model_id,
-                                temperature=0.0,
-                            )
-                        cost_usd = calculate_cost_usd(
-                            result.model,
-                            input_tokens=result.input_tokens,
-                            output_tokens=result.output_tokens,
-                        )
-                        actual_cost = cost_usd
-                        gen_span.update(
-                            model=result.model,
-                            output=result.text,
-                            usage_details={
-                                "input": result.input_tokens,
-                                "output": result.output_tokens,
-                                "total": result.input_tokens + result.output_tokens,
-                            },
-                            cost_details={"total": cost_usd},
-                        )
-                        gen_span.end()
-                        await self._write_redis_cache(cache_key, result.text)
-                        if persist_fn is not None:
-                            await persist_fn(result.text, result.model)
-                        return FigureCaptionResult(
-                            vision_description=result.text,
-                            vision_model=result.model,
-                            vision_described=True,
-                            cache_source="llm",
-                            cost_usd=cost_usd,
-                        )
-                    except Exception as exc:
-                        last_error = sanitize_fallback_reason(
-                            str(exc) or type(exc).__name__,
-                            max_len=300,
-                        )
-                        gen_span.update(level="WARNING", status_message=last_error)
-                        gen_span.end()
-                        self._logger.warning(
-                            "vision_provider_attempt_failed",
-                            document_id=document_id,
-                            figure_id=figure_id,
-                            model=model_id,
-                            error=last_error,
-                        )
+            result, total_cost, last_error = await self._caption_with_fallback(
+                candidates=candidates,
+                document_id=document_id,
+                figure_id=figure_id,
+                page_number=page_number,
+                image_sha256=image_sha256,
+                image_bytes=image_bytes,
+                media_type=media_type,
+                nearby_caption=nearby_caption,
+                prompt=prompt,
+            )
         finally:
             if self._budget_tracker is not None and reservation is not None and reservation.allowed:
                 with contextlib.suppress(Exception):
-                    await self._budget_tracker.reconcile(reservation, actual_usd=actual_cost)
-            trace.end()
+                    await self._budget_tracker.reconcile(reservation, actual_usd=total_cost)
+
+        if result is not None:
+            await self._write_redis_cache(cache_key, result.text, result.model)
+            await self._persist_safely(
+                persist_fn,
+                document_id=document_id,
+                figure_id=figure_id,
+                description=result.text,
+                model=result.model,
+            )
+            return FigureCaptionResult(
+                vision_description=result.text,
+                vision_model=result.model,
+                vision_described=True,
+                cache_source="llm",
+                cost_usd=total_cost,
+            )
 
         self._logger.warning(
             "vision_caption_fallback",

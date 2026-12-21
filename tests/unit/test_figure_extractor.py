@@ -165,3 +165,49 @@ def test_extract_pdf_figures_excludes_table_overlapping_vector_boxes() -> None:
         assert figures == []
     finally:
         doc.close()
+
+
+def test_extract_pdf_figures_deduplicates_two_page_duplicate_preferring_captioned() -> None:
+    """Identical image_sha256 across 2 pages collapses to 1 figure, preferring captioned copy."""
+    doc = _make_pdf_doc()
+    try:
+        shared_bytes = _make_raster_bytes(220, 180, (40, 100, 160))
+        page1 = doc.new_page(width=612, height=792)
+        page1.insert_image(cast(Any, pymupdf).Rect(120, 200, 340, 380), stream=shared_bytes)
+        page2 = doc.new_page(width=612, height=792)
+        page2.insert_image(cast(Any, pymupdf).Rect(120, 200, 340, 380), stream=shared_bytes)
+        page2.insert_text(
+            cast(Any, pymupdf).Point(120, 405),
+            "Figure 2: Canonical captioned copy.",
+            fontsize=11,
+        )
+
+        figures = extract_pdf_figures(doc)
+        assert len(figures) == 1
+        assert figures[0].page_number == 2
+        assert figures[0].nearby_caption is not None
+        assert "Figure 2" in figures[0].nearby_caption
+    finally:
+        doc.close()
+
+
+def test_parser_pdf_sync_survives_figure_extraction_error(monkeypatch: Any) -> None:
+    """DocumentParser._parse_pdf_sync succeeds with figure_count=0 when extractor raises."""
+    from chunk_me.services.parser import _parse_pdf_sync
+
+    doc = _make_pdf_doc()
+    try:
+        page = doc.new_page(width=612, height=792)
+        page.insert_text(cast(Any, pymupdf).Point(72, 72), "Sample digital PDF text.", fontsize=12)
+        pdf_bytes = bytes(doc.tobytes())
+    finally:
+        doc.close()
+
+    def _boom(_doc: Any) -> list[Any]:
+        raise RuntimeError("figure extractor boom")
+
+    monkeypatch.setattr("chunk_me.services.parser.extract_pdf_figures", _boom)
+    raw_text, _spans, page_count, _spatial, figures = _parse_pdf_sync(pdf_bytes)
+    assert page_count == 1
+    assert "Sample digital PDF text." in raw_text
+    assert figures == []

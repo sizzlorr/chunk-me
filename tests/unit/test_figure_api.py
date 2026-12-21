@@ -36,12 +36,10 @@ async def test_get_document_figure_image_enforces_auth_isolation_and_headers(
         def __init__(self, *, doc_found: bool, fig: DocumentFigure | None) -> None:
             self._doc_found = doc_found
             self._fig = fig
-            self._calls = 0
 
         async def scalar(self, _stmt: Any) -> Any:
-            self._calls += 1
-            if self._calls == 1:
-                return doc_id if self._doc_found else None
+            if not self._doc_found:
+                return None
             return self._fig
 
     sample_fig = DocumentFigure(
@@ -99,6 +97,7 @@ async def test_get_document_figure_image_enforces_auth_isolation_and_headers(
         assert r200.status_code == 200
         assert r200.headers["content-type"] == "image/jpeg"
         assert r200.headers["cache-control"] == "private, max-age=3600"
+        assert "img-src 'self' data: blob:;" in r200.headers["content-security-policy"]
         assert r200.content == b"\xff\xd8\xff\xe0demo-jpeg"
     finally:
         test_app.dependency_overrides.clear()
@@ -117,6 +116,9 @@ async def test_upload_document_persists_extracted_figures_and_passes_to_profiler
     class _UploadDb:
         async def scalar(self, _stmt: Any) -> int:
             return 0
+
+        async def scalars(self, _stmt: Any) -> list[Any]:
+            return []
 
         def add(self, obj: Any) -> None:
             if isinstance(obj, Document):

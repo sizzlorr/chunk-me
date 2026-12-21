@@ -35,8 +35,17 @@ class _FakeVisionProvider:
         model: str | None = None,
         temperature: float = 0.0,
         max_tokens: int = 512,
+        timeout_seconds: float | None = None,
     ) -> VisionResult:
-        _ = (image_bytes, media_type, prompt, system_prompt, temperature, max_tokens)
+        _ = (
+            image_bytes,
+            media_type,
+            prompt,
+            system_prompt,
+            temperature,
+            max_tokens,
+            timeout_seconds,
+        )
         self.calls += 1
         self.models.append(model)
         if self._error is not None:
@@ -263,3 +272,83 @@ async def test_gemini_and_openrouter_generate_from_image_adapters() -> None:
     user_parts = seen_or["messages"][1]["content"]
     assert user_parts[1]["type"] == "image_url"
     assert user_parts[1]["image_url"]["url"].startswith("data:image/jpeg;base64,")
+
+
+async def test_vision_captioner_persist_failure_and_redis_model_provenance() -> None:
+    """DB persist error after LLM success never calls fallback; Redis JSON keeps model name."""
+    gemini = _FakeVisionProvider(text="Primary diagram summary.")
+    openrouter = _FakeVisionProvider(text="Should never be called.")
+    redis = _FakeRedis()
+    budget = _FakeBudget(allowed=True)
+    captioner = VisionCaptioner(
+        providers={"gemini": gemini, "openrouter": openrouter},
+        primary_model="gemini-3.5-flash-lite",
+        fallback_model="openai/gpt-4.1-mini",
+        redis_client=cast(Any, redis),
+        budget_tracker=cast(Any, budget),
+    )
+
+    async def _failing_persist(_desc: str, _model: str) -> None:
+        raise RuntimeError("transient db commit error")
+
+    res = await captioner.caption_figure(
+        document_id="doc-3",
+        filename="manual.pdf",
+        figure_id="FIG-1-1",
+        page_number=1,
+        image_sha256="e" * 64,
+        image_bytes=b"img-e",
+        media_type="image/jpeg",
+        nearby_caption="Figure 1",
+        existing_description=None,
+        existing_model=None,
+        persist_fn=_failing_persist,
+    )
+    assert res.vision_described is True
+    assert res.vision_model == "gemini-3.5-flash-lite"
+    assert gemini.calls == 1
+    assert openrouter.calls == 0
+    assert len(budget.reconciled) == 1
+    assert budget.reconciled[0] > 0.0
+
+    # Redis cache written by fallback_model preserves model provenance on subsequent read
+    fb_gemini = _FakeVisionProvider(error=LLMProviderError("429"))
+    fb_openrouter = _FakeVisionProvider(text="OpenRouter cached summary.")
+    fb_redis = _FakeRedis()
+    fb_captioner = VisionCaptioner(
+        providers={"gemini": fb_gemini, "openrouter": fb_openrouter},
+        primary_model="gemini-3.5-flash-lite",
+        fallback_model="openai/gpt-4.1-mini",
+        redis_client=cast(Any, fb_redis),
+    )
+    first = await fb_captioner.caption_figure(
+        document_id="doc-4",
+        filename="board.pdf",
+        figure_id="FIG-2-1",
+        page_number=2,
+        image_sha256="f" * 64,
+        image_bytes=b"img-f",
+        media_type="image/jpeg",
+        nearby_caption=None,
+        existing_description=None,
+        existing_model=None,
+    )
+    assert first.vision_model == "openai/gpt-4.1-mini"
+
+    second = await fb_captioner.caption_figure(
+        document_id="doc-5",
+        filename="board.pdf",
+        figure_id="FIG-2-1",
+        page_number=2,
+        image_sha256="f" * 64,
+        image_bytes=b"img-f",
+        media_type="image/jpeg",
+        nearby_caption=None,
+        existing_description=None,
+        existing_model=None,
+    )
+    assert second.cache_source == "redis"
+    assert second.vision_model == "openai/gpt-4.1-mini"
+    assert second.vision_description == "OpenRouter cached summary."
+    assert fb_gemini.calls == 1
+    assert fb_openrouter.calls == 1

@@ -72,6 +72,7 @@ class VisionLLMProvider(Protocol):
         model: str | None = None,
         temperature: float = 0.0,
         max_tokens: int = 512,
+        timeout_seconds: float | None = None,
     ) -> VisionResult:
         """Describe an image alongside a grounded prompt and return token usage."""
         ...

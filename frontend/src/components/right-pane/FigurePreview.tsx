@@ -2,6 +2,7 @@ import { ImageIcon, Loader2, Maximize2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { apiClient } from "../../api/client";
+import { Tooltip } from "../ui/Tooltip";
 
 interface FigurePreviewProps {
   documentId: string;
@@ -29,6 +30,7 @@ export function FigurePreview({
     setLoading(true);
     setFailed(false);
     setBlobUrl(null);
+    setLightboxOpen(false);
 
     void apiClient
       .fetchFigureBlobUrl(documentId, figureId, controller.signal)
@@ -80,9 +82,17 @@ export function FigurePreview({
           <ImageIcon className="h-3 w-3 shrink-0" />
           {figureId}
         </span>
-        <span className="rounded bg-slate-800/90 px-1.5 py-0.5 text-[10px] font-medium text-slate-300">
-          {visionDescribed ? "Vision AI" : "Caption only"}
-        </span>
+        <Tooltip
+          content={
+            visionDescribed
+              ? "Indexed using cached Vision AI diagram description."
+              : "Vision description unavailable; indexed using nearby PDF caption only."
+          }
+        >
+          <span className="cursor-help rounded bg-slate-800/90 px-1.5 py-0.5 text-[10px] font-medium text-slate-300">
+            {visionDescribed ? "Vision AI" : "Caption only"}
+          </span>
+        </Tooltip>
       </div>
 
       {loading && (
@@ -108,6 +118,10 @@ export function FigurePreview({
           <img
             src={blobUrl}
             alt={caption ?? `Extracted figure ${figureId}`}
+            onError={() => {
+              setFailed(true);
+              setLightboxOpen(false);
+            }}
             className={`mx-auto w-full object-contain ${compact ? "max-h-28" : "max-h-44"}`}
           />
           <span className="pointer-events-none absolute bottom-1.5 right-1.5 inline-flex items-center gap-1 rounded bg-slate-950/85 px-1.5 py-0.5 text-[10px] font-medium text-slate-200 opacity-85 transition group-hover:opacity-100">
@@ -152,6 +166,10 @@ export function FigurePreview({
               <img
                 src={blobUrl}
                 alt={caption ?? `Extracted figure ${figureId}`}
+                onError={() => {
+                  setFailed(true);
+                  setLightboxOpen(false);
+                }}
                 className="mx-auto max-h-[75vh] w-auto rounded border border-slate-800 bg-slate-950 object-contain"
               />
             </div>

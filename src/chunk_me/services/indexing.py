@@ -376,6 +376,11 @@ class IndexingService:
         task.add_done_callback(self._active_tasks.discard)
         return task
 
+    @staticmethod
+    def _figure_sort_key(fig: DocumentFigure) -> tuple[int, int, str]:
+        suffix = fig.figure_id.rsplit("-", 1)[-1]
+        return (fig.page_number, int(suffix) if suffix.isdigit() else 9999, fig.figure_id)
+
     async def _build_figure_drafts(
         self,
         session: AsyncSession,
@@ -387,32 +392,27 @@ class IndexingService:
     ) -> list[ChunkDraft]:
         figures = list(
             await session.scalars(
-                select(DocumentFigure)
-                .where(DocumentFigure.document_id == document_id)
-                .order_by(DocumentFigure.page_number.asc(), DocumentFigure.figure_id.asc())
+                select(DocumentFigure).where(DocumentFigure.document_id == document_id)
             )
         )
         if not figures:
             return []
+        figures.sort(key=self._figure_sort_key)
 
-        drafts: list[ChunkDraft] = []
-        next_idx = start_chunk_index
-        for fig in figures:
-            vision_desc: str | None = fig.vision_description
-            vision_described = bool(vision_desc and vision_desc.strip())
-            if self._vision_captioner is not None:
+        descriptions: dict[UUID, tuple[str | None, bool]] = {
+            fig.id: (
+                fig.vision_description,
+                bool(fig.vision_description and fig.vision_description.strip()),
+            )
+            for fig in figures
+        }
+        if self._vision_captioner is not None:
+            captioner = self._vision_captioner
 
-                async def _persist_caption(
-                    desc: str,
-                    model: str,
-                    *,
-                    _fig: DocumentFigure = fig,
-                ) -> None:
-                    _fig.vision_description = desc
-                    _fig.vision_model = model
-                    await session.commit()
-
-                result = await self._vision_captioner.caption_figure(
+            async def _caption_one(
+                fig: DocumentFigure,
+            ) -> tuple[DocumentFigure, str | None, str | None, bool, str]:
+                res = await captioner.caption_figure(
                     document_id=str(document_id),
                     filename=filename,
                     figure_id=fig.figure_id,
@@ -423,10 +423,43 @@ class IndexingService:
                     nearby_caption=fig.nearby_caption,
                     existing_description=fig.vision_description,
                     existing_model=fig.vision_model,
-                    persist_fn=_persist_caption,
+                    persist_fn=None,
                 )
-                vision_desc = result.vision_description
-                vision_described = result.vision_described
+                return (
+                    fig,
+                    res.vision_description,
+                    res.vision_model,
+                    res.vision_described,
+                    res.cache_source,
+                )
+
+            tasks = [asyncio.create_task(_caption_one(fig)) for fig in figures]
+            try:
+                for completed in asyncio.as_completed(tasks):
+                    fig, desc, model, described, cache_source = await completed
+                    descriptions[fig.id] = (desc, described)
+                    if desc and cache_source in {"llm", "redis"}:
+                        fig.vision_description = desc
+                        fig.vision_model = model
+                        try:
+                            await session.commit()
+                        except Exception as exc:
+                            await session.rollback()
+                            self._logger.warning(
+                                "figure_caption_commit_failed",
+                                document_id=str(document_id),
+                                figure_id=fig.figure_id,
+                                error=sanitize_fallback_reason(str(exc), max_len=240),
+                            )
+            finally:
+                for task in tasks:
+                    if not task.done():
+                        task.cancel()
+
+        drafts: list[ChunkDraft] = []
+        next_idx = start_chunk_index
+        for fig in figures:
+            vision_desc, vision_described = descriptions[fig.id]
 
             lines = [f"[Figure {fig.figure_id} | Page {fig.page_number}]"]
             if fig.nearby_caption:

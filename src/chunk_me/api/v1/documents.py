@@ -26,7 +26,8 @@ from chunk_me.core.database import get_db_session
 from chunk_me.core.rate_limit import require_ip_rate_limit, require_session_rate_limit
 from chunk_me.core.sanitization import sanitize_fallback_reason
 from chunk_me.core.security import get_app_settings, get_current_session
-from chunk_me.db.models import Document, DocumentFigure, DocumentIndex
+from chunk_me.db.figures import load_accessible_figure, persist_document_figures
+from chunk_me.db.models import Document, DocumentIndex
 from chunk_me.schemas.auth import SessionClaims
 from chunk_me.schemas.documents import DocumentSummary, IndexJobStatus
 from chunk_me.schemas.profiler import (
@@ -285,24 +286,11 @@ async def upload_document(
     await db.flush()
 
     if parsed.figures:
-        db.add_all(
-            [
-                DocumentFigure(
-                    document_id=doc.id,
-                    figure_id=fig.figure_id,
-                    page_number=fig.page_number,
-                    source_type=fig.source_type,
-                    image_sha256=fig.image_sha256,
-                    media_type=fig.media_type,
-                    image_bytes=fig.image_bytes,
-                    width=fig.width,
-                    height=fig.height,
-                    nearby_caption=fig.nearby_caption,
-                )
-                for fig in parsed.figures
-            ]
+        await persist_document_figures(
+            db,
+            document_id=doc.id,
+            figures=parsed.figures,
         )
-        await db.flush()
 
     figure_samples = [fig.nearby_caption for fig in parsed.figures if fig.nearby_caption][:6]
     thread_id, features, recommendation = await profiler_agent.start_profile(
@@ -476,21 +464,12 @@ async def get_document_figure_image(
     db: AsyncSession = Depends(get_db_session),
 ) -> Response:
     """Serve an extracted PDF figure thumbnail scoped to demo or owning session."""
-    doc_stmt = select(Document.id).where(
-        Document.id == document_id,
-        Document.is_demo.is_(True) | (Document.session_id == session.session_id),
+    figure = await load_accessible_figure(
+        db,
+        document_id=document_id,
+        figure_id=figure_id,
+        session_id=session.session_id,
     )
-    accessible_doc_id = await db.scalar(doc_stmt)
-    if accessible_doc_id is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Document {document_id} was not found.",
-        )
-    fig_stmt = select(DocumentFigure).where(
-        DocumentFigure.document_id == accessible_doc_id,
-        DocumentFigure.figure_id == figure_id,
-    )
-    figure = await db.scalar(fig_stmt)
     if figure is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
