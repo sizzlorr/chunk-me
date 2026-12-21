@@ -78,10 +78,15 @@ async def test_arena_langfuse_trace_names_and_full_config_propagation() -> None:
         return _ctx
 
     class _RetrievalStub:
-        _candidate_multiplier = 4
-        _min_candidates = 30
-        _rerank_pool_multiplier = 3
-        _min_rerank_pool = 20
+        def retrieval_defaults(self) -> Any:
+            from chunk_me.services.retrieval import RetrievalDefaults
+
+            return RetrievalDefaults(
+                candidate_multiplier=4,
+                min_candidates=30,
+                rerank_pool_multiplier=3,
+                min_rerank_pool=20,
+            )
 
         async def retrieve(self, *_args: Any, **kwargs: Any) -> RetrieveResponse:
             target_idx = kwargs["index_id"]

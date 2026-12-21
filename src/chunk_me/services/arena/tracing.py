@@ -159,13 +159,19 @@ def resolve_effective_retrieval_params(
     retrieval_service: "HybridRetrievalService",
 ) -> dict[str, object]:
     """Resolve effective retrieval defaults from ``retrieval_service`` for trace metadata."""
-    default_mult = getattr(retrieval_service, "_candidate_multiplier", 4)
-    default_min_cand = getattr(retrieval_service, "_min_candidates", 30)
-    default_pool_mult = getattr(retrieval_service, "_rerank_pool_multiplier", 3)
-    default_min_pool = getattr(retrieval_service, "_min_rerank_pool", 20)
+    from chunk_me.services.retrieval.service import DEFAULT_RETRIEVAL_DEFAULTS, RetrievalDefaults
 
-    cand_mult = cfg.candidate_multiplier if cfg.candidate_multiplier is not None else default_mult
-    min_cand = cfg.min_candidates if cfg.min_candidates is not None else default_min_cand
+    defaults_fn = getattr(retrieval_service, "retrieval_defaults", None)
+    defaults: RetrievalDefaults = (
+        defaults_fn() if callable(defaults_fn) else DEFAULT_RETRIEVAL_DEFAULTS
+    )
+
+    cand_mult = (
+        cfg.candidate_multiplier
+        if cfg.candidate_multiplier is not None
+        else defaults.candidate_multiplier
+    )
+    min_cand = cfg.min_candidates if cfg.min_candidates is not None else defaults.min_candidates
     rerank_pool: int | None = None
     effective_reranker_model: str | None = None
     effective_llm_reranker_model: str | None = None
@@ -173,18 +179,14 @@ def resolve_effective_retrieval_params(
         rerank_pool = (
             cfg.rerank_pool_size
             if cfg.rerank_pool_size is not None
-            else max(cfg.top_k * int(default_pool_mult), int(default_min_pool))
+            else max(cfg.top_k * defaults.rerank_pool_multiplier, defaults.min_rerank_pool)
         )
-        resolver = getattr(retrieval_service, "resolve_default_reranker_model", None)
-        default_reranker = resolver() if callable(resolver) else None
-        effective_reranker_model = cfg.reranker_model or (
-            default_reranker if isinstance(default_reranker, str) else "ms-marco-MiniLM-L-12-v2"
+        effective_reranker_model = (
+            cfg.reranker_model or defaults.default_reranker_model or "ms-marco-MiniLM-L-12-v2"
         )
         if effective_reranker_model == "llm_listwise":
-            llm_resolver = getattr(retrieval_service, "resolve_default_llm_reranker_model", None)
-            default_llm_reranker = llm_resolver() if callable(llm_resolver) else None
-            effective_llm_reranker_model = cfg.llm_reranker_model or (
-                default_llm_reranker if isinstance(default_llm_reranker, str) else None
+            effective_llm_reranker_model = (
+                cfg.llm_reranker_model or defaults.default_llm_reranker_model
             )
     return {
         "candidate_multiplier": cand_mult,

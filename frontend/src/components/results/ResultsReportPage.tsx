@@ -143,7 +143,7 @@ export function ResultsReportPage({
     setSearchQuery("");
     setExpandedRunId(runId);
     window.requestAnimationFrame(() => {
-      const el = document.querySelector(`[data-result-run-id="${runId}"]`);
+      const el = document.querySelector(`[data-result-run-id="${CSS.escape(runId)}"]`);
       if (el instanceof HTMLElement) {
         el.scrollIntoView({ behavior: "smooth", block: "center" });
       }

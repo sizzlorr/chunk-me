@@ -2,11 +2,11 @@
 
 import re
 
-_ATX_HEADER_RE = re.compile(r"^(#{1,6})\s+\S")
-_BOLD_SUBHEADING_RE = re.compile(r"^\s*\*\*[^*\n]{2,120}\*\*\s*$")
-_FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
-_TABLE_LINE_RE = re.compile(r"^\s*\|.+\|\s*$")
-_LIST_ITEM_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+\S")
+ATX_HEADER_RE = re.compile(r"^(#{1,6})\s+\S")
+BOLD_SUBHEADING_RE = re.compile(r"^\s*\*\*[^*\n]{2,120}\*\*\s*$")
+FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
+TABLE_LINE_RE = re.compile(r"^\s*\|.+\|\s*$")
+LIST_ITEM_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+\S")
 _BLOCKQUOTE_RE = re.compile(r"^\s*>(?!>>)")
 
 _CODE_KEYWORD_RE = re.compile(
@@ -74,7 +74,7 @@ def _strip_single_backtick_line(line: str) -> str:
     return line
 
 
-def _is_unfenced_code_line(
+def is_unfenced_code_line(
     line: str,
     *,
     allow_comments: bool = False,
@@ -86,15 +86,15 @@ def _is_unfenced_code_line(
     if not stripped:
         return False
     if (
-        _TABLE_LINE_RE.match(candidate)
-        or _LIST_ITEM_RE.match(candidate)
+        TABLE_LINE_RE.match(candidate)
+        or LIST_ITEM_RE.match(candidate)
         or _BLOCKQUOTE_RE.match(candidate)
-        or _BOLD_SUBHEADING_RE.match(candidate)
+        or BOLD_SUBHEADING_RE.match(candidate)
     ):
         return False
     if allow_comments and _CODE_COMMENT_RE.match(candidate):
         return True
-    if _ATX_HEADER_RE.match(candidate):
+    if ATX_HEADER_RE.match(candidate):
         return False
 
     normalized = _LEADING_LINE_NUM_RE.sub("", candidate) if strip_line_num else candidate
@@ -163,7 +163,7 @@ def _extract_sequential_numbered_segments(line: str) -> list[str] | None:
         return None
 
     if len(segments) == 1:
-        if len(longest) >= 3 and _is_unfenced_code_line(
+        if len(longest) >= 3 and is_unfenced_code_line(
             segments[0], allow_comments=False, strip_line_num=False
         ):
             return segments
@@ -172,7 +172,7 @@ def _extract_sequential_numbered_segments(line: str) -> list[str] | None:
     code_like = sum(
         1
         for seg in segments
-        if _is_unfenced_code_line(seg, allow_comments=True, strip_line_num=False)
+        if is_unfenced_code_line(seg, allow_comments=True, strip_line_num=False)
     )
     if code_like >= 2 and (code_like / len(segments)) >= 0.45:
         return segments
@@ -181,7 +181,7 @@ def _extract_sequential_numbered_segments(line: str) -> list[str] | None:
 
 def _is_br_flattened_code_line(line: str) -> bool:
     """Detect `<br>`-delimited PDF picture-text code or REPL blocks."""
-    if not _BR_SPLIT_RE.search(line) or _TABLE_LINE_RE.match(line):
+    if not _BR_SPLIT_RE.search(line) or TABLE_LINE_RE.match(line):
         return False
     cleaned = _HTML_COMMENT_RE.sub("", line)
     raw_pieces = [piece.strip() for piece in _BR_SPLIT_RE.split(cleaned) if piece.strip()]
@@ -201,7 +201,7 @@ def _is_br_flattened_code_line(line: str) -> bool:
         if seg.startswith(">>> "):
             repl_body = seg[4:].strip()
             if repl_body:
-                if _is_unfenced_code_line(repl_body, allow_comments=False, strip_line_num=False):
+                if is_unfenced_code_line(repl_body, allow_comments=False, strip_line_num=False):
                     has_repl_code = True
                 segments.append(repl_body)
             continue
@@ -213,22 +213,22 @@ def _is_br_flattened_code_line(line: str) -> bool:
     code_like = sum(
         1
         for seg in segments
-        if _is_unfenced_code_line(seg, allow_comments=True, strip_line_num=False)
+        if is_unfenced_code_line(seg, allow_comments=True, strip_line_num=False)
     )
     if has_repl_code and (code_like >= 1 or bare_repl_count >= 1):
         return True
     return len(segments) >= 2 and code_like >= 2 and (code_like / len(segments)) >= 0.45
 
 
-def _is_flattened_code_block(line: str) -> bool:
+def is_flattened_code_block(line: str) -> bool:
     """Detect single-line flattened code listings, REPL sessions, or shell commands."""
     if not line.strip():
         return False
     if (
-        _ATX_HEADER_RE.match(line)
-        or _TABLE_LINE_RE.match(line)
+        ATX_HEADER_RE.match(line)
+        or TABLE_LINE_RE.match(line)
         or _BLOCKQUOTE_RE.match(line)
-        or _BOLD_SUBHEADING_RE.match(line)
+        or BOLD_SUBHEADING_RE.match(line)
     ):
         return False
 
@@ -236,13 +236,13 @@ def _is_flattened_code_block(line: str) -> bool:
         return True
     if _extract_sequential_numbered_segments(line) is not None:
         return True
-    if _LIST_ITEM_RE.match(line):
+    if LIST_ITEM_RE.match(line):
         return False
 
     if len(_REPL_PROMPT_RE.findall(line)) >= 2:
         return True
     stripped = line.lstrip()
-    if stripped.startswith(">>> ") and _is_unfenced_code_line(
+    if stripped.startswith(">>> ") and is_unfenced_code_line(
         stripped[4:], allow_comments=False, strip_line_num=False
     ):
         return True

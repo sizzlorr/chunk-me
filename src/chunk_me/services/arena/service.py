@@ -340,7 +340,13 @@ class ArenaService:
                 chunks_a = retrieval_a.chunks
                 chunks_b = retrieval_b.chunks
         except Exception as exc:
-            safe_err = sanitize_fallback_reason(str(exc) or type(exc).__name__, max_len=400)
+            if isinstance(exc, BaseExceptionGroup) and exc.exceptions:
+                safe_err = "; ".join(
+                    sanitize_fallback_reason(str(e) or type(e).__name__, max_len=200)
+                    for e in exc.exceptions
+                )[:400]
+            else:
+                safe_err = sanitize_fallback_reason(str(exc) or type(exc).__name__, max_len=400)
             trace.update(level="ERROR", status_message=safe_err)
             trace.end()
             yield format_sse_event("error", {"side": "global", "message": safe_err})

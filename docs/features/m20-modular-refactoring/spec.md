@@ -18,9 +18,9 @@ Decompose the 18 oversized (>600 lines) backend services, application boot/middl
     - `src/chunk_me/services/evaluator.py` (907L) -> `core/sanitization.py` + `services/evaluator/{prompts,citations,evaluator,__init__}.py`
     - `src/chunk_me/services/arena.py` (1,570L) -> `services/arena/{prompts,tracing,repository,streaming,service,__init__}.py`
     - `src/chunk_me/services/retrieval.py` (1,340L) -> `services/retrieval/{sql,hydration,rerank_stage,service,__init__}.py`
-    - `src/chunk_me/services/analyzer.py` (990L) -> `services/analyzer/{code_detection,calibration,analyzer,__init__}.py`
+    - `src/chunk_me/services/analyzer.py` (990L) -> `services/analyzer/{code_detection,scanner,calibration,analyzer,__init__}.py`
     - `src/chunk_me/services/results.py` (851L) -> `services/results/{errors,taxonomy,builder,repository,__init__}.py`
-    - `src/chunk_me/main.py` (791L) -> `core/{lifespan,middleware,spa}.py` + thin `main.py`
+    - `src/chunk_me/main.py` (791L) -> `src/chunk_me/{lifespan,middleware,spa}.py` + thin `main.py`
   - **Phase 20C — Frontend Workbench Panes:**
     - `frontend/src/components/center-pane/CenterArenaPane.tsx` (1,884L) -> `useSuggestedQuestions.ts`, `useBatchExecution.ts`, `useArenaConfig.ts`, `useArenaHistory.ts`, `SuggestedQuestionsBar.tsx`, `ArenaHistoryList.tsx` + thin container
     - `frontend/src/components/center-pane/PipelineConfigDrawer.tsx` (1,587L) -> `pipeline-config/{FormPrimitives,RetrievalSettingsSection,GenerationSettingsSection,PipelineSettingsPanel,ModeSetupSection}.tsx` + thin drawer shell
@@ -52,7 +52,7 @@ Decompose the 18 oversized (>600 lines) backend services, application boot/middl
 2. **FR-2 (Backward-Compatible Re-Exports):**
    - Python packages (`services/{arena,retrieval,analyzer,evaluator,results}/__init__.py`) declare explicit `__all__` lists compatible with `mypy --strict` (`no_implicit_reexport = true`), including private symbols imported by tests (`_SingleSideJudgeOutput`, `_SINGLE_SIDE_JUDGE_PROMPT`, `_build_single_side_prompt`, `_enrich_experiment_meta`).
    - `services/evaluator/__init__.py` re-exports `sanitize_fallback_reason` while canonical definition moves to `src/chunk_me/core/sanitization.py`.
-   - `src/chunk_me/main.py` re-exports `_LazyCheckpointerInitializer` explicitly (`from chunk_me.core.lifespan import LazyCheckpointerInitializer as _LazyCheckpointerInitializer`) and preserves lazy `__getattr__("app")` (`"app" not in vars(chunk_me.main)`).
+   - `src/chunk_me/main.py` re-exports `_LazyCheckpointerInitializer` explicitly (`from chunk_me.lifespan import LazyCheckpointerInitializer as _LazyCheckpointerInitializer`) and preserves lazy `__getattr__("app")` (`"app" not in vars(chunk_me.main)`).
    - `HybridRetrievalService` preserves subclassable hook methods (`_load_authorized_index`, `_execute_retrieval_query`, `_fetch_parents`) and `ArenaService` preserves `load_accessible_run`.
    - Frontend barrels preserve all public value and `export type` exports on `parseResultsJson.ts`, `ResultsCharts.tsx`, `BatchRunnerPanel.tsx`, `StrategyForm.tsx`, and `CenterArenaPane.tsx` (`ArenaOpenDrawer`).
 3. **FR-3 (Acyclic Module Graphs):** Pure helpers, regexes, SQL constants, prompts, types, and exception classes sit at leaves; orchestrators and UI containers compose them with zero circular imports.

@@ -131,19 +131,20 @@ export function useLeftPaneDocuments({
     void handleUpload(file);
   }
 
+  const documentsRef = useRef<DocumentSummary[]>([]);
+  documentsRef.current = documents;
+
   async function handleDelete(documentId: string) {
     setDeletingId(documentId);
     setError(null);
     try {
       await apiClient.deleteDocument(documentId);
-      setDocuments((prev) => {
-        const next = prev.filter((doc) => doc.id !== documentId);
-        if (selectedDocumentId === documentId) {
-          const preferred = next.find((doc) => !doc.is_demo) ?? next[0] ?? null;
-          onSelectDocument(preferred ? preferred.id : null);
-        }
-        return next;
-      });
+      const next = documentsRef.current.filter((doc) => doc.id !== documentId);
+      setDocuments(next);
+      if (selectedDocumentId === documentId) {
+        const preferred = next.find((doc) => !doc.is_demo) ?? next[0] ?? null;
+        onSelectDocument(preferred ? preferred.id : null);
+      }
     } catch (err) {
       setError(err instanceof ApiError ? err.detail : "Failed to delete document.");
     } finally {

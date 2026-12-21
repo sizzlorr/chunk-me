@@ -7,7 +7,7 @@
 | Layer | Target Files | Responsibility |
 | :--- | :--- | :--- |
 | Frontend Results (20A) | `frontend/src/components/results/{parseResultsJson.ts,ResultsCharts.tsx,ResultsReportPage.tsx}` + `parser/`, `charts/`, hooks & cards | Pure JSON parsers, failure taxonomy, CSV/report export, SVG chart components, report loader/header/KPI cards |
-| Backend Core & Services (20B) | `src/chunk_me/core/{sanitization,lifespan,middleware,spa}.py`, `src/chunk_me/main.py`, `src/chunk_me/services/{evaluator,arena,retrieval,analyzer,results}/` | Acyclic leaf helpers, prompts, SQL, hydration, rerank stage, calibration, taxonomy, repositories, thin composition root |
+| Backend Core & Services (20B) | `src/chunk_me/core/sanitization.py`, `src/chunk_me/{lifespan,middleware,spa,main}.py`, `src/chunk_me/services/{evaluator,arena,retrieval,analyzer,results}/` | Acyclic leaf helpers, prompts, SQL, hydration, rerank stage, line scanner, calibration, taxonomy, repositories, thin composition root |
 | Frontend Workbench (20C) | `frontend/src/components/center-pane/{CenterArenaPane,PipelineConfigDrawer,BatchRunnerPanel}.tsx`, `frontend/src/components/left-pane/{StrategyForm,LeftPane}.tsx` | Cohesive hooks, config sections, form validation & fieldsets, batch import/editor/progress, HITL card |
 | Unit Tests (20D) | `tests/unit/{test_arena,test_evaluator,test_bench_client,test_llm_reranker}.py` -> fixtures + domain-scoped test files | Strictly typed shared fixtures and focused domain test modules mirroring production structure |
 
@@ -22,9 +22,9 @@
 - [x] **20B.1** Extract `src/chunk_me/core/sanitization.py`, update callers (`api/v1/documents.py`, `services/indexing.py`), and split `services/evaluator.py` into `services/evaluator/{prompts,citations,evaluator,__init__}.py`
 - [x] **20B.2** Split `services/arena.py` into `services/arena/{prompts,tracing,repository,streaming,service,__init__}.py`
 - [x] **20B.3** Split `services/retrieval.py` into `services/retrieval/{sql,hydration,rerank_stage,service,__init__}.py`
-- [x] **20B.4** Split `services/analyzer.py` into `services/analyzer/{code_detection,calibration,analyzer,__init__}.py`
+- [x] **20B.4** Split `services/analyzer.py` into `services/analyzer/{code_detection,scanner,calibration,analyzer,__init__}.py`
 - [x] **20B.5** Split `services/results.py` into `services/results/{errors,taxonomy,builder,repository,__init__}.py`
-- [x] **20B.6** Split `src/chunk_me/main.py` into `src/chunk_me/core/{lifespan,middleware,spa}.py` + thin `src/chunk_me/main.py`
+- [x] **20B.6** Split `src/chunk_me/main.py` into `src/chunk_me/{lifespan,middleware,spa}.py` + thin `src/chunk_me/main.py`
 - [x] **20B.7** Verify `uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest`
 
 ### Phase 20C — Frontend Workbench Panes

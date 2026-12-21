@@ -2,6 +2,7 @@
 
 import time
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from typing import cast
 from uuid import UUID
 
@@ -51,6 +52,21 @@ class IndexNotReadyError(RuntimeError):
     """Raised when retrieval targets an index whose status is not ``ready``."""
 
 
+@dataclass(frozen=True)
+class RetrievalDefaults:
+    """Public snapshot of ``HybridRetrievalService`` candidate and rerank pool defaults."""
+
+    candidate_multiplier: int = 4
+    min_candidates: int = 30
+    rerank_pool_multiplier: int = 3
+    min_rerank_pool: int = 20
+    default_reranker_model: str | None = None
+    default_llm_reranker_model: str | None = None
+
+
+DEFAULT_RETRIEVAL_DEFAULTS = RetrievalDefaults()
+
+
 class HybridRetrievalService:
     """Two-stage retrieval combining pgvector + PostgreSQL FTS RRF, hydration, and FlashRank."""
 
@@ -80,6 +96,17 @@ class HybridRetrievalService:
         self._min_rerank_pool = max(1, min_rerank_pool)
         self._rerank_timeout_seconds = max(0.01, rerank_timeout_seconds)
         self._logger = get_logger(__name__)
+
+    def retrieval_defaults(self) -> RetrievalDefaults:
+        """Return effective retrieval pool and reranker model defaults for observability."""
+        return RetrievalDefaults(
+            candidate_multiplier=self._candidate_multiplier,
+            min_candidates=self._min_candidates,
+            rerank_pool_multiplier=self._rerank_pool_multiplier,
+            min_rerank_pool=self._min_rerank_pool,
+            default_reranker_model=self.resolve_default_reranker_model(),
+            default_llm_reranker_model=self.resolve_default_llm_reranker_model(),
+        )
 
     def resolve_default_reranker_model(self) -> str | None:
         """Return the configured default reranker model name, if any."""

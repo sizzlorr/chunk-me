@@ -5,13 +5,13 @@ from fastapi import FastAPI
 
 from chunk_me.api.v1.router import build_api_v1_router
 from chunk_me.core.config import Settings, get_settings
-from chunk_me.core.lifespan import (
+from chunk_me.core.logging import configure_logging
+from chunk_me.lifespan import (
     LazyCheckpointerInitializer as _LazyCheckpointerInitializer,
 )
-from chunk_me.core.lifespan import app_lifespan
-from chunk_me.core.logging import configure_logging
-from chunk_me.core.middleware import register_middlewares
-from chunk_me.core.spa import mount_static_spa
+from chunk_me.lifespan import app_lifespan
+from chunk_me.middleware import register_middlewares
+from chunk_me.spa import mount_static_spa
 
 __all__ = [
     "_LazyCheckpointerInitializer",

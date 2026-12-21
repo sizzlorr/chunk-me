@@ -14,15 +14,7 @@ from chunk_me.schemas.chunking import (
 )
 from chunk_me.schemas.profiler import DocumentFeatures, ProfilerRecommendation
 from chunk_me.services.analyzer.calibration import calibrate_recommendation
-from chunk_me.services.analyzer.code_detection import (
-    _ATX_HEADER_RE,
-    _BOLD_SUBHEADING_RE,
-    _FENCE_RE,
-    _LIST_ITEM_RE,
-    _TABLE_LINE_RE,
-    _is_flattened_code_block,
-    _is_unfenced_code_line,
-)
+from chunk_me.services.analyzer.scanner import scan_document_lines
 from chunk_me.services.chunkers.base import count_tokens
 from chunk_me.services.table_compressor import count_dot_leader_stats
 
@@ -127,191 +119,18 @@ class DocumentStructureAnalyzer:
         )
         paragraph_token_p95 = _percentile_95(paragraph_tokens)
 
-        header_count = 0
-        max_header_depth = 0
-        code_block_count = 0
-        code_char_count = 0
-        max_code_block_tokens = 0
-        table_line_count = 0
-        table_char_count = 0
-        list_item_count = 0
-        bold_subheading_count = 0
-        max_section_tokens = 0
-        current_section_lines: list[str] = []
-
-        lines = raw_text.splitlines()
-        total_lines = len(lines)
-        midpoint_line = total_lines // 2
-        late_total_chars = 0
-        late_code_chars = 0
-
-        fence_char: str | None = None
-        fence_len = 0
-        fenced_block_lines: list[str] = []
-        unfenced_run: list[tuple[int, str]] = []
-        unfenced_has_flattened = False
-        table_run: list[str] = []
-
-        best_code_block = ""
-        best_code_tokens = 0
-        best_table_block = ""
-
-        def _flush_table_run() -> None:
-            nonlocal best_table_block
-            if table_run:
-                joined = "\n".join(table_run)
-                if len(joined) > len(best_table_block):
-                    best_table_block = joined
-                table_run.clear()
-
-        def _flush_unfenced_run() -> None:
-            nonlocal code_block_count, code_char_count, late_code_chars
-            nonlocal max_code_block_tokens, best_code_block, best_code_tokens
-            nonlocal unfenced_has_flattened
-            while unfenced_run and not unfenced_run[-1][1].strip():
-                unfenced_run.pop()
-            non_blank_count = sum(1 for _, text in unfenced_run if text.strip())
-            if non_blank_count >= 2 or (unfenced_has_flattened and non_blank_count >= 1):
-                code_block_count += 1
-                block_text = "\n".join(text for _, text in unfenced_run)
-                block_tokens = count_tokens(block_text)
-                max_code_block_tokens = max(max_code_block_tokens, block_tokens)
-                if block_tokens >= best_code_tokens:
-                    best_code_tokens = block_tokens
-                    best_code_block = block_text
-                for run_idx, run_line in unfenced_run:
-                    line_chars = len(run_line) + 1
-                    code_char_count += line_chars
-                    if run_idx >= midpoint_line:
-                        late_code_chars += line_chars
-            unfenced_run.clear()
-            unfenced_has_flattened = False
-
-        for line_idx, line in enumerate(lines):
-            line_chars = len(line) + 1
-            if line_idx >= midpoint_line:
-                late_total_chars += line_chars
-
-            fence_match = _FENCE_RE.match(line)
-            if fence_match:
-                _flush_unfenced_run()
-                _flush_table_run()
-                marker = fence_match.group(1)
-                if fence_char is None:
-                    fence_char = marker[0]
-                    fence_len = len(marker)
-                    code_block_count += 1
-                    fenced_block_lines = []
-                elif marker[0] == fence_char and len(marker) >= fence_len:
-                    fence_char = None
-                    fence_len = 0
-                    if fenced_block_lines:
-                        block_text = "\n".join(fenced_block_lines)
-                        block_tokens = count_tokens(block_text)
-                        max_code_block_tokens = max(max_code_block_tokens, block_tokens)
-                        if block_tokens >= best_code_tokens:
-                            best_code_tokens = block_tokens
-                            best_code_block = block_text
-                        fenced_block_lines = []
-                code_char_count += line_chars
-                if line_idx >= midpoint_line:
-                    late_code_chars += line_chars
-                if header_count > 0:
-                    current_section_lines.append(line)
-                continue
-
-            if fence_char is not None:
-                fenced_block_lines.append(line)
-                code_char_count += line_chars
-                if line_idx >= midpoint_line:
-                    late_code_chars += line_chars
-                if header_count > 0:
-                    current_section_lines.append(line)
-                continue
-
-            if _is_flattened_code_block(line):
-                _flush_table_run()
-                unfenced_run.append((line_idx, line))
-                unfenced_has_flattened = True
-                if header_count > 0:
-                    current_section_lines.append(line)
-                continue
-
-            if _is_unfenced_code_line(line):
-                _flush_table_run()
-                unfenced_run.append((line_idx, line))
-                if header_count > 0:
-                    current_section_lines.append(line)
-                continue
-
-            # Allow single blank lines inside a multi-line unfenced code block without breaking it,
-            # as long as we already have at least one code line; flush on non-blank lines.
-            if not line.strip() and unfenced_run:
-                unfenced_run.append((line_idx, line))
-                if header_count > 0:
-                    current_section_lines.append(line)
-                continue
-
-            _flush_unfenced_run()
-
-            header_match = _ATX_HEADER_RE.match(line)
-            if header_match:
-                _flush_table_run()
-                if header_count > 0 and current_section_lines:
-                    max_section_tokens = max(
-                        max_section_tokens,
-                        count_tokens("\n".join(current_section_lines)),
-                    )
-                current_section_lines = [line]
-                header_count += 1
-                max_header_depth = max(max_header_depth, len(header_match.group(1)))
-                continue
-
-            if header_count > 0:
-                current_section_lines.append(line)
-
-            if _TABLE_LINE_RE.match(line):
-                table_line_count += 1
-                table_char_count += line_chars
-                table_run.append(line)
-                continue
-
-            _flush_table_run()
-
-            if _LIST_ITEM_RE.match(line):
-                list_item_count += 1
-                continue
-
-            if _BOLD_SUBHEADING_RE.match(line):
-                bold_subheading_count += 1
-
-        if fence_char is not None and fenced_block_lines:
-            block_text = "\n".join(fenced_block_lines)
-            block_tokens = count_tokens(block_text)
-            max_code_block_tokens = max(max_code_block_tokens, block_tokens)
-            if block_tokens >= best_code_tokens:
-                best_code_tokens = block_tokens
-                best_code_block = block_text
-
-        _flush_unfenced_run()
-        _flush_table_run()
-
-        if header_count > 0 and current_section_lines:
-            max_section_tokens = max(
-                max_section_tokens,
-                count_tokens("\n".join(current_section_lines)),
-            )
+        scan = scan_document_lines(raw_text)
 
         safe_chars = max(1, char_count)
         safe_tokens_k = max(0.1, token_count / 1000.0)
-        header_density = round(header_count / safe_tokens_k, 2)
-        code_ratio = round(min(1.0, code_char_count / safe_chars), 4)
-        table_ratio = round(min(1.0, table_char_count / safe_chars), 4)
-        late_code_ratio = round(min(1.0, late_code_chars / max(1, late_total_chars)), 4)
+        header_density = round(scan.header_count / safe_tokens_k, 2)
+        code_ratio = round(min(1.0, scan.code_char_count / safe_chars), 4)
+        table_ratio = round(min(1.0, scan.table_char_count / safe_chars), 4)
+        late_code_ratio = round(min(1.0, scan.late_code_chars / max(1, scan.late_total_chars)), 4)
         has_mixed_code_and_prose = bool(
-            code_block_count >= 1
-            and (code_ratio >= 0.06 or max_code_block_tokens >= 120)
-            and (char_count - code_char_count) >= 200
+            scan.code_block_count >= 1
+            and (code_ratio >= 0.06 or scan.max_code_block_tokens >= 120)
+            and (char_count - scan.code_char_count) >= 200
         )
 
         dot_leader_line_count, dot_leader_char_ratio = count_dot_leader_stats(raw_text)
@@ -319,8 +138,8 @@ class DocumentStructureAnalyzer:
             :6
         ]
 
-        hotspot_text: str | None = best_code_block or best_table_block or None
-        hotspot_label = "code_hotspot" if best_code_block else "table_hotspot"
+        hotspot_text: str | None = scan.best_code_block or scan.best_table_block or None
+        hotspot_label = "code_hotspot" if scan.best_code_block else "table_hotspot"
         sample_excerpts, sample_zones = _extract_stratified_samples(
             raw_text,
             hotspot_text=hotspot_text,
@@ -334,18 +153,18 @@ class DocumentStructureAnalyzer:
             page_count=max(1, page_count),
             paragraph_count=paragraph_count,
             avg_paragraph_tokens=avg_paragraph_tokens,
-            header_count=header_count,
+            header_count=scan.header_count,
             header_density_per_1k_tokens=header_density,
-            max_header_depth=max_header_depth,
-            code_block_count=code_block_count,
+            max_header_depth=scan.max_header_depth,
+            code_block_count=scan.code_block_count,
             code_ratio=code_ratio,
-            table_line_count=table_line_count,
+            table_line_count=scan.table_line_count,
             table_ratio=table_ratio,
-            list_item_count=list_item_count,
-            bold_subheading_count=bold_subheading_count,
-            max_section_tokens=max_section_tokens,
+            list_item_count=scan.list_item_count,
+            bold_subheading_count=scan.bold_subheading_count,
+            max_section_tokens=scan.max_section_tokens,
             detected_format=_detect_format(filename, content_type),
-            max_code_block_tokens=max_code_block_tokens,
+            max_code_block_tokens=scan.max_code_block_tokens,
             paragraph_token_p95=paragraph_token_p95,
             late_code_ratio=late_code_ratio,
             has_mixed_code_and_prose=has_mixed_code_and_prose,

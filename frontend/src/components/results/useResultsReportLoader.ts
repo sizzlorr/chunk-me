@@ -44,16 +44,19 @@ export function useResultsReportLoader({
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const dragDepthRef = useRef(0);
+  const requestSeqRef = useRef(0);
   const onResetViewRef = useRef(onResetView);
   const onCloseEditorRef = useRef(onCloseEditor);
   onResetViewRef.current = onResetView;
   onCloseEditorRef.current = onCloseEditor;
 
   const loadDirectoryView = useCallback(async () => {
+    const reqSeq = ++requestSeqRef.current;
     setLoading(true);
     setError(null);
     setReportDetail(null);
     onCloseEditorRef.current();
+    document.title = "RAG Chunking Strategy Benchmark Results — ChunkMe";
     const [showcaseResult, savedResult] = await Promise.allSettled([
       fetch("/data/results.json").then(async (response) => {
         if (!response.ok) {
@@ -63,6 +66,9 @@ export function useResultsReportLoader({
       }),
       apiClient.listResults(50),
     ]);
+    if (reqSeq !== requestSeqRef.current) {
+      return;
+    }
 
     if (savedResult.status === "fulfilled") {
       setSavedReports(savedResult.value);
@@ -94,6 +100,7 @@ export function useResultsReportLoader({
   }, []);
 
   const loadReportDetail = useCallback(async (idOrSlug: string) => {
+    const reqSeq = ++requestSeqRef.current;
     setLoading(true);
     setError(null);
     setDataset(null);
@@ -101,6 +108,9 @@ export function useResultsReportLoader({
     onCloseEditorRef.current();
     try {
       const detail = await apiClient.getResult(idOrSlug);
+      if (reqSeq !== requestSeqRef.current) {
+        return;
+      }
       const parsed = parseResultsPayload(
         detail.payload,
         detail.slug ? `/results/${detail.slug}` : detail.document_filename
@@ -113,9 +123,14 @@ export function useResultsReportLoader({
       setIsCustomDataset(false);
       document.title = `${detail.title} — ChunkMe`;
     } catch (err) {
+      if (reqSeq !== requestSeqRef.current) {
+        return;
+      }
       setError(err instanceof Error ? err.message : "Benchmark report could not be loaded.");
     } finally {
-      setLoading(false);
+      if (reqSeq === requestSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, []);
 

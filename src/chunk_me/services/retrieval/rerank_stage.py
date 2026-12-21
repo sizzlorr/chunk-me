@@ -376,7 +376,7 @@ async def apply_reranking(
 
     by_id = {str(item.chunk_id): item for item in pool}
     results: list[RetrievedChunk] = []
-    for final_rank, scored in enumerate(rerank_result.scores, start=1):
+    for scored in rerank_result.scores:
         candidate = by_id.get(scored.id)
         if candidate is None:
             continue
@@ -397,7 +397,7 @@ async def apply_reranking(
                 rrf_score=candidate.rrf_score,
                 rerank_score=scored.score,
                 raw_rank=candidate.raw_rank,
-                final_rank=final_rank,
+                final_rank=len(results) + 1,
                 matched_child_count=candidate.matched_child_count,
             )
         )
