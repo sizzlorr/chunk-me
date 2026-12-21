@@ -106,7 +106,7 @@ Introduced cleanly via Alembic in Milestone 2 (extended with `arena_runs` in Mil
 | **Milestone 12** | Planned | Client-Side Chunk Highlighting in ChunksInspector | [milestone-12-chunk-highlighting.md](plan/milestone-12-chunk-highlighting.md) |
 | **Milestone 13** | Done | Profiler Agent Audit, Calibration & Risk-Aware HITL Hardening | — *(see [DEV_LOG.md](DEV_LOG.md))* |
 | **Milestone 14** | Done | Spatial PDF Cleanup (10-Page DBSCAN), Dot-Leader Normalization & Key-Value Table Compression | — *(see [DEV_LOG.md](DEV_LOG.md))* |
-| **Milestone 15** | Planned | PDF Figure Extraction & Cached Multimodal Vision Indexing | [milestone-15-figure-vision-indexing.md](plan/milestone-15-figure-vision-indexing.md) |
+| **Milestone 15** | Done | PDF Figure Extraction & Cached Multimodal Vision Indexing | [milestone-15-figure-vision-indexing.md](plan/milestone-15-figure-vision-indexing.md) |
 | **Milestone 16** | Done | Configurable Reranker Selection (Lazy LRU ONNX Registry & Table-Aware LLM Listwise Reranker) | — *(see [DEV_LOG.md](DEV_LOG.md))* |
 | **Milestone 17** | Needs Discussion | Permission-Aware RAG (RBAC & Pre-Retrieval Metadata Filtering — high risk / open design decisions) | [milestone-17-permission-aware-rag.md](plan/milestone-17-permission-aware-rag.md) |
 | **Milestone 18** | Done | Persisted Benchmark Reports, `/api/v1/results` API & `/results/{id}` Analytics UI | — *(see [DEV_LOG.md](DEV_LOG.md))* |

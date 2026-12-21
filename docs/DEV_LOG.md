@@ -959,3 +959,50 @@ cd frontend && npm run build
 - **Fix Mobile Filename Wrapping in `ReportHeaderActions.tsx`:** Add `break-words [overflow-wrap:anywhere]` to the header metadata `<p>` and `items-start sm:items-center` on the title/icon row so long underscore filenames never overflow at `390x844`.
 - **Decompose Deferred >600L Modules When Touched:** Split `src/chunk_me/services/table_compressor.py` (759L), `frontend/src/api/types.ts` (645L), and `frontend/src/components/results/ReportConclusionsCard.tsx` (618L) in a focused follow-up PR if they continue growing.
 - **Narrow `ArenaHistoryList` / `ModeSetupSection` Props:** Replace raw state setters and scroll refs on `ArenaHistoryListProps` with narrow intent callbacks when next extending Arena history.
+
+---
+
+## Milestone 15: PDF Figure Extraction & Cached Multimodal Vision Indexing
+
+### 1. Architectural Decisions & Trade-offs
+- **Two-Stage Offline Extraction + Lazy Cached Vision:** Extracted meaningful raster (`get_images`) and vector (`cluster_drawings`) figures offline during upload at `$0` LLM cost inside `asyncio.to_thread`, persisting compact JPEG thumbnails (`image/jpeg`, `<=600px`, `<=40 KB`, capped at `12` figures/document) in PostgreSQL `document_figures` (`ON DELETE CASCADE`). Used native PyMuPDF `Pixmap.tobytes("jpg", jpg_quality=...)` instead of WebP because PyMuPDF 2.2 lacks native WebP encoding, avoiding any new Pillow dependency.
+- **Strict Baseline-First & Opt-In Configurability:** Added `include_figures: bool = False` across all 4 `ChunkingConfig` variants and omitted it from `compute_config_hash()` when `False` so every M1–M14 hash stays identical. Matching M14, `ProfilerAgent` and `calibrate_recommendation` may recommend `include_figures=True` with a Vision quota warning when diagrams are detected, while `HitlApprovalCard`'s **Clean Baseline** button keeps `include_figures: false`, `StrategyForm` defaults to `false` (disabled when `figureCount === 0`), and `IndexingService.get_or_create_index` clamps to `False` when a document has zero `DocumentFigure` rows.
+- **Server-Configured Vision Providers With Safe Fallback:** Configured `vision_primary_model = "gemini-3.5-flash-lite"`, `vision_fallback_model = "openai/gpt-4.1-mini"`, `vision_concurrency = 2`, `vision_timeout_seconds = 25.0`, and `vision_cache_ttl_seconds = 604800` in `Settings` (validated via `get_model_spec`), registering providers in `lifespan.py` only when corresponding API keys are non-blank.
+- **Bearer-Authenticated `blob:` Previews & CSP Update:** Served figure images via `GET /api/v1/documents/{document_id}/figures/{figure_id}/image` enforcing Bearer JWT + single-JOIN `load_accessible_figure()` (`is_demo=True OR session_id == current_session.session_id`) with `Cache-Control: private, max-age=3600`. Live Playwright review Round 1 caught `Content-Security-Policy: img-src 'self' data:;` blocking `URL.createObjectURL(blob)` previews; updated `src/chunk_me/middleware.py` to `img-src 'self' data: blob:;` and added `onError` degradation on both thumbnail and portal lightbox `<img>` elements.
+- **Isolated Per-Figure Caption Persistence (Review Rounds 2–3):** Concurrent figure captioning in `IndexingService._build_figure_drafts` snapshots immutable `_FigureSnapshot` records, commits the read transaction before awaiting external Vision LLM calls (releasing pooled DB connections instead of sitting `idle in transaction`), persists each resolved caption via an isolated short-lived session (`UPDATE document_figures SET ... WHERE id = ...`) so transient DB commit failures never expire outer ORM state (`MissingGreenlet`), and cancels + awaits pending tasks cleanly in `finally:`.
+
+### 2. File Structure & Data Flow Walkthrough
+- **Specs & Plans:** [spec.md](features/m15-figure-vision-indexing/spec.md), [plan.md](features/m15-figure-vision-indexing/plan.md), [milestone-15-figure-vision-indexing.md](plan/milestone-15-figure-vision-indexing.md).
+- **Database & Migration:** `src/chunk_me/db/models.py` (`DocumentFigure`, `Document.figures`, non-lazy `Document.figure_count` backed by `features["figure_count"]`), `src/chunk_me/db/figures.py` (`persist_document_figures`, `load_accessible_figure`), `alembic/versions/0007_document_figures.py`.
+- **Extraction & Parsing:** `src/chunk_me/services/figure_extractor.py` (`_collect_page_rasters`, `_collect_page_vectors`, `_gather_page_candidates`, `_merge_candidates`, `_find_nearby_caption`, `_render_jpeg_thumbnail`, `extract_pdf_figures`), `src/chunk_me/services/parser.py`.
+- **Multimodal Vision & Caching:** `src/chunk_me/services/llm/{base,gemini,openrouter}.py` (`VisionResult`, `VisionLLMProvider`, `generate_from_image` with per-attempt `timeout_seconds`), `src/chunk_me/services/vision_captioner.py` (`VisionCaptioner`, `_caption_with_fallback`, JSON Redis cache `figure_caption:v1:{sha256}` preserving model provenance + legacy plain-text fallback), `src/chunk_me/lifespan.py`.
+- **Indexing, Retrieval, Profiler & API:** `src/chunk_me/services/indexing.py`, `src/chunk_me/services/retrieval/{sql,hydration,rerank_stage,service}.py` (threading `metadata_json`), `src/chunk_me/services/analyzer/{analyzer,calibration}.py`, `src/chunk_me/agents/profiler.py`, `src/chunk_me/api/v1/documents.py`, `src/chunk_me/middleware.py`, `scripts/seed_demo.py`.
+- **Schemas & Frontend:** `src/chunk_me/schemas/{chunking,documents,profiler,retrieval}.py`, `src/chunk_me/core/config.py`, `frontend/src/api/{types,client}.ts`, `frontend/src/utils/pipelineConfig.ts`, `frontend/src/components/left-pane/{StrategyForm,HitlApprovalCard,IndexList,ProfilerCard,strategy-form/PreprocessingFields}.tsx`, `frontend/src/components/right-pane/{FigurePreview,ChunksInspector}.tsx`.
+- **Tests:** `tests/unit/{test_figure_extractor,test_vision_captioner,test_figure_api,test_chunking_schemas,test_analyzer,test_documents_api}.py`, `tests/integration/{test_indexing_db,test_figures_db}.py`.
+
+### 3. Applied Python / AI Engineering Patterns
+- **Cross-Page Repeated-Logo Deduplication:** Tracks `xref` occurrence pages (only for `kept_any` size-valid rects), raw embedded stream SHA-256 (`doc.extract_image(xref)` deferred until after size/full-page filtering), and rendered thumbnail SHA-256 — dropping logos on `>2` pages and collapsing 2-page duplicates to the captioned copy.
+- **Prompt Safety & Cost Guardrails:** Wraps filenames and nearby captions with `wrap_untrusted_context()` + `UNTRUSTED_CONTEXT_RULE`; reserves/reconciles cumulative Vision spend across fallback attempts via `DailyBudgetTracker`; records Langfuse `vision_figure_caption` generation spans with single `gen_span.end()` in `finally:`.
+- **Graceful Partial-Failure Degradation:** Corrupt JSON Redis entries (`{...`), single corrupt crop renders, per-figure `429`/timeout/budget exhaustion, and transient caption DB commit errors all fall back cleanly (leaving `vision_description=NULL` for future retry when LLM fails, indexing `nearby_caption` text with `vision_described=False`, and completing the index `ready`).
+- **Iframe-Safe Authenticated Media Lifecycle:** `fetchFigureBlobUrl` fetches with `Authorization: Bearer`, `FigurePreview` manages `AbortController` abort + `URL.revokeObjectURL` cleanup, resets `lightboxOpen` on prop change, handles `onError` on both `<img>` tags, wraps status badges in shared `Tooltip`, and renders the lightbox via `createPortal(..., document.body)` with capture-phase `Escape` dismissal.
+
+### 4. Exact CLI Commands to Verify
+```bash
+uv run alembic upgrade head
+uv run pytest tests/unit/test_figure_extractor.py tests/unit/test_vision_captioner.py tests/unit/test_figure_api.py tests/unit/test_chunking_schemas.py tests/unit/test_analyzer.py tests/unit/test_documents_api.py tests/unit/test_rate_limit.py tests/integration/test_indexing_db.py tests/integration/test_figures_db.py -v
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy .
+uv run pytest -v
+cd frontend && npm run build
+```
+
+### 5. Agent's Critical Reflection & Trade-offs
+- **3-Round Adversarial Review Payoff:** Live Playwright Round 1 caught a real `CRITICAL` CSP bug (`img-src 'self' data:;` blocking `blob:` images) that unit tests could never detect. Round 2 caught a subtle `HIGH` `MissingGreenlet` crash caused by `session.rollback()` expiring ORM attributes even under `expire_on_commit=False`. Round 3 caught a `MEDIUM` pooled DB connection held `idle in transaction` during external Vision calls (fixed via `await session.commit()` right after snapshotting).
+- **Non-Blocking Nits (`LOW`) Logged:** `max_retries=3` × `vision_timeout_seconds=25s` can hold a semaphore slot during sustained outages; `FigurePreview.tsx` badge `Tooltip` can add `align="right"` and clear `blobUrl` inside `onError`; expanded `ProfilerCard.tsx` currently nests figure stats inside the `Pages` tile tooltip.
+- **No Pre-Existing DB Backfill:** Pre-existing seeded Markdown demo documents remain unchanged (zero backfill migration); `scripts/seed_demo.py` exposes `persist_document_figures()` for future PDF demo assets.
+
+### 6. Future Improvements
+- **Seed a Diagram-Rich Demo PDF:** Add a real compact technical schematic PDF demo asset using `persist_document_figures()` so users can test `Figures ON vs OFF` immediately without uploading a file.
+- **Cross-Document Demo Caption Reuse:** Reuse existing non-null `vision_description` rows from `is_demo=True` or same-session documents by `image_sha256` when Redis is cold or disabled.
+- **Per-Model Total Vision Timeout Budget:** Pass a lower `max_retries=1` (or outer per-model deadline) when fallback Vision providers are configured to keep worst-case indexing latency tightly bounded.
