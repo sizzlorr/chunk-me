@@ -219,3 +219,13 @@ def test_m14_preprocessing_options_preserve_default_hash_and_diverge_when_enable
         RecursiveConfig(chunk_size=512, chunk_overlap=64, table_format="key_value")
     )
     assert len({h_base, h_clean, h_dot, h_kv}) == 4
+
+
+def test_m15_include_figures_preserves_default_hash_and_diverges_when_enabled() -> None:
+    """include_figures=False matches pre-M15 hashes; True produces a distinct hash."""
+    base = RecursiveConfig(chunk_size=512, chunk_overlap=64)
+    explicit_false = RecursiveConfig(chunk_size=512, chunk_overlap=64, include_figures=False)
+    enabled = RecursiveConfig(chunk_size=512, chunk_overlap=64, include_figures=True)
+
+    assert compute_config_hash(base) == compute_config_hash(explicit_false)
+    assert compute_config_hash(base) != compute_config_hash(enabled)

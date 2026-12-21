@@ -3,14 +3,17 @@
 import asyncio
 import hashlib
 from dataclasses import dataclass
+from uuid import UUID
 
 from redis.asyncio import Redis
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from chunk_me.core.config import get_settings
 from chunk_me.core.database import create_db_engine, create_session_factory
 from chunk_me.core.logging import configure_logging, get_logger
 from chunk_me.core.redis import create_redis_client
+from chunk_me.db.figures import persist_document_figures as _persist_document_figures
 from chunk_me.db.models import Document
 from chunk_me.schemas.chunking import (
     ChunkingConfig,
@@ -18,6 +21,7 @@ from chunk_me.schemas.chunking import (
     ParentChildConfig,
     RecursiveConfig,
 )
+from chunk_me.schemas.documents import FigureDraft
 from chunk_me.services.analyzer import DocumentStructureAnalyzer
 from chunk_me.services.embeddings import GeminiEmbeddingService
 from chunk_me.services.indexing import IndexingService
@@ -176,6 +180,25 @@ async def _connect_optional_redis(redis_url: str) -> Redis | None:
     except Exception:
         await client.aclose()
         return None
+
+
+async def persist_document_figures(
+    session: AsyncSession,
+    *,
+    document_id: UUID,
+    figures: list[FigureDraft],
+    document: Document | None = None,
+) -> int:
+    """Persist extracted ``DocumentFigure`` rows when seeding fresh PDF demo documents."""
+    inserted = await _persist_document_figures(
+        session,
+        document_id=document_id,
+        figures=figures,
+        document=document,
+    )
+    if inserted > 0 or document is not None:
+        await session.commit()
+    return inserted
 
 
 async def seed_demo_documents() -> None:

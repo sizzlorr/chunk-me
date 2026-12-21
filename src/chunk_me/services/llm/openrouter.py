@@ -1,6 +1,7 @@
 """OpenRouter streaming LLM provider backed by ``openai.AsyncOpenAI``."""
 
 import asyncio
+import base64
 import json
 import re
 from collections.abc import AsyncIterator
@@ -18,6 +19,7 @@ from chunk_me.services.llm.base import (
     LLMResult,
     LLMStreamEvent,
     MissingLLMApiKeyError,
+    VisionResult,
 )
 from chunk_me.services.llm.catalog import get_model_spec
 
@@ -369,6 +371,72 @@ class OpenRouterProvider:
             ) from exc
 
         raise LLMProviderError("OpenRouter structured generation failed without a result.")
+
+    async def generate_from_image(
+        self,
+        *,
+        image_bytes: bytes,
+        media_type: str,
+        prompt: str,
+        system_prompt: str,
+        model: str | None = None,
+        temperature: float = 0.0,
+        max_tokens: int = 512,
+        timeout_seconds: float | None = None,
+    ) -> VisionResult:
+        """Describe an image via OpenRouter base64 ``image_url`` data URI."""
+        target_model = model or "openai/gpt-4.1-mini"
+        attempt_timeout = timeout_seconds if timeout_seconds is not None else self._timeout_seconds
+        client = self._get_client()
+        encoded = base64.b64encode(image_bytes).decode("ascii")
+        data_uri = f"data:{media_type};base64,{encoded}"
+        messages: list[ChatCompletionMessageParam] = [
+            {"role": "system", "content": system_prompt},
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": prompt},
+                    {"type": "image_url", "image_url": {"url": data_uri}},
+                ],
+            },
+        ]
+        try:
+            completion: openai.types.chat.ChatCompletion | None = None
+            async for attempt in AsyncRetrying(
+                retry=retry_if_exception(_is_retryable_error),
+                stop=stop_after_attempt(self._max_retries),
+                wait=wait_exponential_jitter(initial=0.5, max=4.0),
+                reraise=True,
+            ):
+                with attempt:
+                    async with asyncio.timeout(attempt_timeout):
+                        completion = await client.chat.completions.create(
+                            model=target_model,
+                            messages=messages,
+                            temperature=_resolve_temperature(target_model, temperature),
+                            max_tokens=max_tokens,
+                            extra_body=_build_extra_body(target_model),
+                        )
+        except MissingLLMApiKeyError:
+            raise
+        except Exception as exc:
+            raise LLMProviderError(
+                f"OpenRouter vision generation failed: {_format_openrouter_error(exc)}"
+            ) from exc
+
+        assert completion is not None
+        text = ((completion.choices[0].message.content or "") if completion.choices else "").strip()
+        if not text:
+            raise LLMProviderError("OpenRouter returned an empty vision description.")
+        usage = completion.usage
+        input_tokens = int(usage.prompt_tokens or 0) if usage is not None else 0
+        output_tokens = int(usage.completion_tokens or 0) if usage is not None else 0
+        return VisionResult(
+            text=text,
+            model=target_model,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+        )
 
     async def stream(
         self,

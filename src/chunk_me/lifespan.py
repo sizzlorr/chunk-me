@@ -28,11 +28,13 @@ from chunk_me.services.arena import ArenaService
 from chunk_me.services.embeddings import GeminiEmbeddingService, OpenRouterEmbeddingService
 from chunk_me.services.evaluator import ArenaEvaluator
 from chunk_me.services.indexing import IndexingService
+from chunk_me.services.llm.base import VisionLLMProvider
 from chunk_me.services.llm.gemini import GeminiProvider
 from chunk_me.services.llm.openrouter import OpenRouterProvider
 from chunk_me.services.query_generator import QueryGeneratorService
 from chunk_me.services.reranker import LLMListwiseReranker, RerankerRegistry
 from chunk_me.services.retrieval import HybridRetrievalService
+from chunk_me.services.vision_captioner import VisionCaptioner
 
 
 class LazyCheckpointerInitializer:
@@ -142,10 +144,30 @@ async def app_lifespan(app: FastAPI) -> AsyncIterator[None]:
         judge_model=settings.judge_model,
         timeout_seconds=settings.eval_timeout_seconds,
     )
+    vision_providers: dict[str, VisionLLMProvider] = {}
+    if settings.gemini_api_key is not None and settings.gemini_api_key.get_secret_value().strip():
+        vision_providers["gemini"] = llm_provider
+    if (
+        settings.openrouter_api_key is not None
+        and settings.openrouter_api_key.get_secret_value().strip()
+    ):
+        vision_providers["openrouter"] = openrouter_provider
+    vision_captioner = VisionCaptioner(
+        providers=vision_providers,
+        primary_model=settings.vision_primary_model,
+        fallback_model=settings.vision_fallback_model,
+        redis_client=redis_client,
+        budget_tracker=budget_tracker,
+        observability=observability,
+        concurrency=settings.vision_concurrency,
+        timeout_seconds=settings.vision_timeout_seconds,
+        cache_ttl_seconds=settings.vision_cache_ttl_seconds,
+    )
     indexing_service = IndexingService(
         db_session_factory,
         embedding_provider,
         embedding_providers=embedding_providers,
+        vision_captioner=vision_captioner,
         batch_size=settings.embedding_batch_size,
     )
     retrieval_service = HybridRetrievalService(
@@ -263,6 +285,7 @@ async def app_lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.openrouter_provider = openrouter_provider
     app.state.observability = observability
     app.state.evaluator = evaluator
+    app.state.vision_captioner = vision_captioner
     app.state.indexing_service = indexing_service
     app.state.retrieval_service = retrieval_service
     app.state.arena_service = arena_service

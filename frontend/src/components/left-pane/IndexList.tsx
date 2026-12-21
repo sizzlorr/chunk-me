@@ -253,6 +253,7 @@ export function IndexList({
             submitLabel="Create & Index"
             submitting={addingStrategy}
             hasCleanedText={document.has_cleaned_text ?? false}
+            figureCount={document.figure_count ?? document.features?.figure_count ?? 0}
             providerAvailability={providerAvailability}
             presets={presets}
             authRole={authRole}

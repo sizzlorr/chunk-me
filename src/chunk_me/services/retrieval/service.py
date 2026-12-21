@@ -503,6 +503,11 @@ class HybridRetrievalService:
                     float(row["sparse_score"]) if row["sparse_score"] is not None else None
                 ),
                 rrf_score=float(row["rrf_score"]),
+                metadata_json=(
+                    dict(row["metadata_json"])
+                    if isinstance(row.get("metadata_json"), Mapping)
+                    else {}
+                ),
             )
             for row in rows
         ]
@@ -524,6 +529,7 @@ class HybridRetrievalService:
                 token_count=row.token_count,
                 page_number=row.page_number,
                 section_path=row.section_path,
+                metadata_json=dict(row.metadata_json) if row.metadata_json else {},
             )
             for row in parent_rows
         }

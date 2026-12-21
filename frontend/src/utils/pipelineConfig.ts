@@ -53,6 +53,9 @@ export function formatChunkingAdvancedTags(config: ChunkingConfig): string[] {
   if (config.table_format === "key_value") {
     tags.push("+KV tables");
   }
+  if (config.include_figures) {
+    tags.push("+figures");
+  }
   return tags;
 }
 

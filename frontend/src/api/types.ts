@@ -21,6 +21,7 @@ export interface RecursiveConfig {
   strip_headers_footers?: boolean;
   normalize_dot_leaders?: boolean;
   table_format?: TableFormat;
+  include_figures?: boolean;
 }
 
 export interface ParentChildConfig {
@@ -34,6 +35,7 @@ export interface ParentChildConfig {
   strip_headers_footers?: boolean;
   normalize_dot_leaders?: boolean;
   table_format?: TableFormat;
+  include_figures?: boolean;
 }
 
 export interface SemanticConfig {
@@ -49,6 +51,7 @@ export interface SemanticConfig {
   strip_headers_footers?: boolean;
   normalize_dot_leaders?: boolean;
   table_format?: TableFormat;
+  include_figures?: boolean;
 }
 
 export interface MarkdownConfig {
@@ -63,6 +66,7 @@ export interface MarkdownConfig {
   strip_headers_footers?: boolean;
   normalize_dot_leaders?: boolean;
   table_format?: TableFormat;
+  include_figures?: boolean;
 }
 
 export type ChunkingConfig =
@@ -116,6 +120,8 @@ export interface DocumentFeatures {
   header_footer_samples?: string[];
   dot_leader_line_count?: number;
   dot_leader_char_ratio?: number;
+  figure_count?: number;
+  figure_samples?: string[];
   sample_zones?: string[];
   detected_format: "pdf" | "markdown" | "text";
   sample_excerpts: string[];
@@ -161,6 +167,7 @@ export interface DocumentSummary {
   is_demo: boolean;
   session_id: string | null;
   has_cleaned_text?: boolean;
+  figure_count?: number;
   features: DocumentFeatures | null;
   profiler_thread_id: string | null;
   created_at: string;
@@ -311,6 +318,17 @@ export interface ArenaRetrySideRequest {
   config?: SidePipelineConfig | null;
 }
 
+export interface ChunkMetadata {
+  start_char?: number;
+  end_char?: number;
+  is_figure?: boolean;
+  figure_id?: string;
+  figure_db_id?: string;
+  nearby_caption?: string | null;
+  vision_described?: boolean;
+  [key: string]: unknown;
+}
+
 export interface RetrievedChunk {
   chunk_id: string;
   source_chunk_id: string;
@@ -329,6 +347,7 @@ export interface RetrievedChunk {
   raw_rank: number;
   final_rank: number;
   matched_child_count?: number;
+  metadata_json?: ChunkMetadata;
 }
 
 export interface RetrievalTelemetry {

@@ -105,6 +105,8 @@ class DocumentStructureAnalyzer:
         page_count: int = 1,
         header_footer_blocks_stripped: int = 0,
         header_footer_samples: Sequence[str] | None = None,
+        figure_count: int = 0,
+        figure_samples: Sequence[str] | None = None,
     ) -> DocumentFeatures:
         """Compute structural metrics, late-section skew, and 5-zone stratified excerpts."""
         char_count = len(raw_text)
@@ -135,6 +137,9 @@ class DocumentStructureAnalyzer:
 
         dot_leader_line_count, dot_leader_char_ratio = count_dot_leader_stats(raw_text)
         clean_samples = [str(s).strip() for s in (header_footer_samples or ()) if str(s).strip()][
+            :6
+        ]
+        clean_figure_samples = [str(s).strip() for s in (figure_samples or ()) if str(s).strip()][
             :6
         ]
 
@@ -172,6 +177,8 @@ class DocumentStructureAnalyzer:
             header_footer_samples=clean_samples,
             dot_leader_line_count=dot_leader_line_count,
             dot_leader_char_ratio=dot_leader_char_ratio,
+            figure_count=max(0, figure_count),
+            figure_samples=clean_figure_samples,
             sample_zones=sample_zones,
             sample_excerpts=sample_excerpts,
         )

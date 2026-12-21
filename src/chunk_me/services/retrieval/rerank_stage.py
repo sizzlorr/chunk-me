@@ -58,6 +58,7 @@ def rrf_fallback(hydrated: Sequence[HydratedCandidate], top_k: int) -> list[Retr
             raw_rank=item.raw_rank,
             final_rank=item.raw_rank,
             matched_child_count=item.matched_child_count,
+            metadata_json=dict(item.metadata_json),
         )
         for item in hydrated[:top_k]
     ]
@@ -248,6 +249,7 @@ async def apply_child_rerank_then_hydrate(
                     raw_rank=raw_rank,
                     final_rank=1,
                     matched_child_count=len(group_sorted),
+                    metadata_json=dict(primary.metadata_json),
                 ),
             )
         )
@@ -277,6 +279,7 @@ async def apply_child_rerank_then_hydrate(
                     raw_rank=raw_rank,
                     final_rank=1,
                     matched_child_count=1,
+                    metadata_json=dict(candidate.metadata_json),
                 ),
             )
         )
@@ -399,6 +402,7 @@ async def apply_reranking(
                 raw_rank=candidate.raw_rank,
                 final_rank=len(results) + 1,
                 matched_child_count=candidate.matched_child_count,
+                metadata_json=dict(candidate.metadata_json),
             )
         )
     return RerankOutcome(

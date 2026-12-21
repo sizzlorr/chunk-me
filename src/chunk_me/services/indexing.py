@@ -2,18 +2,19 @@
 
 import asyncio
 from collections.abc import Mapping
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from functools import partial
 from uuid import UUID
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
 
 from chunk_me.core.logging import get_logger
 from chunk_me.core.sanitization import sanitize_fallback_reason
-from chunk_me.db.models import Chunk, Document, DocumentIndex
+from chunk_me.db.models import Chunk, Document, DocumentFigure, DocumentIndex
 from chunk_me.schemas.chunking import ChunkingConfig, ChunkingConfigAdapter, compute_config_hash
 from chunk_me.schemas.documents import PageSpan
 from chunk_me.services.chunkers import (
@@ -27,6 +28,7 @@ from chunk_me.services.table_compressor import (
     compress_markdown_tables,
     normalize_dot_leaders,
 )
+from chunk_me.services.vision_captioner import VisionCaptioner
 
 
 def _apply_contextual_prefix(draft: ChunkDraft, *, filename: str) -> ChunkDraft:
@@ -38,6 +40,22 @@ def _apply_contextual_prefix(draft: ChunkDraft, *, filename: str) -> ChunkDraft:
         parts.append(f"Section: {draft.section_path}")
     enriched = f"[{' | '.join(parts)}]\n{draft.content}"
     return replace(draft, content=enriched, token_count=count_tokens(enriched))
+
+
+@dataclass(frozen=True, slots=True)
+class _FigureSnapshot:
+    """Immutable snapshot of ``DocumentFigure`` fields safe to read across async tasks."""
+
+    id: UUID
+    figure_id: str
+    page_number: int
+    source_type: str
+    image_sha256: str
+    image_bytes: bytes
+    media_type: str
+    nearby_caption: str | None
+    vision_description: str | None
+    vision_model: str | None
 
 
 class DocumentNotFoundError(LookupError):
@@ -92,6 +110,7 @@ class IndexingService:
         embedding_provider: EmbeddingProvider,
         *,
         embedding_providers: Mapping[str, EmbeddingProvider] | None = None,
+        vision_captioner: VisionCaptioner | None = None,
         batch_size: int = 64,
     ) -> None:
         self._session_factory = session_factory
@@ -100,6 +119,7 @@ class IndexingService:
             "gemini": embedding_provider,
             **(dict(embedding_providers) if embedding_providers is not None else {}),
         }
+        self._vision_captioner = vision_captioner
         self._batch_size = max(1, batch_size)
         self._active_tasks: set[asyncio.Task[DocumentIndex | None]] = set()
         self._logger = get_logger(__name__)
@@ -146,6 +166,12 @@ class IndexingService:
             )
             if not has_cleaned:
                 config = config.model_copy(update={"strip_headers_footers": False})
+        if config.include_figures:
+            has_figures = await session.scalar(
+                select(DocumentFigure.id).where(DocumentFigure.document_id == document_id).limit(1)
+            )
+            if has_figures is None:
+                config = config.model_copy(update={"include_figures": False})
         config_hash = compute_config_hash(config)
         stmt = select(DocumentIndex).where(
             DocumentIndex.document_id == document_id,
@@ -265,6 +291,15 @@ class IndexingService:
                     drafts = await chunker.chunk(working_text, page_map=working_page_map)
                 if config.contextual_prefix:
                     drafts = [_apply_contextual_prefix(d, filename=filename) for d in drafts]
+                if config.include_figures:
+                    figure_drafts = await self._build_figure_drafts(
+                        session,
+                        document_id=document_id,
+                        filename=filename,
+                        start_chunk_index=(max((d.chunk_index for d in drafts), default=-1) + 1),
+                        contextual_prefix=config.contextual_prefix,
+                    )
+                    drafts.extend(figure_drafts)
 
                 parent_drafts = [d for d in drafts if d.chunk_level == "parent"]
                 embeddable_drafts = [d for d in drafts if d.chunk_level != "parent"]
@@ -357,6 +392,142 @@ class IndexingService:
         self._active_tasks.add(task)
         task.add_done_callback(self._active_tasks.discard)
         return task
+
+    @staticmethod
+    def _figure_sort_key(fig: DocumentFigure) -> tuple[int, int, str]:
+        suffix = fig.figure_id.rsplit("-", 1)[-1]
+        return (fig.page_number, int(suffix) if suffix.isdigit() else 9999, fig.figure_id)
+
+    async def _persist_figure_caption(
+        self,
+        description: str,
+        model: str,
+        *,
+        figure_db_id: UUID,
+    ) -> None:
+        """Persist a resolved Vision caption in an isolated session."""
+        async with self._session_factory() as caption_session:
+            await caption_session.execute(
+                update(DocumentFigure)
+                .where(DocumentFigure.id == figure_db_id)
+                .values(vision_description=description, vision_model=model)
+            )
+            await caption_session.commit()
+
+    async def _build_figure_drafts(
+        self,
+        session: AsyncSession,
+        *,
+        document_id: UUID,
+        filename: str,
+        start_chunk_index: int,
+        contextual_prefix: bool,
+    ) -> list[ChunkDraft]:
+        figures = list(
+            await session.scalars(
+                select(DocumentFigure).where(DocumentFigure.document_id == document_id)
+            )
+        )
+        if not figures:
+            return []
+        figures.sort(key=self._figure_sort_key)
+
+        snapshots = [
+            _FigureSnapshot(
+                id=fig.id,
+                figure_id=fig.figure_id,
+                page_number=fig.page_number,
+                source_type=fig.source_type,
+                image_sha256=fig.image_sha256,
+                image_bytes=fig.image_bytes,
+                media_type=fig.media_type,
+                nearby_caption=fig.nearby_caption,
+                vision_description=fig.vision_description,
+                vision_model=fig.vision_model,
+            )
+            for fig in figures
+        ]
+
+        # Release the read transaction before awaiting external Vision LLM calls.
+        await session.commit()
+
+        descriptions: dict[UUID, tuple[str | None, bool]] = {
+            snap.id: (
+                (stripped := snap.vision_description.strip()) or None,
+                bool(stripped),
+            )
+            if snap.vision_description is not None
+            else (None, False)
+            for snap in snapshots
+        }
+        if self._vision_captioner is not None:
+            captioner = self._vision_captioner
+
+            async def _caption_one(snap: _FigureSnapshot) -> tuple[UUID, str | None, bool]:
+                res = await captioner.caption_figure(
+                    document_id=str(document_id),
+                    filename=filename,
+                    figure_id=snap.figure_id,
+                    page_number=snap.page_number,
+                    image_sha256=snap.image_sha256,
+                    image_bytes=snap.image_bytes,
+                    media_type=snap.media_type,
+                    nearby_caption=snap.nearby_caption,
+                    existing_description=snap.vision_description,
+                    existing_model=snap.vision_model,
+                    persist_fn=partial(self._persist_figure_caption, figure_db_id=snap.id),
+                )
+                return snap.id, res.vision_description, res.vision_described
+
+            tasks = [asyncio.create_task(_caption_one(snap)) for snap in snapshots]
+            try:
+                for snap_id, desc, described in await asyncio.gather(*tasks):
+                    descriptions[snap_id] = (desc, described)
+            finally:
+                pending = [task for task in tasks if not task.done()]
+                for task in pending:
+                    task.cancel()
+                if pending:
+                    await asyncio.gather(*pending, return_exceptions=True)
+
+        drafts: list[ChunkDraft] = []
+        next_idx = start_chunk_index
+        for snap in snapshots:
+            vision_desc, vision_described = descriptions[snap.id]
+
+            lines = [f"[Figure {snap.figure_id} | Page {snap.page_number}]"]
+            if snap.nearby_caption:
+                lines.append(f"Caption: {snap.nearby_caption}")
+            if vision_desc:
+                lines.append(f"Visual Summary: {vision_desc}")
+            elif not snap.nearby_caption:
+                lines.append(
+                    f"Visual Summary: Embedded {snap.source_type} diagram on page "
+                    f"{snap.page_number}."
+                )
+            content = "\n".join(lines)
+            draft = ChunkDraft(
+                chunk_level="standard",
+                chunk_index=next_idx,
+                content=content,
+                token_count=count_tokens(content),
+                page_number=snap.page_number,
+                section_path=f"Figure {snap.figure_id}",
+                start_char=0,
+                end_char=0,
+                metadata={
+                    "is_figure": True,
+                    "figure_id": snap.figure_id,
+                    "figure_db_id": str(snap.id),
+                    "nearby_caption": snap.nearby_caption,
+                    "vision_described": vision_described,
+                },
+            )
+            if contextual_prefix:
+                draft = _apply_contextual_prefix(draft, filename=filename)
+            drafts.append(draft)
+            next_idx += 1
+        return drafts
 
     async def _persist_parents(
         self,

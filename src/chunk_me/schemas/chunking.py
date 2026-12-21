@@ -21,6 +21,7 @@ class _BaseChunkingConfig(BaseModel):
     strip_headers_footers: bool = False
     normalize_dot_leaders: bool = False
     table_format: TableFormat = "markdown"
+    include_figures: bool = False
 
 
 class RecursiveConfig(_BaseChunkingConfig):
@@ -152,6 +153,8 @@ def compute_config_hash(config: ChunkingConfig) -> str:
         payload.pop("normalize_dot_leaders", None)
     if payload.get("table_format") == "markdown":
         payload.pop("table_format", None)
+    if payload.get("include_figures") is False:
+        payload.pop("include_figures", None)
     if payload.get("strategy") == "markdown":
         if payload.get("repeat_section_header") is False or payload.get("strip_headers") is True:
             payload.pop("repeat_section_header", None)

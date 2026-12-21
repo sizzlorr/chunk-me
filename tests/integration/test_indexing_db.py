@@ -384,3 +384,301 @@ async def test_indexing_service_m14_cleaned_text_dot_leaders_and_kv_tables(
             if row is not None:
                 await session.delete(row)
                 await session.commit()
+
+
+async def test_indexing_service_m15_figure_chunks_retrieval_metadata_and_cascade(
+    pg_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """include_figures=True captions & indexes figures, retrieves metadata_json, and cascades."""
+    from chunk_me.db.models import DocumentFigure
+    from chunk_me.services.llm.base import VisionResult
+    from chunk_me.services.retrieval import HybridRetrievalService
+    from chunk_me.services.vision_captioner import VisionCaptioner
+
+    doc_id = uuid4()
+    fig_db_id = uuid4()
+
+    class _StubVision:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def generate_from_image(
+            self,
+            *,
+            image_bytes: bytes,
+            media_type: str,
+            prompt: str,
+            system_prompt: str,
+            model: str | None = None,
+            temperature: float = 0.0,
+            max_tokens: int = 512,
+            timeout_seconds: float | None = None,
+        ) -> VisionResult:
+            _ = (
+                image_bytes,
+                media_type,
+                prompt,
+                system_prompt,
+                temperature,
+                max_tokens,
+                timeout_seconds,
+            )
+            self.calls += 1
+            return VisionResult(
+                text="Pin GP0 connects directly to UART0_TX transceiver.",
+                model=model or "gemini-3.5-flash-lite",
+                input_tokens=150,
+                output_tokens=20,
+            )
+
+    vision_stub = _StubVision()
+    captioner = VisionCaptioner(providers={"gemini": vision_stub})
+    embedder = _Deterministic768Provider()
+    service = IndexingService(
+        pg_session_factory,
+        embedder,
+        vision_captioner=captioner,
+        batch_size=8,
+    )
+
+    async with pg_session_factory() as session:
+        session.add(
+            Document(
+                id=doc_id,
+                session_id="integration-m15-fig",
+                is_demo=False,
+                filename="wiring-manual.pdf",
+                content_type="application/pdf",
+                byte_size=128,
+                sha256="1" * 64,
+                raw_text="See Figure 1 for UART wiring schematic.",
+                page_map=[{"page_number": 1, "start_char": 0, "end_char": 39}],
+                features={"figure_count": 1},
+            )
+        )
+        await session.flush()
+        session.add(
+            DocumentFigure(
+                id=fig_db_id,
+                document_id=doc_id,
+                figure_id="FIG-1-1",
+                page_number=1,
+                source_type="vector",
+                image_sha256="2" * 64,
+                media_type="image/jpeg",
+                image_bytes=b"\xff\xd8\xff\xe0fake-jpeg",
+                width=240,
+                height=180,
+                nearby_caption="Figure 1: UART wiring schematic",
+            )
+        )
+        await session.commit()
+
+    try:
+        base_idx = await service.index_document(
+            document_id=doc_id,
+            config=RecursiveConfig(chunk_size=256, chunk_overlap=32, include_figures=False),
+        )
+        fig_idx = await service.index_document(
+            document_id=doc_id,
+            config=RecursiveConfig(chunk_size=256, chunk_overlap=32, include_figures=True),
+        )
+        assert base_idx.id != fig_idx.id
+        assert vision_stub.calls == 1
+
+        async with pg_session_factory() as session:
+            persisted_fig = await session.get(DocumentFigure, fig_db_id)
+            assert persisted_fig is not None
+            assert persisted_fig.vision_description is not None
+            assert "UART0_TX" in persisted_fig.vision_description
+
+            retrieval = HybridRetrievalService(embedding_provider=embedder)
+            res = await retrieval.retrieve(
+                session,
+                document_id=doc_id,
+                index_id=fig_idx.id,
+                query="UART0_TX transceiver wiring",
+                top_k=5,
+                use_reranker=False,
+                session_id="integration-m15-fig",
+            )
+            fig_hits = [c for c in res.chunks if c.metadata_json.get("is_figure") is True]
+            assert len(fig_hits) == 1
+            assert fig_hits[0].metadata_json["figure_id"] == "FIG-1-1"
+            assert fig_hits[0].metadata_json["vision_described"] is True
+
+        # Re-indexing another strategy with include_figures=True reuses DB caption ($0 LLM)
+        second_fig_idx = await service.index_document(
+            document_id=doc_id,
+            config=RecursiveConfig(chunk_size=128, chunk_overlap=16, include_figures=True),
+        )
+        assert second_fig_idx.status == "ready"
+        assert vision_stub.calls == 1
+
+        # Deleting the document cascades document_figures
+        async with pg_session_factory() as session:
+            doc_row = await session.get(Document, doc_id)
+            assert doc_row is not None
+            await session.delete(doc_row)
+            await session.commit()
+
+        async with pg_session_factory() as session:
+            assert await session.get(DocumentFigure, fig_db_id) is None
+    finally:
+        async with pg_session_factory() as session:
+            doc_row = await session.get(Document, doc_id)
+            if doc_row is not None:
+                await session.delete(doc_row)
+                await session.commit()
+
+
+async def test_indexing_service_m15_clamps_zero_figures_and_handles_partial_vision_failure(
+    pg_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """include_figures clamps to False when 0 figures exist; partial Vision errors finish ready."""
+    from chunk_me.db.models import DocumentFigure
+    from chunk_me.services.llm.base import LLMProviderError, VisionResult
+    from chunk_me.services.vision_captioner import VisionCaptioner
+
+    no_fig_doc_id = uuid4()
+    partial_doc_id = uuid4()
+    fig1_id = uuid4()
+    fig2_id = uuid4()
+
+    class _PartialVision:
+        async def generate_from_image(
+            self,
+            *,
+            image_bytes: bytes,
+            media_type: str,
+            prompt: str,
+            system_prompt: str,
+            model: str | None = None,
+            temperature: float = 0.0,
+            max_tokens: int = 512,
+            timeout_seconds: float | None = None,
+        ) -> VisionResult:
+            _ = (media_type, prompt, system_prompt, temperature, max_tokens, timeout_seconds)
+            if image_bytes == b"fig-2-fail":
+                raise LLMProviderError("429 RESOURCE_EXHAUSTED")
+            return VisionResult(
+                text="Clock tree oscillator feeds PLL block.",
+                model=model or "gemini-3.5-flash-lite",
+                input_tokens=100,
+                output_tokens=15,
+            )
+
+    embedder = _Deterministic768Provider()
+    service = IndexingService(
+        pg_session_factory,
+        embedder,
+        vision_captioner=VisionCaptioner(providers={"gemini": _PartialVision()}),
+        batch_size=8,
+    )
+
+    async with pg_session_factory() as session:
+        session.add(
+            Document(
+                id=no_fig_doc_id,
+                session_id="integration-m15-clamp",
+                is_demo=False,
+                filename="text-only.md",
+                content_type="text/markdown",
+                byte_size=32,
+                sha256="3" * 64,
+                raw_text="# Plain doc\n\nNo diagrams here.",
+                page_map=[],
+            )
+        )
+        session.add(
+            Document(
+                id=partial_doc_id,
+                session_id="integration-m15-partial",
+                is_demo=False,
+                filename="partial.pdf",
+                content_type="application/pdf",
+                byte_size=64,
+                sha256="4" * 64,
+                raw_text="Manual covering clock tree and bus matrix.",
+                page_map=[{"page_number": 1, "start_char": 0, "end_char": 42}],
+                features={"figure_count": 2},
+            )
+        )
+        await session.flush()
+        session.add_all(
+            [
+                DocumentFigure(
+                    id=fig1_id,
+                    document_id=partial_doc_id,
+                    figure_id="FIG-1-1",
+                    page_number=1,
+                    source_type="vector",
+                    image_sha256="5" * 64,
+                    media_type="image/jpeg",
+                    image_bytes=b"fig-1-ok",
+                    width=200,
+                    height=150,
+                    nearby_caption="Figure 1: Clock tree",
+                ),
+                DocumentFigure(
+                    id=fig2_id,
+                    document_id=partial_doc_id,
+                    figure_id="FIG-1-2",
+                    page_number=1,
+                    source_type="vector",
+                    image_sha256="6" * 64,
+                    media_type="image/jpeg",
+                    image_bytes=b"fig-2-fail",
+                    width=200,
+                    height=150,
+                    nearby_caption="Figure 2: Bus matrix",
+                ),
+            ]
+        )
+        await session.commit()
+
+    try:
+        async with pg_session_factory() as session:
+            clamped_idx, _ = await service.get_or_create_index(
+                session,
+                document_id=no_fig_doc_id,
+                config=RecursiveConfig(include_figures=True),
+            )
+            base_idx, _ = await service.get_or_create_index(
+                session,
+                document_id=no_fig_doc_id,
+                config=RecursiveConfig(include_figures=False),
+            )
+            assert clamped_idx.id == base_idx.id
+            assert clamped_idx.config["include_figures"] is False
+            await session.commit()
+
+        partial_idx = await service.index_document(
+            document_id=partial_doc_id,
+            config=RecursiveConfig(chunk_size=256, chunk_overlap=32, include_figures=True),
+        )
+        assert partial_idx.status == "ready"
+
+        async with pg_session_factory() as session:
+            db_fig1 = await session.get(DocumentFigure, fig1_id)
+            db_fig2 = await session.get(DocumentFigure, fig2_id)
+            assert db_fig1 is not None and db_fig1.vision_description is not None
+            assert db_fig2 is not None and db_fig2.vision_description is None
+            chunks = list(
+                await session.scalars(select(Chunk).where(Chunk.index_id == partial_idx.id))
+            )
+            fig_chunks = {
+                c.metadata_json["figure_id"]: c
+                for c in chunks
+                if c.metadata_json.get("is_figure") is True
+            }
+            assert fig_chunks["FIG-1-1"].metadata_json["vision_described"] is True
+            assert fig_chunks["FIG-1-2"].metadata_json["vision_described"] is False
+            assert "Figure 2: Bus matrix" in fig_chunks["FIG-1-2"].content
+    finally:
+        async with pg_session_factory() as session:
+            for target_id in (no_fig_doc_id, partial_doc_id):
+                row = await session.get(Document, target_id)
+                if row is not None:
+                    await session.delete(row)
+            await session.commit()

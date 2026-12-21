@@ -47,6 +47,7 @@ SELECT
     c.token_count AS token_count,
     c.page_number AS page_number,
     c.section_path AS section_path,
+    c.metadata_json AS metadata_json,
     d.dense_score AS dense_score,
     CAST(NULL AS double precision) AS sparse_score,
     (CAST(:dense_weight AS double precision) / (:rrf_k + d.dense_rank)) AS rrf_score
@@ -131,6 +132,7 @@ SELECT
     c.token_count AS token_count,
     c.page_number AS page_number,
     c.section_path AS section_path,
+    c.metadata_json AS metadata_json,
     CAST(NULL AS double precision) AS dense_score,
     s.sparse_score AS sparse_score,
     (CAST(:sparse_weight AS double precision) / (:rrf_k + s.sparse_rank)) AS rrf_score
@@ -240,6 +242,7 @@ SELECT
     c.token_count AS token_count,
     c.page_number AS page_number,
     c.section_path AS section_path,
+    c.metadata_json AS metadata_json,
     f.dense_score AS dense_score,
     f.sparse_score AS sparse_score,
     f.rrf_score AS rrf_score

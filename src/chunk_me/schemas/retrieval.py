@@ -1,6 +1,6 @@
 """Pydantic schemas for hybrid retrieval requests, chunks, and telemetry."""
 
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -80,6 +80,7 @@ class RetrievedChunk(BaseModel):
     raw_rank: int = Field(ge=1)
     final_rank: int = Field(ge=1)
     matched_child_count: int = Field(default=1, ge=1)
+    metadata_json: dict[str, Any] = Field(default_factory=dict)
 
 
 class RetrievalTelemetry(BaseModel):

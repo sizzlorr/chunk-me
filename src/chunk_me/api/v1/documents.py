@@ -26,6 +26,7 @@ from chunk_me.core.database import get_db_session
 from chunk_me.core.rate_limit import require_ip_rate_limit, require_session_rate_limit
 from chunk_me.core.sanitization import sanitize_fallback_reason
 from chunk_me.core.security import get_app_settings, get_current_session
+from chunk_me.db.figures import load_accessible_figure, persist_document_figures
 from chunk_me.db.models import Document, DocumentIndex
 from chunk_me.schemas.auth import SessionClaims
 from chunk_me.schemas.documents import DocumentSummary, IndexJobStatus
@@ -284,6 +285,14 @@ async def upload_document(
     db.add(doc)
     await db.flush()
 
+    if parsed.figures:
+        await persist_document_figures(
+            db,
+            document_id=doc.id,
+            figures=parsed.figures,
+        )
+
+    figure_samples = [fig.nearby_caption for fig in parsed.figures if fig.nearby_caption][:6]
     thread_id, features, recommendation = await profiler_agent.start_profile(
         document_id=doc.id,
         filename=parsed.filename,
@@ -292,6 +301,8 @@ async def upload_document(
         raw_text=parsed.raw_text,
         header_footer_blocks_stripped=parsed.header_footer_blocks_stripped,
         header_footer_samples=parsed.header_footer_samples,
+        figure_count=parsed.figure_count,
+        figure_samples=figure_samples,
     )
     doc.features = features.model_dump(mode="json")
     doc.profiler_thread_id = thread_id
@@ -306,6 +317,7 @@ async def upload_document(
         is_demo=doc.is_demo,
         session_id=doc.session_id,
         has_cleaned_text=doc.has_cleaned_text,
+        figure_count=doc.figure_count,
         features=doc.features,
         profiler_thread_id=doc.profiler_thread_id,
         created_at=doc.created_at,
@@ -442,3 +454,29 @@ async def suggest_document_questions(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=sanitize_fallback_reason(exc),
         ) from exc
+
+
+@router.get("/{document_id}/figures/{figure_id}/image")
+async def get_document_figure_image(
+    document_id: UUID,
+    figure_id: str,
+    session: SessionClaims = Depends(get_current_session),
+    db: AsyncSession = Depends(get_db_session),
+) -> Response:
+    """Serve an extracted PDF figure thumbnail scoped to demo or owning session."""
+    figure = await load_accessible_figure(
+        db,
+        document_id=document_id,
+        figure_id=figure_id,
+        session_id=session.session_id,
+    )
+    if figure is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Figure {figure_id} was not found for document {document_id}.",
+        )
+    return Response(
+        content=figure.image_bytes,
+        media_type=figure.media_type,
+        headers={"Cache-Control": "private, max-age=3600"},
+    )

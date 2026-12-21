@@ -13,6 +13,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -57,11 +58,58 @@ class Document(TimestampMixin, Base):
         cascade="all, delete-orphan",
         passive_deletes=True,
     )
+    figures: Mapped[list["DocumentFigure"]] = relationship(
+        back_populates="document",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
 
     @property
     def has_cleaned_text(self) -> bool:
         """Return ``True`` when spatial header/footer cleanup produced cleaned Markdown."""
         return bool(self.cleaned_raw_text)
+
+    @property
+    def figure_count(self) -> int:
+        """Return extracted figure count from stored ``features`` without lazy-loading bytes."""
+        if not self.features:
+            return 0
+        raw = self.features.get("figure_count")
+        return int(raw) if isinstance(raw, int) and not isinstance(raw, bool) and raw >= 0 else 0
+
+
+class DocumentFigure(TimestampMixin, Base):
+    """Extracted PDF figure thumbnail and lazily cached multimodal Vision caption."""
+
+    __tablename__ = "document_figures"
+    __table_args__ = (
+        UniqueConstraint("document_id", "figure_id", name="uq_document_figures_doc_figure_id"),
+        CheckConstraint(
+            "source_type IN ('raster', 'vector')",
+            name="source_type_valid",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
+    document_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("documents.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    figure_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    page_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    source_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    image_sha256: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    media_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    image_bytes: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    width: Mapped[int] = mapped_column(Integer, nullable=False)
+    height: Mapped[int] = mapped_column(Integer, nullable=False)
+    nearby_caption: Mapped[str | None] = mapped_column(Text, nullable=True)
+    vision_description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    vision_model: Mapped[str | None] = mapped_column(String(128), nullable=True)
+
+    document: Mapped["Document"] = relationship(back_populates="figures")
 
 
 class DocumentIndex(TimestampMixin, Base):

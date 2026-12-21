@@ -9,7 +9,8 @@ import pymupdf
 import pymupdf4llm
 
 from chunk_me.core.logging import get_logger
-from chunk_me.schemas.documents import PageSpan, ParseResult
+from chunk_me.schemas.documents import FigureDraft, PageSpan, ParseResult
+from chunk_me.services.figure_extractor import extract_pdf_figures
 from chunk_me.services.pdf_spatial import (
     SpatialCleanupResult,
     assemble_pdf_pages,
@@ -110,13 +111,14 @@ def _parse_pdf_sync(
     content: bytes,
     *,
     max_pages: int = 250,
-) -> tuple[str, list[PageSpan], int, SpatialCleanupResult]:
-    """Extract normalized per-page Markdown, page offsets, and optional spatial cleanup."""
+) -> tuple[str, list[PageSpan], int, SpatialCleanupResult, list[FigureDraft]]:
+    """Extract normalized per-page Markdown, page offsets, spatial cleanup, and figures."""
     try:
         doc: Any = cast(Any, pymupdf).open(stream=content, filetype="pdf")
     except Exception as exc:
         raise UnparseableDocumentError(f"Could not open PDF document: {exc}") from exc
 
+    figures: list[FigureDraft] = []
     try:
         page_count = int(doc.page_count)
         if page_count <= 0:
@@ -132,6 +134,11 @@ def _parse_pdf_sync(
             use_ocr=False,
             show_progress=False,
         )
+        try:
+            figures = extract_pdf_figures(doc)
+        except Exception as exc:
+            _logger.warning("pdf_figure_extraction_skipped", error=str(exc))
+            figures = []
     except DocumentParseError:
         raise
     except Exception as exc:
@@ -154,7 +161,7 @@ def _parse_pdf_sync(
             header_footer_samples=[],
         )
 
-    return joined, page_map, page_count, spatial
+    return joined, page_map, page_count, spatial, figures
 
 
 class DocumentParser:
@@ -204,11 +211,12 @@ class DocumentParser:
         cleaned_page_map: list[PageSpan] | None = None
         header_footer_blocks_stripped = 0
         header_footer_samples: list[str] = []
+        figures: list[FigureDraft] = []
 
         if extension == ".pdf":
             try:
                 async with asyncio.timeout(self._parse_timeout_seconds):
-                    raw_text, page_map, page_count, spatial = await asyncio.to_thread(
+                    raw_text, page_map, page_count, spatial, figures = await asyncio.to_thread(
                         _parse_pdf_sync,
                         content,
                         max_pages=self._max_pages,
@@ -244,4 +252,6 @@ class DocumentParser:
             page_count=page_count,
             header_footer_blocks_stripped=header_footer_blocks_stripped,
             header_footer_samples=header_footer_samples,
+            figures=figures,
+            figure_count=len(figures),
         )

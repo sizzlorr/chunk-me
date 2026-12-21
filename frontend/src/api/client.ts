@@ -361,4 +361,28 @@ export const apiClient = {
       method: "DELETE",
     });
   },
+
+  async fetchFigureBlobUrl(
+    documentId: string,
+    figureId: string,
+    signal?: AbortSignal
+  ): Promise<string> {
+    const auth = loadStoredAuth();
+    const headers = new Headers();
+    if (auth) {
+      headers.set("Authorization", `Bearer ${auth.token}`);
+    }
+    const response = await fetch(
+      `/api/v1/documents/${encodeURIComponent(documentId)}/figures/${encodeURIComponent(figureId)}/image`,
+      { headers, signal }
+    );
+    if (!response.ok) {
+      if (response.status === 401 && auth && unauthorizedHandler) {
+        unauthorizedHandler();
+      }
+      throw new ApiError(response.status, await parseErrorDetail(response));
+    }
+    const blob = await response.blob();
+    return URL.createObjectURL(blob);
+  },
 };
