@@ -29,6 +29,7 @@ interface StrategyFormProps {
   submitLabel: string;
   submitting: boolean;
   hasCleanedText?: boolean;
+  figureCount?: number;
   providerAvailability?: EmbeddingProviderAvailability;
   presets?: ConfigPreset[];
   authRole?: SessionRole;
@@ -43,6 +44,7 @@ export function StrategyForm({
   submitLabel,
   submitting,
   hasCleanedText = false,
+  figureCount = 0,
   providerAvailability = { gemini: true, openrouter: true },
   presets = [],
   authRole = "demo",
@@ -57,6 +59,7 @@ export function StrategyForm({
     strip_headers_footers: hasCleanedText ? (initialConfig.strip_headers_footers ?? false) : false,
     normalize_dot_leaders: initialConfig.normalize_dot_leaders ?? false,
     table_format: initialConfig.table_format ?? "markdown",
+    include_figures: figureCount > 0 ? (initialConfig.include_figures ?? false) : false,
   }));
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [separatorsText, setSeparatorsText] = useState(() =>
@@ -75,6 +78,7 @@ export function StrategyForm({
       strip_headers_footers: hasCleanedText ? (initialConfig.strip_headers_footers ?? false) : false,
       normalize_dot_leaders: initialConfig.normalize_dot_leaders ?? false,
       table_format: initialConfig.table_format ?? "markdown",
+      include_figures: figureCount > 0 ? (initialConfig.include_figures ?? false) : false,
     });
     if (initialConfig.strategy === "recursive") {
       setSeparatorsText(JSON.stringify(initialConfig.separators));
@@ -83,7 +87,7 @@ export function StrategyForm({
     }
     setSeparatorsError(null);
     setError(null);
-  }, [hasCleanedText, initialConfig, initialName]);
+  }, [figureCount, hasCleanedText, initialConfig, initialName]);
 
   function handleApplyPreset(preset: ConfigPreset) {
     if (preset.kind !== "chunking") {
@@ -111,6 +115,7 @@ export function StrategyForm({
         : false,
       normalize_dot_leaders: presetConfig.normalize_dot_leaders ?? false,
       table_format: presetConfig.table_format ?? "markdown",
+      include_figures: figureCount > 0 ? (presetConfig.include_figures ?? false) : false,
     };
     setConfig(nextConfig);
     setStrategyName(preset.name.slice(0, 120));
@@ -131,6 +136,7 @@ export function StrategyForm({
     const activeStripHeaders = hasCleanedText ? (config.strip_headers_footers ?? false) : false;
     const activeNormalizeDotLeaders = config.normalize_dot_leaders ?? false;
     const activeTableFormat = config.table_format ?? "markdown";
+    const activeIncludeFigures = figureCount > 0 ? (config.include_figures ?? false) : false;
     const baseNext =
       nextStrategy === initialConfig.strategy
         ? initialConfig
@@ -147,6 +153,7 @@ export function StrategyForm({
       strip_headers_footers: activeStripHeaders,
       normalize_dot_leaders: activeNormalizeDotLeaders,
       table_format: activeTableFormat,
+      include_figures: activeIncludeFigures,
     });
     setError(null);
   }
@@ -232,7 +239,12 @@ export function StrategyForm({
       </div>
 
       <StrategySpecificFields config={config} onChange={setConfig} />
-      <PreprocessingFields config={config} hasCleanedText={hasCleanedText} onChange={setConfig} />
+      <PreprocessingFields
+        config={config}
+        hasCleanedText={hasCleanedText}
+        figureCount={figureCount}
+        onChange={setConfig}
+      />
       <StrategyAdvancedFields
         config={config}
         showAdvanced={showAdvanced}

@@ -75,6 +75,21 @@ def _apply_m14_calibration(
         if "key-value" not in existing_lower and "table_format" not in existing_lower:
             notes.append("Enabled Key-Value table compression for dense Markdown/pipe tables.")
 
+    has_captioned_figure = bool(features.figure_samples)
+    if features.figure_count > 0 and (has_captioned_figure or features.figure_count >= 2):
+        m14_updates["include_figures"] = True
+        factors.append(f"Extracted PDF diagrams ({features.figure_count} figures)")
+        if "include_figures" not in existing_lower and "figure" not in existing_lower:
+            notes.append(
+                f"Enabled include_figures ({features.figure_count} detected diagrams for Vision "
+                "captioning)."
+            )
+    elif features.figure_count == 0 and (
+        config.include_figures
+        or (alternative_config is not None and alternative_config.include_figures)
+    ):
+        m14_updates["include_figures"] = False
+
     if m14_updates:
         config = config.model_copy(update=m14_updates)
         if alternative_config is not None:
@@ -222,7 +237,7 @@ def calibrate_recommendation(
     if not factors:
         factors.append("Uniform low-variance document structure")
 
-    # 3. Deterministic M14 PDF preprocessing & KV table opt-in recommendations.
+    # 3. Deterministic M14/M15 PDF preprocessing & figure opt-in recommendations.
     config, alternative_config, reasoning = _apply_m14_calibration(
         config,
         alternative_config,
@@ -230,6 +245,12 @@ def calibrate_recommendation(
         recommendation.reasoning,
         factors,
     )
+    if features.figure_count > 0 and config.include_figures:
+        warnings.append(
+            f"Detected {features.figure_count} PDF figure(s): indexing with Vision AI uses "
+            "multimodal API quota and daily budget (captions are cached by SHA-256 across "
+            "re-indexes; click Clean Baseline to skip figures)."
+        )
 
     calibrated_conf = round(max(0.45, min(0.88, calibrated_conf)), 2)
     confidence_tier: ConfidenceTier = (

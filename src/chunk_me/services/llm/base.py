@@ -49,6 +49,34 @@ class LLMResult[T: BaseModel]:
     output_tokens: int = 0
 
 
+@dataclass(frozen=True, slots=True)
+class VisionResult:
+    """Text description and token metadata returned by ``generate_from_image``."""
+
+    text: str
+    model: str
+    input_tokens: int = 0
+    output_tokens: int = 0
+
+
+class VisionLLMProvider(Protocol):
+    """Protocol implemented by multimodal LLM providers supporting image captioning."""
+
+    async def generate_from_image(
+        self,
+        *,
+        image_bytes: bytes,
+        media_type: str,
+        prompt: str,
+        system_prompt: str,
+        model: str | None = None,
+        temperature: float = 0.0,
+        max_tokens: int = 512,
+    ) -> VisionResult:
+        """Describe an image alongside a grounded prompt and return token usage."""
+        ...
+
+
 class LLMProvider(Protocol):
     """Protocol implemented by structured-output LLM providers."""
 

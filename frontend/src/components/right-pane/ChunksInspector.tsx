@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ActiveCitationPreview, ArenaRunRead, ArenaSide, RetrievedChunk } from "../../api/types";
 import { CopyButton } from "../ui/CopyButton";
 import { Tooltip } from "../ui/Tooltip";
+import { FigurePreview } from "./FigurePreview";
 
 interface ChunksInspectorProps {
   run: ArenaRunRead;
@@ -233,6 +234,15 @@ export function ChunksInspector({ run, highlightedCitation }: ChunksInspectorPro
                       </div>
                     )}
 
+                    {chunk.metadata_json?.is_figure && chunk.metadata_json.figure_id && (
+                      <FigurePreview
+                        documentId={run.document_id}
+                        figureId={chunk.metadata_json.figure_id}
+                        caption={chunk.metadata_json.nearby_caption}
+                        visionDescribed={Boolean(chunk.metadata_json.vision_described)}
+                      />
+                    )}
+
                     <p className="max-h-40 overflow-y-auto whitespace-pre-wrap text-xs leading-relaxed text-slate-300">
                       {chunk.content}
                     </p>
@@ -320,6 +330,16 @@ export function ChunksInspector({ run, highlightedCitation }: ChunksInspectorPro
                           <span className="font-semibold text-indigo-300/80">Matched child:</span>{" "}
                           {chunk.matched_excerpt}
                         </div>
+                      )}
+
+                      {chunk.metadata_json?.is_figure && chunk.metadata_json.figure_id && (
+                        <FigurePreview
+                          documentId={run.document_id}
+                          figureId={chunk.metadata_json.figure_id}
+                          caption={chunk.metadata_json.nearby_caption}
+                          visionDescribed={Boolean(chunk.metadata_json.vision_described)}
+                          compact
+                        />
                       )}
 
                       <p className="max-h-32 overflow-y-auto whitespace-pre-wrap text-xs leading-relaxed text-slate-400">

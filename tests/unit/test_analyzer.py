@@ -447,3 +447,50 @@ def test_calibrate_recommendation_clamps_unsupported_strip_headers_footers() -> 
     assert calibrated.recommended_config.strip_headers_footers is False
     assert calibrated.alternative_config is not None
     assert calibrated.alternative_config.strip_headers_footers is False
+
+
+def test_calibrate_recommendation_enables_or_clamps_include_figures() -> None:
+    """calibrate_recommendation enables include_figures on captioned diagrams and clamps when 0."""
+    analyzer = DocumentStructureAnalyzer()
+    with_fig = analyzer.analyze(
+        raw_text="See Figure 1 for power rails.",
+        filename="schematic.pdf",
+        content_type="application/pdf",
+        page_count=3,
+        figure_count=1,
+        figure_samples=["Figure 1: Power rail schematic"],
+    )
+    rec = calibrate_recommendation(
+        ProfilerRecommendation(
+            recommended_config=RecursiveConfig(include_figures=False),
+            reasoning="Standard technical PDF.",
+            confidence=0.80,
+            confidence_tier="high",
+            used_fallback=False,
+        ),
+        with_fig,
+    )
+    assert rec.recommended_config.include_figures is True
+    assert any("Vision AI quota" in w or "multimodal API quota" in w for w in rec.risk_warnings)
+
+    no_fig = analyzer.analyze(
+        raw_text="Pure prose document.",
+        filename="notes.pdf",
+        content_type="application/pdf",
+        page_count=1,
+        figure_count=0,
+    )
+    clamped = calibrate_recommendation(
+        ProfilerRecommendation(
+            recommended_config=RecursiveConfig(include_figures=True),
+            alternative_config=ParentChildConfig(include_figures=True),
+            reasoning="LLM wrongly turned figures on.",
+            confidence=0.80,
+            confidence_tier="high",
+            used_fallback=False,
+        ),
+        no_fig,
+    )
+    assert clamped.recommended_config.include_figures is False
+    assert clamped.alternative_config is not None
+    assert clamped.alternative_config.include_figures is False

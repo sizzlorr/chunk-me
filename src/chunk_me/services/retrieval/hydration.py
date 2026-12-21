@@ -1,8 +1,8 @@
 """Parent-child hydration and sibling score aggregation helpers."""
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
-from typing import Literal
+from dataclasses import dataclass, field, replace
+from typing import Any, Literal
 from uuid import UUID
 
 from chunk_me.schemas.retrieval import ParentScoreAggregation
@@ -25,6 +25,7 @@ class FusedCandidate:
     dense_score: float | None
     sparse_score: float | None
     rrf_score: float
+    metadata_json: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,6 +38,7 @@ class ParentChunkData:
     token_count: int
     page_number: int | None
     section_path: str | None
+    metadata_json: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,6 +60,7 @@ class HydratedCandidate:
     rrf_score: float
     raw_rank: int
     matched_child_count: int = 1
+    metadata_json: dict[str, Any] = field(default_factory=dict)
 
 
 def _aggregate_parent_score(
@@ -158,6 +161,7 @@ def hydrate_parent_child_candidates(
                     rrf_score=agg_rrf,
                     raw_rank=1,
                     matched_child_count=len(group_sorted),
+                    metadata_json=dict(primary.metadata_json),
                 ),
             )
         )
@@ -183,6 +187,7 @@ def hydrate_parent_child_candidates(
                     rrf_score=candidate.rrf_score,
                     raw_rank=1,
                     matched_child_count=1,
+                    metadata_json=dict(candidate.metadata_json),
                 ),
             )
         )

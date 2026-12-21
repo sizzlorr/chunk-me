@@ -13,7 +13,7 @@ from sqlalchemy.orm import selectinload
 
 from chunk_me.core.logging import get_logger
 from chunk_me.core.sanitization import sanitize_fallback_reason
-from chunk_me.db.models import Chunk, Document, DocumentIndex
+from chunk_me.db.models import Chunk, Document, DocumentFigure, DocumentIndex
 from chunk_me.schemas.chunking import ChunkingConfig, ChunkingConfigAdapter, compute_config_hash
 from chunk_me.schemas.documents import PageSpan
 from chunk_me.services.chunkers import (
@@ -27,6 +27,7 @@ from chunk_me.services.table_compressor import (
     compress_markdown_tables,
     normalize_dot_leaders,
 )
+from chunk_me.services.vision_captioner import VisionCaptioner
 
 
 def _apply_contextual_prefix(draft: ChunkDraft, *, filename: str) -> ChunkDraft:
@@ -92,6 +93,7 @@ class IndexingService:
         embedding_provider: EmbeddingProvider,
         *,
         embedding_providers: Mapping[str, EmbeddingProvider] | None = None,
+        vision_captioner: VisionCaptioner | None = None,
         batch_size: int = 64,
     ) -> None:
         self._session_factory = session_factory
@@ -100,6 +102,7 @@ class IndexingService:
             "gemini": embedding_provider,
             **(dict(embedding_providers) if embedding_providers is not None else {}),
         }
+        self._vision_captioner = vision_captioner
         self._batch_size = max(1, batch_size)
         self._active_tasks: set[asyncio.Task[DocumentIndex | None]] = set()
         self._logger = get_logger(__name__)
@@ -146,6 +149,12 @@ class IndexingService:
             )
             if not has_cleaned:
                 config = config.model_copy(update={"strip_headers_footers": False})
+        if config.include_figures:
+            has_figures = await session.scalar(
+                select(DocumentFigure.id).where(DocumentFigure.document_id == document_id).limit(1)
+            )
+            if has_figures is None:
+                config = config.model_copy(update={"include_figures": False})
         config_hash = compute_config_hash(config)
         stmt = select(DocumentIndex).where(
             DocumentIndex.document_id == document_id,
@@ -265,6 +274,15 @@ class IndexingService:
                     drafts = await chunker.chunk(working_text, page_map=working_page_map)
                 if config.contextual_prefix:
                     drafts = [_apply_contextual_prefix(d, filename=filename) for d in drafts]
+                if config.include_figures:
+                    figure_drafts = await self._build_figure_drafts(
+                        session,
+                        document_id=document_id,
+                        filename=filename,
+                        start_chunk_index=(max((d.chunk_index for d in drafts), default=-1) + 1),
+                        contextual_prefix=config.contextual_prefix,
+                    )
+                    drafts.extend(figure_drafts)
 
                 parent_drafts = [d for d in drafts if d.chunk_level == "parent"]
                 embeddable_drafts = [d for d in drafts if d.chunk_level != "parent"]
@@ -357,6 +375,91 @@ class IndexingService:
         self._active_tasks.add(task)
         task.add_done_callback(self._active_tasks.discard)
         return task
+
+    async def _build_figure_drafts(
+        self,
+        session: AsyncSession,
+        *,
+        document_id: UUID,
+        filename: str,
+        start_chunk_index: int,
+        contextual_prefix: bool,
+    ) -> list[ChunkDraft]:
+        figures = list(
+            await session.scalars(
+                select(DocumentFigure)
+                .where(DocumentFigure.document_id == document_id)
+                .order_by(DocumentFigure.page_number.asc(), DocumentFigure.figure_id.asc())
+            )
+        )
+        if not figures:
+            return []
+
+        drafts: list[ChunkDraft] = []
+        next_idx = start_chunk_index
+        for fig in figures:
+            vision_desc: str | None = fig.vision_description
+            vision_described = bool(vision_desc and vision_desc.strip())
+            if self._vision_captioner is not None:
+
+                async def _persist_caption(
+                    desc: str,
+                    model: str,
+                    *,
+                    _fig: DocumentFigure = fig,
+                ) -> None:
+                    _fig.vision_description = desc
+                    _fig.vision_model = model
+                    await session.commit()
+
+                result = await self._vision_captioner.caption_figure(
+                    document_id=str(document_id),
+                    filename=filename,
+                    figure_id=fig.figure_id,
+                    page_number=fig.page_number,
+                    image_sha256=fig.image_sha256,
+                    image_bytes=fig.image_bytes,
+                    media_type=fig.media_type,
+                    nearby_caption=fig.nearby_caption,
+                    existing_description=fig.vision_description,
+                    existing_model=fig.vision_model,
+                    persist_fn=_persist_caption,
+                )
+                vision_desc = result.vision_description
+                vision_described = result.vision_described
+
+            lines = [f"[Figure {fig.figure_id} | Page {fig.page_number}]"]
+            if fig.nearby_caption:
+                lines.append(f"Caption: {fig.nearby_caption}")
+            if vision_desc:
+                lines.append(f"Visual Summary: {vision_desc}")
+            elif not fig.nearby_caption:
+                lines.append(
+                    f"Visual Summary: Embedded {fig.source_type} diagram on page {fig.page_number}."
+                )
+            content = "\n".join(lines)
+            draft = ChunkDraft(
+                chunk_level="standard",
+                chunk_index=next_idx,
+                content=content,
+                token_count=count_tokens(content),
+                page_number=fig.page_number,
+                section_path=f"Figure {fig.figure_id}",
+                start_char=0,
+                end_char=0,
+                metadata={
+                    "is_figure": True,
+                    "figure_id": fig.figure_id,
+                    "figure_db_id": str(fig.id),
+                    "nearby_caption": fig.nearby_caption,
+                    "vision_described": vision_described,
+                },
+            )
+            if contextual_prefix:
+                draft = _apply_contextual_prefix(draft, filename=filename)
+            drafts.append(draft)
+            next_idx += 1
+        return drafts
 
     async def _persist_parents(
         self,

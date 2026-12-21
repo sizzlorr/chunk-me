@@ -1,0 +1,163 @@
+import { ImageIcon, Loader2, Maximize2, X } from "lucide-react";
+import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
+import { apiClient } from "../../api/client";
+
+interface FigurePreviewProps {
+  documentId: string;
+  figureId: string;
+  caption?: string | null;
+  visionDescribed?: boolean;
+  compact?: boolean;
+}
+
+export function FigurePreview({
+  documentId,
+  figureId,
+  caption,
+  visionDescribed = false,
+  compact = false,
+}: FigurePreviewProps) {
+  const [blobUrl, setBlobUrl] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const [lightboxOpen, setLightboxOpen] = useState(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let createdUrl: string | null = null;
+    setLoading(true);
+    setFailed(false);
+    setBlobUrl(null);
+
+    void apiClient
+      .fetchFigureBlobUrl(documentId, figureId, controller.signal)
+      .then((url) => {
+        if (controller.signal.aborted) {
+          URL.revokeObjectURL(url);
+          return;
+        }
+        createdUrl = url;
+        setBlobUrl(url);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setFailed(true);
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
+      });
+
+    return () => {
+      controller.abort();
+      if (createdUrl) {
+        URL.revokeObjectURL(createdUrl);
+      }
+    };
+  }, [documentId, figureId]);
+
+  useEffect(() => {
+    if (!lightboxOpen) {
+      return;
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        setLightboxOpen(false);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown, true);
+    return () => window.removeEventListener("keydown", handleKeyDown, true);
+  }, [lightboxOpen]);
+
+  return (
+    <div className="rounded-lg border border-indigo-500/25 bg-slate-950/75 p-2">
+      <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px]">
+        <span className="inline-flex items-center gap-1 font-mono font-medium text-indigo-300">
+          <ImageIcon className="h-3 w-3 shrink-0" />
+          {figureId}
+        </span>
+        <span className="rounded bg-slate-800/90 px-1.5 py-0.5 text-[10px] font-medium text-slate-300">
+          {visionDescribed ? "Vision AI" : "Caption only"}
+        </span>
+      </div>
+
+      {loading && (
+        <div className="flex h-24 items-center justify-center gap-1.5 rounded bg-slate-900/70 text-xs text-slate-400">
+          <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-400" />
+          <span>Loading figure preview...</span>
+        </div>
+      )}
+
+      {!loading && failed && (
+        <div className="rounded bg-slate-900/70 px-2.5 py-2 text-[11px] text-slate-400">
+          Figure preview unavailable.
+        </div>
+      )}
+
+      {!loading && !failed && blobUrl && (
+        <button
+          type="button"
+          onClick={() => setLightboxOpen(true)}
+          aria-label={`Zoom ${figureId}${caption ? `: ${caption}` : ""}`}
+          className="group relative block w-full overflow-hidden rounded border border-slate-800 bg-slate-900/80 transition hover:border-indigo-400/60"
+        >
+          <img
+            src={blobUrl}
+            alt={caption ?? `Extracted figure ${figureId}`}
+            className={`mx-auto w-full object-contain ${compact ? "max-h-28" : "max-h-44"}`}
+          />
+          <span className="pointer-events-none absolute bottom-1.5 right-1.5 inline-flex items-center gap-1 rounded bg-slate-950/85 px-1.5 py-0.5 text-[10px] font-medium text-slate-200 opacity-85 transition group-hover:opacity-100">
+            <Maximize2 className="h-2.5 w-2.5" />
+            Zoom
+          </span>
+        </button>
+      )}
+
+      {lightboxOpen &&
+        blobUrl &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Figure ${figureId} preview`}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 p-4 backdrop-blur-sm"
+            onClick={() => setLightboxOpen(false)}
+          >
+            <div
+              className="relative max-h-[90vh] max-w-4xl overflow-auto rounded-xl border border-slate-700 bg-slate-900 p-4 shadow-2xl"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <div className="mb-3 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="font-mono text-xs font-semibold text-indigo-300">
+                    {figureId}
+                  </div>
+                  {caption && (
+                    <p className="mt-0.5 text-xs text-slate-300">{caption}</p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setLightboxOpen(false)}
+                  aria-label="Close figure preview"
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-700 text-slate-300 transition hover:bg-slate-800 hover:text-white"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <img
+                src={blobUrl}
+                alt={caption ?? `Extracted figure ${figureId}`}
+                className="mx-auto max-h-[75vh] w-auto rounded border border-slate-800 bg-slate-950 object-contain"
+              />
+            </div>
+          </div>,
+          document.body
+        )}
+    </div>
+  );
+}

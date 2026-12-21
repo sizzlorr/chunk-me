@@ -109,6 +109,15 @@ export function ProfilerCard({ features, recommendation }: ProfilerCardProps) {
       `Dot-leader bloat: ${dotLeaderLines} line${dotLeaderLines === 1 ? "" : "s"} (${formatCodePercentage(dotLeaderRatio)} of chars).`
     );
   }
+  const figureCount = features.figure_count ?? 0;
+  const figureSamples = features.figure_samples ?? [];
+  if (figureCount > 0) {
+    pagesExtras.push(
+      `Extracted ${figureCount} PDF diagram${figureCount === 1 ? "" : "s"} for optional Vision AI indexing.${
+        figureSamples.length > 0 ? ` Samples: "${figureSamples.slice(0, 2).join('", "')}"` : ""
+      }`
+    );
+  }
 
   const stats: Array<{
     label: string;
@@ -177,6 +186,7 @@ export function ProfilerCard({ features, recommendation }: ProfilerCardProps) {
     `${formatCompactTokens(features.token_count)} tok`,
     `${features.header_count} hdr`,
     `${features.table_line_count} tbl`,
+    ...(figureCount > 0 ? [`${figureCount} fig`] : []),
   ];
 
   return (

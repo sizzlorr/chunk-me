@@ -41,6 +41,8 @@ class DocumentFeatures(BaseModel):
     header_footer_samples: list[str] = Field(default_factory=list)
     dot_leader_line_count: int = Field(default=0, ge=0)
     dot_leader_char_ratio: float = Field(default=0.0, ge=0.0, le=1.0)
+    figure_count: int = Field(default=0, ge=0)
+    figure_samples: list[str] = Field(default_factory=list)
     sample_zones: list[str] = Field(default_factory=list)
     sample_excerpts: list[str] = Field(default_factory=list)
 

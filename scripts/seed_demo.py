@@ -3,21 +3,24 @@
 import asyncio
 import hashlib
 from dataclasses import dataclass
+from uuid import UUID
 
 from redis.asyncio import Redis
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from chunk_me.core.config import get_settings
 from chunk_me.core.database import create_db_engine, create_session_factory
 from chunk_me.core.logging import configure_logging, get_logger
 from chunk_me.core.redis import create_redis_client
-from chunk_me.db.models import Document
+from chunk_me.db.models import Document, DocumentFigure
 from chunk_me.schemas.chunking import (
     ChunkingConfig,
     MarkdownConfig,
     ParentChildConfig,
     RecursiveConfig,
 )
+from chunk_me.schemas.documents import FigureDraft
 from chunk_me.services.analyzer import DocumentStructureAnalyzer
 from chunk_me.services.embeddings import GeminiEmbeddingService
 from chunk_me.services.indexing import IndexingService
@@ -176,6 +179,43 @@ async def _connect_optional_redis(redis_url: str) -> Redis | None:
     except Exception:
         await client.aclose()
         return None
+
+
+async def persist_document_figures(
+    session: AsyncSession,
+    *,
+    document_id: UUID,
+    figures: list[FigureDraft],
+) -> None:
+    """Persist extracted ``DocumentFigure`` rows when seeding fresh PDF demo documents."""
+    if not figures:
+        return
+    existing_ids = set(
+        await session.scalars(
+            select(DocumentFigure.figure_id).where(DocumentFigure.document_id == document_id)
+        )
+    )
+    missing = [fig for fig in figures if fig.figure_id not in existing_ids]
+    if not missing:
+        return
+    session.add_all(
+        [
+            DocumentFigure(
+                document_id=document_id,
+                figure_id=fig.figure_id,
+                page_number=fig.page_number,
+                source_type=fig.source_type,
+                image_sha256=fig.image_sha256,
+                media_type=fig.media_type,
+                image_bytes=fig.image_bytes,
+                width=fig.width,
+                height=fig.height,
+                nearby_caption=fig.nearby_caption,
+            )
+            for fig in missing
+        ]
+    )
+    await session.commit()
 
 
 async def seed_demo_documents() -> None:

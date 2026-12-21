@@ -33,6 +33,7 @@ from chunk_me.services.llm.openrouter import OpenRouterProvider
 from chunk_me.services.query_generator import QueryGeneratorService
 from chunk_me.services.reranker import LLMListwiseReranker, RerankerRegistry
 from chunk_me.services.retrieval import HybridRetrievalService
+from chunk_me.services.vision_captioner import VisionCaptioner
 
 
 class LazyCheckpointerInitializer:
@@ -142,10 +143,22 @@ async def app_lifespan(app: FastAPI) -> AsyncIterator[None]:
         judge_model=settings.judge_model,
         timeout_seconds=settings.eval_timeout_seconds,
     )
+    vision_captioner = VisionCaptioner(
+        providers={"gemini": llm_provider, "openrouter": openrouter_provider},
+        primary_model=settings.vision_primary_model,
+        fallback_model=settings.vision_fallback_model,
+        redis_client=redis_client,
+        budget_tracker=budget_tracker,
+        observability=observability,
+        concurrency=settings.vision_concurrency,
+        timeout_seconds=settings.vision_timeout_seconds,
+        cache_ttl_seconds=settings.vision_cache_ttl_seconds,
+    )
     indexing_service = IndexingService(
         db_session_factory,
         embedding_provider,
         embedding_providers=embedding_providers,
+        vision_captioner=vision_captioner,
         batch_size=settings.embedding_batch_size,
     )
     retrieval_service = HybridRetrievalService(
@@ -263,6 +276,7 @@ async def app_lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.openrouter_provider = openrouter_provider
     app.state.observability = observability
     app.state.evaluator = evaluator
+    app.state.vision_captioner = vision_captioner
     app.state.indexing_service = indexing_service
     app.state.retrieval_service = retrieval_service
     app.state.arena_service = arena_service

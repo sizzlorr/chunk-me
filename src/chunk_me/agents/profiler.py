@@ -49,10 +49,11 @@ _PROFILER_SYSTEM_PROMPT = (
     "3. Multi-section docs: set contextual_prefix=True when page_count >= 4 or header_count >= 3.\n"
     "4. Native Markdown or balanced short PDFs without bold subheading skew: use 'markdown'. Short "
     "uniform docs: use 'recursive'.\n"
-    "5. PDF cleanup & table formatting: set strip_headers_footers=True if "
+    "5. PDF cleanup, tables & figures: set strip_headers_footers=True if "
     "header_footer_blocks_stripped > 0, normalize_dot_leaders=True if "
-    "dot_leader_line_count >= 15 or dot_leader_char_ratio >= 0.05, and "
-    "table_format='key_value' if table_line_count >= 25 or table_ratio >= 0.05.\n"
+    "dot_leader_line_count >= 15 or dot_leader_char_ratio >= 0.05, "
+    "table_format='key_value' if table_line_count >= 25 or table_ratio >= 0.05, and "
+    "include_figures=True if figure_count > 0 with diagrams/captions.\n"
     "6. Calibrate confidence strictly: 0.80-0.88 ONLY for clean, uniform, single-format docs; "
     "0.65-0.79 for multi-page technical PDFs with mixed code/tables/late-section skew; "
     "0.45-0.64 for highly heterogeneous or ambiguous layouts. Include concise risk_warnings "
@@ -72,6 +73,8 @@ class ProfilerState(TypedDict, total=False):
     raw_text: str
     header_footer_blocks_stripped: int
     header_footer_samples: list[str]
+    figure_count: int
+    figure_samples: list[str]
     features: dict[str, Any]
     recommendation: dict[str, Any]
     approved_config: dict[str, Any]
@@ -102,6 +105,7 @@ class _ProfilerLLMOutput(BaseModel):
     strip_headers_footers: bool = False
     normalize_dot_leaders: bool = False
     table_format: Literal["markdown", "key_value"] = "markdown"
+    include_figures: bool = False
     risk_warnings: list[str] = Field(default_factory=list)
 
 
@@ -162,6 +166,7 @@ def _llm_output_to_recommendation(
             "strip_headers_footers": output.strip_headers_footers,
             "normalize_dot_leaders": output.normalize_dot_leaders,
             "table_format": output.table_format,
+            "include_figures": output.include_figures,
         }
     )
 
@@ -241,6 +246,8 @@ class ProfilerAgent:
                 page_count=state["page_count"],
                 header_footer_blocks_stripped=int(state.get("header_footer_blocks_stripped", 0)),
                 header_footer_samples=list(state.get("header_footer_samples") or []),
+                figure_count=int(state.get("figure_count", 0)),
+                figure_samples=list(state.get("figure_samples") or []),
             )
             payload = features.model_dump(mode="json")
             trace.update(output=payload)
@@ -386,6 +393,8 @@ class ProfilerAgent:
         raw_text: str,
         header_footer_blocks_stripped: int = 0,
         header_footer_samples: list[str] | None = None,
+        figure_count: int = 0,
+        figure_samples: list[str] | None = None,
         thread_id: str | None = None,
     ) -> tuple[str, DocumentFeatures, ProfilerRecommendation]:
         """Run structural analysis and AI recommendation, pausing at HITL ``interrupt()``."""
@@ -400,6 +409,8 @@ class ProfilerAgent:
             "raw_text": raw_text,
             "header_footer_blocks_stripped": header_footer_blocks_stripped,
             "header_footer_samples": list(header_footer_samples or []),
+            "figure_count": max(0, figure_count),
+            "figure_samples": list(figure_samples or []),
         }
         result = cast(
             dict[str, Any],

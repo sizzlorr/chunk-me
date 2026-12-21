@@ -18,6 +18,7 @@ const CLEAN_BASELINE_CHUNKING_CONFIG: ChunkingConfig = {
   strip_headers_footers: false,
   normalize_dot_leaders: false,
   table_format: "markdown",
+  include_figures: false,
 };
 
 function formatStrategyLabel(strategy: ChunkingConfig["strategy"]): string {
@@ -124,6 +125,7 @@ export function HitlApprovalCard({
         submitLabel="Approve & Index"
         submitting={approving}
         hasCleanedText={document.has_cleaned_text ?? false}
+        figureCount={document.figure_count ?? document.features?.figure_count ?? 0}
         providerAvailability={providerAvailability}
         presets={presets}
         authRole={authRole}

@@ -116,6 +116,13 @@ class Settings(BaseSettings):
     private_report_ttl_days: int = Field(default=30, ge=1, le=365)
     auto_seed_demo: bool = False
 
+    # PDF Figure Extraction & Multimodal Vision Indexing (Milestone 15)
+    vision_primary_model: str = "gemini-3.5-flash-lite"
+    vision_fallback_model: str = "openai/gpt-4.1-mini"
+    vision_concurrency: int = Field(default=2, ge=1, le=8)
+    vision_timeout_seconds: float = Field(default=25.0, gt=0.0)
+    vision_cache_ttl_seconds: int = Field(default=60 * 60 * 24 * 7, ge=60)
+
     # CORS, Public Origin & Iframe compatibility
     cors_origins: list[str] = Field(
         default_factory=lambda: ["http://localhost:5173", "http://localhost:8000"]
@@ -216,6 +223,14 @@ class Settings(BaseSettings):
         """Validate that the configured LLM listwise reranker belongs to ``MODEL_CATALOG``."""
         if get_model_spec(value) is None:
             raise ValueError(f"Unsupported llm_reranker_model '{value}'.")
+        return value
+
+    @field_validator("vision_primary_model", "vision_fallback_model")
+    @classmethod
+    def validate_vision_model(cls, value: str) -> str:
+        """Validate that configured Vision models belong to ``MODEL_CATALOG``."""
+        if get_model_spec(value) is None:
+            raise ValueError(f"Unsupported vision model '{value}'.")
         return value
 
     @field_validator("database_url")

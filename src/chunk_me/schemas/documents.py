@@ -9,6 +9,43 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from chunk_me.schemas.chunking import ChunkingConfig
 
 IndexStatus = Literal["pending", "running", "ready", "failed"]
+FigureSourceType = Literal["raster", "vector"]
+
+
+class FigureDraft(BaseModel):
+    """Offline-extracted PDF figure thumbnail and metadata ready for DB persistence."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    figure_id: str = Field(min_length=1, max_length=32)
+    page_number: int = Field(ge=1)
+    source_type: FigureSourceType
+    image_sha256: str = Field(min_length=64, max_length=64)
+    media_type: str = Field(min_length=1, max_length=32)
+    image_bytes: bytes
+    width: int = Field(ge=1)
+    height: int = Field(ge=1)
+    nearby_caption: str | None = None
+
+
+class FigureSummary(BaseModel):
+    """Public metadata snapshot for a persisted ``DocumentFigure``."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    document_id: UUID
+    figure_id: str
+    page_number: int
+    source_type: FigureSourceType
+    image_sha256: str
+    media_type: str
+    width: int
+    height: int
+    nearby_caption: str | None = None
+    vision_description: str | None = None
+    vision_model: str | None = None
+    created_at: datetime
 
 
 class PageSpan(BaseModel):
@@ -44,6 +81,8 @@ class ParseResult(BaseModel):
     page_count: int = Field(ge=1)
     header_footer_blocks_stripped: int = Field(default=0, ge=0)
     header_footer_samples: list[str] = Field(default_factory=list)
+    figures: list[FigureDraft] = Field(default_factory=list)
+    figure_count: int = Field(default=0, ge=0)
 
 
 class IndexJobStatus(BaseModel):
@@ -77,6 +116,7 @@ class DocumentSummary(BaseModel):
     is_demo: bool
     session_id: str | None = None
     has_cleaned_text: bool = False
+    figure_count: int = 0
     features: dict[str, object] | None = None
     profiler_thread_id: str | None = None
     created_at: datetime

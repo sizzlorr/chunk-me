@@ -6,14 +6,17 @@ import type { EmbeddingProviderAvailability } from "./validation";
 interface PreprocessingFieldsProps {
   config: ChunkingConfig;
   hasCleanedText: boolean;
+  figureCount: number;
   onChange: (next: ChunkingConfig) => void;
 }
 
 export function PreprocessingFields({
   config,
   hasCleanedText,
+  figureCount,
   onChange,
 }: PreprocessingFieldsProps) {
+  const hasFigures = figureCount > 0;
   return (
     <div className="space-y-1 py-1">
       <label className="flex w-fit cursor-pointer select-none items-center gap-2 text-xs text-slate-300">
@@ -112,6 +115,45 @@ export function PreprocessingFields({
         >
           <span className="cursor-help transition-colors hover:text-white">
             Compress Tables (Key-Value)
+          </span>
+        </Tooltip>
+      </label>
+
+      <label
+        className={`flex w-fit select-none items-center gap-2 text-xs ${
+          hasFigures ? "cursor-pointer text-slate-300" : "cursor-not-allowed text-slate-500"
+        }`}
+      >
+        <input
+          type="checkbox"
+          disabled={!hasFigures}
+          checked={hasFigures ? (config.include_figures ?? false) : false}
+          onChange={(event) =>
+            onChange({
+              ...config,
+              include_figures: event.target.checked,
+            })
+          }
+          className="rounded text-cyan-500 disabled:cursor-not-allowed disabled:opacity-50"
+        />
+        <Tooltip
+          align="left"
+          position="top"
+          focusable={false}
+          content={
+            hasFigures
+              ? `Lazily caption ${figureCount} detected PDF diagram${figureCount === 1 ? "" : "s"} with Vision AI (cached by SHA-256 across re-indexes).`
+              : "No diagrams or figures detected in this document."
+          }
+        >
+          <span
+            className={
+              hasFigures
+                ? "cursor-help transition-colors hover:text-white"
+                : "cursor-help transition-colors hover:text-slate-400"
+            }
+          >
+            Index Figures (Vision AI){hasFigures ? ` (${figureCount})` : ""}
           </span>
         </Tooltip>
       </label>

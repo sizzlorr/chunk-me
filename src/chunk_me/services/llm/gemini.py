@@ -15,6 +15,7 @@ from chunk_me.services.llm.base import (
     LLMResult,
     LLMStreamEvent,
     MissingLLMApiKeyError,
+    VisionResult,
 )
 
 _TRANSIENT_HTTP_CODES = frozenset({429, 500, 502, 503, 504})
@@ -128,6 +129,58 @@ class GeminiProvider:
         return LLMResult(
             parsed=validated,
             raw_text=raw_text,
+            model=target_model,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+        )
+
+    async def generate_from_image(
+        self,
+        *,
+        image_bytes: bytes,
+        media_type: str,
+        prompt: str,
+        system_prompt: str,
+        model: str | None = None,
+        temperature: float = 0.0,
+        max_tokens: int = 512,
+    ) -> VisionResult:
+        """Describe an image via Gemini multimodal ``Part.from_bytes``."""
+        target_model = model or self._default_model
+        client = self._get_client()
+        config = genai_types.GenerateContentConfig(
+            system_instruction=system_prompt,
+            temperature=temperature,
+            max_output_tokens=max_tokens,
+        )
+        image_part = genai_types.Part.from_bytes(data=image_bytes, mime_type=media_type)
+        try:
+            async for attempt in AsyncRetrying(
+                retry=retry_if_exception(_is_retryable_error),
+                stop=stop_after_attempt(self._max_retries),
+                wait=wait_exponential_jitter(initial=0.5, max=6.0),
+                reraise=True,
+            ):
+                with attempt:
+                    async with asyncio.timeout(self._timeout_seconds):
+                        response = await client.aio.models.generate_content(
+                            model=target_model,
+                            contents=[image_part, prompt],
+                            config=config,
+                        )
+        except MissingLLMApiKeyError:
+            raise
+        except Exception as exc:
+            raise LLMProviderError(f"Gemini vision generation failed: {exc}") from exc
+
+        text = (response.text or "").strip()
+        if not text:
+            raise LLMProviderError("Gemini returned an empty vision description.")
+        usage = response.usage_metadata
+        input_tokens = int(usage.prompt_token_count or 0) if usage is not None else 0
+        output_tokens = int(usage.candidates_token_count or 0) if usage is not None else 0
+        return VisionResult(
+            text=text,
             model=target_model,
             input_tokens=input_tokens,
             output_tokens=output_tokens,
