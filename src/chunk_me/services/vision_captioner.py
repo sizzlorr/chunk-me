@@ -88,14 +88,15 @@ class VisionCaptioner:
             if not text:
                 return None
             if text.startswith("{"):
-                with contextlib.suppress(json.JSONDecodeError, ValueError):
+                try:
                     payload = json.loads(text)
-                    if isinstance(payload, dict):
-                        desc = str(payload.get("description") or "").strip()
-                        model = str(payload.get("model") or "").strip() or self._primary_model
-                        if desc:
-                            return desc, model
-                        return None
+                except (json.JSONDecodeError, ValueError):
+                    return None
+                if isinstance(payload, dict):
+                    desc = str(payload.get("description") or "").strip()
+                    model = str(payload.get("model") or "").strip() or self._primary_model
+                    return (desc, model) if desc else None
+                return None
             return text, self._primary_model
         except Exception as exc:
             self._logger.warning("vision_cache_read_failed", error=str(exc))

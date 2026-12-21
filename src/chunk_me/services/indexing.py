@@ -448,11 +448,16 @@ class IndexingService:
             for fig in figures
         ]
 
+        # Release the read transaction before awaiting external Vision LLM calls.
+        await session.commit()
+
         descriptions: dict[UUID, tuple[str | None, bool]] = {
             snap.id: (
-                snap.vision_description,
-                bool(snap.vision_description and snap.vision_description.strip()),
+                (stripped := snap.vision_description.strip()) or None,
+                bool(stripped),
             )
+            if snap.vision_description is not None
+            else (None, False)
             for snap in snapshots
         }
         if self._vision_captioner is not None:

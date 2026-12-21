@@ -289,9 +289,7 @@ def _collect_page_rasters(
         if not kept_any:
             continue
         xref_pages.setdefault(xref, set()).add(page_num)
-        if len(xref_pages[xref]) > _MAX_REPEAT_PAGES:
-            continue
-        if xref not in xref_raw_hash:
+        if xref not in xref_raw_hash and len(xref_pages[xref]) <= _MAX_REPEAT_PAGES:
             try:
                 extracted = doc.extract_image(xref)
                 raw_img_bytes = extracted.get("image") if isinstance(extracted, dict) else None
@@ -429,12 +427,16 @@ def extract_pdf_figures(
         text_blocks = text_blocks_by_page.get(page_num, [])
         seen_hashes_on_page: set[str] = set()
         for cand in candidates_by_page[page_num]:
-            img_bytes, width, height = _render_jpeg_thumbnail(
-                page,
-                cand,
-                max_edge_px=max_edge_px,
-                max_bytes=max_bytes_per_figure,
-            )
+            try:
+                img_bytes, width, height = _render_jpeg_thumbnail(
+                    page,
+                    cand,
+                    max_edge_px=max_edge_px,
+                    max_bytes=max_bytes_per_figure,
+                )
+            except Exception as exc:
+                _logger.debug("figure_render_failed", page_number=page_num, error=str(exc))
+                continue
             if not img_bytes:
                 continue
             digest = hashlib.sha256(img_bytes).hexdigest()
