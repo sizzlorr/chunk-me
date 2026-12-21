@@ -916,3 +916,46 @@ cd frontend && npm run build
 - **Index `config_presets.updated_at`:** Add a composite index on `(is_public DESC, updated_at DESC, id DESC)` in a follow-up migration if preset catalogs grow large.
 - **Advisory Lock for Strict Cap Enforcement:** Wrap the count + insert inside `create_preset` with `pg_advisory_xact_lock` keyed on `session_id` if strict hard caps become necessary.
 - **Container-Query Layout in `PipelineConfigDrawer`:** Switch `Reranker Model` / `Reranker LLM` grids in 3-pane `1440x900` Ablation mode to `@container` queries to prevent select label truncation.
+
+---
+
+## Milestone 20: Codebase Modular Refactoring
+
+### 1. Architectural Decisions & Trade-offs
+- **Strict 18-Target Scope With Zero Behavior Drift:** Decomposed all 18 blueprint-targeted oversized (`>600L`) modules across Phases 20A–20D into focused, acyclic modules `<= 600L` without changing HTTP/SSE contracts, PostgreSQL schemas, Alembic migrations, dependencies, or Baseline-First RAG invariants. Explicitly kept the 9 deferred files untouched (`table_compressor.py`, `api/types.ts`, `ReportConclusionsCard.tsx`, `bench/schemas.py`, `bench/client.py`, `test_results_api.py`, `test_documents_api.py`, `test_hydration.py`, `env_status.py`).
+- **App-Root Placement Over Upward `core/` Imports (Review Round 1):** Initially moved `lifespan.py`, `middleware.py`, and `spa.py` into `core/`, which introduced upward imports from `core/` into `agents/`, `services/*`, and feature `schemas.results` constants. Relocated all three to `src/chunk_me/{lifespan,middleware,spa}.py` alongside `main.py` while keeping `core/sanitization.py` as a pure leaf helper (only `import re`).
+- **Public `RetrievalDefaults` Contract Over Private `getattr` (Review Round 1):** Added a frozen `RetrievalDefaults` dataclass, `DEFAULT_RETRIEVAL_DEFAULTS`, and `HybridRetrievalService.retrieval_defaults()` so `services/arena/tracing.py` reads defaults without touching private `_candidate_multiplier`/`_min_candidates`/`_rerank_pool_multiplier`/`_min_rerank_pool` attributes.
+- **Backward-Compatible Package Barrels & Lazy Entrypoints:** Converted `services/{evaluator,arena,retrieval,analyzer,results}.py` into packages with explicit sorted `__all__` lists (including private symbols imported by tests), kept `main.py` lazy (`__getattr__("app")` with `"app" not in vars(chunk_me.main)` and exact Starlette middleware LIFO order), and preserved all frontend value + `export type` barrel re-exports.
+- **Acyclic Frontend Parser & Ref-Stabilized Hooks:** Broke the `formatParsers <-> aggregate` cycle by returning intermediate `{ runs, explicitSideA, explicitSideB }` payloads finalized in `aggregate.ts`. Preserved `draftText`/`lastParsedKeyRef` in `BatchRunnerPanel.tsx`, `drawerRef` on the outer `<div>` in `PipelineConfigDrawer.tsx`, single `useArenaStream()` ownership in `CenterArenaPane.tsx`, and added `requestSeqRef` stale-response guards and ref-pure `onSelectDocument` updates after review Rounds 1–2.
+
+### 2. File Structure & Data Flow Walkthrough
+- **Specs & Plans:** [spec.md](features/m20-modular-refactoring/spec.md), [plan.md](features/m20-modular-refactoring/plan.md), [milestone-20-modular-refactoring.md](plan/milestone-20-modular-refactoring.md).
+- **Phase 20A — Frontend Results:** `parseResultsJson.ts` -> `parser/{types,failureTaxonomy,formatParsers,aggregate,csvExport}.ts`; `ResultsCharts.tsx` -> `charts/{chartHelpers,SuiteQualityChart,SuiteVerdictChart,SuiteLatencyChart,QuerySuiteHeatmap,StageLatencyChart,QualityCostParetoChart,FailureTaxonomyChart}.tsx`; `ResultsReportPage.tsx` -> `useResultsReportLoader.ts`, `ReportHeaderActions.tsx`, `ReportKpiStrip.tsx`.
+- **Phase 20B — Backend Core, App Shell & Services:** `src/chunk_me/core/sanitization.py` (canonical `sanitize_fallback_reason`, updating `api/v1/documents.py` and `services/indexing.py`); `src/chunk_me/{main,lifespan,middleware,spa}.py`; `services/evaluator/{prompts,citations,evaluator,__init__}.py`; `services/arena/{prompts,tracing,repository,streaming,service,__init__}.py`; `services/retrieval/{sql,hydration,rerank_stage,service,__init__}.py`; `services/analyzer/{code_detection,scanner,calibration,analyzer,__init__}.py`; `services/results/{errors,taxonomy,builder,repository,__init__}.py`.
+- **Phase 20C — Frontend Workbench Panes:** `CenterArenaPane.tsx` -> `useSuggestedQuestions.ts`, `useBatchExecution.ts`, `useArenaConfig.ts`, `useArenaHistory.ts`, `SuggestedQuestionsBar.tsx`, `ArenaHistoryList.tsx`; `PipelineConfigDrawer.tsx` -> `pipeline-config/{FormPrimitives,RetrievalSettingsSection,GenerationSettingsSection,PipelineSettingsPanel,ModeSetupSection}.tsx`; `StrategyForm.tsx` -> `strategy-form/{validation.ts,StrategySpecificFields.tsx,PreprocessingFields.tsx}`; `BatchRunnerPanel.tsx` -> `batch-runner/{batchImport.ts,BatchQueueEditor.tsx,BatchExecutionProgress.tsx}`; `LeftPane.tsx` -> `useLeftPaneDocuments.ts`, `HitlApprovalCard.tsx`.
+- **Phase 20D — Unit Tests:** `tests/unit/{arena,bench,evaluator,reranker}_fixtures.py`, `test_openrouter_provider.py`, `test_langfuse_observability.py`, `test_evaluator_{citations,judge}.py`, `test_arena_{schemas,api,retry_side,streaming,eval_streaming,tracing_spans,tracing_config}.py`, `test_bench_{estimator,sse,runner,client}.py`, `test_llm_reranker.py`, `test_retrieval_rerank_integration.py`.
+
+### 3. Applied Python / AI Engineering Patterns
+- **Dataclass State Over `nonlocal` Closures:** `services/analyzer/scanner.py` encapsulates single-pass line-scanning counters and hotspot buffers in `_ScanState` + `ScanResult`, making `code_detection.py` symbols public and slimming `DocumentStructureAnalyzer.analyze()`.
+- **Strict `mypy --strict` Explicit Re-Exports:** All 5 service package `__init__.py` files and `main.py` expose explicit sorted `__all__` lists (preserving `no_implicit_reexport = true` and `RUF022`). TypeScript barrels separate `export type` from value exports for `isolatedModules: true`.
+- **Async Race Safety in React Hooks:** `useResultsReportLoader.ts` sequences async fetches/uploads/quick-publish via `requestSeqRef` and unmounts cleanly, while `useLeftPaneDocuments.ts` pairs functional `setDocuments` updaters with `selectedDocumentIdRef.current` so callbacks never run inside React state updaters.
+- **Preserved Concurrency & Isolation:** `asyncio.TaskGroup` per-side SSE error isolation, `drain_sse_queue` cancellation, `asyncio.Semaphore` throttling, `BaseExceptionGroup` message unwrapping during retrieval failures, and contiguous `final_rank=len(results) + 1` in `rerank_stage.py`.
+
+### 4. Exact CLI Commands to Verify
+```bash
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy .
+uv run pytest -v
+cd frontend && npm run build
+```
+
+### 5. Agent's Critical Reflection & Trade-offs
+- **Waived Round 3 Narrow-Viewport Finding (`MEDIUM`):** Live Playwright at `390x844` on `/results/{slug}` caught a `+17px` horizontal overflow (`scrollWidth: 407`) when a report has a long unbroken underscore-delimited `document_filename` in `ReportHeaderActions.tsx:126-144`. Left intentionally unedited at the 3-round review cap and logged for a tiny follow-up (`break-words [overflow-wrap:anywhere]`).
+- **`arena/service.py` At Exact `600L` Ceiling:** Adding `BaseExceptionGroup` unwrapping brought `src/chunk_me/services/arena/service.py` to exactly 600 lines; future changes there should extract trace setup or retry coordination into a sibling module rather than growing it past 600L.
+- **Logged Non-Blocking Nits (`LOW`):** Guarding `handleConfirmDeleteReport` and `handleQuickPublishReport`'s `finally` in `useResultsReportLoader.ts`, `items-start sm:items-center` icon alignment and right-cluster `whitespace-nowrap` in `ReportHeaderActions.tsx`, importing `RetrievalDefaults` from the `chunk_me.services.retrieval` barrel in `arena/tracing.py`, making `_aggregate_parent_score` public in `hydration.py`, calling `trace.end()` on `asyncio.CancelledError` during retrieval in `arena/service.py`, and pre-existing mobile textarea/prop-count nits (`CenterArenaPane.tsx:419`, `BatchQueueEditor.tsx:45`, `ArenaHistoryListProps`, `ModeSetupSectionProps`).
+
+### 6. Future Improvements
+- **Fix Mobile Filename Wrapping in `ReportHeaderActions.tsx`:** Add `break-words [overflow-wrap:anywhere]` to the header metadata `<p>` and `items-start sm:items-center` on the title/icon row so long underscore filenames never overflow at `390x844`.
+- **Decompose Deferred >600L Modules When Touched:** Split `src/chunk_me/services/table_compressor.py` (759L), `frontend/src/api/types.ts` (645L), and `frontend/src/components/results/ReportConclusionsCard.tsx` (618L) in a focused follow-up PR if they continue growing.
+- **Narrow `ArenaHistoryList` / `ModeSetupSection` Props:** Replace raw state setters and scroll refs on `ArenaHistoryListProps` with narrow intent callbacks when next extending Arena history.

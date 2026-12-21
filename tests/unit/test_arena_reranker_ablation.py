@@ -133,6 +133,11 @@ async def test_arena_ablation_divergent_reranker_runs_parallel_retrieval_and_log
     seen_rerankers: list[tuple[str | None, str | None]] = []
 
     class _FakeRetrievalService:
+        def retrieval_defaults(self) -> Any:
+            from chunk_me.services.retrieval import RetrievalDefaults
+
+            return RetrievalDefaults(default_reranker_model="ms-marco-MiniLM-L-12-v2")
+
         def resolve_default_reranker_model(self) -> str:
             return "ms-marco-MiniLM-L-12-v2"
 
@@ -337,6 +342,14 @@ async def test_arena_ablation_divergent_llm_reranker_models_runs_parallel_and_lo
     seen_calls: list[tuple[str | None, str | None, str | None]] = []
 
     class _FakeRetrievalService:
+        def retrieval_defaults(self) -> Any:
+            from chunk_me.services.retrieval import RetrievalDefaults
+
+            return RetrievalDefaults(
+                default_reranker_model="ms-marco-MiniLM-L-12-v2",
+                default_llm_reranker_model="gemini-3.5-flash-lite",
+            )
+
         def resolve_default_reranker_model(self) -> str:
             return "ms-marco-MiniLM-L-12-v2"
 
