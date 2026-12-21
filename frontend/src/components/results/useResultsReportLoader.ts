@@ -127,6 +127,7 @@ export function useResultsReportLoader({
         return;
       }
       setError(err instanceof Error ? err.message : "Benchmark report could not be loaded.");
+      document.title = "Benchmark Report — ChunkMe";
     } finally {
       if (reqSeq === requestSeqRef.current) {
         setLoading(false);
@@ -140,6 +141,9 @@ export function useResultsReportLoader({
     } else {
       void loadDirectoryView();
     }
+    return () => {
+      requestSeqRef.current += 1;
+    };
   }, [loadDirectoryView, loadReportDetail, reportIdOrSlug]);
 
   async function loadJsonFile(file: File) {
@@ -148,10 +152,15 @@ export function useResultsReportLoader({
       setError("JSON file exceeds the 10 MB client-side limit. Please upload a smaller export.");
       return;
     }
+    const reqSeq = ++requestSeqRef.current;
     try {
       const text = await file.text();
+      if (reqSeq !== requestSeqRef.current) {
+        return;
+      }
       const raw: unknown = JSON.parse(text);
       const parsed = parseResultsPayload(raw, file.name);
+      setLoading(false);
       setReportDetail(null);
       setDataset(parsed);
       setSideALabel(parsed.defaultSideALabel);
@@ -159,6 +168,10 @@ export function useResultsReportLoader({
       onResetViewRef.current();
       setIsCustomDataset(true);
     } catch (err) {
+      if (reqSeq !== requestSeqRef.current) {
+        return;
+      }
+      setLoading(false);
       setError(err instanceof Error ? err.message : "Could not parse uploaded JSON file.");
     }
   }
@@ -231,15 +244,22 @@ export function useResultsReportLoader({
     if (!reportDetail || reportDetail.is_public || !isAdmin) {
       return;
     }
+    const reqSeq = requestSeqRef.current;
     setPublishingExisting(true);
     setError(null);
     try {
       const updated = await apiClient.updateResult(reportDetail.slug ?? reportDetail.id, {
         is_public: true,
       });
+      if (reqSeq !== requestSeqRef.current) {
+        return;
+      }
       setReportDetail(updated);
       document.title = `${updated.title} — ChunkMe`;
     } catch (err) {
+      if (reqSeq !== requestSeqRef.current) {
+        return;
+      }
       setError(err instanceof Error ? err.message : "Failed to publish benchmark report.");
     } finally {
       setPublishingExisting(false);

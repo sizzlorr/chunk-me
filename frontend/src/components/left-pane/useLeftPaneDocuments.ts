@@ -140,8 +140,8 @@ export function useLeftPaneDocuments({
     try {
       await apiClient.deleteDocument(documentId);
       const next = documentsRef.current.filter((doc) => doc.id !== documentId);
-      setDocuments(next);
-      if (selectedDocumentId === documentId) {
+      setDocuments((prev) => prev.filter((doc) => doc.id !== documentId));
+      if (selectedDocumentIdRef.current === documentId) {
         const preferred = next.find((doc) => !doc.is_demo) ?? next[0] ?? null;
         onSelectDocument(preferred ? preferred.id : null);
       }
