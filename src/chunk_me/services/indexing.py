@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
 
 from chunk_me.core.logging import get_logger
+from chunk_me.core.sanitization import sanitize_fallback_reason
 from chunk_me.db.models import Chunk, Document, DocumentIndex
 from chunk_me.schemas.chunking import ChunkingConfig, ChunkingConfigAdapter, compute_config_hash
 from chunk_me.schemas.documents import PageSpan
@@ -22,7 +23,6 @@ from chunk_me.services.chunkers import (
     create_chunker,
 )
 from chunk_me.services.embeddings import EmbeddingProvider, EmbeddingServiceError
-from chunk_me.services.evaluator import sanitize_fallback_reason
 from chunk_me.services.table_compressor import (
     compress_markdown_tables,
     normalize_dot_leaders,

@@ -24,6 +24,7 @@ from chunk_me.core.budget import require_daily_budget
 from chunk_me.core.config import Settings
 from chunk_me.core.database import get_db_session
 from chunk_me.core.rate_limit import require_ip_rate_limit, require_session_rate_limit
+from chunk_me.core.sanitization import sanitize_fallback_reason
 from chunk_me.core.security import get_app_settings, get_current_session
 from chunk_me.db.models import Document, DocumentIndex
 from chunk_me.schemas.auth import SessionClaims
@@ -38,7 +39,6 @@ from chunk_me.schemas.query_generator import (
     SuggestQuestionsRequest,
     SuggestQuestionsResponse,
 )
-from chunk_me.services.evaluator import sanitize_fallback_reason
 from chunk_me.services.indexing import IndexingService
 from chunk_me.services.parser import DocumentParseError, DocumentParser
 from chunk_me.services.query_generator import QueryGenerationError, QueryGeneratorService
