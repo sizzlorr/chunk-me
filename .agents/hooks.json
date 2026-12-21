@@ -1,0 +1,49 @@
+{
+  "chunkme-guardrails": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ./hooks/pre_command_guard.py",
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "matcher": "edit_file|write_file|replace_file_content|multi_replace_file_content|write_to_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ./hooks/pre_edit_guard.py",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  },
+  "chunkme-auto-format": {
+    "PostToolUse": [
+      {
+        "matcher": "edit_file|write_file|replace_file_content|multi_replace_file_content|write_to_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ./hooks/post_edit_format.py",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "chunkme-stop-lint": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "python3 ./hooks/stop_ruff_check.py",
+        "timeout": 15
+      }
+    ]
+  }
+}
