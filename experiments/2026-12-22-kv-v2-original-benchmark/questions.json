@@ -1,0 +1,162 @@
+[
+  {
+    "id": "q1",
+    "question": "According to Summary Table A (Household data, seasonally adjusted), how many discouraged workers were there in November 2026, and what was the over-the-month change from October 2026?",
+    "category": "fact_lookup",
+    "expect_abstention": false,
+    "rationale": "Heavy dot-leader lookup (39.3% dots on Page 4) at bottom of Summary Table A.",
+    "source": "targeted",
+    "expected_pages": [4],
+    "expected_facts": ["328", "-120", "448"]
+  },
+  {
+    "id": "q2",
+    "question": "In Summary Table B (Establishment data, seasonally adjusted), what was the over-the-month employment change (in thousands) for temporary help services in September 2026, October 2026, and November 2026?",
+    "category": "fact_lookup",
+    "expect_abstention": false,
+    "rationale": "Peak dot-leader density page (56.5% dots on Page 5); values appear only in Summary Table B.",
+    "source": "targeted",
+    "expected_pages": [5],
+    "expected_facts": ["-18.3", "4.1", "11.3"]
+  },
+  {
+    "id": "q3",
+    "question": "According to Table A-5 (not seasonally adjusted), what were the unemployment rates for total veterans, male veterans, and female veterans (18 years and over) in November 2026 compared with November 2025?",
+    "category": "fact_lookup",
+    "expect_abstention": false,
+    "rationale": "High dot-leader density (52.7% dots on Page 16) with multi-column sex breakdown.",
+    "source": "targeted",
+    "expected_pages": [16],
+    "expected_facts": ["3.2", "3.3", "2.7", "3.4"]
+  },
+  {
+    "id": "q4",
+    "question": "In Table B-2 (Average weekly hours, seasonally adjusted), what were the average weekly hours in the utilities industry in November 2025, October 2026, and November 2026?",
+    "category": "fact_lookup",
+    "expect_abstention": false,
+    "rationale": "Tests solid unspaced dot leaders (48.0% dots on Page 32) in Establishment Table B-2.",
+    "source": "targeted",
+    "expected_pages": [32],
+    "expected_facts": ["42.2", "43.1", "43.2"]
+  },
+  {
+    "id": "q5",
+    "question": "In Table A-5, what was the November 2026 unemployment rate for nonveterans (18 years and over) across total, men, and women, and how many total nonveterans were unemployed in November 2026?",
+    "category": "tail_retrieval",
+    "expect_abstention": false,
+    "rationale": "Deep bottom rows (57-58 of 60) on a 52.7%-dot-leader page; probes FlashRank 512-token truncation and lost column headers.",
+    "source": "targeted",
+    "expected_pages": [16],
+    "expected_facts": ["3.7", "5,864", "nonveterans"]
+  },
+  {
+    "id": "q6",
+    "question": "According to Table B-1, what was seasonally adjusted employment (in thousands) in chemical manufacturing in October 2026 and November 2026, and what was the over-the-month change?",
+    "category": "tail_retrieval",
+    "expect_abstention": false,
+    "rationale": "Deep bottom row (53 of 55) of 10-column Table B-1 where headers are far above the split chunk.",
+    "source": "targeted",
+    "expected_pages": [28],
+    "expected_facts": ["906.6", "907.9", "1.3"]
+  },
+  {
+    "id": "q7",
+    "question": "In Table B-1 (Continued), what was the seasonally adjusted employment level (in thousands) in ambulatory health care services in October 2026 and November 2026, and what was its over-the-month change?",
+    "category": "tail_retrieval",
+    "expect_abstention": false,
+    "rationale": "Deep row on the 3rd continued page of Table B-1; tests multi-page table stitching and KV header preservation.",
+    "source": "targeted",
+    "expected_pages": [30],
+    "expected_facts": ["9,267.3", "9,269.9", "2.6"]
+  },
+  {
+    "id": "q8",
+    "question": "For retail trade in Summary Table B (seasonally adjusted), what were the exact over-the-month employment changes (in thousands) for November 2025, September 2026, October 2026, and November 2026?",
+    "category": "fact_lookup",
+    "expect_abstention": false,
+    "rationale": "Prose distractor probe: Page 3 prose mentions retail trade (-6,000), while exact 4-month series lives on 56.5%-dot-leader Page 5.",
+    "source": "targeted",
+    "expected_pages": [5],
+    "expected_facts": ["-0.9", "1.6", "-3.4", "-5.7"]
+  },
+  {
+    "id": "q9",
+    "question": "According to Table B-2, what were the seasonally adjusted average overtime hours in manufacturing overall, durable goods, and nondurable goods in November 2026?",
+    "category": "fact_lookup",
+    "expect_abstention": false,
+    "rationale": "Prose distractor + tail-of-table probe: Page 3 discusses manufacturing hours, while durable/nondurable overtime sits at bottom of Page 32.",
+    "source": "targeted",
+    "expected_pages": [32],
+    "expected_facts": ["3.2", "3.1", "3.3"]
+  },
+  {
+    "id": "q10",
+    "question": "In Table B-1, what were the seasonally adjusted November 2026 employment levels (in thousands) and over-the-month changes for commercial banking and for activities related to credit intermediation?",
+    "category": "fact_lookup",
+    "expect_abstention": false,
+    "rationale": "Prose distractor probe: Page 3 mentions credit intermediation broadly, while exact sub-industry series are on Page 30.",
+    "source": "targeted",
+    "expected_pages": [30],
+    "expected_facts": ["1,344.7", "-1.2", "264.7", "-4.4"]
+  },
+  {
+    "id": "q11",
+    "question": "Compare the October-to-November 2026 seasonally adjusted changes (in thousands) between workers employed part time for economic reasons (including slack work vs. could only find part-time work) and workers employed part time for noneconomic reasons in Summary Table A.",
+    "category": "comparison",
+    "expect_abstention": false,
+    "rationale": "Multi-row numerical comparison across 4 dot-leader rows at the bottom of Summary Table A.",
+    "source": "targeted",
+    "expected_pages": [4],
+    "expected_facts": ["4,456", "-384", "2,906", "-346", "1,267", "22,008", "-656"]
+  },
+  {
+    "id": "q12",
+    "question": "Combining Summary Table B and Table B-2 (seasonally adjusted), compare construction and transportation and warehousing in November 2026 on both over-the-month employment change (in thousands) and average weekly hours.",
+    "category": "multi_chunk_synthesis",
+    "expect_abstention": false,
+    "rationale": "Cross-table synthesis requiring simultaneous retrieval from two heavy dot-leader pages (Page 5: 56.5%, Page 32: 48.0%).",
+    "source": "targeted",
+    "expected_pages": [5, 32],
+    "expected_facts": ["39.5", "37.9", "-12.6"]
+  },
+  {
+    "id": "q13",
+    "question": "According to the Frequently Asked Questions section, what percentage of the establishment survey sample is comprised of business establishments with fewer than 20 employees?",
+    "category": "fact_lookup",
+    "expect_abstention": false,
+    "rationale": "Negative control on 0%-dot-leader prose (Page 6 FAQ #4) verifying zero regression from table preprocessing.",
+    "source": "targeted",
+    "expected_pages": [6],
+    "expected_facts": ["46 percent", "20 employees"]
+  },
+  {
+    "id": "q14",
+    "question": "According to the Technical Note, what are the key conceptual differences between the household survey and the establishment survey regarding age limits, unpaid leave, and workers holding more than one job?",
+    "category": "comparison",
+    "expect_abstention": false,
+    "rationale": "Negative control on 0%-dot-leader prose (Page 8 Technical Note) verifying narrative synthesis remains intact.",
+    "source": "targeted",
+    "expected_pages": [8],
+    "expected_facts": ["16 years", "unpaid leave", "more than one job"]
+  },
+  {
+    "id": "q15",
+    "question": "What was the U.S. unemployment rate and total nonfarm payroll change reported for December 2026?",
+    "category": "abstention_probe",
+    "expect_abstention": true,
+    "rationale": "Abstention probe: Page 3 notes December 2026 is scheduled for January 8, 2027, so actual figures are absent.",
+    "source": "targeted",
+    "expected_pages": [],
+    "expected_facts": []
+  },
+  {
+    "id": "q16",
+    "question": "What was the seasonally adjusted unemployment rate and nonfarm payroll change for the state of California in November 2026?",
+    "category": "abstention_probe",
+    "expect_abstention": true,
+    "rationale": "Abstention probe: national BLS release contains no state-level payroll or unemployment figures.",
+    "source": "targeted",
+    "expected_pages": [],
+    "expected_facts": []
+  }
+]
