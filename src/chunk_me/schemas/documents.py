@@ -119,6 +119,7 @@ class DocumentSummary(BaseModel):
     figure_count: int = 0
     features: dict[str, object] | None = None
     profiler_thread_id: str | None = None
+    custom_instructions: str | None = None
     created_at: datetime
     indexes: list[IndexJobStatus] = Field(default_factory=list)
 
@@ -143,3 +144,28 @@ class UpdateIndexRequest(BaseModel):
     def normalize_name(cls, value: str | None) -> str | None:
         """Strip whitespace and normalize blank strategy names to ``None``."""
         return normalize_optional_strategy_name(value)
+
+
+MAX_CUSTOM_INSTRUCTIONS_CHARS = 2000
+
+
+def normalize_custom_instructions(value: str | None) -> str | None:
+    """Strip outer whitespace and collapse blank custom instructions to ``None``."""
+    if value is None:
+        return None
+    stripped = value.strip()
+    return stripped or None
+
+
+class UpdateInstructionsRequest(BaseModel):
+    """Request body for updating or clearing document-level custom instructions."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    custom_instructions: str | None = Field(default=None, max_length=MAX_CUSTOM_INSTRUCTIONS_CHARS)
+
+    @field_validator("custom_instructions")
+    @classmethod
+    def normalize_instructions(cls, value: str | None) -> str | None:
+        """Strip outer whitespace and collapse blank instructions to ``None``."""
+        return normalize_custom_instructions(value)

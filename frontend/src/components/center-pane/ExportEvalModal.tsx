@@ -178,16 +178,40 @@ export function ExportEvalModal({
     );
   }
 
-  const evalPayload = useMemo(
-    () => ({
+  const evalPayload = useMemo(() => {
+    const instA = (run.config_a?.use_custom_instructions ?? true)
+      ? (run.config_a?.custom_instructions ?? "").trim()
+      : "";
+    const instB = (run.config_b?.use_custom_instructions ?? true)
+      ? (run.config_b?.custom_instructions ?? "").trim()
+      : "";
+    const instructionsFields =
+      instA && instB && instA === instB
+        ? { custom_instructions: instA }
+        : instA || instB
+          ? {
+              ...(instA ? { custom_instructions_a: instA } : {}),
+              ...(instB ? { custom_instructions_b: instB } : {}),
+            }
+          : {};
+    return {
       id: evalId.trim() || "eval_case",
       filename: filename.trim() || documentFilename,
       query: run.query,
       expected_output: expectedOutput.trim(),
       expected_facts: expectedFacts,
-    }),
-    [documentFilename, evalId, expectedFacts, expectedOutput, filename, run.query]
-  );
+      ...instructionsFields,
+    };
+  }, [
+    documentFilename,
+    evalId,
+    expectedFacts,
+    expectedOutput,
+    filename,
+    run.config_a?.custom_instructions,
+    run.config_b?.custom_instructions,
+    run.query,
+  ]);
 
   const formattedJson = useMemo(() => JSON.stringify(evalPayload, null, 2), [evalPayload]);
 

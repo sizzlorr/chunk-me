@@ -71,6 +71,7 @@ export function WorkbenchShell({
   const [citationPreview, setCitationPreview] = useState<ActiveCitationPreview | null>(null);
   const [arenaDrawer, setArenaDrawer] = useState<ArenaOpenDrawer>("none");
   const [presets, setPresets] = useState<ConfigPreset[]>([]);
+  const [demoInstructionsVersion, setDemoInstructionsVersion] = useState(0);
 
   const refreshPresets = useCallback(async () => {
     try {
@@ -196,6 +197,7 @@ export function WorkbenchShell({
               selectedDocumentId={selectedDocumentId}
               onSelectDocument={setSelectedDocumentId}
               onDocumentChange={setSelectedDocument}
+              onDemoInstructionsChange={() => setDemoInstructionsVersion((v) => v + 1)}
               onCollapse={() => setLeftOpen(false)}
               chunkingPresets={chunkingPresets}
               authRole={auth.role}
@@ -236,6 +238,7 @@ export function WorkbenchShell({
           <CenterArenaPane
             selectedDocument={selectedDocument}
             selectedRunId={selectedRunId}
+            demoInstructionsVersion={demoInstructionsVersion}
             authRole={auth.role}
             pipelinePresets={pipelinePresets}
             onPresetsChanged={() => void refreshPresets()}

@@ -1,0 +1,74 @@
+{
+  "schema_version": 1,
+  "shared": {
+    "slug": "kv-v2-original-benchmark",
+    "title": "KV v2 Apples-to-Apples Re-Run on Original 16-Question Dot-Leaders Suite",
+    "document": {
+      "path": "../../data-tests/tests-src/US-THE-EMPLOYMENT-SITUATION-NOV-2026.pdf"
+    },
+    "indexes": {
+      "baseline": {
+        "strategy": "recursive",
+        "chunk_size": 512,
+        "chunk_overlap": 64,
+        "separators": ["\n\n", "\n", ". ", " ", ""],
+        "contextual_prefix": false,
+        "embedding_provider": "openrouter",
+        "strip_headers_footers": false,
+        "normalize_dot_leaders": false,
+        "table_format": "markdown"
+      },
+      "recursive_norm_kv_v2": {
+        "strategy": "recursive",
+        "chunk_size": 512,
+        "chunk_overlap": 64,
+        "separators": ["\n\n", "\n", ". ", " ", ""],
+        "contextual_prefix": false,
+        "embedding_provider": "openrouter",
+        "strip_headers_footers": false,
+        "normalize_dot_leaders": true,
+        "table_format": "key_value"
+      }
+    },
+    "baseline_index": "baseline",
+    "model": "openai/gpt-4.1-mini",
+    "judge_model": "openai/gpt-4.1-mini",
+    "run_eval": true,
+    "pipeline_defaults": {
+      "retrieval_mode": "hybrid_rrf",
+      "use_reranker": true,
+      "reranker_model": "ms-marco-MiniLM-L-12-v2",
+      "top_k": 5,
+      "hydrate_parents": true,
+      "rerank_target": "child",
+      "parent_score_aggregation": "max",
+      "rrf_k": 60,
+      "dense_weight": 1.0,
+      "sparse_weight": 1.0,
+      "fts_mode": "strict_with_or_fallback",
+      "fts_length_norm": false,
+      "strict_citations": true,
+      "context_order": "relevance",
+      "include_metadata_headers": true,
+      "temperature": 0.2,
+      "max_tokens": 2048
+    }
+  },
+  "batches": [
+    {
+      "id": "b1-baseline-vs-kv-v2",
+      "label": "Clean Baseline vs Recursive 512/64 + Dot-Leader Norm + KV v2 (Original 16Q Suite)",
+      "mode": "strategy_comparison",
+      "side_a": {
+        "label": "Baseline (Recursive 512/64, Raw MD)",
+        "index": "baseline",
+        "is_baseline": true
+      },
+      "side_b": {
+        "label": "Recursive 512/64 + Dot-Leader Norm + KV v2",
+        "index": "recursive_norm_kv_v2",
+        "is_baseline": false
+      }
+    }
+  ]
+}

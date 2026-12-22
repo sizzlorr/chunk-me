@@ -1,5 +1,9 @@
 """Dual-mode parallel Arena service with multiplexed asyncio.TaskGroup SSE streaming."""
 
+from chunk_me.services.arena.instructions import (
+    resolve_side_instructions,
+    snapshot_side_configs,
+)
 from chunk_me.services.arena.prompts import (
     build_grounded_rag_prompt,
     format_sse_event,
@@ -14,4 +18,6 @@ __all__ = [
     "build_grounded_rag_prompt",
     "format_sse_event",
     "order_chunks_for_context",
+    "resolve_side_instructions",
+    "snapshot_side_configs",
 ]

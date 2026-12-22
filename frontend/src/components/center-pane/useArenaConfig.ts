@@ -12,7 +12,10 @@ import { getIndexDisplayName } from "../../utils/format";
 import { createSideConfig } from "../../utils/pipelineConfig";
 import { resolveModelDisplay } from "./ModelSelect";
 
-export function useArenaConfig(selectedDocument: DocumentSummary | null) {
+export function useArenaConfig(
+  selectedDocument: DocumentSummary | null,
+  sharedDocInstructions = ""
+) {
   const [models, setModels] = useState<ModelCatalogItem[]>([]);
   const [mode, setMode] = useState<ArenaMode>("model_comparison");
   const [indexAId, setIndexAId] = useState("");
@@ -28,6 +31,17 @@ export function useArenaConfig(selectedDocument: DocumentSummary | null) {
     () => (selectedDocument?.indexes ?? []).filter((idx) => idx.status === "ready"),
     [selectedDocument]
   );
+
+  // Clear per-side custom instruction overrides when switching documents so prompts never leak.
+  const selectedDocumentId = selectedDocument?.id ?? null;
+  useEffect(() => {
+    setConfigA((prev) =>
+      prev.custom_instructions ? { ...prev, custom_instructions: null } : prev
+    );
+    setConfigB((prev) =>
+      prev.custom_instructions ? { ...prev, custom_instructions: null } : prev
+    );
+  }, [selectedDocumentId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -141,6 +155,7 @@ export function useArenaConfig(selectedDocument: DocumentSummary | null) {
       mode === "model_comparison" ? null : mode === "ablation" ? indexAId : indexBId;
     const effectiveModelB = mode === "model_comparison" ? modelB : modelA;
     const effectiveConfigB = mode === "ablation" ? configB : configA;
+    const trimmedShared = sharedDocInstructions.trim();
     return {
       document_id: selectedDocument.id,
       mode,
@@ -154,6 +169,7 @@ export function useArenaConfig(selectedDocument: DocumentSummary | null) {
       rrf_k: configA.rrf_k,
       temperature: configA.temperature,
       run_eval: runEval,
+      custom_instructions: trimmedShared || null,
       config_a: configA,
       config_b: effectiveConfigB,
       judge_model: judgeModel || null,
@@ -211,11 +227,22 @@ export function useArenaConfig(selectedDocument: DocumentSummary | null) {
           : fallbackModel
         : resolvedModelA;
 
-    const nextConfigA = createSideConfig(run.config_a ?? undefined);
-    const nextConfigB =
+    const rawConfigA = createSideConfig(run.config_a ?? undefined);
+    const rawConfigB =
       nextMode === "ablation"
         ? createSideConfig((run.config_b ?? run.config_a) ?? undefined)
-        : { ...nextConfigA };
+        : { ...rawConfigA };
+    const sharedTrimmed = sharedDocInstructions.trim();
+    const resolveRestoredSide = (side: SidePipelineConfig): SidePipelineConfig => {
+      if (nextMode !== "ablation") {
+        return { ...side, custom_instructions: null };
+      }
+      const prompt = (side.custom_instructions ?? "").trim();
+      const shouldClear = !(side.use_custom_instructions ?? true) || prompt === sharedTrimmed;
+      return shouldClear ? { ...side, custom_instructions: null } : side;
+    };
+    const nextConfigA = resolveRestoredSide(rawConfigA);
+    const nextConfigB = resolveRestoredSide(rawConfigB);
 
     setMode(nextMode);
     setIndexAId(resolvedIndexA);

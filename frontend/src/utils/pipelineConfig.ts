@@ -85,6 +85,8 @@ export const DEFAULT_SIDE_PIPELINE_CONFIG: SidePipelineConfig = {
   strict_citations: true,
   context_order: "relevance",
   include_metadata_headers: true,
+  use_custom_instructions: true,
+  custom_instructions: null,
   temperature: 0.2,
   max_tokens: 2048,
 };
@@ -122,6 +124,8 @@ export function createCleanBaselineSideConfig(): SidePipelineConfig {
     use_reranker: false,
     hydrate_parents: false,
     include_metadata_headers: false,
+    use_custom_instructions: false,
+    custom_instructions: null,
     fts_mode: "strict_only",
     fts_length_norm: false,
   });
@@ -190,6 +194,9 @@ export function areSideConfigsEqual(
     a.strict_citations === b.strict_citations &&
     a.context_order === b.context_order &&
     a.include_metadata_headers === b.include_metadata_headers &&
+    (a.use_custom_instructions ?? true) === (b.use_custom_instructions ?? true) &&
+    ((a.use_custom_instructions ?? true) ? (a.custom_instructions ?? "").trim() : "") ===
+      ((b.use_custom_instructions ?? true) ? (b.custom_instructions ?? "").trim() : "") &&
     a.temperature === b.temperature &&
     a.max_tokens === b.max_tokens
   );
@@ -222,6 +229,11 @@ export function countNonDefaultFields(cfg: SidePipelineConfig): number {
   if (cfg.strict_citations !== DEFAULT_SIDE_PIPELINE_CONFIG.strict_citations) count += 1;
   if (cfg.context_order !== DEFAULT_SIDE_PIPELINE_CONFIG.context_order) count += 1;
   if (cfg.include_metadata_headers !== DEFAULT_SIDE_PIPELINE_CONFIG.include_metadata_headers) count += 1;
+  if ((cfg.use_custom_instructions ?? true) !== true) {
+    count += 1;
+  } else if ((cfg.custom_instructions ?? "").trim().length > 0) {
+    count += 1;
+  }
   if (cfg.temperature !== DEFAULT_SIDE_PIPELINE_CONFIG.temperature) count += 1;
   if (cfg.max_tokens !== DEFAULT_SIDE_PIPELINE_CONFIG.max_tokens) count += 1;
   return count;
@@ -343,6 +355,15 @@ export function describePipelineDiffs(
       `Headers ${rawA.include_metadata_headers ? "ON" : "OFF"} vs ${rawB.include_metadata_headers ? "ON" : "OFF"}`
     );
   }
+  const useA = rawA.use_custom_instructions ?? true;
+  const useB = rawB.use_custom_instructions ?? true;
+  const instA = (rawA.custom_instructions ?? "").trim();
+  const instB = (rawB.custom_instructions ?? "").trim();
+  if (useA !== useB) {
+    diffs.push(`Doc Rules ${useA ? "ON" : "OFF"} vs ${useB ? "ON" : "OFF"}`);
+  } else if (useA && instA !== instB) {
+    diffs.push("Prompt A vs B");
+  }
   if (rawA.temperature !== rawB.temperature) {
     diffs.push(`Temp ${rawA.temperature} vs ${rawB.temperature}`);
   }
@@ -433,6 +454,11 @@ export function describeActiveCustomizations(
   }
   if (a.include_metadata_headers === b.include_metadata_headers && !a.include_metadata_headers) {
     pills.push("Headers OFF");
+  }
+  const useA = a.use_custom_instructions ?? true;
+  const useB = b.use_custom_instructions ?? true;
+  if (!useA && !useB) {
+    pills.push("Doc Rules OFF");
   }
   if (a.temperature === b.temperature && a.temperature !== DEFAULT_SIDE_PIPELINE_CONFIG.temperature) {
     pills.push(`Temp ${a.temperature}`);

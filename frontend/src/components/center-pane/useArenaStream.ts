@@ -10,6 +10,7 @@ import type {
   SideMetrics,
   SidePipelineConfig,
 } from "../../api/types";
+import { resolveSideInstructions } from "../../utils/docInstructions";
 
 interface RunStartedPayload {
   run_id: string;
@@ -247,8 +248,24 @@ export function useArenaStream() {
         metrics_a: emptyMetrics("a", request.model_a),
         metrics_b: emptyMetrics("b", request.model_b ?? request.model_a),
         eval_result: null,
-        config_a: request.config_a ?? null,
-        config_b: request.config_b ?? null,
+        config_a: request.config_a
+          ? {
+              ...request.config_a,
+              custom_instructions: resolveSideInstructions(
+                request.config_a,
+                request.custom_instructions
+              ),
+            }
+          : null,
+        config_b: request.config_b
+          ? {
+              ...request.config_b,
+              custom_instructions: resolveSideInstructions(
+                request.config_b,
+                request.custom_instructions
+              ),
+            }
+          : null,
         batch_id: request.batch_id ?? null,
         batch_index: request.batch_index ?? null,
         batch_size: request.batch_size ?? null,

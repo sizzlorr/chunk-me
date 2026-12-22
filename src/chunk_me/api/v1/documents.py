@@ -29,7 +29,11 @@ from chunk_me.core.security import get_app_settings, get_current_session
 from chunk_me.db.figures import load_accessible_figure, persist_document_figures
 from chunk_me.db.models import Document, DocumentIndex
 from chunk_me.schemas.auth import SessionClaims
-from chunk_me.schemas.documents import DocumentSummary, IndexJobStatus
+from chunk_me.schemas.documents import (
+    DocumentSummary,
+    IndexJobStatus,
+    UpdateInstructionsRequest,
+)
 from chunk_me.schemas.profiler import (
     ApproveIndexRequest,
     CreateIndexRequest,
@@ -138,6 +142,29 @@ async def get_document(
         document_id=document_id,
         session_id=session.session_id,
     )
+    return DocumentSummary.model_validate(doc)
+
+
+@router.patch("/{document_id}/instructions", response_model=DocumentSummary)
+async def update_document_instructions(
+    document_id: UUID,
+    payload: UpdateInstructionsRequest,
+    session: SessionClaims = Depends(get_current_session),
+    db: AsyncSession = Depends(get_db_session),
+) -> DocumentSummary:
+    """Persist or clear document-level custom instructions on a session-owned document."""
+    doc = await _load_accessible_document(
+        db,
+        document_id=document_id,
+        session_id=session.session_id,
+    )
+    if doc.is_demo:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Demo documents are read-only and their instructions cannot be modified.",
+        )
+    doc.custom_instructions = payload.custom_instructions
+    await db.commit()
     return DocumentSummary.model_validate(doc)
 
 

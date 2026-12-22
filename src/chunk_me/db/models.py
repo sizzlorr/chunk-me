@@ -47,6 +47,7 @@ class Document(TimestampMixin, Base):
     cleaned_page_map: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB, nullable=True)
     features: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     profiler_thread_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    custom_instructions: Mapped[str | None] = mapped_column(Text, nullable=True)
     expires_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),
         nullable=True,

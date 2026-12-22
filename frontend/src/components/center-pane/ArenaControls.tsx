@@ -1,6 +1,7 @@
 import {
   ChevronDown,
   ListChecks,
+  ScrollText,
   SlidersHorizontal,
   Trash2,
 } from "lucide-react";
@@ -70,6 +71,8 @@ interface ArenaControlsProps {
   clearingHistory: boolean;
   batchOpen?: boolean;
   batchBadge?: string | null;
+  hasDocumentInstructions?: boolean;
+  onToggleDocRules?: () => void;
   configOpen: boolean;
   onConfigOpenChange: (open: boolean) => void;
   onToggleBatch?: () => void;
@@ -130,6 +133,8 @@ export function ArenaControls({
   clearingHistory,
   batchOpen = false,
   batchBadge = null,
+  hasDocumentInstructions = false,
+  onToggleDocRules,
   configOpen,
   onConfigOpenChange,
   onToggleBatch,
@@ -159,6 +164,21 @@ export function ArenaControls({
     ...(strategyDiffPill ? [strategyDiffPill] : []),
     ...describeActiveCustomizations(configA, configB),
   ];
+  const useA = configA.use_custom_instructions ?? true;
+  const useB = mode === "ablation" ? (configB.use_custom_instructions ?? true) : useA;
+  const docRulesActive = useA || useB;
+  const docRulesLabel =
+    mode === "ablation"
+      ? useA && useB
+        ? "On"
+        : useA
+          ? "A only"
+          : useB
+            ? "B only"
+            : "Off"
+      : useA
+        ? "On"
+        : "Off";
 
   return (
     <div className="relative z-20 shrink-0 border-b border-slate-800/80 bg-slate-950/90 px-4 py-2.5 lg:px-6">
@@ -172,13 +192,31 @@ export function ArenaControls({
             <span className="font-semibold text-slate-200">{activeModeOption.label}</span>
           </div>
 
-          <div className="flex items-center gap-2 text-xs">
+          <div className="flex flex-wrap items-center justify-end gap-1.5 text-xs sm:gap-2">
+            {hasDocumentInstructions && onToggleDocRules && (
+              <button
+                type="button"
+                role="switch"
+                aria-checked={docRulesActive}
+                disabled={disabled}
+                onClick={onToggleDocRules}
+                title="Toggle document custom instructions for the next Arena run"
+                className={`inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 font-medium transition disabled:cursor-not-allowed disabled:opacity-45 ${
+                  docRulesActive
+                    ? "border-cyan-500/45 bg-cyan-500/15 text-cyan-200 hover:bg-cyan-500/20"
+                    : "border-slate-800 bg-slate-900/80 text-slate-400 hover:border-slate-700 hover:text-slate-200"
+                }`}
+              >
+                <ScrollText className="h-3.5 w-3.5 text-cyan-400" />
+                <span>Doc Rules: {docRulesLabel}</span>
+              </button>
+            )}
             {onToggleBatch && (
               <button
                 type="button"
                 aria-expanded={batchOpen}
                 onClick={onToggleBatch}
-                className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 font-medium transition ${
+                className={`inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 font-medium transition ${
                   batchOpen
                     ? "border-indigo-500/50 bg-indigo-500/15 text-indigo-200"
                     : "border-slate-800 bg-slate-900/80 text-slate-200 hover:border-slate-700 hover:bg-slate-900"
@@ -202,7 +240,7 @@ export function ArenaControls({
               type="button"
               aria-expanded={configOpen}
               onClick={() => onConfigOpenChange(!configOpen)}
-              className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 font-medium transition ${
+              className={`inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 font-medium transition ${
                 configOpen
                   ? "border-cyan-500/50 bg-cyan-500/15 text-cyan-200"
                   : "border-slate-800 bg-slate-900/80 text-slate-200 hover:border-slate-700 hover:bg-slate-900"
@@ -228,7 +266,7 @@ export function ArenaControls({
                 disabled={disabled || clearingHistory}
                 onClick={onClearHistory}
                 aria-label="Clear Arena history"
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900/70 px-2.5 text-xs text-slate-300 transition hover:border-rose-500/40 hover:bg-rose-950/50 hover:text-rose-200 disabled:cursor-not-allowed disabled:opacity-45"
+                className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-800 bg-slate-900/70 px-2.5 text-xs text-slate-300 transition hover:border-rose-500/40 hover:bg-rose-950/50 hover:text-rose-200 disabled:cursor-not-allowed disabled:opacity-45"
               >
                 <Trash2 className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">

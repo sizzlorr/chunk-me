@@ -244,6 +244,19 @@ export const apiClient = {
     });
   },
 
+  async updateDocumentInstructions(
+    documentId: string,
+    customInstructions: string | null
+  ): Promise<DocumentSummary> {
+    return apiFetch<DocumentSummary>(
+      `/api/v1/documents/${encodeURIComponent(documentId)}/instructions`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ custom_instructions: customInstructions }),
+      }
+    );
+  },
+
   async deleteIndex(indexId: string): Promise<void> {
     await apiFetch<void>(`/api/v1/indexes/${indexId}`, {
       method: "DELETE",
@@ -289,10 +302,15 @@ export const apiClient = {
     });
   },
 
-  async getArenaBenchmarks(documentId: string): Promise<ArenaBenchmarksResponse> {
-    return apiFetch<ArenaBenchmarksResponse>(
-      `/api/v1/arena/benchmarks?document_id=${encodeURIComponent(documentId)}`
-    );
+  async getArenaBenchmarks(
+    documentId: string,
+    instructionsFilter: "all" | "baseline" | "prompted" = "all"
+  ): Promise<ArenaBenchmarksResponse> {
+    const params = new URLSearchParams({ document_id: documentId });
+    if (instructionsFilter !== "all") {
+      params.set("instructions_filter", instructionsFilter);
+    }
+    return apiFetch<ArenaBenchmarksResponse>(`/api/v1/arena/benchmarks?${params.toString()}`);
   },
 
   async getAdminUsage(): Promise<AdminUsageResponse> {

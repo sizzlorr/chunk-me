@@ -37,6 +37,8 @@ _PARTIAL_ABSTENTION_RELEVANCY_CAP = 0.45
 _ONE_OMISSION_RELEVANCY_CAP = 0.85
 _TWO_OMISSIONS_RELEVANCY_CAP = 0.75
 _MANY_OMISSIONS_RELEVANCY_CAP = 0.65
+_ONE_VIOLATION_RELEVANCY_CAP = 0.85
+_TWO_VIOLATIONS_RELEVANCY_CAP = 0.75
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,6 +111,7 @@ class ArenaEvaluator:
         judge_model: str,
         strict_citations: bool = True,
         include_metadata_headers: bool = True,
+        custom_instructions: str | None = None,
         expect_abstention: bool = False,
     ) -> _SideEvalOutcome:
         if error is not None or not response.strip():
@@ -148,6 +151,7 @@ class ArenaEvaluator:
             check=check,
             strict_citations=strict_citations,
             include_metadata_headers=include_metadata_headers,
+            custom_instructions=custom_instructions,
         )
         if expect_abstention:
             system_prompt = _SINGLE_SIDE_ABSTENTION_JUDGE_PROMPT
@@ -206,6 +210,8 @@ class ArenaEvaluator:
             num_chunks=len(chunks),
             abstention=parsed.abstention,
             missing_details=parsed.missing_details,
+            instruction_violations=parsed.instruction_violations,
+            has_custom_instructions=bool(custom_instructions and custom_instructions.strip()),
             strict_citations=strict_citations,
             expect_abstention=expect_abstention,
         )
@@ -233,6 +239,8 @@ class ArenaEvaluator:
         strict_citations_b: bool = True,
         include_metadata_headers_a: bool = True,
         include_metadata_headers_b: bool = True,
+        custom_instructions_a: str | None = None,
+        custom_instructions_b: str | None = None,
         judge_model: str | None = None,
         expect_abstention: bool = False,
     ) -> ArenaEvalResult:
@@ -250,6 +258,8 @@ class ArenaEvaluator:
             strict_citations_b=strict_citations_b,
             include_metadata_headers_a=include_metadata_headers_a,
             include_metadata_headers_b=include_metadata_headers_b,
+            custom_instructions_a=custom_instructions_a,
+            custom_instructions_b=custom_instructions_b,
             judge_model=judge_model,
             expect_abstention=expect_abstention,
         )
@@ -270,6 +280,8 @@ class ArenaEvaluator:
         strict_citations_b: bool = True,
         include_metadata_headers_a: bool = True,
         include_metadata_headers_b: bool = True,
+        custom_instructions_a: str | None = None,
+        custom_instructions_b: str | None = None,
         judge_model: str | None = None,
         expect_abstention: bool = False,
     ) -> tuple[ArenaEvalResult, JudgeUsage]:
@@ -332,6 +344,7 @@ class ArenaEvaluator:
                     judge_model=active_judge_model,
                     strict_citations=strict_citations_a,
                     include_metadata_headers=include_metadata_headers_a,
+                    custom_instructions=custom_instructions_a,
                     expect_abstention=expect_abstention,
                 )
             )
@@ -348,6 +361,7 @@ class ArenaEvaluator:
                     judge_model=active_judge_model,
                     strict_citations=strict_citations_b,
                     include_metadata_headers=include_metadata_headers_b,
+                    custom_instructions=custom_instructions_b,
                     expect_abstention=expect_abstention,
                 )
             )
@@ -416,6 +430,8 @@ class ArenaEvaluator:
         num_chunks: int,
         abstention: AbstentionLevel = "none",
         missing_details: Sequence[str] = (),
+        instruction_violations: Sequence[str] = (),
+        has_custom_instructions: bool = False,
         strict_citations: bool = True,
         expect_abstention: bool = False,
     ) -> SideEvalScore:
@@ -448,6 +464,21 @@ class ArenaEvaluator:
                 norm_relevancy = min(norm_relevancy, _TWO_OMISSIONS_RELEVANCY_CAP)
             elif missing_count >= 3:
                 norm_relevancy = min(norm_relevancy, _MANY_OMISSIONS_RELEVANCY_CAP)
+            clean_violations = (
+                [item.strip() for item in instruction_violations if item.strip()]
+                if has_custom_instructions
+                else []
+            )
+            if len(clean_violations) == 1:
+                norm_relevancy = min(norm_relevancy, _ONE_VIOLATION_RELEVANCY_CAP)
+            elif len(clean_violations) >= 2:
+                norm_relevancy = min(norm_relevancy, _TWO_VIOLATIONS_RELEVANCY_CAP)
+            if clean_violations:
+                lower_notes = notes.lower()
+                missing_from_notes = [v for v in clean_violations if v.lower() not in lower_notes]
+                if missing_from_notes:
+                    suffix = f"Instruction violations: {'; '.join(missing_from_notes)}"
+                    notes = f"{notes.strip()} ({suffix})" if notes.strip() else suffix
 
             if abstention == "full":
                 norm_relevancy = min(norm_relevancy, _FULL_ABSTENTION_RELEVANCY_CAP)

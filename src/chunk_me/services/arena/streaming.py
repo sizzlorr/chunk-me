@@ -97,6 +97,7 @@ async def stream_generation_side(
         chunks,
         strict_citations=side_config.strict_citations,
         include_metadata_headers=side_config.include_metadata_headers,
+        custom_instructions=side_config.custom_instructions,
     )
     started = time.perf_counter()
     ttft_ms: float | None = None
@@ -113,6 +114,8 @@ async def stream_generation_side(
         "strict_citations": side_config.strict_citations,
         "context_order": side_config.context_order,
         "include_metadata_headers": side_config.include_metadata_headers,
+        "use_custom_instructions": side_config.use_custom_instructions,
+        "has_custom_instructions": bool(side_config.custom_instructions),
     }
     gen_span = (
         trace.start_generation(
@@ -125,6 +128,8 @@ async def stream_generation_side(
                 "strict_citations": side_config.strict_citations,
                 "context_order": side_config.context_order,
                 "include_metadata_headers": side_config.include_metadata_headers,
+                "use_custom_instructions": side_config.use_custom_instructions,
+                "custom_instructions": side_config.custom_instructions,
                 "temperature": side_config.temperature,
                 "max_tokens": side_config.max_tokens,
             },
@@ -295,6 +300,8 @@ async def evaluate_and_score_run(
     strict_citations_b: bool = True,
     include_metadata_headers_a: bool = True,
     include_metadata_headers_b: bool = True,
+    custom_instructions_a: str | None = None,
+    custom_instructions_b: str | None = None,
     judge_model: str | None = None,
     expect_abstention: bool = False,
 ) -> ArenaEvalResult | None:
@@ -320,12 +327,15 @@ async def evaluate_and_score_run(
             "strict_citations_b": strict_citations_b,
             "include_metadata_headers_a": include_metadata_headers_a,
             "include_metadata_headers_b": include_metadata_headers_b,
+            "custom_instructions_a": custom_instructions_a,
+            "custom_instructions_b": custom_instructions_b,
             "expect_abstention": expect_abstention,
             "rubric": rubric,
         },
         metadata={
             "judge_model": active_judge,
             "expect_abstention": expect_abstention,
+            "has_custom_instructions": bool(custom_instructions_a or custom_instructions_b),
         },
     )
     eval_result, judge_usage = await evaluator.evaluate_run_with_usage(
@@ -341,6 +351,8 @@ async def evaluate_and_score_run(
         strict_citations_b=strict_citations_b,
         include_metadata_headers_a=include_metadata_headers_a,
         include_metadata_headers_b=include_metadata_headers_b,
+        custom_instructions_a=custom_instructions_a,
+        custom_instructions_b=custom_instructions_b,
         judge_model=active_judge,
         expect_abstention=expect_abstention,
     )
@@ -354,3 +366,57 @@ async def evaluate_and_score_run(
         judge_usage=judge_usage,
     )
     return eval_result
+
+
+def format_retrieval_exception(exc: Exception) -> str:
+    """Format a retrieval or ``BaseExceptionGroup`` failure into a safe SSE error message."""
+    if isinstance(exc, BaseExceptionGroup) and exc.exceptions:
+        return "; ".join(
+            sanitize_fallback_reason(str(e) or type(e).__name__, max_len=200)
+            for e in exc.exceptions
+        )[:400]
+    return sanitize_fallback_reason(str(exc) or type(exc).__name__, max_len=400)
+
+
+async def run_parallel_retrieval_spans(
+    *,
+    trace: TraceHandle,
+    query: str,
+    index_a_id: UUID,
+    index_b_id: UUID,
+    cfg_a: SidePipelineConfig,
+    cfg_b: SidePipelineConfig,
+    effective_a: Mapping[str, object],
+    effective_b: Mapping[str, object],
+    index_meta_a: Mapping[str, object] | None,
+    index_meta_b: Mapping[str, object] | None,
+    retrieve_a: Callable[[], Awaitable[RetrieveResponse]],
+    retrieve_b: Callable[[], Awaitable[RetrieveResponse]],
+) -> tuple[RetrieveResponse, RetrieveResponse]:
+    """Execute independent Side A and Side B retrieval spans concurrently via TaskGroup."""
+    async with asyncio.TaskGroup() as ret_tg:
+        task_a = ret_tg.create_task(
+            execute_retrieval_span(
+                trace,
+                "retrieval_a",
+                query=query,
+                index_id=index_a_id,
+                side_cfg=cfg_a,
+                effective_ret=effective_a,
+                index_meta=index_meta_a,
+                retrieve_fn=retrieve_a,
+            )
+        )
+        task_b = ret_tg.create_task(
+            execute_retrieval_span(
+                trace,
+                "retrieval_b",
+                query=query,
+                index_id=index_b_id,
+                side_cfg=cfg_b,
+                effective_ret=effective_b,
+                index_meta=index_meta_b or index_meta_a,
+                retrieve_fn=retrieve_b,
+            )
+        )
+    return task_a.result(), task_b.result()

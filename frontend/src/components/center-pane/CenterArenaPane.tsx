@@ -1,6 +1,7 @@
 import { Columns2, Send, Square } from "lucide-react";
 import {
   useEffect,
+  useMemo,
   useRef,
   useState,
   type Dispatch,
@@ -15,6 +16,7 @@ import type {
   DocumentSummary,
   SessionRole,
 } from "../../api/types";
+import { getEffectiveDocumentInstructions } from "../../utils/docInstructions";
 import { ConfirmModal } from "../ui/ConfirmModal";
 import { ArenaControls } from "./ArenaControls";
 import { ArenaHistoryList } from "./ArenaHistoryList";
@@ -38,6 +40,7 @@ type PendingArenaConfirm =
 interface CenterArenaPaneProps {
   selectedDocument: DocumentSummary | null;
   selectedRunId?: string | null;
+  demoInstructionsVersion?: number;
   authRole?: SessionRole;
   pipelinePresets?: ConfigPreset[];
   onPresetsChanged?: () => void;
@@ -58,6 +61,7 @@ interface CenterArenaPaneProps {
 export function CenterArenaPane({
   selectedDocument,
   selectedRunId = null,
+  demoInstructionsVersion = 0,
   authRole = "demo",
   pipelinePresets = [],
   onPresetsChanged,
@@ -101,7 +105,11 @@ export function CenterArenaPane({
     clearActiveRun,
   } = useArenaStream();
 
-  const cfg = useArenaConfig(selectedDocument);
+  const activeDocInstructions = useMemo(
+    () => (demoInstructionsVersion >= 0 ? getEffectiveDocumentInstructions(selectedDocument) : ""),
+    [selectedDocument, demoInstructionsVersion]
+  );
+  const cfg = useArenaConfig(selectedDocument, activeDocInstructions);
   const suggestions = useSuggestedQuestions(selectedDocumentId);
   const history = useArenaHistory({
     selectedDocumentId,
@@ -231,6 +239,15 @@ export function CenterArenaPane({
         }
         batchOpen={batchOpen}
         batchBadge={batch.batchBadge}
+        hasDocumentInstructions={activeDocInstructions.length > 0}
+        onToggleDocRules={() => {
+          const anyActive =
+            (cfg.configA.use_custom_instructions ?? true) ||
+            (cfg.mode === "ablation" && (cfg.configB.use_custom_instructions ?? true));
+          const next = !anyActive;
+          cfg.setConfigA({ ...cfg.configA, use_custom_instructions: next });
+          cfg.setConfigB({ ...cfg.configB, use_custom_instructions: next });
+        }}
         onToggleBatch={() => setOpenDrawer((prev) => (prev === "batch" ? "none" : "batch"))}
         onClearHistory={() => {
           if (!selectedDocument || history.runs.length === 0) {
