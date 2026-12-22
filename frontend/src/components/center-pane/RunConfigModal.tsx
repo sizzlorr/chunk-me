@@ -343,6 +343,16 @@ export function RunConfigModal({
       valueB: formatBool(effectiveB.include_metadata_headers),
     },
     {
+      label: "Doc rules enabled",
+      valueA: formatBool(effectiveA.use_custom_instructions ?? true),
+      valueB: formatBool(effectiveB.use_custom_instructions ?? true),
+    },
+    {
+      label: "Custom instructions",
+      valueA: (effectiveA.custom_instructions ?? "").trim() || "None",
+      valueB: (effectiveB.custom_instructions ?? "").trim() || "None",
+    },
+    {
       label: "Judge model",
       valueA: judgeModel ?? "Not run",
       valueB: judgeModel ?? "Not run",

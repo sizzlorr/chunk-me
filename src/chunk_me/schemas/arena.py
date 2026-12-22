@@ -21,6 +21,17 @@ from chunk_me.schemas.retrieval import (
 ArenaMode = Literal["model_comparison", "strategy_comparison", "ablation"]
 ArenaSide = Literal["a", "b"]
 ContextOrder = Literal["relevance", "document_order", "lost_in_middle"]
+InstructionsFilter = Literal["all", "baseline", "prompted"]
+
+MAX_CUSTOM_INSTRUCTIONS_CHARS = 2000
+
+
+def _normalize_instructions(value: str | None) -> str | None:
+    """Strip outer whitespace and collapse blank custom instructions to ``None``."""
+    if value is None:
+        return None
+    stripped = value.strip()
+    return stripped or None
 
 
 class ModelCatalogItem(BaseModel):
@@ -64,9 +75,17 @@ class SidePipelineConfig(BaseModel):
     strict_citations: bool = True
     context_order: ContextOrder = "relevance"
     include_metadata_headers: bool = True
+    use_custom_instructions: bool = True
+    custom_instructions: str | None = Field(default=None, max_length=MAX_CUSTOM_INSTRUCTIONS_CHARS)
 
     temperature: float = Field(default=0.2, ge=0.0, le=1.5)
     max_tokens: int = Field(default=2048, ge=64, le=8192)
+
+    @field_validator("custom_instructions")
+    @classmethod
+    def normalize_custom_instructions(cls, value: str | None) -> str | None:
+        """Trim outer whitespace and convert empty overrides to ``None``."""
+        return _normalize_instructions(value)
 
     @field_validator("llm_reranker_model")
     @classmethod
@@ -119,11 +138,18 @@ class ArenaStreamRequest(BaseModel):
     judge_model: str | None = Field(default=None, max_length=128)
     run_eval: bool = True
     expect_abstention: bool = False
+    custom_instructions: str | None = Field(default=None, max_length=MAX_CUSTOM_INSTRUCTIONS_CHARS)
     config_a: SidePipelineConfig | None = None
     config_b: SidePipelineConfig | None = None
     batch_id: str | None = Field(default=None, max_length=64)
     batch_index: int | None = Field(default=None, ge=0, le=1000)
     batch_size: int | None = Field(default=None, ge=1, le=1000)
+
+    @field_validator("custom_instructions")
+    @classmethod
+    def normalize_request_custom_instructions(cls, value: str | None) -> str | None:
+        """Trim outer whitespace and collapse blank document instructions to ``None``."""
+        return _normalize_instructions(value)
 
     def resolved_configs(self) -> tuple[SidePipelineConfig, SidePipelineConfig]:
         """Return concrete ``(config_a, config_b)`` falling back to top-level defaults."""
@@ -326,6 +352,8 @@ class ArenaBenchmarksResponse(BaseModel):
     document_id: UUID
     total_runs: int
     judged_runs: int
+    baseline_runs: int = 0
+    prompted_runs: int = 0
     total_cost_usd: float
     mode_counts: ArenaModeCounts
     models: list[BenchmarkBucket]

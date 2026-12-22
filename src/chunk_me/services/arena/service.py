@@ -22,7 +22,7 @@ from chunk_me.schemas.arena import (
 )
 from chunk_me.schemas.evals import ArenaEvalResult
 from chunk_me.schemas.retrieval import RetrievedChunk, RetrieveResponse
-from chunk_me.services.arena import repository, streaming, tracing
+from chunk_me.services.arena import instructions, repository, streaming, tracing
 from chunk_me.services.arena.prompts import format_sse_event, order_chunks_for_context
 from chunk_me.services.evaluator import ArenaEvaluator
 from chunk_me.services.llm.base import StreamingLLMProvider
@@ -167,10 +167,8 @@ class ArenaService:
         response_b: str,
         error_a: str | None,
         error_b: str | None,
-        strict_citations_a: bool = True,
-        strict_citations_b: bool = True,
-        include_metadata_headers_a: bool = True,
-        include_metadata_headers_b: bool = True,
+        cfg_a: SidePipelineConfig,
+        cfg_b: SidePipelineConfig,
         judge_model: str | None = None,
         expect_abstention: bool = False,
     ) -> ArenaEvalResult | None:
@@ -186,10 +184,12 @@ class ArenaService:
             response_b=response_b,
             error_a=error_a,
             error_b=error_b,
-            strict_citations_a=strict_citations_a,
-            strict_citations_b=strict_citations_b,
-            include_metadata_headers_a=include_metadata_headers_a,
-            include_metadata_headers_b=include_metadata_headers_b,
+            strict_citations_a=cfg_a.strict_citations,
+            strict_citations_b=cfg_b.strict_citations,
+            include_metadata_headers_a=cfg_a.include_metadata_headers,
+            include_metadata_headers_b=cfg_b.include_metadata_headers,
+            custom_instructions_a=cfg_a.custom_instructions,
+            custom_instructions_b=cfg_b.custom_instructions,
             judge_model=judge_model,
             expect_abstention=expect_abstention,
         )
@@ -202,6 +202,15 @@ class ArenaService:
     ) -> AsyncIterator[str]:
         """Execute retrieval + concurrent Side A/B streaming and persist the ``ArenaRun``."""
         cfg_a, cfg_b = request.resolved_configs()
+        cfg_a, cfg_b = await instructions.resolve_and_snapshot_configs(
+            self._session_factory,
+            document_id=request.document_id,
+            session_id=session_id,
+            request_instructions=request.custom_instructions,
+            cfg_a=cfg_a,
+            cfg_b=cfg_b,
+            logger=self._logger,
+        )
         index_b_id = (
             request.index_a_id
             if request.mode == "model_comparison"
@@ -397,10 +406,8 @@ class ArenaService:
                         response_b=response_b,
                         error_a=metrics_a.error,
                         error_b=metrics_b.error,
-                        strict_citations_a=cfg_a.strict_citations,
-                        strict_citations_b=cfg_b.strict_citations,
-                        include_metadata_headers_a=cfg_a.include_metadata_headers,
-                        include_metadata_headers_b=cfg_b.include_metadata_headers,
+                        cfg_a=cfg_a,
+                        cfg_b=cfg_b,
                         judge_model=request.judge_model,
                         expect_abstention=request.expect_abstention,
                     )
@@ -552,10 +559,8 @@ class ArenaService:
                             response_b=refreshed.response_b,
                             error_a=metrics_a_obj.error,
                             error_b=metrics_b_obj.error,
-                            strict_citations_a=ctx.cfg_a.strict_citations,
-                            strict_citations_b=ctx.cfg_b.strict_citations,
-                            include_metadata_headers_a=ctx.cfg_a.include_metadata_headers,
-                            include_metadata_headers_b=ctx.cfg_b.include_metadata_headers,
+                            cfg_a=ctx.cfg_a,
+                            cfg_b=ctx.cfg_b,
                             judge_model=request.judge_model,
                             expect_abstention=ctx.effective_expect_abstention,
                         )

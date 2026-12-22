@@ -12,7 +12,10 @@ import { getIndexDisplayName } from "../../utils/format";
 import { createSideConfig } from "../../utils/pipelineConfig";
 import { resolveModelDisplay } from "./ModelSelect";
 
-export function useArenaConfig(selectedDocument: DocumentSummary | null) {
+export function useArenaConfig(
+  selectedDocument: DocumentSummary | null,
+  sharedDocInstructions = ""
+) {
   const [models, setModels] = useState<ModelCatalogItem[]>([]);
   const [mode, setMode] = useState<ArenaMode>("model_comparison");
   const [indexAId, setIndexAId] = useState("");
@@ -141,6 +144,7 @@ export function useArenaConfig(selectedDocument: DocumentSummary | null) {
       mode === "model_comparison" ? null : mode === "ablation" ? indexAId : indexBId;
     const effectiveModelB = mode === "model_comparison" ? modelB : modelA;
     const effectiveConfigB = mode === "ablation" ? configB : configA;
+    const trimmedShared = sharedDocInstructions.trim();
     return {
       document_id: selectedDocument.id,
       mode,
@@ -154,6 +158,7 @@ export function useArenaConfig(selectedDocument: DocumentSummary | null) {
       rrf_k: configA.rrf_k,
       temperature: configA.temperature,
       run_eval: runEval,
+      custom_instructions: trimmedShared || null,
       config_a: configA,
       config_b: effectiveConfigB,
       judge_model: judgeModel || null,

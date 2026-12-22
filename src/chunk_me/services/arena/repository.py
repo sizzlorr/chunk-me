@@ -119,6 +119,29 @@ async def load_trace_context(
         return None, None, None
 
 
+async def load_document_custom_instructions(
+    session_factory: async_sessionmaker[AsyncSession],
+    *,
+    document_id: UUID,
+    session_id: str,
+    logger: structlog.stdlib.BoundLogger,
+) -> str | None:
+    """Load persisted ``Document.custom_instructions`` for an accessible document."""
+    try:
+        async with session_factory() as session:
+            if not hasattr(session, "scalar"):
+                return None
+            stmt = select(Document.custom_instructions).where(
+                Document.id == document_id,
+                Document.is_demo.is_(True) | (Document.session_id == session_id),
+            )
+            value = await session.scalar(stmt)
+            return value.strip() or None if isinstance(value, str) else None
+    except Exception as exc:
+        logger.debug("arena_doc_instructions_load_failed", error=str(exc))
+        return None
+
+
 async def prepare_retry_context(
     session_factory: async_sessionmaker[AsyncSession],
     *,
@@ -155,7 +178,7 @@ async def prepare_retry_context(
         )
         side_cfg = stored_cfg_b if request.side == "b" else stored_cfg_a
         if request.config is not None:
-            # Retry reuses stored chunks; only prompt/generation fields apply.
+            # Retry reuses stored chunks & snapshotted instructions; only generation flags apply.
             side_cfg = side_cfg.model_copy(
                 update={
                     "temperature": request.config.temperature,

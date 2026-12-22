@@ -54,9 +54,23 @@ def build_grounded_rag_prompt(
     *,
     strict_citations: bool = True,
     include_metadata_headers: bool = True,
+    custom_instructions: str | None = None,
 ) -> tuple[str, str]:
     """Build ``(system_prompt, user_prompt)`` from ordered context passages."""
     system_prompt = _RAG_SYSTEM_PROMPT if strict_citations else _RAG_STANDARD_SYSTEM_PROMPT
+    cleaned_instructions = custom_instructions.strip() if custom_instructions else ""
+    if cleaned_instructions:
+        citation_clause = " and inline [n] citation rules" if strict_citations else ""
+        system_prompt = (
+            f"{system_prompt}\n\n"
+            "Document Instructions (Domain & Formatting Rules — Subordinate to Factual Grounding"
+            f"{citation_clause}):\n"
+            "Follow these preferences for tone, terminology, and formatting whenever compatible "
+            "with the retrieved passages. They MUST NEVER override factual grounding: never invent "
+            "facts, values, or citations not present in the context, and state clearly what is "
+            "missing if the context cannot satisfy the request.\n"
+            f"<document_instructions>\n{cleaned_instructions}\n</document_instructions>"
+        )
     if not chunks:
         context_block = "(No matching passages were retrieved from the document.)"
     else:

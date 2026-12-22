@@ -354,3 +354,153 @@ async def test_query_arena_benchmarks_separates_modes_and_enforces_session_scope
         async with pg_session_factory() as db:
             await db.execute(delete(Document).where(Document.id == doc_id))
             await db.commit()
+
+
+async def test_query_arena_benchmarks_instructions_filter_and_legacy_null_configs(
+    pg_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """instructions_filter separates baseline vs prompted and treats NULL configs as baseline."""
+    doc_id = uuid4()
+    idx_rec = uuid4()
+    sess = f"sess-inst-{uuid4().hex}"
+
+    async with pg_session_factory() as db:
+        db.add(
+            Document(
+                id=doc_id,
+                session_id=sess,
+                is_demo=False,
+                filename="inst.md",
+                content_type="text/markdown",
+                byte_size=64,
+                sha256=uuid4().hex * 2,
+                raw_text="Instructions benchmark doc",
+                page_map=[{"page": 1, "start_char": 0, "end_char": 26}],
+                custom_instructions="Use bullets.",
+            )
+        )
+        db.add(
+            DocumentIndex(
+                id=idx_rec,
+                document_id=doc_id,
+                strategy="recursive",
+                config={"strategy": "recursive"},
+                config_hash=uuid4().hex,
+                status="ready",
+                total_chunks=2,
+                embedded_chunks=2,
+            )
+        )
+        await db.flush()
+        db.add_all(
+            [
+                # Legacy NULL configs -> baseline
+                ArenaRun(
+                    id=uuid4(),
+                    session_id=sess,
+                    document_id=doc_id,
+                    mode="model_comparison",
+                    query="Q-legacy",
+                    index_a_id=idx_rec,
+                    index_b_id=None,
+                    model_a="model-a",
+                    model_b="model-b",
+                    retrieval_a=_retrieval_snapshot("recursive"),
+                    retrieval_b=None,
+                    response_a="A",
+                    response_b="B",
+                    metrics_a=_side_metrics(
+                        "a", "model-a", ttft_ms=100.0, total_ms=200.0, cost_usd=0.001
+                    ),
+                    metrics_b=_side_metrics(
+                        "b", "model-b", ttft_ms=120.0, total_ms=240.0, cost_usd=0.001
+                    ),
+                    config_a=None,
+                    config_b=None,
+                    eval_result=None,
+                ),
+                # Blank instructions -> baseline
+                ArenaRun(
+                    id=uuid4(),
+                    session_id=sess,
+                    document_id=doc_id,
+                    mode="model_comparison",
+                    query="Q-blank",
+                    index_a_id=idx_rec,
+                    index_b_id=None,
+                    model_a="model-a",
+                    model_b="model-b",
+                    retrieval_a=_retrieval_snapshot("recursive"),
+                    retrieval_b=None,
+                    response_a="A",
+                    response_b="B",
+                    metrics_a=_side_metrics(
+                        "a", "model-a", ttft_ms=100.0, total_ms=200.0, cost_usd=0.001
+                    ),
+                    metrics_b=_side_metrics(
+                        "b", "model-b", ttft_ms=120.0, total_ms=240.0, cost_usd=0.001
+                    ),
+                    config_a={"custom_instructions": "   "},
+                    config_b={"custom_instructions": ""},
+                    eval_result=None,
+                ),
+                # Single-sided prompted ablation -> prompted
+                ArenaRun(
+                    id=uuid4(),
+                    session_id=sess,
+                    document_id=doc_id,
+                    mode="ablation",
+                    query="Q-prompted",
+                    index_a_id=idx_rec,
+                    index_b_id=idx_rec,
+                    model_a="model-a",
+                    model_b="model-a",
+                    retrieval_a=_retrieval_snapshot("recursive"),
+                    retrieval_b=None,
+                    response_a="A",
+                    response_b="B",
+                    metrics_a=_side_metrics(
+                        "a", "model-a", ttft_ms=80.0, total_ms=180.0, cost_usd=0.002
+                    ),
+                    metrics_b=_side_metrics(
+                        "b", "model-a", ttft_ms=90.0, total_ms=190.0, cost_usd=0.002
+                    ),
+                    config_a={"custom_instructions": "Use bullets."},
+                    config_b={"custom_instructions": None},
+                    eval_result=None,
+                ),
+            ]
+        )
+        await db.commit()
+
+    try:
+        async with pg_session_factory() as db:
+            all_res = await _query_arena_benchmarks(
+                db, document_id=doc_id, session_id=sess, instructions_filter="all"
+            )
+            base_res = await _query_arena_benchmarks(
+                db, document_id=doc_id, session_id=sess, instructions_filter="baseline"
+            )
+            prompted_res = await _query_arena_benchmarks(
+                db, document_id=doc_id, session_id=sess, instructions_filter="prompted"
+            )
+
+        assert all_res.total_runs == 3
+        assert all_res.baseline_runs == 2
+        assert all_res.prompted_runs == 1
+
+        assert base_res.total_runs == 2
+        assert base_res.baseline_runs == 2
+        assert base_res.prompted_runs == 1
+        assert base_res.mode_counts.model_comparison == 2
+        assert base_res.mode_counts.ablation == 0
+
+        assert prompted_res.total_runs == 1
+        assert prompted_res.baseline_runs == 2
+        assert prompted_res.prompted_runs == 1
+        assert prompted_res.mode_counts.ablation == 1
+        assert prompted_res.models == []
+    finally:
+        async with pg_session_factory() as db:
+            await db.execute(delete(Document).where(Document.id == doc_id))
+            await db.commit()

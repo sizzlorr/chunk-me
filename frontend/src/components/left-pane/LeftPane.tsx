@@ -4,6 +4,7 @@ import type { ConfigPreset, DocumentSummary, SessionRole } from "../../api/types
 import { getIndexDisplayName } from "../../utils/format";
 import { ConfirmModal } from "../ui/ConfirmModal";
 import { Tooltip } from "../ui/Tooltip";
+import { DocumentInstructionsCard } from "./DocumentInstructionsCard";
 import { DocumentSelector } from "./DocumentSelector";
 import { HitlApprovalCard } from "./HitlApprovalCard";
 import { IndexList } from "./IndexList";
@@ -24,6 +25,7 @@ interface LeftPaneProps {
   selectedDocumentId: string | null;
   onSelectDocument: (documentId: string | null) => void;
   onDocumentChange?: (document: DocumentSummary | null) => void;
+  onDemoInstructionsChange?: () => void;
   onCollapse?: () => void;
   chunkingPresets?: ConfigPreset[];
   authRole?: SessionRole;
@@ -34,6 +36,7 @@ export function LeftPane({
   selectedDocumentId,
   onSelectDocument,
   onDocumentChange,
+  onDemoInstructionsChange,
   onCollapse,
   chunkingPresets = [],
   authRole = "demo",
@@ -264,6 +267,12 @@ export function LeftPane({
               presets={chunkingPresets}
               authRole={authRole}
               onPresetsChanged={onPresetsChanged}
+            />
+
+            <DocumentInstructionsCard
+              document={selectedDocument}
+              onUpdated={docs.upsertDocument}
+              onDemoInstructionsChange={onDemoInstructionsChange}
             />
           </div>
         )}

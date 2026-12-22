@@ -170,6 +170,7 @@ export interface DocumentSummary {
   figure_count?: number;
   features: DocumentFeatures | null;
   profiler_thread_id: string | null;
+  custom_instructions?: string | null;
   created_at: string;
   indexes: IndexJobStatus[];
 }
@@ -282,6 +283,8 @@ export interface SidePipelineConfig {
   strict_citations: boolean;
   context_order: ContextOrder;
   include_metadata_headers: boolean;
+  use_custom_instructions?: boolean;
+  custom_instructions?: string | null;
   temperature: number;
   max_tokens: number;
 }
@@ -301,6 +304,7 @@ export interface ArenaStreamRequest {
   judge_model?: string | null;
   run_eval?: boolean;
   expect_abstention?: boolean;
+  custom_instructions?: string | null;
   config_a?: SidePipelineConfig | null;
   config_b?: SidePipelineConfig | null;
   batch_id?: string | null;
@@ -467,10 +471,14 @@ export interface ArenaModeCounts {
   ablation: number;
 }
 
+export type InstructionsFilter = "all" | "baseline" | "prompted";
+
 export interface ArenaBenchmarksResponse {
   document_id: string;
   total_runs: number;
   judged_runs: number;
+  baseline_runs?: number;
+  prompted_runs?: number;
   total_cost_usd: number;
   mode_counts: ArenaModeCounts;
   models: BenchmarkBucket[];

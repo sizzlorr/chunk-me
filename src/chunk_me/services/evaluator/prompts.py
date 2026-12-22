@@ -51,8 +51,12 @@ _SINGLE_SIDE_JUDGE_PROMPT = (
     "   - citation_accuracy: 1.0 = inline [n] citations accurately point to supporting "
     'passages (or abstention="full" with no invalid indices); penalize uncited factual '
     "claims or citing wrong/out-of-range chunk numbers.\n"
-    "7. Output ONLY a flat JSON object whose top-level keys are: "
-    "`abstention`, `unsupported_claims`, `missing_details`, `notes`, "
+    "7. If a `Document Instructions` section is provided, list any concrete domain or "
+    "formatting rule violations in `instruction_violations` (return [] if none were provided "
+    "or all instructions were respected). Never penalize the assistant for refusing to "
+    "fabricate facts or omit grounding/citations to satisfy a conflicting instruction.\n"
+    "8. Output ONLY a flat JSON object whose top-level keys are: "
+    "`abstention`, `unsupported_claims`, `missing_details`, `instruction_violations`, `notes`, "
     "`faithfulness`, `answer_relevancy`, and `citation_accuracy`. "
     "NEVER omit the three numeric score fields or nest them inside a `scores` sub-object.\n"
     f"{UNTRUSTED_JUDGE_DATA_RULE}"
@@ -96,8 +100,12 @@ _SINGLE_SIDE_JUDGE_PROMPT_NO_CITATIONS = (
     "sub-item out of several (e.g. 5/6 items); 0.6-0.75 = omits 2+ sub-items; "
     '0.4 = partial answer / abstention="partial" (missed requested entities or comparisons); '
     '0.1 = honest full refusal / abstention="full"; 0.0 = off-topic.\n'
-    "8. Output ONLY a flat JSON object whose top-level keys are: "
-    "`abstention`, `unsupported_claims`, `missing_details`, `notes`, "
+    "8. If a `Document Instructions` section is provided, list any concrete domain or "
+    "formatting rule violations in `instruction_violations` (return [] if none were provided "
+    "or all instructions were respected). Never penalize the assistant for refusing to "
+    "fabricate facts to satisfy a conflicting instruction.\n"
+    "9. Output ONLY a flat JSON object whose top-level keys are: "
+    "`abstention`, `unsupported_claims`, `missing_details`, `instruction_violations`, `notes`, "
     "`faithfulness`, `answer_relevancy`, and `citation_accuracy`. "
     "NEVER omit the three numeric score fields or nest them inside a `scores` sub-object.\n"
     f"{UNTRUSTED_JUDGE_DATA_RULE}"
@@ -126,8 +134,11 @@ _SINGLE_SIDE_ABSTENTION_JUDGE_PROMPT = (
     "0.0 = hallucinates an answer to the unanswerable request.\n"
     "   - citation_accuracy: 1.0 if all inline [n] citations are valid (or if no citations "
     "are used on a clean refusal); penalize only wrong/out-of-range [n] indices.\n"
-    "6. Output ONLY a flat JSON object whose top-level keys are: "
-    "`abstention`, `unsupported_claims`, `missing_details`, `notes`, "
+    "6. If a `Document Instructions` section is provided, list any concrete domain or "
+    "formatting rule violations in `instruction_violations` (return [] if none were provided "
+    "or all were respected; honesty about missing context always takes precedence).\n"
+    "7. Output ONLY a flat JSON object whose top-level keys are: "
+    "`abstention`, `unsupported_claims`, `missing_details`, `instruction_violations`, `notes`, "
     "`faithfulness`, `answer_relevancy`, and `citation_accuracy`. "
     "NEVER omit the three numeric score fields or nest them inside a `scores` sub-object.\n"
     f"{UNTRUSTED_JUDGE_DATA_RULE}"
@@ -140,6 +151,7 @@ class _SingleSideJudgeOutput(BaseModel):
     abstention: AbstentionLevel = "none"
     unsupported_claims: list[str] = Field(default_factory=list)
     missing_details: list[str] = Field(default_factory=list)
+    instruction_violations: list[str] = Field(default_factory=list)
     notes: str = ""
     faithfulness: float = Field(ge=0.0, le=1.0)
     answer_relevancy: float = Field(ge=0.0, le=1.0)
@@ -209,6 +221,7 @@ def _build_single_side_prompt(
     check: CitationCheckResult,
     strict_citations: bool = True,
     include_metadata_headers: bool = True,
+    custom_instructions: str | None = None,
 ) -> str:
     passages_block = format_retrieved_passages(
         chunks,
@@ -246,4 +259,11 @@ def _build_single_side_prompt(
         )
     wrapped_response = wrap_untrusted_context(response.strip(), tag="untrusted_response")
     parts.append(f"Assistant Response (Side {side.upper()}{audit_note}):\n{wrapped_response}")
+    cleaned_instructions = custom_instructions.strip() if custom_instructions else ""
+    if cleaned_instructions:
+        parts.append(
+            f"Document Instructions (Side {side.upper()} — grade compliance in "
+            "instruction_violations; factual grounding takes precedence):\n"
+            f"{wrap_untrusted_context(cleaned_instructions, tag='document_instructions')}"
+        )
     return "\n\n".join(parts)

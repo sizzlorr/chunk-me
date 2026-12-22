@@ -113,6 +113,10 @@ def _ablation_diff_label(cfg_a: SidePipelineConfig, cfg_b: SidePipelineConfig) -
             return f"citations({'strict' if val_a else 'free'}_vs_{'strict' if val_b else 'free'})"
         if key == "parent_score_aggregation":
             return f"parent_agg({val_a}_vs_{val_b})"
+        if key == "use_custom_instructions":
+            return f"doc_rules({'on' if val_a else 'off'}_vs_{'on' if val_b else 'off'})"
+        if key == "custom_instructions":
+            return "prompt_a_vs_b"
         return f"{key}({val_a}_vs_{val_b})"
     if len(diff_keys) <= 3:
         return "+".join(diff_keys)
@@ -335,6 +339,8 @@ def build_run_trace_spec(
         trace_tags.extend(["batch", f"batch:{request.batch_id}"])
     if request.expect_abstention:
         trace_tags.append("abstention_probe")
+    if cfg_a.custom_instructions or cfg_b.custom_instructions:
+        trace_tags.append("doc_rules")
     if not request.run_eval:
         trace_tags.append("no_eval")
 
@@ -383,6 +389,8 @@ def build_run_trace_spec(
         "model_b": model_b,
         "config_a": cfg_a.model_dump(mode="json"),
         "config_b": cfg_b.model_dump(mode="json"),
+        "custom_instructions_a": cfg_a.custom_instructions,
+        "custom_instructions_b": cfg_b.custom_instructions,
         "effective_retrieval_a": dict(effective_a),
         "effective_retrieval_b": dict(effective_b),
     }
@@ -473,6 +481,8 @@ def build_retry_trace_spec(
         "index_config_b": index_meta_b,
         "config_a": cfg_a.model_dump(mode="json"),
         "config_b": cfg_b.model_dump(mode="json"),
+        "custom_instructions_a": cfg_a.custom_instructions,
+        "custom_instructions_b": cfg_b.custom_instructions,
         "expect_abstention": effective_expect_abstention,
     }
 

@@ -152,6 +152,12 @@ export function useLeftPaneDocuments({
     }
   }
 
+  const upsertDocument = useCallback((updatedDoc: DocumentSummary) => {
+    setDocuments((prev) =>
+      prev.map((doc) => (doc.id === updatedDoc.id ? { ...doc, ...updatedDoc } : doc))
+    );
+  }, []);
+
   const upsertIndexOnDocument = useCallback((updatedIndex: IndexJobStatus) => {
     setDocuments((prev) =>
       prev.map((doc) => {
@@ -303,6 +309,7 @@ export function useLeftPaneDocuments({
     activeRecommendation,
     validateAndUpload,
     handleDelete,
+    upsertDocument,
     upsertIndexOnDocument,
     handleApprove,
     handleAddStrategy,

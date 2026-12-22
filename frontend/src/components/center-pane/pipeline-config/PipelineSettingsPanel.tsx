@@ -93,6 +93,7 @@ export function PipelineSettingsPanel({
       />
 
       <GenerationSettingsSection
+        sideLabel={sideLabel}
         accent={accent}
         config={config}
         otherConfig={otherConfig}

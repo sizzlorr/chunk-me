@@ -427,9 +427,11 @@ async def test_arena_benchmarks_endpoint_auth_and_response(
         *,
         document_id: UUID,
         session_id: str,
+        instructions_filter: str = "all",
     ) -> ArenaBenchmarksResponse:
         assert document_id == doc_id
         assert session_id == "sess-bench"
+        assert instructions_filter == "all"
         return stub_response
 
     async def _override_db() -> AsyncIterator[AsyncSession]:

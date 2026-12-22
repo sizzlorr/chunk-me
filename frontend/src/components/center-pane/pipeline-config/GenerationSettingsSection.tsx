@@ -1,8 +1,15 @@
+import { AlertTriangle, ChevronDown } from "lucide-react";
+import { useState } from "react";
 import type { ContextOrder, SidePipelineConfig } from "../../../api/types";
+import {
+  GROUNDING_WARNING_HINT,
+  MAX_CUSTOM_INSTRUCTIONS_CHARS,
+} from "../../../utils/docInstructions";
 import { Tooltip } from "../../ui/Tooltip";
 import { CheckboxRow, diffRingClass, StyledSelect } from "./FormPrimitives";
 
 interface GenerationSettingsSectionProps {
+  sideLabel?: string;
   accent: "cyan" | "indigo";
   config: SidePipelineConfig;
   otherConfig?: SidePipelineConfig;
@@ -16,6 +23,7 @@ interface GenerationSettingsSectionProps {
 }
 
 export function GenerationSettingsSection({
+  sideLabel,
   accent,
   config,
   otherConfig,
@@ -27,8 +35,15 @@ export function GenerationSettingsSection({
   inputCls,
   sectionCardCls,
 }: GenerationSettingsSectionProps) {
+  const [promptOpen, setPromptOpen] = useState(
+    Boolean((config.custom_instructions ?? "").trim())
+  );
   const diff = (changed: boolean) =>
     diffRingClass(Boolean(otherConfig && changed), accent) || "border-slate-800";
+  const useDocRules = config.use_custom_instructions ?? true;
+  const otherUseDocRules = otherConfig ? (otherConfig.use_custom_instructions ?? true) : useDocRules;
+  const promptOverride = config.custom_instructions ?? "";
+  const otherPromptOverride = otherConfig?.custom_instructions ?? "";
 
   return (
     <>
@@ -134,6 +149,68 @@ export function GenerationSettingsSection({
             }
             onChange={(next) => onChange({ ...config, include_metadata_headers: next })}
           />
+        </div>
+
+        <div className="space-y-2 border-t border-dashed border-slate-800/90 pt-2">
+          <CheckboxRow
+            label="Doc Rules (Instructions)"
+            tooltip="Apply document-level custom instructions (or the side-specific override below) to generation and Judge grading."
+            tooltipAlign="left"
+            value={useDocRules}
+            ariaLabel="Toggle Document Custom Instructions"
+            disabled={disabled}
+            accent={accent}
+            highlighted={otherConfig !== undefined && useDocRules !== otherUseDocRules}
+            onChange={(next) => onChange({ ...config, use_custom_instructions: next })}
+          />
+
+          {sideLabel && useDocRules && (
+            <div className="space-y-1.5">
+              <button
+                type="button"
+                aria-expanded={promptOpen}
+                onClick={() => setPromptOpen((prev) => !prev)}
+                className="flex w-full items-center justify-between rounded-lg border border-slate-800 bg-slate-950/70 px-2.5 py-1.5 text-[11px] font-medium text-slate-300 transition hover:border-slate-700 hover:text-slate-100"
+              >
+                <span>
+                  {sideLabel} Prompt Override
+                  {promptOverride.trim() ? ` (${promptOverride.trim().length}c)` : " (optional)"}
+                </span>
+                <ChevronDown
+                  className={`h-3.5 w-3.5 text-slate-400 transition-transform ${
+                    promptOpen ? "" : "-rotate-90"
+                  }`}
+                />
+              </button>
+
+              {promptOpen && (
+                <div className="space-y-1.5">
+                  <textarea
+                    rows={3}
+                    maxLength={MAX_CUSTOM_INSTRUCTIONS_CHARS}
+                    disabled={disabled}
+                    value={promptOverride}
+                    onChange={(event) =>
+                      onChange({
+                        ...config,
+                        custom_instructions: event.target.value || null,
+                      })
+                    }
+                    placeholder="Leave blank to inherit shared Document Instructions."
+                    aria-label={`${sideLabel} custom instructions override`}
+                    className={`w-full resize-y rounded-lg border bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none disabled:opacity-50 ${diff(
+                      otherConfig !== undefined &&
+                        promptOverride.trim() !== otherPromptOverride.trim()
+                    )}`}
+                  />
+                  <div className="flex items-start gap-1.5 rounded-lg border border-amber-500/25 bg-amber-950/20 px-2 py-1.5 text-[10px] leading-snug text-amber-200/90">
+                    <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0 text-amber-400" />
+                    <span>{GROUNDING_WARNING_HINT}</span>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
 

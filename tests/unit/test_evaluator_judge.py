@@ -536,3 +536,81 @@ async def test_abstention_probe_penalizes_hallucination_and_allows_uncited_refus
     assert bad_cite_result.side_a.citation_accuracy == 0.0
     assert bad_cite_result.side_b.citation_accuracy == 1.0
     assert bad_cite_result.winner == "tie"
+
+
+async def test_evaluator_instruction_violations_cap_relevancy_and_grade_per_side() -> None:
+    """instruction_violations caps answer_relevancy (0.85/0.75) without altering faithfulness."""
+    chunks = [make_chunk("GP0 maps to UART0_TX transceiver.")]
+    provider = StubJudgeProvider(
+        payload_by_side={
+            "a": {
+                "abstention": "none",
+                "unsupported_claims": [],
+                "missing_details": [],
+                "instruction_violations": ["Did not format as Markdown table"],
+                "notes": "Accurate answer.",
+                "faithfulness": 1.0,
+                "answer_relevancy": 1.0,
+                "citation_accuracy": 1.0,
+            },
+            "b": {
+                "abstention": "none",
+                "unsupported_claims": [],
+                "missing_details": [],
+                "instruction_violations": ["Exceeded 5 bullets", "Omitted units"],
+                "notes": "Accurate facts.",
+                "faithfulness": 1.0,
+                "answer_relevancy": 1.0,
+                "citation_accuracy": 1.0,
+            },
+        }
+    )
+    res = await ArenaEvaluator(llm_provider=provider).evaluate_run(
+        query="Summarize GP0",
+        mode="ablation",
+        chunks_a=chunks,
+        chunks_b=chunks,
+        response_a="GP0 is UART0_TX [1].",
+        response_b="GP0 is UART0_TX [1].",
+        custom_instructions_a="Output a Markdown table.",
+        custom_instructions_b="Use <=5 bullets with units.",
+    )
+    prompt_a = next(p for p in provider.prompts if "(Side A" in p)
+    prompt_b = next(p for p in provider.prompts if "(Side B" in p)
+    assert "Output a Markdown table." in prompt_a
+    assert "Use <=5 bullets with units." not in prompt_a
+    assert "Use <=5 bullets with units." in prompt_b
+    assert res.side_a.faithfulness == 1.0
+    assert res.side_b.faithfulness == 1.0
+    assert res.side_a.answer_relevancy == 0.85
+    assert res.side_b.answer_relevancy == 0.75
+    assert "Instruction violations:" in res.side_a.notes
+    assert "Exceeded 5 bullets" in res.side_b.notes
+
+    # Asymmetric ON vs OFF: Side B receives no Document Instructions block
+    asym_provider = StubJudgeProvider(
+        payload={
+            "abstention": "none",
+            "unsupported_claims": [],
+            "missing_details": [],
+            "instruction_violations": [],
+            "notes": "Compliant.",
+            "faithfulness": 1.0,
+            "answer_relevancy": 1.0,
+            "citation_accuracy": 1.0,
+        }
+    )
+    await ArenaEvaluator(llm_provider=asym_provider).evaluate_run(
+        query="Summarize GP0",
+        mode="ablation",
+        chunks_a=chunks,
+        chunks_b=chunks,
+        response_a="GP0 is UART0_TX [1].",
+        response_b="GP0 is UART0_TX [1].",
+        custom_instructions_a="Use executive bullets.",
+        custom_instructions_b=None,
+    )
+    asym_a = next(p for p in asym_provider.prompts if "(Side A" in p)
+    asym_b = next(p for p in asym_provider.prompts if "(Side B" in p)
+    assert "Use executive bullets." in asym_a
+    assert "Document Instructions" not in asym_b

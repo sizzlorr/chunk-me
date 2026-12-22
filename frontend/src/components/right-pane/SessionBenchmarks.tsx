@@ -1,7 +1,11 @@
 import { BarChart3, Cpu, Layers, Loader2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { ApiError, apiClient } from "../../api/client";
-import type { ArenaBenchmarksResponse, BenchmarkBucket } from "../../api/types";
+import type {
+  ArenaBenchmarksResponse,
+  BenchmarkBucket,
+  InstructionsFilter,
+} from "../../api/types";
 import { formatDurationMs } from "../../utils/format";
 import { Tooltip } from "../ui/Tooltip";
 
@@ -102,9 +106,14 @@ function LeaderboardSection({
 
 export function SessionBenchmarks({ documentId, refreshKey }: SessionBenchmarksProps) {
   const [benchmarks, setBenchmarks] = useState<ArenaBenchmarksResponse | null>(null);
+  const [filter, setFilter] = useState<InstructionsFilter>("all");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const loadedDocIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    setFilter("all");
+  }, [documentId]);
 
   useEffect(() => {
     if (!documentId) {
@@ -123,7 +132,7 @@ export function SessionBenchmarks({ documentId, refreshKey }: SessionBenchmarksP
 
     void (async () => {
       try {
-        const res = await apiClient.getArenaBenchmarks(documentId);
+        const res = await apiClient.getArenaBenchmarks(documentId, filter);
         if (!cancelled) {
           loadedDocIdRef.current = documentId;
           setBenchmarks(res);
@@ -142,7 +151,7 @@ export function SessionBenchmarks({ documentId, refreshKey }: SessionBenchmarksP
     return () => {
       cancelled = true;
     };
-  }, [documentId, refreshKey]);
+  }, [documentId, refreshKey, filter]);
 
   if (!documentId) {
     return (
@@ -169,7 +178,8 @@ export function SessionBenchmarks({ documentId, refreshKey }: SessionBenchmarksP
     );
   }
 
-  if (!benchmarks || benchmarks.total_runs === 0) {
+  const totalAllRuns = (benchmarks?.baseline_runs ?? 0) + (benchmarks?.prompted_runs ?? 0);
+  if (!benchmarks || (benchmarks.total_runs === 0 && totalAllRuns === 0 && filter === "all")) {
     return (
       <div className="rounded-xl border border-dashed border-slate-800 bg-slate-900/30 p-4 text-center text-sm text-slate-500">
         Run at least one Arena comparison to populate session benchmarks.
@@ -177,13 +187,49 @@ export function SessionBenchmarks({ documentId, refreshKey }: SessionBenchmarksP
     );
   }
 
+  const filterOptions: Array<{ id: InstructionsFilter; label: string }> = [
+    { id: "all", label: "All" },
+    { id: "baseline", label: "Baseline" },
+    { id: "prompted", label: "With Doc Rules" },
+  ];
+
   return (
     <div className="space-y-4">
       <div className="space-y-2.5 rounded-xl border border-slate-800 bg-slate-900/50 p-3.5">
-        <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-300">
-          <BarChart3 className="h-3.5 w-3.5 text-indigo-400" />
-          <span>Session Overview</span>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-300">
+            <BarChart3 className="h-3.5 w-3.5 text-indigo-400" />
+            <span>Session Overview</span>
+          </div>
+          {(benchmarks.prompted_runs ?? 0) > 0 && (
+            <span className="rounded-full bg-cyan-500/15 px-2 py-0.5 font-mono text-[10px] font-medium text-cyan-200">
+              {benchmarks.prompted_runs} prompted
+            </span>
+          )}
         </div>
+
+        <div
+          role="group"
+          aria-label="Filter benchmarks by document instructions"
+          className="grid grid-cols-3 gap-1 rounded-lg border border-slate-800 bg-slate-950/70 p-0.5 text-[11px]"
+        >
+          {filterOptions.map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              aria-pressed={filter === opt.id}
+              onClick={() => setFilter(opt.id)}
+              className={`rounded-md px-1.5 py-1 font-medium transition ${
+                filter === opt.id
+                  ? "bg-indigo-500/20 text-indigo-200 ring-1 ring-indigo-500/40"
+                  : "text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+
         <div className="grid grid-cols-3 gap-2 text-xs">
           <div className="w-full rounded-lg border border-slate-800/80 bg-slate-950/60 p-2">
             <div className="text-[11px] text-slate-400">Total Runs</div>

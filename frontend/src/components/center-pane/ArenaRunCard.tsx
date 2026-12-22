@@ -23,6 +23,7 @@ import type {
   ModelCatalogItem,
   RetrievedChunk,
 } from "../../api/types";
+import { describeRunInstructionsBadge } from "../../utils/docInstructions";
 import { formatStrategyType } from "../../utils/format";
 import { describeActiveCustomizations, formatRetrievalTooltip } from "../../utils/pipelineConfig";
 import { sanitizeExternalHttpUrl } from "../../utils/safeMarkdown";
@@ -158,12 +159,7 @@ export function ArenaRunCard({
     const chunk = snapshot.chunks[citationNumber - 1] ?? null;
     setSelectedCite({ side, num: citationNumber, chunk });
     onSelectRun?.();
-    onSelectCitation?.({
-      runId: run.id,
-      side,
-      citationIndex: citationNumber,
-      chunk,
-    });
+    onSelectCitation?.({ runId: run.id, side, citationIndex: citationNumber, chunk });
   }
 
   const snapshotB = run.retrieval_b ?? run.retrieval_a;
@@ -178,6 +174,7 @@ export function ArenaRunCard({
   const displayA = resolveModelDisplay(run.model_a, models);
   const displayB = resolveModelDisplay(run.model_b, models);
   const runDiffPills = describeActiveCustomizations(run.config_a, run.config_b);
+  const docRulesBadge = describeRunInstructionsBadge(run.config_a, run.config_b);
   const safeTraceUrl = sanitizeExternalHttpUrl(run.langfuse_trace_url);
   const isCollapsed = Boolean(collapsed && !streaming && onToggleCollapse);
   const hasError = Boolean(run.metrics_a.error || run.metrics_b.error);
@@ -471,13 +468,17 @@ export function ArenaRunCard({
 
       {!isCollapsed && (
         <>
-          {runDiffPills.length > 0 && (
+          {(docRulesBadge || runDiffPills.length > 0) && (
             <div className="flex flex-wrap items-center gap-1.5">
+              {docRulesBadge && (
+                <Tooltip align="left" position="top" content={docRulesBadge.tooltip}>
+                  <span className="cursor-help rounded-full border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 font-mono text-[11px] font-medium text-amber-200">
+                    {docRulesBadge.label}
+                  </span>
+                </Tooltip>
+              )}
               {runDiffPills.map((pill) => (
-                <span
-                  key={pill}
-                  className="rounded-full border border-cyan-500/25 bg-cyan-500/10 px-2 py-0.5 font-mono text-[11px] text-cyan-200"
-                >
+                <span key={pill} className="rounded-full border border-cyan-500/25 bg-cyan-500/10 px-2 py-0.5 font-mono text-[11px] text-cyan-200">
                   {pill}
                 </span>
               ))}

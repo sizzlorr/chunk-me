@@ -24,6 +24,7 @@ from chunk_me.schemas.arena import (
     ArenaRunRead,
     ArenaStreamRequest,
     BenchmarkBucket,
+    InstructionsFilter,
     ModelCatalogItem,
 )
 from chunk_me.schemas.auth import SessionClaims
@@ -60,12 +61,28 @@ async def list_models(
     ]
 
 
+_PROMPTED_SQL_PREDICATE = (
+    "(NULLIF(BTRIM(COALESCE(ar.config_a->>'custom_instructions', '')), '') IS NOT NULL"
+    " OR NULLIF(BTRIM(COALESCE(ar.config_b->>'custom_instructions', '')), '') IS NOT NULL)"
+)
+
+
+def _instructions_filter_clause(instructions_filter: InstructionsFilter) -> str:
+    if instructions_filter == "prompted":
+        return f" AND {_PROMPTED_SQL_PREDICATE}"
+    if instructions_filter == "baseline":
+        return f" AND NOT {_PROMPTED_SQL_PREDICATE}"
+    return ""
+
+
 def _build_leaderboard_sql(
     *,
     label_a_expr: str,
     label_b_expr: str,
     include_rerank_cost: bool = False,
+    instructions_filter: InstructionsFilter = "all",
 ) -> str:
+    filter_clause = _instructions_filter_clause(instructions_filter)
     cost_a_expr = (
         "COALESCE((ar.metrics_a->>'cost_usd')::double precision, 0.0)"
         " + COALESCE((ar.retrieval_a->'telemetry'->>'rerank_cost_usd')::double precision, 0.0)"
@@ -103,7 +120,7 @@ def _build_leaderboard_sql(
         WHERE ar.document_id = :document_id
           AND ar.session_id = :session_id
           AND (d.is_demo IS TRUE OR d.session_id = :session_id)
-          AND ar.mode = :mode
+          AND ar.mode = :mode{filter_clause}
 
         UNION ALL
 
@@ -130,7 +147,7 @@ def _build_leaderboard_sql(
         WHERE ar.document_id = :document_id
           AND ar.session_id = :session_id
           AND (d.is_demo IS TRUE OR d.session_id = :session_id)
-          AND ar.mode = :mode
+          AND ar.mode = :mode{filter_clause}
     )
     SELECT
         label,
@@ -179,12 +196,28 @@ async def _query_arena_benchmarks(
     *,
     document_id: UUID,
     session_id: str,
+    instructions_filter: InstructionsFilter = "all",
 ) -> ArenaBenchmarksResponse:
     """Aggregate session-wide Arena overview, model leaderboard, and strategy leaderboard."""
     params = {"document_id": document_id, "session_id": session_id}
+    filter_clause = _instructions_filter_clause(instructions_filter)
+
+    counts_stmt = text(
+        f"""
+        SELECT
+            COUNT(*) FILTER (WHERE NOT {_PROMPTED_SQL_PREDICATE}) AS baseline_runs,
+            COUNT(*) FILTER (WHERE {_PROMPTED_SQL_PREDICATE}) AS prompted_runs
+        FROM arena_runs ar
+        JOIN documents d ON ar.document_id = d.id
+        WHERE ar.document_id = :document_id
+          AND ar.session_id = :session_id
+          AND (d.is_demo IS TRUE OR d.session_id = :session_id)
+        """
+    )
+    counts_row = (await db.execute(counts_stmt, params)).mappings().one()
 
     overview_stmt = text(
-        """
+        f"""
         SELECT
             COUNT(*) AS total_runs,
             COUNT(*) FILTER (
@@ -212,7 +245,7 @@ async def _query_arena_benchmarks(
         JOIN documents d ON ar.document_id = d.id
         WHERE ar.document_id = :document_id
           AND ar.session_id = :session_id
-          AND (d.is_demo IS TRUE OR d.session_id = :session_id)
+          AND (d.is_demo IS TRUE OR d.session_id = :session_id){filter_clause}
         """
     )
     overview_row = (await db.execute(overview_stmt, params)).mappings().one()
@@ -222,6 +255,7 @@ async def _query_arena_benchmarks(
             label_a_expr="ar.model_a",
             label_b_expr="ar.model_b",
             include_rerank_cost=False,
+            instructions_filter=instructions_filter,
         )
     )
     strategies_stmt = text(
@@ -233,6 +267,7 @@ async def _query_arena_benchmarks(
                 "COALESCE(NULLIF(ar.retrieval_b->'telemetry'->>'strategy', ''), 'unknown')"
             ),
             include_rerank_cost=True,
+            instructions_filter=instructions_filter,
         )
     )
     model_rows = (
@@ -248,6 +283,8 @@ async def _query_arena_benchmarks(
         document_id=document_id,
         total_runs=int(overview_row["total_runs"]),
         judged_runs=int(overview_row["judged_runs"]),
+        baseline_runs=int(counts_row["baseline_runs"]),
+        prompted_runs=int(counts_row["prompted_runs"]),
         total_cost_usd=round(float(overview_row["total_cost_usd"]), 6),
         mode_counts=ArenaModeCounts(
             model_comparison=int(overview_row["model_comparison_count"]),
@@ -262,6 +299,7 @@ async def _query_arena_benchmarks(
 @router.get("/arena/benchmarks", response_model=ArenaBenchmarksResponse)
 async def get_arena_benchmarks(
     document_id: UUID,
+    instructions_filter: InstructionsFilter = Query(default="all"),
     session: SessionClaims = Depends(get_current_session),
     db: AsyncSession = Depends(get_db_session),
 ) -> ArenaBenchmarksResponse:
@@ -270,6 +308,7 @@ async def get_arena_benchmarks(
         db,
         document_id=document_id,
         session_id=session.session_id,
+        instructions_filter=instructions_filter,
     )
 
 
