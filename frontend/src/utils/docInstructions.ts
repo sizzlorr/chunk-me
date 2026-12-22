@@ -77,6 +77,21 @@ export function getEffectiveDocumentInstructions(doc: DocumentSummary | null): s
   return (doc.custom_instructions ?? "").trim();
 }
 
+export function resolveSideInstructions(
+  sideCfg: SidePipelineConfig | null | undefined,
+  sharedInstructions: string | null | undefined
+): string | null {
+  if (!sideCfg || !(sideCfg.use_custom_instructions ?? true)) {
+    return null;
+  }
+  const override = (sideCfg.custom_instructions ?? "").trim();
+  if (override) {
+    return override;
+  }
+  const shared = (sharedInstructions ?? "").trim();
+  return shared || null;
+}
+
 export interface RunInstructionsBadge {
   label: string;
   tooltip: string;
@@ -91,8 +106,12 @@ export function describeRunInstructionsBadge(
   configA: SidePipelineConfig | null | undefined,
   configB: SidePipelineConfig | null | undefined
 ): RunInstructionsBadge | null {
-  const a = (configA?.custom_instructions ?? "").trim();
-  const b = (configB?.custom_instructions ?? "").trim();
+  const a = (configA?.use_custom_instructions ?? true)
+    ? (configA?.custom_instructions ?? "").trim()
+    : "";
+  const b = (configB?.use_custom_instructions ?? true)
+    ? (configB?.custom_instructions ?? "").trim()
+    : "";
   if (!a && !b) {
     return null;
   }
@@ -118,4 +137,17 @@ export function describeRunInstructionsBadge(
     label: "Doc Rules",
     tooltip: `Shared Doc Rules: ${truncatePreview(a)}`,
   };
+}
+
+const REDUNDANT_DOC_RULES_PILLS = new Set([
+  "Prompt A vs B",
+  "Doc Rules ON vs OFF",
+  "Doc Rules OFF vs ON",
+]);
+
+export function omitRedundantDocRulePills(
+  pills: string[],
+  hasDocRulesBadge: boolean
+): string[] {
+  return hasDocRulesBadge ? pills.filter((p) => !REDUNDANT_DOC_RULES_PILLS.has(p)) : pills;
 }

@@ -23,7 +23,7 @@ import type {
   ModelCatalogItem,
   RetrievedChunk,
 } from "../../api/types";
-import { describeRunInstructionsBadge } from "../../utils/docInstructions";
+import { describeRunInstructionsBadge, omitRedundantDocRulePills } from "../../utils/docInstructions";
 import { formatStrategyType } from "../../utils/format";
 import { describeActiveCustomizations, formatRetrievalTooltip } from "../../utils/pipelineConfig";
 import { sanitizeExternalHttpUrl } from "../../utils/safeMarkdown";
@@ -173,8 +173,8 @@ export function ArenaRunCard({
       : strategyA);
   const displayA = resolveModelDisplay(run.model_a, models);
   const displayB = resolveModelDisplay(run.model_b, models);
-  const runDiffPills = describeActiveCustomizations(run.config_a, run.config_b);
   const docRulesBadge = describeRunInstructionsBadge(run.config_a, run.config_b);
+  const runDiffPills = omitRedundantDocRulePills(describeActiveCustomizations(run.config_a, run.config_b), Boolean(docRulesBadge));
   const safeTraceUrl = sanitizeExternalHttpUrl(run.langfuse_trace_url);
   const isCollapsed = Boolean(collapsed && !streaming && onToggleCollapse);
   const hasError = Boolean(run.metrics_a.error || run.metrics_b.error);

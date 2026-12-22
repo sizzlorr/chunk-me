@@ -179,8 +179,12 @@ export function ExportEvalModal({
   }
 
   const evalPayload = useMemo(() => {
-    const instA = (run.config_a?.custom_instructions ?? "").trim();
-    const instB = (run.config_b?.custom_instructions ?? "").trim();
+    const instA = (run.config_a?.use_custom_instructions ?? true)
+      ? (run.config_a?.custom_instructions ?? "").trim()
+      : "";
+    const instB = (run.config_b?.use_custom_instructions ?? true)
+      ? (run.config_b?.custom_instructions ?? "").trim()
+      : "";
     const instructionsFields =
       instA && instB && instA === instB
         ? { custom_instructions: instA }
