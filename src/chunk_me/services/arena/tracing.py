@@ -91,6 +91,8 @@ def _ablation_diff_label(cfg_a: SidePipelineConfig, cfg_b: SidePipelineConfig) -
     dump_a = cfg_a.model_dump(mode="json")
     dump_b = cfg_b.model_dump(mode="json")
     diff_keys = [key for key in dump_a if dump_a[key] != dump_b.get(key)]
+    if "use_custom_instructions" in diff_keys and "custom_instructions" in diff_keys:
+        diff_keys.remove("custom_instructions")
     if not diff_keys:
         return "same"
     if len(diff_keys) == 1:
@@ -438,6 +440,8 @@ def build_retry_trace_spec(
         retry_tags.append("abstention_probe")
     if not should_run_eval:
         retry_tags.append("no_eval")
+    if cfg_a.custom_instructions or cfg_b.custom_instructions:
+        retry_tags.append("doc_rules")
 
     retry_metadata: dict[str, object] = {
         "run_id": str(run_id),

@@ -9,7 +9,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from chunk_me.core.budget import DailyBudgetTracker
 from chunk_me.core.logging import get_logger
-from chunk_me.core.sanitization import sanitize_fallback_reason
 from chunk_me.db.models import ArenaRun
 from chunk_me.observability import ObservabilityClient, TraceHandle
 from chunk_me.schemas.arena import (
@@ -207,6 +206,7 @@ class ArenaService:
             document_id=request.document_id,
             session_id=session_id,
             request_instructions=request.custom_instructions,
+            request_instructions_provided="custom_instructions" in request.model_fields_set,
             cfg_a=cfg_a,
             cfg_b=cfg_b,
             logger=self._logger,
@@ -299,49 +299,36 @@ class ArenaService:
                 chunks_a = retrieval_a.chunks
                 chunks_b = retrieval_a.chunks
             else:
-                async with asyncio.TaskGroup() as ret_tg:
-                    ret_task_a = ret_tg.create_task(
-                        streaming.execute_retrieval_span(
-                            trace,
-                            "retrieval_a",
-                            query=request.query,
-                            index_id=request.index_a_id,
-                            side_cfg=cfg_a,
-                            effective_ret=effective_a,
-                            index_meta=index_meta_a,
-                            retrieve_fn=lambda: self._retrieve_for_index(
-                                document_id=request.document_id,
-                                index_id=request.index_a_id,
-                                query=request.query,
-                                side_config=cfg_a,
-                                session_id=session_id,
-                                trace=trace,
-                                rerank_span_name="rerank_llm_a",
-                            ),
-                        )
-                    )
-                    ret_task_b = ret_tg.create_task(
-                        streaming.execute_retrieval_span(
-                            trace,
-                            "retrieval_b",
-                            query=request.query,
-                            index_id=index_b_id,
-                            side_cfg=cfg_b,
-                            effective_ret=effective_b,
-                            index_meta=index_meta_b or index_meta_a,
-                            retrieve_fn=lambda: self._retrieve_for_index(
-                                document_id=request.document_id,
-                                index_id=index_b_id,
-                                query=request.query,
-                                side_config=cfg_b,
-                                session_id=session_id,
-                                trace=trace,
-                                rerank_span_name="rerank_llm_b",
-                            ),
-                        )
-                    )
-                retrieval_a = ret_task_a.result()
-                retrieval_b = ret_task_b.result()
+                retrieval_a, retrieval_b = await streaming.run_parallel_retrieval_spans(
+                    trace=trace,
+                    query=request.query,
+                    index_a_id=request.index_a_id,
+                    index_b_id=index_b_id,
+                    cfg_a=cfg_a,
+                    cfg_b=cfg_b,
+                    effective_a=effective_a,
+                    effective_b=effective_b,
+                    index_meta_a=index_meta_a,
+                    index_meta_b=index_meta_b,
+                    retrieve_a=lambda: self._retrieve_for_index(
+                        document_id=request.document_id,
+                        index_id=request.index_a_id,
+                        query=request.query,
+                        side_config=cfg_a,
+                        session_id=session_id,
+                        trace=trace,
+                        rerank_span_name="rerank_llm_a",
+                    ),
+                    retrieve_b=lambda: self._retrieve_for_index(
+                        document_id=request.document_id,
+                        index_id=index_b_id,
+                        query=request.query,
+                        side_config=cfg_b,
+                        session_id=session_id,
+                        trace=trace,
+                        rerank_span_name="rerank_llm_b",
+                    ),
+                )
                 snapshot_a = tracing.snapshot_payload(retrieval_a)
                 snapshot_b = tracing.snapshot_payload(retrieval_b)
                 yield format_sse_event("retrieval", {"side": "a", **snapshot_a})
@@ -349,13 +336,7 @@ class ArenaService:
                 chunks_a = retrieval_a.chunks
                 chunks_b = retrieval_b.chunks
         except Exception as exc:
-            if isinstance(exc, BaseExceptionGroup) and exc.exceptions:
-                safe_err = "; ".join(
-                    sanitize_fallback_reason(str(e) or type(e).__name__, max_len=200)
-                    for e in exc.exceptions
-                )[:400]
-            else:
-                safe_err = sanitize_fallback_reason(str(exc) or type(exc).__name__, max_len=400)
+            safe_err = streaming.format_retrieval_exception(exc)
             trace.update(level="ERROR", status_message=safe_err)
             trace.end()
             yield format_sse_event("error", {"side": "global", "message": safe_err})

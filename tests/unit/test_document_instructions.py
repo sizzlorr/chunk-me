@@ -120,6 +120,14 @@ async def test_patch_document_instructions_validation_isolation_and_demo_guard(
         assert r200.json()["custom_instructions"] == "Lead with exact CLI flags."
         assert docs[owned_id].custom_instructions == "Lead with exact CLI flags."
 
+        # GET /api/v1/documents/{id} returns persisted custom_instructions
+        r_get = await async_client.get(
+            f"/api/v1/documents/{owned_id}",
+            headers=owner_headers,
+        )
+        assert r_get.status_code == 200
+        assert r_get.json()["custom_instructions"] == "Lead with exact CLI flags."
+
         # Blank string clears to None
         r_clear = await async_client.patch(
             f"/api/v1/documents/{owned_id}/instructions",

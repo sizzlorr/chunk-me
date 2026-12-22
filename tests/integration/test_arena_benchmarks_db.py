@@ -14,9 +14,9 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
-from chunk_me.api.v1.arena import _query_arena_benchmarks
 from chunk_me.core.database import create_session_factory, prepare_asyncpg_engine_args
 from chunk_me.db.models import ArenaRun, Document, DocumentIndex
+from chunk_me.services.arena.benchmarks import query_arena_benchmarks
 
 _DEFAULT_LOCAL_DB_URL = "postgresql+asyncpg://chunkme:chunkme@localhost:5432/chunkme"
 
@@ -307,7 +307,7 @@ async def test_query_arena_benchmarks_separates_modes_and_enforces_session_scope
 
     try:
         async with pg_session_factory() as db:
-            res = await _query_arena_benchmarks(
+            res = await query_arena_benchmarks(
                 db,
                 document_id=doc_id,
                 session_id=target_session,
@@ -475,13 +475,13 @@ async def test_query_arena_benchmarks_instructions_filter_and_legacy_null_config
 
     try:
         async with pg_session_factory() as db:
-            all_res = await _query_arena_benchmarks(
+            all_res = await query_arena_benchmarks(
                 db, document_id=doc_id, session_id=sess, instructions_filter="all"
             )
-            base_res = await _query_arena_benchmarks(
+            base_res = await query_arena_benchmarks(
                 db, document_id=doc_id, session_id=sess, instructions_filter="baseline"
             )
-            prompted_res = await _query_arena_benchmarks(
+            prompted_res = await query_arena_benchmarks(
                 db, document_id=doc_id, session_id=sess, instructions_filter="prompted"
             )
 

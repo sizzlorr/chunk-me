@@ -211,6 +211,7 @@ class ArenaEvaluator:
             abstention=parsed.abstention,
             missing_details=parsed.missing_details,
             instruction_violations=parsed.instruction_violations,
+            has_custom_instructions=bool(custom_instructions and custom_instructions.strip()),
             strict_citations=strict_citations,
             expect_abstention=expect_abstention,
         )
@@ -430,6 +431,7 @@ class ArenaEvaluator:
         abstention: AbstentionLevel = "none",
         missing_details: Sequence[str] = (),
         instruction_violations: Sequence[str] = (),
+        has_custom_instructions: bool = False,
         strict_citations: bool = True,
         expect_abstention: bool = False,
     ) -> SideEvalScore:
@@ -462,14 +464,21 @@ class ArenaEvaluator:
                 norm_relevancy = min(norm_relevancy, _TWO_OMISSIONS_RELEVANCY_CAP)
             elif missing_count >= 3:
                 norm_relevancy = min(norm_relevancy, _MANY_OMISSIONS_RELEVANCY_CAP)
-            clean_violations = [item.strip() for item in instruction_violations if item.strip()]
+            clean_violations = (
+                [item.strip() for item in instruction_violations if item.strip()]
+                if has_custom_instructions
+                else []
+            )
             if len(clean_violations) == 1:
                 norm_relevancy = min(norm_relevancy, _ONE_VIOLATION_RELEVANCY_CAP)
             elif len(clean_violations) >= 2:
                 norm_relevancy = min(norm_relevancy, _TWO_VIOLATIONS_RELEVANCY_CAP)
-            if clean_violations and "instruction violation" not in notes.lower():
-                suffix = f"Instruction violations: {'; '.join(clean_violations)}"
-                notes = f"{notes.strip()} ({suffix})" if notes.strip() else suffix
+            if clean_violations:
+                lower_notes = notes.lower()
+                missing_from_notes = [v for v in clean_violations if v.lower() not in lower_notes]
+                if missing_from_notes:
+                    suffix = f"Instruction violations: {'; '.join(missing_from_notes)}"
+                    notes = f"{notes.strip()} ({suffix})" if notes.strip() else suffix
 
             if abstention == "full":
                 norm_relevancy = min(norm_relevancy, _FULL_ABSTENTION_RELEVANCY_CAP)

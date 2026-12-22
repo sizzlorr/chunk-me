@@ -422,6 +422,8 @@ async def test_arena_benchmarks_endpoint_auth_and_response(
         ],
     )
 
+    seen_filters: list[str] = []
+
     async def _fake_query(
         _db: AsyncSession,
         *,
@@ -431,13 +433,13 @@ async def test_arena_benchmarks_endpoint_auth_and_response(
     ) -> ArenaBenchmarksResponse:
         assert document_id == doc_id
         assert session_id == "sess-bench"
-        assert instructions_filter == "all"
-        return stub_response
+        seen_filters.append(instructions_filter)
+        return stub_response.model_copy(update={"baseline_runs": 2, "prompted_runs": 1})
 
     async def _override_db() -> AsyncIterator[AsyncSession]:
         yield object()  # type: ignore[misc]
 
-    monkeypatch.setattr("chunk_me.api.v1.arena._query_arena_benchmarks", _fake_query)
+    monkeypatch.setattr("chunk_me.api.v1.arena.query_arena_benchmarks", _fake_query)
     test_app.dependency_overrides[get_db_session] = _override_db
     try:
         token, _ = create_access_token(test_settings, role="demo", session_id="sess-bench")
@@ -449,15 +451,34 @@ async def test_arena_benchmarks_endpoint_auth_and_response(
         body = resp.json()
         assert body["total_runs"] == 3
         assert body["judged_runs"] == 2
+        assert body["baseline_runs"] == 2
+        assert body["prompted_runs"] == 1
         assert body["mode_counts"]["model_comparison"] == 2
         assert body["models"][0]["label"] == "gemini-3.5-flash-lite"
         assert body["strategies"][0]["label"] == "parent_child"
+
+        r_base = await async_client.get(
+            f"/api/v1/arena/benchmarks?document_id={doc_id}&instructions_filter=baseline",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        assert r_base.status_code == 200
+        r_prompted = await async_client.get(
+            f"/api/v1/arena/benchmarks?document_id={doc_id}&instructions_filter=prompted",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        assert r_prompted.status_code == 200
+        r_bad = await async_client.get(
+            f"/api/v1/arena/benchmarks?document_id={doc_id}&instructions_filter=invalid",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        assert r_bad.status_code == 422
+        assert seen_filters == ["all", "baseline", "prompted"]
     finally:
         test_app.dependency_overrides.clear()
 
 
 def test_build_leaderboard_sql_includes_rerank_cost_only_when_requested() -> None:
-    from chunk_me.api.v1.arena import _build_leaderboard_sql
+    from chunk_me.services.arena.benchmarks import _build_leaderboard_sql
 
     model_sql = _build_leaderboard_sql(
         label_a_expr="ar.model_a",
@@ -476,7 +497,7 @@ def test_build_leaderboard_sql_includes_rerank_cost_only_when_requested() -> Non
 
 
 def test_build_leaderboard_sql_uses_mode_bind_parameter() -> None:
-    from chunk_me.api.v1.arena import _build_leaderboard_sql
+    from chunk_me.services.arena.benchmarks import _build_leaderboard_sql
 
     sql = _build_leaderboard_sql(
         label_a_expr="ar.model_a",

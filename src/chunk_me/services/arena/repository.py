@@ -19,6 +19,7 @@ from chunk_me.schemas.arena import (
     SideMetrics,
     SidePipelineConfig,
 )
+from chunk_me.schemas.documents import normalize_custom_instructions
 from chunk_me.schemas.evals import ArenaEvalResult
 
 
@@ -136,7 +137,7 @@ async def load_document_custom_instructions(
                 Document.is_demo.is_(True) | (Document.session_id == session_id),
             )
             value = await session.scalar(stmt)
-            return value.strip() or None if isinstance(value, str) else None
+            return normalize_custom_instructions(value) if isinstance(value, str) else None
     except Exception as exc:
         logger.debug("arena_doc_instructions_load_failed", error=str(exc))
         return None

@@ -6,14 +6,8 @@ import structlog
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from chunk_me.schemas.arena import SidePipelineConfig
+from chunk_me.schemas.documents import normalize_custom_instructions
 from chunk_me.services.arena import repository
-
-
-def _clean_text(value: str | None) -> str | None:
-    if value is None:
-        return None
-    stripped = value.strip()
-    return stripped or None
 
 
 def resolve_side_instructions(
@@ -30,10 +24,10 @@ def resolve_side_instructions(
     """
     if not side_cfg.use_custom_instructions:
         return None
-    override = _clean_text(side_cfg.custom_instructions)
+    override = normalize_custom_instructions(side_cfg.custom_instructions)
     if override is not None:
         return override
-    return _clean_text(shared_instructions)
+    return normalize_custom_instructions(shared_instructions)
 
 
 def snapshot_side_configs(
@@ -56,6 +50,7 @@ async def resolve_and_snapshot_configs(
     document_id: UUID,
     session_id: str,
     request_instructions: str | None,
+    request_instructions_provided: bool = False,
     cfg_a: SidePipelineConfig,
     cfg_b: SidePipelineConfig,
     logger: structlog.stdlib.BoundLogger,
@@ -63,7 +58,7 @@ async def resolve_and_snapshot_configs(
     """Load fallback document instructions when omitted on request and snapshot both sides."""
     shared = (
         request_instructions
-        if request_instructions is not None
+        if request_instructions_provided or request_instructions is not None
         else await repository.load_document_custom_instructions(
             session_factory,
             document_id=document_id,

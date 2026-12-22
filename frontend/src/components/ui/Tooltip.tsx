@@ -163,7 +163,7 @@ export function Tooltip({
               top: coords.top !== undefined ? `${coords.top}px` : undefined,
               bottom: coords.bottom !== undefined ? `${coords.bottom}px` : undefined,
             }}
-            className="chunkme-tooltip pointer-events-none fixed z-[9999] w-64 max-w-[calc(100vw-16px)] rounded-lg border border-slate-700/90 bg-slate-900/95 px-3 py-2 text-left font-sans text-xs font-normal normal-case tracking-normal leading-snug text-slate-200 shadow-xl backdrop-blur-sm"
+            className="chunkme-tooltip pointer-events-none fixed z-[9999] w-64 max-w-[calc(100vw-16px)] whitespace-pre-line rounded-lg border border-slate-700/90 bg-slate-900/95 px-3 py-2 text-left font-sans text-xs font-normal normal-case tracking-normal leading-snug text-slate-200 shadow-xl backdrop-blur-sm"
           >
             {content}
           </span>,

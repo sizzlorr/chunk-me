@@ -149,6 +149,14 @@ class UpdateIndexRequest(BaseModel):
 MAX_CUSTOM_INSTRUCTIONS_CHARS = 2000
 
 
+def normalize_custom_instructions(value: str | None) -> str | None:
+    """Strip outer whitespace and collapse blank custom instructions to ``None``."""
+    if value is None:
+        return None
+    stripped = value.strip()
+    return stripped or None
+
+
 class UpdateInstructionsRequest(BaseModel):
     """Request body for updating or clearing document-level custom instructions."""
 
@@ -160,7 +168,4 @@ class UpdateInstructionsRequest(BaseModel):
     @classmethod
     def normalize_instructions(cls, value: str | None) -> str | None:
         """Strip outer whitespace and collapse blank instructions to ``None``."""
-        if value is None:
-            return None
-        stripped = value.strip()
-        return stripped or None
+        return normalize_custom_instructions(value)

@@ -1,6 +1,7 @@
 import { Columns2, Send, Square } from "lucide-react";
 import {
   useEffect,
+  useMemo,
   useRef,
   useState,
   type Dispatch,
@@ -104,8 +105,10 @@ export function CenterArenaPane({
     clearActiveRun,
   } = useArenaStream();
 
-  const activeDocInstructions =
-    demoInstructionsVersion >= 0 ? getEffectiveDocumentInstructions(selectedDocument) : "";
+  const activeDocInstructions = useMemo(
+    () => (demoInstructionsVersion >= 0 ? getEffectiveDocumentInstructions(selectedDocument) : ""),
+    [selectedDocument, demoInstructionsVersion]
+  );
   const cfg = useArenaConfig(selectedDocument, activeDocInstructions);
   const suggestions = useSuggestedQuestions(selectedDocumentId);
   const history = useArenaHistory({
@@ -238,7 +241,10 @@ export function CenterArenaPane({
         batchBadge={batch.batchBadge}
         hasDocumentInstructions={activeDocInstructions.length > 0}
         onToggleDocRules={() => {
-          const next = !(cfg.configA.use_custom_instructions ?? true);
+          const anyActive =
+            (cfg.configA.use_custom_instructions ?? true) ||
+            (cfg.mode === "ablation" && (cfg.configB.use_custom_instructions ?? true));
+          const next = !anyActive;
           cfg.setConfigA({ ...cfg.configA, use_custom_instructions: next });
           cfg.setConfigB({ ...cfg.configB, use_custom_instructions: next });
         }}

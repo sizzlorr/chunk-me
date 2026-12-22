@@ -264,7 +264,13 @@ export function SessionBenchmarks({ documentId, refreshKey }: SessionBenchmarksP
         </div>
       </div>
 
-      {benchmarks.models.length > 0 ? (
+      {benchmarks.total_runs === 0 && filter !== "all" ? (
+        <p className="rounded-xl border border-dashed border-slate-800/80 bg-slate-900/20 px-3 py-2.5 text-xs text-slate-400">
+          {filter === "baseline"
+            ? "No baseline runs yet. Switch to All or With Doc Rules to view existing runs."
+            : "No runs with document rules yet. Switch to All or Baseline to view existing runs."}
+        </p>
+      ) : benchmarks.models.length > 0 ? (
         <LeaderboardSection
           title="Model Leaderboard"
           icon="models"

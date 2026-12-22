@@ -32,6 +32,17 @@ export function useArenaConfig(
     [selectedDocument]
   );
 
+  // Clear per-side custom instruction overrides when switching documents so prompts never leak.
+  const selectedDocumentId = selectedDocument?.id ?? null;
+  useEffect(() => {
+    setConfigA((prev) =>
+      prev.custom_instructions ? { ...prev, custom_instructions: null } : prev
+    );
+    setConfigB((prev) =>
+      prev.custom_instructions ? { ...prev, custom_instructions: null } : prev
+    );
+  }, [selectedDocumentId]);
+
   useEffect(() => {
     let cancelled = false;
     void (async () => {
@@ -216,11 +227,22 @@ export function useArenaConfig(
           : fallbackModel
         : resolvedModelA;
 
-    const nextConfigA = createSideConfig(run.config_a ?? undefined);
-    const nextConfigB =
+    const rawConfigA = createSideConfig(run.config_a ?? undefined);
+    const rawConfigB =
       nextMode === "ablation"
         ? createSideConfig((run.config_b ?? run.config_a) ?? undefined)
-        : { ...nextConfigA };
+        : { ...rawConfigA };
+    const sharedTrimmed = sharedDocInstructions.trim();
+    const resolveRestoredSide = (side: SidePipelineConfig): SidePipelineConfig => {
+      if (nextMode !== "ablation") {
+        return { ...side, custom_instructions: null };
+      }
+      const prompt = (side.custom_instructions ?? "").trim();
+      const shouldClear = !(side.use_custom_instructions ?? true) || prompt === sharedTrimmed;
+      return shouldClear ? { ...side, custom_instructions: null } : side;
+    };
+    const nextConfigA = resolveRestoredSide(rawConfigA);
+    const nextConfigB = resolveRestoredSide(rawConfigB);
 
     setMode(nextMode);
     setIndexAId(resolvedIndexA);

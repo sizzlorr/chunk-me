@@ -195,7 +195,8 @@ export function areSideConfigsEqual(
     a.context_order === b.context_order &&
     a.include_metadata_headers === b.include_metadata_headers &&
     (a.use_custom_instructions ?? true) === (b.use_custom_instructions ?? true) &&
-    (a.custom_instructions ?? "").trim() === (b.custom_instructions ?? "").trim() &&
+    ((a.use_custom_instructions ?? true) ? (a.custom_instructions ?? "").trim() : "") ===
+      ((b.use_custom_instructions ?? true) ? (b.custom_instructions ?? "").trim() : "") &&
     a.temperature === b.temperature &&
     a.max_tokens === b.max_tokens
   );
@@ -228,8 +229,11 @@ export function countNonDefaultFields(cfg: SidePipelineConfig): number {
   if (cfg.strict_citations !== DEFAULT_SIDE_PIPELINE_CONFIG.strict_citations) count += 1;
   if (cfg.context_order !== DEFAULT_SIDE_PIPELINE_CONFIG.context_order) count += 1;
   if (cfg.include_metadata_headers !== DEFAULT_SIDE_PIPELINE_CONFIG.include_metadata_headers) count += 1;
-  if ((cfg.use_custom_instructions ?? true) !== true) count += 1;
-  if ((cfg.custom_instructions ?? "").trim().length > 0) count += 1;
+  if ((cfg.use_custom_instructions ?? true) !== true) {
+    count += 1;
+  } else if ((cfg.custom_instructions ?? "").trim().length > 0) {
+    count += 1;
+  }
   if (cfg.temperature !== DEFAULT_SIDE_PIPELINE_CONFIG.temperature) count += 1;
   if (cfg.max_tokens !== DEFAULT_SIDE_PIPELINE_CONFIG.max_tokens) count += 1;
   return count;
@@ -450,6 +454,11 @@ export function describeActiveCustomizations(
   }
   if (a.include_metadata_headers === b.include_metadata_headers && !a.include_metadata_headers) {
     pills.push("Headers OFF");
+  }
+  const useA = a.use_custom_instructions ?? true;
+  const useB = b.use_custom_instructions ?? true;
+  if (!useA && !useB) {
+    pills.push("Doc Rules OFF");
   }
   if (a.temperature === b.temperature && a.temperature !== DEFAULT_SIDE_PIPELINE_CONFIG.temperature) {
     pills.push(`Temp ${a.temperature}`);

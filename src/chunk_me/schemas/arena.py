@@ -7,6 +7,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from chunk_me.core.model_catalog import get_model_spec
+from chunk_me.schemas.documents import MAX_CUSTOM_INSTRUCTIONS_CHARS, normalize_custom_instructions
 from chunk_me.schemas.evals import ArenaEvalResult
 from chunk_me.schemas.retrieval import (
     FtsMode,
@@ -22,16 +23,6 @@ ArenaMode = Literal["model_comparison", "strategy_comparison", "ablation"]
 ArenaSide = Literal["a", "b"]
 ContextOrder = Literal["relevance", "document_order", "lost_in_middle"]
 InstructionsFilter = Literal["all", "baseline", "prompted"]
-
-MAX_CUSTOM_INSTRUCTIONS_CHARS = 2000
-
-
-def _normalize_instructions(value: str | None) -> str | None:
-    """Strip outer whitespace and collapse blank custom instructions to ``None``."""
-    if value is None:
-        return None
-    stripped = value.strip()
-    return stripped or None
 
 
 class ModelCatalogItem(BaseModel):
@@ -85,7 +76,7 @@ class SidePipelineConfig(BaseModel):
     @classmethod
     def normalize_custom_instructions(cls, value: str | None) -> str | None:
         """Trim outer whitespace and convert empty overrides to ``None``."""
-        return _normalize_instructions(value)
+        return normalize_custom_instructions(value)
 
     @field_validator("llm_reranker_model")
     @classmethod
@@ -149,7 +140,7 @@ class ArenaStreamRequest(BaseModel):
     @classmethod
     def normalize_request_custom_instructions(cls, value: str | None) -> str | None:
         """Trim outer whitespace and collapse blank document instructions to ``None``."""
-        return _normalize_instructions(value)
+        return normalize_custom_instructions(value)
 
     def resolved_configs(self) -> tuple[SidePipelineConfig, SidePipelineConfig]:
         """Return concrete ``(config_a, config_b)`` falling back to top-level defaults."""

@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from chunk_me.core.prompt_safety import UNTRUSTED_JUDGE_DATA_RULE, wrap_untrusted_context
 from chunk_me.schemas.arena import ArenaSide
+from chunk_me.schemas.documents import normalize_custom_instructions
 from chunk_me.schemas.evals import CitationCheckResult
 from chunk_me.schemas.retrieval import RetrievedChunk
 
@@ -259,7 +260,7 @@ def _build_single_side_prompt(
         )
     wrapped_response = wrap_untrusted_context(response.strip(), tag="untrusted_response")
     parts.append(f"Assistant Response (Side {side.upper()}{audit_note}):\n{wrapped_response}")
-    cleaned_instructions = custom_instructions.strip() if custom_instructions else ""
+    cleaned_instructions = normalize_custom_instructions(custom_instructions)
     if cleaned_instructions:
         parts.append(
             f"Document Instructions (Side {side.upper()} — grade compliance in "

@@ -614,3 +614,46 @@ async def test_evaluator_instruction_violations_cap_relevancy_and_grade_per_side
     asym_b = next(p for p in asym_provider.prompts if "(Side B" in p)
     assert "Use executive bullets." in asym_a
     assert "Document Instructions" not in asym_b
+
+
+async def test_evaluator_ignores_violations_without_instructions_and_appends_missed_notes() -> None:
+    """Violations are ignored when custom_instructions=None; real items survive generic notes."""
+    chunks = [make_chunk("GP0 maps to UART0_TX transceiver.")]
+    provider = StubJudgeProvider(
+        payload_by_side={
+            "a": {
+                "abstention": "none",
+                "unsupported_claims": [],
+                "missing_details": [],
+                "instruction_violations": ["Omitted bullet list"],
+                "notes": "No instruction violation elsewhere, but missed format.",
+                "faithfulness": 1.0,
+                "answer_relevancy": 1.0,
+                "citation_accuracy": 1.0,
+            },
+            "b": {
+                "abstention": "none",
+                "unsupported_claims": [],
+                "missing_details": [],
+                "instruction_violations": ["Hallucinated violation on baseline"],
+                "notes": "Clean baseline.",
+                "faithfulness": 1.0,
+                "answer_relevancy": 1.0,
+                "citation_accuracy": 1.0,
+            },
+        }
+    )
+    res = await ArenaEvaluator(llm_provider=provider).evaluate_run(
+        query="Summarize GP0",
+        mode="ablation",
+        chunks_a=chunks,
+        chunks_b=chunks,
+        response_a="GP0 is UART0_TX [1].",
+        response_b="GP0 is UART0_TX [1].",
+        custom_instructions_a="Use bullets.",
+        custom_instructions_b=None,
+    )
+    assert res.side_a.answer_relevancy == 0.85
+    assert "Omitted bullet list" in res.side_a.notes
+    assert res.side_b.answer_relevancy == 1.0
+    assert "Hallucinated violation" not in res.side_b.notes

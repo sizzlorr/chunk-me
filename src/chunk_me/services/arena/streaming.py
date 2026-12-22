@@ -366,3 +366,57 @@ async def evaluate_and_score_run(
         judge_usage=judge_usage,
     )
     return eval_result
+
+
+def format_retrieval_exception(exc: Exception) -> str:
+    """Format a retrieval or ``BaseExceptionGroup`` failure into a safe SSE error message."""
+    if isinstance(exc, BaseExceptionGroup) and exc.exceptions:
+        return "; ".join(
+            sanitize_fallback_reason(str(e) or type(e).__name__, max_len=200)
+            for e in exc.exceptions
+        )[:400]
+    return sanitize_fallback_reason(str(exc) or type(exc).__name__, max_len=400)
+
+
+async def run_parallel_retrieval_spans(
+    *,
+    trace: TraceHandle,
+    query: str,
+    index_a_id: UUID,
+    index_b_id: UUID,
+    cfg_a: SidePipelineConfig,
+    cfg_b: SidePipelineConfig,
+    effective_a: Mapping[str, object],
+    effective_b: Mapping[str, object],
+    index_meta_a: Mapping[str, object] | None,
+    index_meta_b: Mapping[str, object] | None,
+    retrieve_a: Callable[[], Awaitable[RetrieveResponse]],
+    retrieve_b: Callable[[], Awaitable[RetrieveResponse]],
+) -> tuple[RetrieveResponse, RetrieveResponse]:
+    """Execute independent Side A and Side B retrieval spans concurrently via TaskGroup."""
+    async with asyncio.TaskGroup() as ret_tg:
+        task_a = ret_tg.create_task(
+            execute_retrieval_span(
+                trace,
+                "retrieval_a",
+                query=query,
+                index_id=index_a_id,
+                side_cfg=cfg_a,
+                effective_ret=effective_a,
+                index_meta=index_meta_a,
+                retrieve_fn=retrieve_a,
+            )
+        )
+        task_b = ret_tg.create_task(
+            execute_retrieval_span(
+                trace,
+                "retrieval_b",
+                query=query,
+                index_id=index_b_id,
+                side_cfg=cfg_b,
+                effective_ret=effective_b,
+                index_meta=index_meta_b or index_meta_a,
+                retrieve_fn=retrieve_b,
+            )
+        )
+    return task_a.result(), task_b.result()
