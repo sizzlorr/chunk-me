@@ -1006,3 +1006,50 @@ cd frontend && npm run build
 - **Seed a Diagram-Rich Demo PDF:** Add a real compact technical schematic PDF demo asset using `persist_document_figures()` so users can test `Figures ON vs OFF` immediately without uploading a file.
 - **Cross-Document Demo Caption Reuse:** Reuse existing non-null `vision_description` rows from `is_demo=True` or same-session documents by `image_sha256` when Redis is cold or disabled.
 - **Per-Model Total Vision Timeout Budget:** Pass a lower `max_retries=1` (or outer per-model deadline) when fallback Vision providers are configured to keep worst-case indexing latency tightly bounded.
+
+---
+
+## Milestone 9: Document-Level Custom Instructions (General Prompt)
+
+### 1. Architectural Decisions & Trade-offs
+- **Nullable Document-Level Storage & `VARCHAR(32)` Alembic Revision:** Added nullable `documents.custom_instructions` (`TEXT`) via `alembic/versions/0008_document_custom_instructions.py` (using 28-char revision ID `0008_doc_custom_instructions` so it fits Postgres `alembic_version.version_num VARCHAR(32)`), preserving zero schema changes on `arena_runs`. Existing `arena_runs` rows with `config_a`/`config_b = NULL` naturally classify as `baseline`.
+- **Demo Immutability & Session-Local Overrides:** `PATCH /api/v1/documents/{document_id}/instructions` validates `<= 2000` chars (trimmed, blank collapsed to `None`), enforces `is_demo=True OR session_id == current_session.session_id` scoping (`404` cross-session), and rejects `is_demo=True` documents with `403 Forbidden`. On the frontend, demo documents store session-local overrides in `localStorage` wrapped in `try/catch` with a `"Session-only (Demo doc)"` badge and `Reset` control.
+- **Strict Retrieval Isolation & Subordinate Prompt Framing:** Excluded `use_custom_instructions` and `custom_instructions` from `SidePipelineConfig.retrieval_key()` so `Prompt A vs B` and `Doc Rules ON vs OFF` ablations share a single deduplicated retrieval call with the raw user `query`. Injected instructions at the end of `system_prompt` wrapped via `wrap_untrusted_context(..., tag="document_instructions")` so embedded closing tags cannot escape, explicitly subordinate to factual grounding and inline `[n]` citations. Updated `UNTRUSTED_JUDGE_DATA_RULE` so `<document_instructions>` rules can never override judge scoring or JSON schema.
+- **Per-Side Resolution Precedence & Explicit `null` Semantics:** Standardized resolution precedence (`use_custom_instructions=False` -> `None`; non-empty side override -> side override; otherwise shared request/DB baseline) across both backend (`services/arena/instructions.py`) and frontend (`utils/docInstructions.ts`). Used `"custom_instructions" in request.model_fields_set` so API callers explicitly sending `{"custom_instructions": null}` or `""` skip the DB fallback rather than silently inheriting persisted rules.
+- **Snapshotting, Retry Replay & Live Stream Parity:** Resolved effective `custom_instructions` snapshot onto `arena_runs.config_a` / `config_b` at run time (and client-side onto `workingRun.config_a`/`config_b` inside `useArenaStream.ts` so live cards, `RunConfigModal`, and `ExportEvalModal` match reloaded DB state identically). Side Retry preserves snapshotted instructions even when `request.config` overrides generation params, while full Rerun reads live doc rules + drawer state.
+- **Evidence-First Judge Compliance Grading & Isolated Benchmarks SQL:** Added `instruction_violations: list[str]` to `_SingleSideJudgeOutput` with deterministic `answer_relevancy` caps (`0.85` for 1 violation, `0.75` for 2+) when `not expect_abstention` and `has_custom_instructions` is `True`, without modifying `faithfulness`. Extracted SQL benchmark aggregation out of `api/v1/arena.py` into `src/chunk_me/services/arena/benchmarks.py` with `instructions_filter: all | baseline | prompted` (raising `ValueError` on unknown values) and unfiltered `baseline_runs` / `prompted_runs` counts.
+
+### 2. File Structure & Data Flow Walkthrough
+- **Specs & Plans:** [spec.md](features/m09-document-instructions/spec.md), [plan.md](features/m09-document-instructions/plan.md), [milestone-09-document-instructions.md](plan/milestone-09-document-instructions.md).
+- **Database & Migration:** `src/chunk_me/db/models.py` (`Document.custom_instructions`), `alembic/versions/0008_document_custom_instructions.py`.
+- **Schemas & Safety:** `src/chunk_me/schemas/documents.py` (single source of truth for `MAX_CUSTOM_INSTRUCTIONS_CHARS = 2000`, `normalize_custom_instructions`, `UpdateInstructionsRequest`), `src/chunk_me/schemas/arena.py` (`InstructionsFilter`, `SidePipelineConfig` & `ArenaStreamRequest` fields, benchmark counts), `src/chunk_me/core/prompt_safety.py`.
+- **Arena & Evaluator Services:** `src/chunk_me/services/arena/{instructions,prompts,repository,streaming,tracing,benchmarks,service,__init__}.py`, `src/chunk_me/services/evaluator/{prompts,evaluator}.py`. (Also extracted `format_retrieval_exception` and `run_parallel_retrieval_spans` into `streaming.py`, bringing `service.py` to `586L <= 600L`.)
+- **API Routers:** `src/chunk_me/api/v1/documents.py` (`PATCH /documents/{id}/instructions`), `src/chunk_me/api/v1/arena.py` (thin delegate to `query_arena_benchmarks`).
+- **Frontend:** `frontend/src/api/{types,client}.ts`, `frontend/src/utils/{docInstructions,pipelineConfig}.ts`, `frontend/src/components/ui/Tooltip.tsx` (`whitespace-pre-line`), `frontend/src/components/WorkbenchShell.tsx`, `frontend/src/components/left-pane/{DocumentInstructionsCard,LeftPane,useLeftPaneDocuments}.tsx`, `frontend/src/components/center-pane/{ArenaControls,ArenaRunCard,CenterArenaPane,ExportEvalModal,RunConfigModal,useArenaConfig,useArenaStream}.tsx`, `frontend/src/components/center-pane/pipeline-config/{GenerationSettingsSection,PipelineSettingsPanel}.tsx`, `frontend/src/components/right-pane/SessionBenchmarks.tsx`.
+- **Tests:** `tests/unit/{test_document_instructions,test_arena_instructions,test_evaluator_judge,test_arena_api}.py`, `tests/integration/test_arena_benchmarks_db.py`.
+
+### 3. Applied Python / AI Engineering Patterns
+- **Single Source of Truth Normalization:** Consolidated `MAX_CUSTOM_INSTRUCTIONS_CHARS` and `normalize_custom_instructions` in `schemas/documents.py` and reused them across `schemas/arena.py`, `services/arena/{instructions,prompts,repository}.py`, and `services/evaluator/prompts.py`.
+- **Defense-in-Depth Prompt Delimiting:** Escaped `</document_instructions>` closures in generator and judge prompts using `wrap_untrusted_context()` and tightened `UNTRUSTED_JUDGE_DATA_RULE`.
+- **Clean Router-to-Service Layering:** Moved benchmark SQL (`_PROMPTED_SQL_PREDICATE`, `instructions_filter_clause`, `_build_leaderboard_sql`, `query_arena_benchmarks`) into `services/arena/benchmarks.py` with explicit `ValueError` validation instead of silent fallback.
+- **Per-Side Tracing & Deduplicated UI Signals:** Collapsed paired `use_custom_instructions` + `custom_instructions` diffs into `doc_rules(on_vs_off)` in Langfuse trace names, propagated `"doc_rules"` tags to retry traces, and eliminated duplicate `Prompt A vs B` / `Doc Rules ON vs OFF` pills on `ArenaRunCard` via `omitRedundantDocRulePills()` while keeping `ArenaRunCard.tsx` at `597L <= 600L`.
+
+### 4. Exact CLI Commands to Verify
+```bash
+uv run alembic upgrade head
+uv run pytest tests/unit/test_document_instructions.py tests/unit/test_arena_instructions.py tests/unit/test_evaluator_judge.py tests/unit/test_arena_api.py tests/unit/test_arena_schemas.py tests/unit/test_arena_retry_side.py tests/unit/test_arena_streaming.py tests/unit/test_arena_eval_streaming.py tests/unit/test_arena_tracing_config.py tests/unit/test_arena_tracing_spans.py tests/unit/test_documents_api.py tests/unit/test_prompt_safety.py tests/integration/test_arena_benchmarks_db.py -v
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy .
+uv run pytest -v
+cd frontend && npm run build
+```
+
+### 5. Agent's Critical Reflection & Trade-offs
+- **3-Round Adversarial `/review` Payoff:** Round 1 (`6302a80`) caught 15 real issues including raw `</document_instructions>` interpolation, judge `instruction_violations` capping on unprompted baseline sides, `"no instruction violation"` note suppression, explicit `null` re-loading DB rules, asymmetric `Doc Rules: B only` switch toggling both sides ON, cramped `h-8` button wrapping at `1024x768`/`390x844`, and `service.py` exceeding `600L`. Round 2 (`ca17040`) caught live `workingRun` snapshot divergence in `useArenaStream.ts` and duplicate badges on `ArenaRunCard.tsx`. Round 3 verified `CLEAN PASS` with live Playwright across `1440x900`, `1024x768`, and `390x844`.
+- **Non-Blocking Nits (`LOW`) Logged:** Add `use_custom_instructions` to `ExportEvalModal.tsx` `useMemo` deps (and reuse `resolveSideInstructions`); gate `RunConfigModal.tsx` `"Custom instructions"` display on `use_custom_instructions ?? true`; replace string post-filtering in `docInstructions.ts` with an `omitDocRuleDiffs` option in `pipelineConfig.ts`; track `filterDocId` in `SessionBenchmarks.tsx` to avoid a cancelled double-fetch on doc switch; upgrade `arena_doc_instructions_load_failed` log level to `warning` in `repository.py`; reuse `InstructionsFilter` in `frontend/src/api/client.ts`; add direct `ValueError` test for `instructions_filter_clause("invalid")`.
+
+### 6. Future Improvements
+- **Decompose `DocumentInstructionsCard` Mutation Ownership:** Move save/clear mutations into `useLeftPaneDocuments` and lift `activeDocInstructions` cleanly in `WorkbenchShell` to remove the `demoInstructionsVersion` counter.
+- **Per-Side Prompt Override UX Polish:** Add an inline character counter inside `GenerationSettingsSection.tsx` override textareas, auto-expand `promptOpen` when loading an override externally, and show a compact `docRulesBadge` on collapsed `ArenaRunCard` rows.
+- **Prompt Library Presets:** Allow saving custom reusable instruction templates across user-uploaded documents without altering baseline defaults.

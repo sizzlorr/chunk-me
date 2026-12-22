@@ -100,7 +100,7 @@ Introduced cleanly via Alembic in Milestone 2 (extended with `arena_runs` in Mil
 | **Milestone 6** | Done | Observability (Langfuse), Live & Offline Evals & Telemetry UI | — *(see [DEV_LOG.md](DEV_LOG.md))* |
 | **Milestone 7** | Done | Production Hardening & $0/mo Single-Container Deployment | — *(see [DEV_LOG.md](DEV_LOG.md))* |
 | **Milestone 8** | Done | Retrieval Near-Miss Inspector ("Cutoff Line"), Golden Eval Export & Langfuse Trace Enrichment | — *(see [DEV_LOG.md](DEV_LOG.md))* |
-| **Milestone 9** | Planned | Document-Level Custom Instructions (General Prompt) | [milestone-09-document-instructions.md](plan/milestone-09-document-instructions.md) |
+| **Milestone 9** | Done | Document-Level Custom Instructions (General Prompt) | [milestone-09-document-instructions.md](plan/milestone-09-document-instructions.md) |
 | **Milestone 10** | Planned | 2D Embedding Space Visualization (Chunk & Query Vector Map) | [milestone-10-vector-map.md](plan/milestone-10-vector-map.md) |
 | **Milestone 11** | Done | Synthetic Test Query Generator & Batch Evaluation Suite Runner | — *(see [DEV_LOG.md](DEV_LOG.md))* |
 | **Milestone 12** | Planned | Client-Side Chunk Highlighting in ChunksInspector | [milestone-12-chunk-highlighting.md](plan/milestone-12-chunk-highlighting.md) |
