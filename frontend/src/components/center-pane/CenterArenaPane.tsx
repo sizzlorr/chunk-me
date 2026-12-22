@@ -1,5 +1,6 @@
 import { Columns2, Send, Square } from "lucide-react";
 import {
+  useEffect,
   useRef,
   useState,
   type Dispatch,
@@ -19,6 +20,7 @@ import { ArenaControls } from "./ArenaControls";
 import { ArenaHistoryList } from "./ArenaHistoryList";
 import { BatchRunnerPanel, type BatchQueueItem } from "./BatchRunnerPanel";
 import { PipelineConfigDrawer } from "./PipelineConfigDrawer";
+import { RunConfigModal } from "./RunConfigModal";
 import { SaveBenchmarkReportModal } from "./SaveBenchmarkReportModal";
 import { SuggestedQuestionsBar } from "./SuggestedQuestionsBar";
 import { useArenaConfig } from "./useArenaConfig";
@@ -71,9 +73,14 @@ export function CenterArenaPane({
   const [query, setQuery] = useState("");
   const [pendingConfirm, setPendingConfirm] = useState<PendingArenaConfirm | null>(null);
   const [saveReportOpen, setSaveReportOpen] = useState(false);
+  const [inspectedConfigRun, setInspectedConfigRun] = useState<ArenaRunRead | null>(null);
   const composerInputRef = useRef<HTMLTextAreaElement | null>(null);
 
   const selectedDocumentId = selectedDocument?.id ?? null;
+
+  useEffect(() => {
+    setInspectedConfigRun(null);
+  }, [selectedDocumentId]);
   const indexIdsKey = (selectedDocument?.indexes ?? [])
     .map((idx) => idx.id)
     .sort()
@@ -393,6 +400,7 @@ export function CenterArenaPane({
           onDismissScorecard={() => batch.setScorecardVisible(false)}
           onSuggestQuestions={() => void suggestions.fetchSuggestions(false)}
           onRerunQuery={(q) => void submitQuery(q)}
+          onInspectConfig={setInspectedConfigRun}
           onRequestDeleteRun={(runId, queryPreview) =>
             setPendingConfirm({ kind: "delete_run", runId, queryPreview })
           }
@@ -524,6 +532,21 @@ export function CenterArenaPane({
         onClose={() => setSaveReportOpen(false)}
         onOpenResultReport={onOpenResultReport}
       />
+
+      {inspectedConfigRun && (
+        <RunConfigModal
+          run={inspectedConfigRun}
+          indexes={selectedDocument.indexes}
+          readyIndexes={cfg.readyIndexes}
+          models={cfg.models}
+          applyDisabled={streaming || batch.isBatchBusy || cfg.readyIndexes.length === 0}
+          onApplyConfig={(run) => {
+            cfg.applyRunConfig(run);
+            setInspectedConfigRun(null);
+          }}
+          onClose={() => setInspectedConfigRun(null)}
+        />
+      )}
     </section>
   );
 }

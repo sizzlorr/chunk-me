@@ -7,8 +7,10 @@ import {
   type ParentScoreAggregation,
   type RerankerModel,
   type RetrievalMode,
+  type RetrievalSnapshot,
   type SidePipelineConfig,
 } from "../api/types";
+import { formatDurationMs } from "./format";
 
 const DEFAULT_RECURSIVE_SEPARATORS_JSON = JSON.stringify(["\n\n", "\n", ". ", " ", ""]);
 
@@ -86,6 +88,25 @@ export const DEFAULT_SIDE_PIPELINE_CONFIG: SidePipelineConfig = {
   temperature: 0.2,
   max_tokens: 2048,
 };
+
+export function formatRetrievalTooltip(snapshot: RetrievalSnapshot): string {
+  const { telemetry } = snapshot;
+  const modeLabel = formatRetrievalModeShort(telemetry.retrieval_mode ?? "hybrid_rrf");
+  const rerankCost =
+    telemetry.rerank_cost_usd && telemetry.rerank_cost_usd > 0
+      ? ` ($${telemetry.rerank_cost_usd.toFixed(telemetry.rerank_cost_usd < 0.0001 ? 6 : 4)})`
+      : "";
+  const rerankPart = telemetry.reranker_enabled
+    ? ` + ${formatDurationMs(telemetry.rerank_ms)} reranking${rerankCost}`
+    : telemetry.rerank_timed_out
+      ? ` + ${formatDurationMs(telemetry.rerank_ms)} rerank timed out`
+      : " · reranking off";
+  const tokensPart =
+    telemetry.context_tokens && telemetry.context_tokens > 0
+      ? ` · ${telemetry.context_tokens} context tokens`
+      : "";
+  return `${modeLabel} found passages in ${formatDurationMs(telemetry.total_ms)} (${formatDurationMs(telemetry.embed_ms)} reading question + ${formatDurationMs(telemetry.db_search_ms)} searching${rerankPart}${tokensPart}).`;
+}
 
 export function createSideConfig(
   overrides?: Partial<SidePipelineConfig>

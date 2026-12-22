@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { apiClient } from "../../api/client";
 import type {
   ArenaMode,
+  ArenaRunRead,
   ArenaStreamRequest,
   DocumentSummary,
   ModelCatalogItem,
@@ -176,6 +177,64 @@ export function useArenaConfig(selectedDocument: DocumentSummary | null) {
         ? `${resolveModelDisplay(modelA, models).label} (B)`
         : resolveModelDisplay(modelB, models).label;
 
+  function applyRunConfig(run: ArenaRunRead) {
+    const availableModels = models.filter((m) => m.available);
+    const fallbackModel = availableModels[0]?.id ?? models[0]?.id ?? "";
+    const isModelUsable = (modelId: string) =>
+      models.length === 0 || availableModels.some((m) => m.id === modelId);
+
+    const resolvedIndexA = readyIndexes.some((idx) => idx.id === run.index_a_id)
+      ? run.index_a_id
+      : (readyIndexes[0]?.id ?? "");
+
+    let nextMode: ArenaMode = run.mode;
+    let resolvedIndexB = resolvedIndexA;
+    if (run.mode === "strategy_comparison") {
+      if (readyIndexes.length >= 2) {
+        resolvedIndexB =
+          run.index_b_id &&
+          run.index_b_id !== resolvedIndexA &&
+          readyIndexes.some((idx) => idx.id === run.index_b_id)
+            ? run.index_b_id
+            : (readyIndexes.find((idx) => idx.id !== resolvedIndexA)?.id ?? resolvedIndexA);
+      } else {
+        nextMode = "model_comparison";
+        resolvedIndexB = resolvedIndexA;
+      }
+    }
+
+    const resolvedModelA = isModelUsable(run.model_a) ? run.model_a : fallbackModel;
+    const resolvedModelB =
+      nextMode === "model_comparison"
+        ? isModelUsable(run.model_b)
+          ? run.model_b
+          : fallbackModel
+        : resolvedModelA;
+
+    const nextConfigA = createSideConfig(run.config_a ?? undefined);
+    const nextConfigB =
+      nextMode === "ablation"
+        ? createSideConfig((run.config_b ?? run.config_a) ?? undefined)
+        : { ...nextConfigA };
+
+    setMode(nextMode);
+    setIndexAId(resolvedIndexA);
+    setIndexBId(resolvedIndexB);
+    if (resolvedModelA) {
+      setModelA(resolvedModelA);
+    }
+    if (resolvedModelB) {
+      setModelB(resolvedModelB);
+    }
+    setConfigA(nextConfigA);
+    setConfigB(nextConfigB);
+
+    const runJudgeModel = run.eval_result?.judge_model;
+    if (runJudgeModel && isModelUsable(runJudgeModel)) {
+      setJudgeModel(runJudgeModel);
+    }
+  }
+
   return {
     models,
     mode,
@@ -197,6 +256,7 @@ export function useArenaConfig(selectedDocument: DocumentSummary | null) {
     setConfigB,
     readyIndexes,
     handleModeChange,
+    applyRunConfig,
     isConfigValid,
     buildArenaRequest,
     sideALabel,

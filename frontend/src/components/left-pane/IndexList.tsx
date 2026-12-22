@@ -350,64 +350,16 @@ export function IndexList({
                         </button>
                       </div>
                     ) : (
-                      <div className="flex min-w-0 items-center gap-1.5">
-                        <span
-                          className="truncate font-semibold text-slate-100"
-                          title={displayName}
-                        >
-                          {displayName}
-                        </span>
-                        {hasCustomName && (
-                          <span className="shrink-0 rounded bg-slate-800/90 px-1.5 py-0.5 font-mono text-[10px] font-medium text-slate-400">
-                            {strategyType}
-                          </span>
-                        )}
-                      </div>
+                      <span
+                        className="truncate font-semibold text-slate-100"
+                        title={displayName}
+                      >
+                        {displayName}
+                      </span>
                     )}
                   </div>
 
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    {idx.status === "ready" && (
-                      <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-300">
-                        <CheckCircle2 className="h-3 w-3 shrink-0" />
-                        Ready ({idx.total_chunks})
-                      </span>
-                    )}
-                    {isActiveJob && (
-                      <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-cyan-500/15 px-2 py-0.5 text-[11px] font-medium text-cyan-300">
-                        <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
-                        {idx.status === "pending"
-                          ? "Queued"
-                          : idx.total_chunks > 0
-                            ? `${idx.embedded_chunks}/${idx.total_chunks}`
-                            : idx.strategy === "semantic"
-                              ? "Analyzing..."
-                              : "Chunking..."}
-                      </span>
-                    )}
-                    {idx.status === "failed" && (
-                      <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-rose-500/15 px-2 py-0.5 text-[11px] font-medium text-rose-300">
-                        <AlertCircle className="h-3 w-3 shrink-0" />
-                        Failed
-                      </span>
-                    )}
-
-                    {idx.status === "failed" && !document.is_demo && onRetryIndex && (
-                      <button
-                        type="button"
-                        onClick={() => onRetryIndex(idx.id)}
-                        disabled={retryingIndexId === idx.id || deletingIndexId === idx.id}
-                        aria-label={`Retry ${displayName} strategy`}
-                        title="Retry failed indexing"
-                        className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-950/40 px-2 py-0.5 text-[11px] font-medium text-amber-200 transition hover:border-amber-400 hover:bg-amber-900/50 disabled:opacity-50"
-                      >
-                        <RefreshCw
-                          className={`h-3 w-3 ${retryingIndexId === idx.id ? "animate-spin" : ""}`}
-                        />
-                        <span>Retry</span>
-                      </button>
-                    )}
-
+                  <div className="flex shrink-0 items-center gap-1">
                     {!document.is_demo && onRenameIndex && !isRenaming && (
                       <button
                         type="button"
@@ -440,6 +392,53 @@ export function IndexList({
                       </button>
                     )}
                   </div>
+                </div>
+
+                <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                  {idx.status === "ready" && (
+                    <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-300">
+                      <CheckCircle2 className="h-3 w-3 shrink-0" />
+                      Ready ({idx.total_chunks})
+                    </span>
+                  )}
+                  {isActiveJob && (
+                    <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-cyan-500/15 px-2 py-0.5 text-[11px] font-medium text-cyan-300">
+                      <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
+                      {idx.status === "pending"
+                        ? "Queued"
+                        : idx.total_chunks > 0
+                          ? `${idx.embedded_chunks}/${idx.total_chunks}`
+                          : idx.strategy === "semantic"
+                            ? "Analyzing..."
+                            : "Chunking..."}
+                    </span>
+                  )}
+                  {idx.status === "failed" && (
+                    <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-rose-500/15 px-2 py-0.5 text-[11px] font-medium text-rose-300">
+                      <AlertCircle className="h-3 w-3 shrink-0" />
+                      Failed
+                    </span>
+                  )}
+                  {hasCustomName && (
+                    <span className="rounded bg-slate-800/90 px-1.5 py-0.5 font-mono text-[10px] font-medium text-slate-400">
+                      {strategyType}
+                    </span>
+                  )}
+                  {idx.status === "failed" && !document.is_demo && onRetryIndex && (
+                    <button
+                      type="button"
+                      onClick={() => onRetryIndex(idx.id)}
+                      disabled={retryingIndexId === idx.id || deletingIndexId === idx.id}
+                      aria-label={`Retry ${displayName} strategy`}
+                      title="Retry failed indexing"
+                      className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-950/40 px-2 py-0.5 text-[11px] font-medium text-amber-200 transition hover:border-amber-400 hover:bg-amber-900/50 disabled:opacity-50"
+                    >
+                      <RefreshCw
+                        className={`h-3 w-3 ${retryingIndexId === idx.id ? "animate-spin" : ""}`}
+                      />
+                      <span>Retry</span>
+                    </button>
+                  )}
                 </div>
 
                 <div

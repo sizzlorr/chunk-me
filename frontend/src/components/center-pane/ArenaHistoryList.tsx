@@ -98,6 +98,7 @@ interface ArenaHistoryListProps {
   onDismissScorecard: () => void;
   onSuggestQuestions: () => void;
   onRerunQuery: (query: string) => void;
+  onInspectConfig?: (run: ArenaRunRead) => void;
   onRequestDeleteRun: (runId: string, queryPreview: string) => void;
   onRetrySide: (runId: string, side: ArenaSide, overrideModel?: string) => void;
   onSelectCitation?: (preview: ActiveCitationPreview | null) => void;
@@ -151,6 +152,7 @@ export function ArenaHistoryList({
   onDismissScorecard,
   onSuggestQuestions,
   onRerunQuery,
+  onInspectConfig,
   onRequestDeleteRun,
   onRetrySide,
   onSelectCitation,
@@ -329,6 +331,9 @@ export function ArenaHistoryList({
                     onSelectRun={() => onSelectRun?.(run.id)}
                     onOpenTelemetry={onOpenTelemetry}
                     onRerun={isRunStreaming ? undefined : () => onRerunQuery(run.query)}
+                    onInspectConfig={
+                      isRunStreaming || !onInspectConfig ? undefined : () => onInspectConfig(run)
+                    }
                     onDelete={
                       isRunStreaming
                         ? undefined

@@ -3,10 +3,19 @@ import { useState } from "react";
 import type { DocumentSummary } from "../../api/types";
 
 const DEMO_COLLAPSED_STORAGE_KEY = "chunkme_demo_docs_collapsed_v2";
+const SESSION_COLLAPSED_STORAGE_KEY = "chunkme_session_docs_collapsed_v1";
 
 function loadDemoCollapsed(): boolean {
   try {
     return window.localStorage.getItem(DEMO_COLLAPSED_STORAGE_KEY) !== "false";
+  } catch {
+    return false;
+  }
+}
+
+function loadSessionCollapsed(): boolean {
+  try {
+    return window.localStorage.getItem(SESSION_COLLAPSED_STORAGE_KEY) === "true";
   } catch {
     return false;
   }
@@ -42,15 +51,29 @@ export function DocumentSelector({
   deletingId,
 }: DocumentSelectorProps) {
   const [demoCollapsed, setDemoCollapsed] = useState<boolean>(() => loadDemoCollapsed());
+  const [sessionCollapsed, setSessionCollapsed] = useState<boolean>(() => loadSessionCollapsed());
   const demoDocs = documents.filter((doc) => doc.is_demo);
   const sessionDocs = documents.filter((doc) => !doc.is_demo);
   const hasSelectedDemo = demoDocs.some((doc) => doc.id === selectedDocumentId);
+  const hasSelectedSession = sessionDocs.some((doc) => doc.id === selectedDocumentId);
 
   function handleToggleDemo() {
     setDemoCollapsed((prev) => {
       const next = !prev;
       try {
         window.localStorage.setItem(DEMO_COLLAPSED_STORAGE_KEY, String(next));
+      } catch {
+        // Ignore storage write failures.
+      }
+      return next;
+    });
+  }
+
+  function handleToggleSession() {
+    setSessionCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(SESSION_COLLAPSED_STORAGE_KEY, String(next));
       } catch {
         // Ignore storage write failures.
       }
@@ -208,6 +231,11 @@ export function DocumentSelector({
         sessionDocs,
         "Click + above or drop a .pdf, .md, or .txt file here.",
         {
+          collapsible: {
+            collapsed: sessionCollapsed,
+            hasActiveItem: hasSelectedSession,
+            onToggle: handleToggleSession,
+          },
           onActionClick: onTriggerUpload,
           actionDisabled: uploading,
         }
