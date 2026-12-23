@@ -45,16 +45,16 @@ flowchart LR
 
 ## 2. Generate Strong Production Secrets
 
-When `APP_ENV=production`, ChunkMe refuses to start unless these are explicitly set:
-- `DATABASE_URL` (`postgresql+asyncpg://...`)
-- `REDIS_URL` (`redis://...` or `rediss://...`)
+When `APP_ENV=production`, ChunkMe refuses to start unless these are explicitly set and meet TLS/strength invariants:
+- `DATABASE_URL` (`postgresql+asyncpg://...` with `sslmode` in `require`, `verify-ca`, or `verify-full`)
+- `REDIS_URL` (`rediss://...` TLS required)
 - `DEMO_PASSCODE` (minimum 8 characters)
 - `JWT_SECRET_KEY` (minimum 32 characters; generate via `python -c "import secrets; print(secrets.token_urlsafe(48))"`)
 - `GEMINI_API_KEY`
 
 Optional:
-- `ADMIN_PASSCODE` (elevated session role — persistent uploads without 24h TTL)
-- `OPENROUTER_API_KEY` (enables Claude, GPT-4o Mini, Llama 3.3, DeepSeek models & OpenRouter embeddings)
+- `ADMIN_PASSCODE` (elevated session role — persistent uploads without 24h TTL and public report/preset publishing; minimum **12 characters** when set in production, issued shorter JWTs via `ADMIN_JWT_TTL_HOURS=4`)
+- `OPENROUTER_API_KEY` (enables Claude Haiku 5.5, GPT-4.1 Mini, GPT-5 Mini, DeepSeek V4.1/V3.2, Qwen 3.7 Flash, GLM 5.3 Flash & OpenRouter embeddings)
 - `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`
 
 ---
@@ -113,11 +113,13 @@ gcloud run deploy chunk-me \
   gcloud run services update chunk-me --region us-central1 \
     --update-env-vars "RUN_MIGRATIONS=false,AUTO_SEED_DEMO=false,FLASHRANK_PREWARM=false"
   ```
-- **Optional Zero-Cost Keep-Warm Ping:** If you want `/results` to stay warm without paying for `--min-instances 1`, point Cloud Scheduler or an uptime monitor (every ~10 min) at **`GET /robots.txt`** instead of `/api/v1/health`. `/robots.txt` responds from memory without waking Neon Postgres or hitting Upstash Redis.
+- **Optional Zero-Cost Keep-Warm Ping:** If you want `/results` to stay warm without paying for `--min-instances 1`, point Cloud Scheduler or an uptime monitor (every ~10 min) at **`GET /livez`** or **`GET /robots.txt`** instead of `/api/v1/health`. Both respond from memory without waking Neon Postgres or hitting Upstash Redis.
 - **Verify Live URLs:**
-  - `https://<your-service>.run.app/results` — public interactive benchmark report (no passcode needed)
+  - `https://<your-service>.run.app/results` — public interactive benchmark showcase & saved reports directory (no passcode needed for public reports)
+  - `https://<your-service>.run.app/results/<id-or-slug>` — persisted benchmark report analytics page
   - `https://<your-service>.run.app/` — full ChunkMe Workbench (Passcode Gate)
-  - `https://<your-service>.run.app/api/v1/health` — JSON health check
+  - `https://<your-service>.run.app/livez` — dependency-free process liveness probe
+  - `https://<your-service>.run.app/api/v1/health` — cached JSON readiness check (Postgres + Redis)
 
 ---
 
@@ -152,4 +154,8 @@ Then open:
 | Guardrail | Mechanism | Default |
 | :--- | :--- | :--- |
 | **Daily AI Spend Cap** | `DailyBudgetTracker` (`budget:daily:YYYY-MM-DD` in Redis) blocks new uploads/indexing/Arena runs with `HTTP 503` + `Retry-After` | `$5.00 / UTC day` (`DAILY_BUDGET_USD_CAP`) |
-| **Per-Session & IP Rate Limits** | Redis Lua sliding-window limiter (`SlidingWindowRateLimiter`) returning `HTTP 429` | `30 req / 60s` |
+| **Per-Session & IP Rate Limits** | Redis Lua sliding-window limiter (`SlidingWindowRateLimiter`) returning `HTTP 429` | `30 req / 60s` (`RATE_LIMIT_REQUESTS_PER_MINUTE`) |
+| **Session & Report TTL / Caps** | Background cleanup loop removes expired guest documents and private reports; per-session caps limit demo storage growth | `SESSION_DOCUMENT_TTL_HOURS=24`, `PRIVATE_REPORT_TTL_DAYS=30`, `MAX_DEMO_SESSION_DOCUMENTS=5`, `MAX_DEMO_SESSION_REPORTS=10` |
+| **HTTP Security Headers** | Defense-in-depth middleware sets `Content-Security-Policy` (conditional `frame-ancestors`), `Permissions-Policy`, and production `Strict-Transport-Security` | Enabled (`ALLOW_IFRAME_EMBEDDING=false` in prod) |
+| **Health Probe Caching & Sanitization** | `GET /api/v1/health` caches dependency checks under an `asyncio.Lock` and sanitizes internal error details in production; `GET /livez` avoids DB/Redis entirely | `HEALTH_CACHE_TTL_SECONDS=5` |
+| **Short-Lived Admin JWTs** | Production requires `ADMIN_PASSCODE` length `>= 12` when set and issues shorter admin tokens than demo tokens | `ADMIN_JWT_TTL_HOURS=4` vs `JWT_TTL_HOURS=24` |

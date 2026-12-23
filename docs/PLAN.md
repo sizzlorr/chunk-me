@@ -13,6 +13,7 @@ The Python backend lives at the repository root (matching `pyproject.toml` using
 
 ```text
 chunk_me/
+├── .agents/                      # Hooks, scoped domain rules & skills (rag-design, rag-run, review, ship, etc.)
 ├── .env.example
 ├── .gitignore                    # Secrets, venvs, caches, IDE, Node/ONNX artifacts
 ├── .python-version               # 3.12
@@ -24,21 +25,31 @@ chunk_me/
 ├── alembic.ini
 ├── alembic/
 ├── docs/
-│   ├── SPEC.md
+│   ├── DEPLOYMENT.md
 │   ├── DEV_LOG.md
 │   ├── ENGINEERING_CHALLENGES.md
 │   ├── PLAN.md                   # Master index & cross-cutting contracts (this file)
+│   ├── RAG_CONFIG_SPEC.md        # User-tunable RAG config & experimentation playbook
+│   ├── SPEC.md
+│   ├── features/                 # Per-feature implementation specs & plans
 │   └── plan/                     # Milestone blueprints (M9, M10, M12, M15, M17–M21)
+├── experiments/                  # Git-tracked CLI benchmark runs & _template/ (M19)
 ├── scripts/
+│   ├── entrypoint.sh             # Production container entrypoint
+│   ├── rag_bench.py              # CLI RAG benchmark runner (M19)
 │   └── seed_demo.py              # Pre-seeded read-only demo docs (M4+)
 ├── src/
 │   └── chunk_me/
 │       ├── __init__.py
-│       ├── main.py               # FastAPI app factory & lifespan
-│       ├── core/                 # Config, logging, DB, Redis, JWT auth, rate-limit, budget
-│       ├── db/                   # SQLAlchemy 2.0 async models & repositories
+│       ├── main.py               # FastAPI app factory
+│       ├── lifespan.py           # Startup/shutdown orchestration (DB, Redis, checkpointer, cleanup)
+│       ├── middleware.py         # CORS, security headers, request logging
+│       ├── spa.py                # Static SPA serving, robots/sitemap & HTML meta injection
+│       ├── core/                 # Config, logging, DB, Redis, JWT auth, rate-limit, budget, model catalog
+│       ├── db/                   # SQLAlchemy 2.0 async models & figure helpers
 │       ├── schemas/              # Pydantic v2 schemas & Discriminated Unions
-│       ├── services/             # Parsing, chunking, embeddings, retrieval, reranking, LLM, evals
+│       ├── services/             # Parsing, spatial cleanup, KV tables, figures, chunking, embeddings, retrieval, reranking, projection, presets, LLM, evals, results
+│       ├── bench/                # CLI benchmark schemas, HTTP/SSE client, estimator, runner & analysis (M19)
 │       ├── agents/               # LangGraph Ingestion Profiler Agent & HITL graph
 │       ├── observability/        # Langfuse tracing helpers
 │       └── api/
@@ -52,16 +63,17 @@ chunk_me/
 ```
 
 ### 0.2 Core PostgreSQL Schema Summary
-Introduced cleanly via Alembic in Milestone 2 (extended with `arena_runs` in Milestone 5, `documents.custom_instructions` in Milestone 9, `documents.cleaned_raw_text` / `cleaned_page_map` in Milestone 14, `document_figures` in Milestone 15, and `benchmark_reports` in Milestone 18; Milestones 8, 10, 11, 12, 13, 16, 19, 20, and 21 require zero new database tables):
+Introduced cleanly via Alembic across 8 migrations (`0001` initial schema, `0002` ablation configs, `0003` M14 cleaned text, `0004` M18 benchmark reports, `0005` custom index names & config presets, `0006` arena batch metadata, `0007` M15 document figures, and `0008` M9 custom instructions; Milestones 8, 10, 11, 12, 13, 16, 19, 20, and 21 require zero new database tables):
 
 | Table | Purpose | Key Columns & Indexes |
 | :--- | :--- | :--- |
 | `documents` | Normalized extracted text & structural metadata for uploaded or seeded files | `id (UUID PK)`, `session_id (str nullable, indexed)`, `is_demo (bool)`, `filename`, `content_type`, `byte_size`, `sha256`, `raw_text (TEXT)`, `cleaned_raw_text (TEXT nullable, M14)`, `page_map (JSONB)`, `cleaned_page_map (JSONB nullable, M14)`, `features (JSONB)`, `profiler_thread_id (str nullable)`, `custom_instructions (TEXT nullable, M9)`, `expires_at (timestamptz nullable)`, `created_at` |
 | `document_figures` | Extracted PDF figure thumbnails & cached Vision descriptions (M15) | `id (UUID PK)`, `document_id (FK -> documents CASCADE, indexed)`, `figure_id (str(32))`, `page_number (int)`, `source_type (raster\|vector)`, `image_sha256 (str(64), indexed)`, `media_type`, `image_bytes (BYTEA)`, `width`, `height`, `nearby_caption (TEXT nullable)`, `vision_description (TEXT nullable)`, `vision_model (str nullable)`, `created_at` |
-| `document_indexes` | One indexed strategy configuration per `(document_id, config_hash)` | `id (UUID PK)`, `document_id (FK -> documents CASCADE)`, `config_hash (str(64))`, `strategy (str)`, `config (JSONB)`, `status (pending\|running\|ready\|failed)`, `total_chunks`, `embedded_chunks`, `error_message`, `created_at`, **UNIQUE `(document_id, config_hash)`** |
+| `document_indexes` | One indexed strategy configuration per `(document_id, config_hash)` | `id (UUID PK)`, `document_id (FK -> documents CASCADE)`, `config_hash (str(64))`, `name (str(120) nullable)`, `strategy (str)`, `config (JSONB)`, `status (pending\|running\|ready\|failed)`, `total_chunks`, `embedded_chunks`, `error_message`, `created_at`, **UNIQUE `(document_id, config_hash)`** |
 | `chunks` | Text chunks, parent-child links, 768-dim embeddings, and full-text search vector | `id (UUID PK)`, `index_id (FK -> document_indexes CASCADE)`, `document_id (FK -> documents CASCADE)`, `parent_chunk_id (UUID self-FK nullable)`, `chunk_level (standard\|parent\|child)`, `chunk_index (int)`, `content (TEXT)`, `token_count (int)`, `page_number (int nullable)`, `section_path (str nullable)`, `metadata_json (JSONB)`, `embedding (vector(768) nullable)`, `tsv (TSVECTOR GENERATED ALWAYS AS (to_tsvector('english', content)) STORED)` |
-| `arena_runs` | Persisted single-turn Arena evaluations, retrieval telemetry, metrics, and judge verdicts | `id (UUID PK)`, `session_id (str nullable)`, `document_id (FK)`, `mode (model_comparison\|strategy_comparison)`, `query (TEXT)`, `index_a_id`, `index_b_id (nullable)`, `model_a`, `model_b`, `retrieval_a (JSONB)`, `retrieval_b (JSONB nullable)`, `response_a (TEXT)`, `response_b (TEXT)`, `metrics_a (JSONB)`, `metrics_b (JSONB)`, `eval_result (JSONB nullable)`, `langfuse_trace_id (str nullable)`, `created_at` |
+| `arena_runs` | Persisted single-turn Arena evaluations, retrieval telemetry, metrics, and judge verdicts | `id (UUID PK)`, `session_id (str nullable)`, `document_id (FK)`, `mode (model_comparison\|strategy_comparison\|ablation)`, `query (TEXT)`, `index_a_id`, `index_b_id (nullable)`, `model_a`, `model_b`, `retrieval_a (JSONB)`, `retrieval_b (JSONB nullable)`, `response_a (TEXT)`, `response_b (TEXT)`, `metrics_a (JSONB)`, `metrics_b (JSONB)`, `eval_result (JSONB nullable)`, `config_a (JSONB nullable)`, `config_b (JSONB nullable)`, `batch_id (str(64) nullable, indexed)`, `batch_index (int nullable)`, `batch_size (int nullable)`, `langfuse_trace_id (str nullable)`, `created_at` |
 | `benchmark_reports` | Self-contained persisted RAG benchmark snapshots & Markdown conclusions for `/results/{id}` (M18) | `id (UUID PK)`, `slug (str(80) unique nullable)`, `session_id (str nullable, indexed)`, `is_public (bool, indexed)`, `title (str(200))`, `document_filename (str(255))`, `experiment_meta (JSONB)`, `payload_json (JSONB)`, `conclusions_md (TEXT)`, `created_at`, `updated_at` |
+| `config_presets` | Document-agnostic reusable `chunking` and `pipeline` configuration presets | `id (UUID PK)`, `session_id (str nullable, indexed)`, `is_public (bool, indexed)`, `kind (chunking\|pipeline, indexed)`, `name (str(120))`, `description (TEXT)`, `config (JSONB)`, `created_at (indexed)`, `updated_at` |
 
 - **Chunk Indexing Strategy:**
   - Partial HNSW index: `CREATE INDEX ix_chunks_embedding_hnsw ON chunks USING hnsw (embedding vector_cosine_ops) WHERE embedding IS NOT NULL;` (keeps `parent` chunks with `embedding IS NULL` out of the vector index).
@@ -109,8 +121,8 @@ Introduced cleanly via Alembic in Milestone 2 (extended with `arena_runs` in Mil
 | **Milestone 15** | Done | PDF Figure Extraction & Cached Multimodal Vision Indexing | [milestone-15-figure-vision-indexing.md](plan/milestone-15-figure-vision-indexing.md) |
 | **Milestone 16** | Done | Configurable Reranker Selection (Lazy LRU ONNX Registry & Table-Aware LLM Listwise Reranker) | — *(see [DEV_LOG.md](DEV_LOG.md))* |
 | **Milestone 17** | Needs Discussion | Permission-Aware RAG (RBAC & Pre-Retrieval Metadata Filtering — high risk / open design decisions) | [milestone-17-permission-aware-rag.md](plan/milestone-17-permission-aware-rag.md) |
-| **Milestone 18** | Done | Persisted Benchmark Reports, `/api/v1/results` API & `/results/{id}` Analytics UI | — *(see [DEV_LOG.md](DEV_LOG.md))* |
-| **Milestone 19** | Done | CLI RAG Benchmark Runner & `rag-design` / `rag-run` Experiment Skills | — *(see [DEV_LOG.md](DEV_LOG.md))* |
+| **Milestone 18** | Done | Persisted Benchmark Reports, `/api/v1/results` API & `/results/{id}` Analytics UI | [milestone-18-benchmark-reports.md](plan/milestone-18-benchmark-reports.md) |
+| **Milestone 19** | Done | CLI RAG Benchmark Runner & `rag-design` / `rag-run` Experiment Skills | [milestone-19-cli-rag-bench.md](plan/milestone-19-cli-rag-bench.md) |
 | **Milestone 20** | Done | Codebase Modular Refactoring — Decompose Oversized (>600L) Backend, Frontend & Test Modules | [milestone-20-modular-refactoring.md](plan/milestone-20-modular-refactoring.md) |
 | **Milestone 21** | Planned | Automated Frontend Test Suite (Vitest + Playwright E2E Smoke) & Cloud Run Proxy Client-IP Observability | [milestone-21-frontend-tests-proxy-observability.md](plan/milestone-21-frontend-tests-proxy-observability.md) |
 

@@ -4,11 +4,13 @@
 >
 > **Sources of Truth:**
 > - Chunking schemas & hash: [`src/chunk_me/schemas/chunking.py`](../src/chunk_me/schemas/chunking.py)
+> - Document & figure schemas: [`src/chunk_me/schemas/documents.py`](../src/chunk_me/schemas/documents.py)
+> - Config preset schemas: [`src/chunk_me/schemas/presets.py`](../src/chunk_me/schemas/presets.py)
 > - Retrieval schemas: [`src/chunk_me/schemas/retrieval.py`](../src/chunk_me/schemas/retrieval.py)
 > - Arena & pipeline schemas: [`src/chunk_me/schemas/arena.py`](../src/chunk_me/schemas/arena.py)
 > - Eval & query generator schemas: [`src/chunk_me/schemas/evals.py`](../src/chunk_me/schemas/evals.py), [`src/chunk_me/schemas/query_generator.py`](../src/chunk_me/schemas/query_generator.py)
-> - Model catalog & server defaults: [`src/chunk_me/services/llm/catalog.py`](../src/chunk_me/services/llm/catalog.py), [`src/chunk_me/core/config.py`](../src/chunk_me/core/config.py)
-> - Frontend presets & UI controls: [`frontend/src/utils/pipelineConfig.ts`](../frontend/src/utils/pipelineConfig.ts), [`StrategyForm.tsx`](../frontend/src/components/left-pane/StrategyForm.tsx), [`PipelineConfigDrawer.tsx`](../frontend/src/components/center-pane/PipelineConfigDrawer.tsx), [`ArenaControls.tsx`](../frontend/src/components/center-pane/ArenaControls.tsx), [`BatchRunnerPanel.tsx`](../frontend/src/components/center-pane/BatchRunnerPanel.tsx)
+> - Model catalog & server defaults: [`src/chunk_me/core/model_catalog.py`](../src/chunk_me/core/model_catalog.py), [`src/chunk_me/services/llm/catalog.py`](../src/chunk_me/services/llm/catalog.py), [`src/chunk_me/core/config.py`](../src/chunk_me/core/config.py)
+> - Frontend presets & UI controls: [`frontend/src/utils/pipelineConfig.ts`](../frontend/src/utils/pipelineConfig.ts), [`HitlApprovalCard.tsx`](../frontend/src/components/left-pane/HitlApprovalCard.tsx), [`StrategyForm.tsx`](../frontend/src/components/left-pane/StrategyForm.tsx), [`PreprocessingFields.tsx`](../frontend/src/components/left-pane/strategy-form/PreprocessingFields.tsx), [`PresetBar.tsx`](../frontend/src/components/presets/PresetBar.tsx), [`PipelineConfigDrawer.tsx`](../frontend/src/components/center-pane/PipelineConfigDrawer.tsx), [`ModeSetupSection.tsx`](../frontend/src/components/center-pane/pipeline-config/ModeSetupSection.tsx), [`PipelineSettingsPanel.tsx`](../frontend/src/components/center-pane/pipeline-config/PipelineSettingsPanel.tsx), [`RetrievalSettingsSection.tsx`](../frontend/src/components/center-pane/pipeline-config/RetrievalSettingsSection.tsx), [`GenerationSettingsSection.tsx`](../frontend/src/components/center-pane/pipeline-config/GenerationSettingsSection.tsx), [`ArenaControls.tsx`](../frontend/src/components/center-pane/ArenaControls.tsx), [`BatchRunnerPanel.tsx`](../frontend/src/components/center-pane/BatchRunnerPanel.tsx)
 
 ---
 
@@ -23,13 +25,15 @@ ChunkMe exposes four configurable stages so users and AI agents can isolate **ex
 
 ### Clean Baseline Anchors
 To evaluate any enhancement honestly against zero-magic defaults, ChunkMe provides two 1-click **Clean Baseline** presets:
-- **Chunking Clean Baseline** (`CLEAN_BASELINE_CHUNKING_CONFIG` in [LeftPane.tsx](../frontend/src/components/left-pane/LeftPane.tsx)):
-  `strategy="recursive"`, `chunk_size=512`, `chunk_overlap=64`, `separators=["\n\n", "\n", ". ", " ", ""]`, `contextual_prefix=false`, `embedding_provider="gemini"`.
+- **Chunking Clean Baseline** (`CLEAN_BASELINE_CHUNKING_CONFIG` in [HitlApprovalCard.tsx](../frontend/src/components/left-pane/HitlApprovalCard.tsx)):
+  `strategy="recursive"`, `chunk_size=512`, `chunk_overlap=64`, `separators=["\n\n", "\n", ". ", " ", ""]`, `contextual_prefix=false`, `embedding_provider="gemini"`, `strip_headers_footers=false`, `normalize_dot_leaders=false`, `table_format="markdown"`, `include_figures=false`.
 - **Pipeline Clean Baseline** (`createCleanBaselineSideConfig()` in [pipelineConfig.ts](../frontend/src/utils/pipelineConfig.ts)):
   Starts from `DEFAULT_SIDE_PIPELINE_CONFIG` with:
   - `use_reranker = false`
   - `hydrate_parents = false`
   - `include_metadata_headers = false`
+  - `use_custom_instructions = false`
+  - `custom_instructions = null`
   - `fts_mode = "strict_only"`
   - `fts_length_norm = false`
 
@@ -50,7 +54,8 @@ To evaluate any enhancement honestly against zero-magic defaults, ChunkMe provid
 | `embedding_provider` | Embedding Model | `"gemini"` \| `"openrouter"` | `"gemini"` | Selects 768-dim embedding model: **Gemini** (`gemini-embedding-001`) or **OpenRouter** (`openai/text-embedding-3-small`). |
 | `strip_headers_footers` | Strip Headers & Footers | `boolean` | `false` | *(PDFs with detected repeating margins)* Indexes the spatially cleaned `cleaned_raw_text` instead of raw text. Baseline default (`false`) is omitted from `compute_config_hash()`. |
 | `normalize_dot_leaders` | Normalize Dot Leaders | `boolean` | `false` | Collapses PDF table-of-contents / statistical dot-leader runs into `" \| "` at index time without mutating stored raw text. Omitted from `compute_config_hash()` when `false`. |
-| `table_format` | Table Format | `"markdown"` \| `"key_value"` | `"markdown"` | When `"key_value"`, stitches page-split Markdown pipe tables and serializes rows as `Table: <caption/section>\n- Col: Val` (retaining `raw_table_markdown` in metadata). Omitted from `compute_config_hash()` when `"markdown"`. |
+| `table_format` | Compress Tables (Key-Value) | `"markdown"` \| `"key_value"` | `"markdown"` | When `"key_value"`, stitches page-split Markdown pipe tables, flattens two-row headers, serializes rows as `Table: <caption/section>\n- Col: Val`, splits strictly on row boundaries, and falls back to raw Markdown (`RejectedTableFallback`) when validation fails (retaining `raw_table_markdown` in metadata). Omitted from `compute_config_hash()` when `"markdown"`. |
+| `include_figures` | Index Figures (Vision AI) | `boolean` | `false` | *(PDFs with detected raster/vector diagrams)* Lazily captions extracted figures via `vision_primary_model` (Gemini) with `vision_fallback_model` (OpenRouter), caches captions by image SHA-256 across Redis & PostgreSQL, tags figure chunks, and renders clickable previews in `ChunksInspector`. Omitted from `compute_config_hash()` when `false`. |
 
 ---
 
@@ -106,7 +111,8 @@ Splits along ATX headings while tracking `section_path` breadcrumbs and avoiding
 
 ### Canonical `config_hash` Deduplication
 Every index is deduplicated per `(document_id, config_hash)` via SHA-256 over canonical JSON (`compute_config_hash()`):
-- Default-off / omitted-when-default fields (`embedding_provider="gemini"`, `markdown.repeat_section_header=false`, `markdown.chunk_overlap=null`, `semantic.probe_window_threshold=null`, `semantic.probe_window_tokens=null`, `semantic.chunk_overlap=null`) are stripped before hashing so upgrading or inspecting defaults preserves backwards-compatible hashes.
+- Default-off / omitted-when-default fields (`embedding_provider="gemini"`, `strip_headers_footers=false`, `normalize_dot_leaders=false`, `table_format="markdown"`, `include_figures=false`, `markdown.repeat_section_header=false`, `markdown.chunk_overlap=null`, `semantic.probe_window_threshold=null`, `semantic.probe_window_tokens=null`, `semantic.chunk_overlap=null`) are stripped before hashing so upgrading or inspecting defaults preserves backwards-compatible hashes.
+- Mutable index display names (`name`, max `120` chars via `PATCH /api/v1/indexes/{id}`) are **excluded** from `config_hash` so renaming a strategy never triggers re-indexing.
 
 ---
 
@@ -178,6 +184,8 @@ Every index is deduplicated per `(document_id, config_hash)` via SHA-256 over ca
 | `context_order` | Context Order | `"relevance"` \| `"document_order"` \| `"lost_in_middle"` | `"relevance"` | `"relevance"` | `relevance`: rank order (`1..N`); `document_order`: sorted by `(page_number, chunk_index)` for narrative continuity; `lost_in_middle`: places strongest chunks at start & end (`[0::2]` + `reversed([1::2])`). |
 | `strict_citations` | Strict Citations | `bool` | `true` | `true` | `true`: instructs the model to ground every claim with `[1]` inline citations. `false` on either side switches the Live Judge rubric to `no_citations` (**55% Faithfulness / 45% Answer Relevancy** instead of **45% / 35% / 20% Citation Accuracy**). |
 | `include_metadata_headers` | Metadata Headers | `bool` | `true` | `false` | Prepends page number and section breadcrumb headers above each passage in the prompt. |
+| `use_custom_instructions` | Doc Rules (Instructions) | `bool` | `true` | `false` | Enables persistent document-level custom instructions (or the per-side override below) for both generation and Judge compliance grading (`instruction_violations`). Quick-toggleable in `ArenaControls`. |
+| `custom_instructions` | Side A / B Prompt Override | `string \| null` (`max 2000 chars`) | `null` | `null` | Optional per-side prompt override in Pipeline Ablation mode; when blank, inherits the document-level rule stored via `PATCH /api/v1/documents/{id}/instructions`. |
 | `temperature` | Temperature | `float`, `0.0..1.5` | `0.2` | `0.2` | Generation randomness. Disabled in UI when the selected model has `supports_temperature=false`. |
 | `max_tokens` | Max Tokens | `int`, `64..8192` | `2048` | `2048` | Maximum output tokens generated by the LLM per side. |
 
@@ -212,18 +220,9 @@ Models allowed for `model_a`, `model_b`, and `judge_model` ([catalog.py](../src/
 | `strategy_comparison` | Strategy A vs B | `index_a_id` vs `index_b_id` | `model_a == model_b`, `config_a == config_b` | Requires `index_b_id != index_a_id`; `model_b` must match `model_a`; differing configs rejected. |
 | `ablation` | Pipeline Ablation | `config_a` vs `config_b` | `index_a_id == index_b_id`, `model_a == model_b` | Shared index & shared model; retrieval runs twice only if `config_a.retrieval_key() != config_b.retrieval_key()`. |
 
-### 8 Built-In Experiment Presets (`ArenaControls.tsx`)
-
-| Preset ID | UI Label | Mode Set | Side A vs Side B Delta |
-| :--- | :--- | :--- | :--- |
-| `models` | Models A vs B | `model_comparison` | `model_a` vs `model_b`, both using `DEFAULT_SIDE_PIPELINE_CONFIG`. |
-| `strategies` | Strategies A vs B | `strategy_comparison` | `index_a_id` vs `index_b_id` *(requires >= 2 ready indexes)*, default pipeline config. |
-| `clean_baseline` | Clean Baseline | *(keeps current mode)* | Applies `createCleanBaselineSideConfig()` to both sides. |
-| `hybrid_vs_dense` | Hybrid vs Dense | `ablation` | `retrieval_mode: "hybrid_rrf"` vs `"dense_only"`. |
-| `rerank_on_vs_off` | FlashRank ON vs OFF | `ablation` | `use_reranker: true` vs `false`. |
-| `rerank_minilm_vs_llm` | MiniLM vs LLM Rerank | `ablation` | `reranker_model: null` (`ms-marco-MiniLM-L-12-v2`) vs `"llm_listwise"`. |
-| `hydration_on_vs_off` | Hydration ON vs OFF | `ablation` | `hydrate_parents: true` vs `false` *(auto-selects `parent_child` index if present)*. |
-| `citations_strict_vs_free` | Strict vs Free Citations | `ablation` | `strict_citations: true` vs `false`. |
+### Configure A / B Quick Actions & Reusable Saved Config Presets
+- **Drawer Quick Actions (`PipelineConfigDrawer.tsx`):** `Clean Baseline` (applies `createCleanBaselineSideConfig()` to Side A, or both sides in `ablation`), `Reset Defaults` (restores `DEFAULT_SIDE_PIPELINE_CONFIG`), `Copy A → B` (`ablation` only), and `Swap A ↔ B` (swaps models in `model_comparison`, indexes in `strategy_comparison`, or pipeline configs in `ablation`).
+- **Reusable Saved `ConfigPreset` CRUD (`PresetBar.tsx` / `ManagePresetsModal.tsx`):** Backed by `/api/v1/presets` (`GET`, `POST`, `PATCH /{id}`, `DELETE /{id}`), supporting document-agnostic **`chunking`** and **`pipeline`** presets. Guest/demo sessions create private presets scoped to their session; `admin` sessions can publish **Public / Global** presets visible to all sessions.
 
 ### Live Evaluation, Synthetic Questions & Batch Runner Controls
 
@@ -231,10 +230,13 @@ Models allowed for `model_a`, `model_b`, and `judge_model` ([catalog.py](../src/
 | :--- | :--- | :--- | :--- |
 | `run_eval` (`Run AI Judge`) | `bool` | `true` | When `false`, skips LLM-as-a-Judge after streaming for fast latency-only benchmarking (`eval_result` stays `null`). |
 | `expect_abstention` *(Abstention Probe)* | `bool` | `false` | Tags unanswerable queries to use `rubric="abstention"`: two faithful refusals tie at `Abstention Accuracy = 1.0`, hallucinations are capped/penalized, and `BatchScorecard` / `/results` report **Abstention Pass Rate** separately from answerable verdicts. |
+| `custom_instructions` *(Request Override)* | `string \| null` (`max 2000 chars`) | `null` | Top-level `ArenaStreamRequest` override for document custom instructions; graded in `_SingleSideJudgeOutput.instruction_violations` (factual grounding always takes precedence over conflicting rules). |
 | `judge_model` | `string \| null` (from `MODEL_CATALOG`) | `gemini-3.5-flash-lite` | Grades Side A and Side B independently in parallel across `standard` (`0.45*F + 0.35*R + 0.20*C`), `no_citations` (`0.55*F + 0.45*R`), or `abstention` rubrics. |
+| `batch_id`, `batch_index`, `batch_size` | `str \| null`, `int \| null`, `int \| null` | `null` | Groups persisted `ArenaRun` rows into collapsible **Batch Group containers** in the Arena history feed. |
 | `force_refresh` *(Suggest Questions)* | `bool` | `false` | Regenerates 5 stratified test questions (`24h` Redis cache when `false`). |
 | Batch Queue (`MAX_BATCH_QUERIES`) | `1..10` items | — | Accepts manual lines (supports trailing `[abstention]` tag), AI suggestions (auto-tags `abstention_probe`), per-query Abstention toggles, or imported `.json` (`[{ "query": "...", "filename"?: "...", "expected_facts"?: ["..."], "expect_abstention"?: true, "category"?: "abstention_probe" }]`). |
 | Batch Pacing (`pacingSeconds`) | `0 \| 3 \| 6` seconds | — | Cooldown delay between sequential batch queries to stay within provider RPM limits. |
+| **Save / Publish Report** | `POST /api/v1/results` | — | Persists completed Batch Runner runs, telemetry, failure taxonomy, and Markdown conclusions as a shareable `/results/{id}` or `/results/{slug}` report. |
 
 ### 5 Synthetic Question Categories (`QuestionCategory`)
 1. `fact_lookup` — Direct single-fact or exact value/identifier extraction.
@@ -262,18 +264,21 @@ Use this section when designing controlled RAG hypotheses, writing synthetic tes
 
 | Hypothesis to Test | Mode & Config Setup (Side A vs Side B) | Best Question Design | Signals & Metrics to Inspect |
 | :--- | :--- | :--- | :--- |
-| **H1: Exact identifiers/codes fail in pure dense search** | `ablation` (`hybrid_vs_dense`): `retrieval_mode="hybrid_rrf"` vs `"dense_only"` | `fact_lookup` with exact function names, error codes, acronyms, or numeric constants. | `sparse_candidates`, `fused_candidates`, rank in `chunks` vs `near_miss_chunks`, `Expected Facts %`. |
+| **H1: Exact identifiers/codes fail in pure dense search** | `ablation`: `retrieval_mode="hybrid_rrf"` vs `"dense_only"` | `fact_lookup` with exact function names, error codes, acronyms, or numeric constants. | `sparse_candidates`, `fused_candidates`, rank in `chunks` vs `near_miss_chunks`, `Expected Facts %`. |
 | **H2: Strict FTS misses natural-language phrasing** | `ablation`: `fts_mode="strict_with_or_fallback"` (or `"always_or"`) vs `"strict_only"` with `sparse_only` or `hybrid_rrf` | Verbose `multi_chunk_synthesis` or conversational `fact_lookup` containing synonyms/extra words. | `sparse_candidates` (often `0` under `strict_only`), `answer_relevancy`, `faithfulness`. |
-| **H3: FlashRank improves top-K precision within latency budget** | `ablation` (`rerank_on_vs_off`): `use_reranker=true` vs `false` | `tail_retrieval` or `comparison` where keywords appear across many sections. | `rerank_ms`, `rerank_candidates`, `rerank_timed_out`, `raw_rank` -> `final_rank` shifts, `faithfulness`. |
+| **H3: FlashRank improves top-K precision within latency budget** | `ablation`: `use_reranker=true` vs `false` | `tail_retrieval` or `comparison` where keywords appear across many sections. | `rerank_ms`, `rerank_candidates`, `rerank_timed_out`, `raw_rank` -> `final_rank` shifts, `faithfulness`. |
 | **H4: Expanding `rerank_pool_size` rescues buried relevant chunks** | `ablation`: `rerank_pool_size=60` (with `candidate_multiplier=6`, `min_candidates=60`) vs `null` (auto) | `tail_retrieval` or `multi_chunk_synthesis` with high vocabulary overlap across the doc. | `fused_candidates`, `rerank_candidates`, whether target chunk moves from `near_miss_chunks` into `chunks`. |
-| **H5: Parent hydration prevents fragmented answers** | `ablation` (`hydration_on_vs_off`) on `parent_child` index: `hydrate_parents=true` vs `false` | `multi_chunk_synthesis` or procedural how-to needing surrounding step/code context. | `hydrated_candidates`, `context_tokens`, `answer_relevancy`, `missing_details` in Judge notes. |
+| **H5: Parent hydration prevents fragmented answers** | `ablation` on `parent_child` index: `hydrate_parents=true` vs `false` | `multi_chunk_synthesis` or procedural how-to needing surrounding step/code context. | `hydrated_candidates`, `context_tokens`, `answer_relevancy`, `missing_details` in Judge notes. |
 | **H6: Reranking children vs parents changes precision** | `ablation` on `parent_child` index (`use_reranker=true`, `hydrate_parents=true`): `rerank_target="child"` vs `"parent"` | Focused `fact_lookup` inside long sections vs broad `comparison`. | `rerank_ms`, `rerank_score` spread, `context_tokens`, `winner`. |
 | **H7: Breadcrumb context (`contextual_prefix` / `repeat_section_header`) disambiguates lookalike tables/sections** | `strategy_comparison`: `markdown` (`repeat_section_header=true`) or `contextual_prefix=true` vs baseline index | `comparison` across repeated subsections (e.g., "v1 Limits" vs "v2 Limits"). | `chunks[].section_path`, `faithfulness` (confusion between sections), `citation_accuracy`. |
 | **H8: Chunking strategy matches document anatomy under equal token budget** | `strategy_comparison`: e.g., `semantic` vs `recursive` vs `markdown` with `max_context_tokens=2048` | Mixed 5-category batch (`fact_lookup`, `multi_chunk_synthesis`, `tail_retrieval`, `comparison`, `abstention_probe`). | `context_tokens` parity, `Batch Summary Scorecard` (`Expected Facts %`, avg `faithfulness` / `relevancy`), `total_ms`. |
 | **H9: Context ordering mitigates "Lost in the Middle"** | `ablation`: `context_order="relevance"` vs `"document_order"` vs `"lost_in_middle"` with `top_k=10..15` | `multi_chunk_synthesis` requiring facts from ranks 3–7. | `faithfulness`, `answer_relevancy`, `missing_details` / `unsupported_claims`. |
-| **H10: Strict citations reduce hallucinations (or hurt fluency)** | `ablation` (`citations_strict_vs_free`): `strict_citations=true` vs `false` | `abstention_probe` + `multi_chunk_synthesis`. | `citation_check` (`invalid_indices`, `syntax_accuracy`), `faithfulness` under `no_citations` rubric. |
+| **H10: Strict citations reduce hallucinations (or hurt fluency)** | `ablation`: `strict_citations=true` vs `false` | `abstention_probe` + `multi_chunk_synthesis`. | `citation_check` (`invalid_indices`, `syntax_accuracy`), `faithfulness` under `no_citations` rubric. |
 | **H11: Multi-child parent aggregation boosts `multi_chunk_synthesis` (MaxP vs RRF Bonus vs SumP)** | `ablation` on `parent_child` index (`hydrate_parents=true`): `parent_score_aggregation="rrf_bonus"` (or `"sum"`) vs `"max"` *(optionally with `rerank_pool_size=40`)* | `multi_chunk_synthesis` spanning multiple steps/details inside a long section vs `fact_lookup` (to check for overlap/length inflation). | `chunks[].matched_child_count`, `rerank_score` / `rrf_score` rank shifts, `answer_relevancy`, `missing_details` in Judge notes. |
-| **H12: Table-aware reranking rescues dense PDF tables penalized by MiniLM** | `ablation` (`rerank_minilm_vs_llm`): `reranker_model=null` (`ms-marco-MiniLM-L-12-v2`) vs `"llm_listwise"` | `fact_lookup` or `comparison` targeting numeric/Markdown tables or passages exceeding 512 tokens. | `telemetry.reranker_model`, `rerank_ms`, rank shifts between `chunks` and `near_miss_chunks`, `Expected Facts %`, `answer_relevancy`. |
+| **H12: Table-aware reranking rescues dense PDF tables penalized by MiniLM** | `ablation`: `reranker_model=null` (`ms-marco-MiniLM-L-12-v2`) vs `"llm_listwise"` | `fact_lookup` or `comparison` targeting numeric/Markdown tables or passages exceeding 512 tokens. | `telemetry.reranker_model`, `rerank_ms`, rank shifts between `chunks` and `near_miss_chunks`, `Expected Facts %`, `answer_relevancy`. |
+| **H13: PDF spatial cleanup, dot-leader normalization & KV tables improve dense statistical manuals (`M14`)** | `strategy_comparison`: `strip_headers_footers=true`, `normalize_dot_leaders=true`, and/or `table_format="key_value"` vs clean baseline index | `fact_lookup` / `comparison` targeting multi-page tables, dot-leader TOCs, or noisy running headers/footers. | `chunks[].metadata_json` (check `raw_table_markdown` & fallback logs), `sparse_candidates`, `faithfulness`, `Expected Facts %`. |
+| **H14: Vision AI figure captioning unlocks schematic/diagram answers (`M15`)** | `strategy_comparison` on a figure-bearing PDF: `include_figures=true` vs `false` | `fact_lookup` or `tail_retrieval` asking about wiring, pinouts, charts, or labeled diagrams. | Figure-tagged chunks in `ChunksInspector`, clickable thumbnail previews, `answer_relevancy`, `faithfulness`, indexing cost. |
+| **H15: Document custom instructions shape domain formatting without hurting grounding (`M9`)** | `ablation`: `use_custom_instructions=true` (or divergent Side A vs B `custom_instructions`) vs `use_custom_instructions=false` | Domain-specific synthesis queries + `abstention_probe` (to ensure rules do not induce fabrication). | `instruction_violations` in Judge output, `faithfulness`, `answer_relevancy`, `All / Baseline / Prompted` filter in `SessionBenchmarks`. |
 
 ---
 
@@ -290,7 +295,11 @@ Use this section when designing controlled RAG hypotheses, writing synthetic tes
   "probe_window_tokens": 64,
   "chunk_overlap": 64,
   "contextual_prefix": false,
-  "embedding_provider": "gemini"
+  "embedding_provider": "gemini",
+  "strip_headers_footers": false,
+  "normalize_dot_leaders": false,
+  "table_format": "markdown",
+  "include_figures": false
 }
 ```
 
@@ -325,6 +334,8 @@ Use this section when designing controlled RAG hypotheses, writing synthetic tes
     "strict_citations": true,
     "context_order": "relevance",
     "include_metadata_headers": false,
+    "use_custom_instructions": false,
+    "custom_instructions": null,
     "temperature": 0.2,
     "max_tokens": 2048
   },
@@ -349,6 +360,8 @@ Use this section when designing controlled RAG hypotheses, writing synthetic tes
     "strict_citations": true,
     "context_order": "relevance",
     "include_metadata_headers": true,
+    "use_custom_instructions": true,
+    "custom_instructions": null,
     "temperature": 0.2,
     "max_tokens": 2048
   }
@@ -365,3 +378,5 @@ Use this section when designing controlled RAG hypotheses, writing synthetic tes
   }
 ]
 ```
+
+> **Automated CLI Experiments:** For multi-batch, resumable, budget-capped (`--max-usd`) runs that publish directly to `/results/{slug}`, copy [`experiments/_template/`](../experiments/_template/README.md) and execute via [`scripts/rag_bench.py`](../scripts/rag_bench.py) (or use the `.agents/skills/rag-design` and `.agents/skills/rag-run` skills).
