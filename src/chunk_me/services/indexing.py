@@ -24,6 +24,7 @@ from chunk_me.services.chunkers import (
     create_chunker,
 )
 from chunk_me.services.embeddings import EmbeddingProvider, EmbeddingServiceError
+from chunk_me.services.index_access import IndexNotFoundError as IndexNotFoundError
 from chunk_me.services.table_compressor import (
     compress_markdown_tables,
     normalize_dot_leaders,
@@ -60,10 +61,6 @@ class _FigureSnapshot:
 
 class DocumentNotFoundError(LookupError):
     """Raised when attempting to index a non-existent ``Document``."""
-
-
-class IndexNotFoundError(LookupError):
-    """Raised when a ``DocumentIndex`` does not exist or is not accessible to the session."""
 
 
 class DemoDocumentReadOnlyError(PermissionError):

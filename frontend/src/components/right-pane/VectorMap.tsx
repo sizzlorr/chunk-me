@@ -47,9 +47,11 @@ export function VectorMap({
   const [reloadNonce, setReloadNonce] = useState(0);
   const [selected, setSelected] = useState<SelectedVectorItem | null>(null);
 
-  const hasDualRetrieval = Boolean(selectedRun && selectedRun.retrieval_b !== null);
+  const scopedRun =
+    selectedRun && (!documentId || selectedRun.document_id === documentId) ? selectedRun : null;
+  const hasDualRetrieval = Boolean(scopedRun && scopedRun.retrieval_b !== null);
   const activeSide: ArenaSide =
-    hasDualRetrieval && selectedRun && sideSelection?.runId === selectedRun.id
+    hasDualRetrieval && scopedRun && sideSelection?.runId === scopedRun.id
       ? sideSelection.side
       : "a";
 
@@ -57,32 +59,32 @@ export function VectorMap({
     ? fallbackIndexId
     : (readyIndexes[0]?.id ?? null);
 
-  const activeDocumentId = selectedRun?.document_id ?? documentId;
+  const activeDocumentId = scopedRun?.document_id ?? documentId;
   const activeIndexId = useMemo(() => {
-    if (selectedRun) {
-      if (hasDualRetrieval && activeSide === "b" && selectedRun.index_b_id) {
-        return selectedRun.index_b_id;
+    if (scopedRun) {
+      if (hasDualRetrieval && activeSide === "b" && scopedRun.index_b_id) {
+        return scopedRun.index_b_id;
       }
-      return selectedRun.index_a_id;
+      return scopedRun.index_a_id;
     }
     return effectiveFallbackIndexId;
-  }, [activeSide, effectiveFallbackIndexId, hasDualRetrieval, selectedRun]);
+  }, [activeSide, effectiveFallbackIndexId, hasDualRetrieval, scopedRun]);
 
-  const activeQuery = selectedRun?.query ?? null;
+  const activeQuery = scopedRun?.query ?? null;
   const requestKey =
     activeDocumentId && activeIndexId
       ? `${activeDocumentId}:${activeIndexId}:${activeQuery ?? ""}`
       : null;
 
   const activeSnapshot = useMemo(() => {
-    if (!selectedRun) {
+    if (!scopedRun) {
       return null;
     }
-    if (hasDualRetrieval && activeSide === "b" && selectedRun.retrieval_b) {
-      return selectedRun.retrieval_b;
+    if (hasDualRetrieval && activeSide === "b" && scopedRun.retrieval_b) {
+      return scopedRun.retrieval_b;
     }
-    return selectedRun.retrieval_a;
-  }, [activeSide, hasDualRetrieval, selectedRun]);
+    return scopedRun.retrieval_a;
+  }, [activeSide, hasDualRetrieval, scopedRun]);
 
   useEffect(() => {
     setSelected(null);
@@ -158,22 +160,20 @@ export function VectorMap({
 
   const currentData = state && state.key === requestKey ? state.data : null;
   const currentError = state && state.key === requestKey ? state.error : null;
-  const isInitialLoading = !currentData && !currentError && loading;
+  const isInitialLoading = !currentData && !currentError;
   const isRefreshing = Boolean(currentData) && loading;
 
-  const sideLabelA =
-    selectedRun?.mode === "ablation" ? `Side A · ${strategyNameA}` : strategyNameA;
-  const sideLabelB =
-    selectedRun?.mode === "ablation" ? `Side B · ${strategyNameB}` : strategyNameB;
+  const sideLabelA = scopedRun?.mode === "ablation" ? `Side A · ${strategyNameA}` : strategyNameA;
+  const sideLabelB = scopedRun?.mode === "ablation" ? `Side B · ${strategyNameB}` : strategyNameB;
 
   return (
     <div className="space-y-3">
-      {hasDualRetrieval && selectedRun ? (
+      {hasDualRetrieval && scopedRun ? (
         <div className="grid grid-cols-2 gap-1 rounded-lg border border-slate-800 bg-slate-900/70 p-0.5 text-[11px]">
           <Tooltip align="left" position="bottom" focusable={false} content={sideLabelA}>
             <button
               type="button"
-              onClick={() => setSideSelection({ runId: selectedRun.id, side: "a" })}
+              onClick={() => setSideSelection({ runId: scopedRun.id, side: "a" })}
               className={`w-full truncate rounded-md px-2 py-1 font-medium transition ${
                 activeSide === "a"
                   ? "bg-cyan-500/20 text-cyan-200"
@@ -186,7 +186,7 @@ export function VectorMap({
           <Tooltip align="right" position="bottom" focusable={false} content={sideLabelB}>
             <button
               type="button"
-              onClick={() => setSideSelection({ runId: selectedRun.id, side: "b" })}
+              onClick={() => setSideSelection({ runId: scopedRun.id, side: "b" })}
               className={`w-full truncate rounded-md px-2 py-1 font-medium transition ${
                 activeSide === "b"
                   ? "bg-indigo-500/20 text-indigo-200"
@@ -197,7 +197,7 @@ export function VectorMap({
             </button>
           </Tooltip>
         </div>
-      ) : !selectedRun && readyIndexes.length > 1 && effectiveFallbackIndexId ? (
+      ) : !scopedRun && readyIndexes.length > 1 && effectiveFallbackIndexId ? (
         <label className="block space-y-1">
           <span className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
             Index

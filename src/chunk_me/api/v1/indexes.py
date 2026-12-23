@@ -19,16 +19,10 @@ from chunk_me.schemas.auth import SessionClaims
 from chunk_me.schemas.documents import IndexJobStatus, UpdateIndexRequest
 from chunk_me.schemas.projection import VectorProjectionResponse
 from chunk_me.services.embeddings import EmbeddingProvider
-from chunk_me.services.index_access import (
-    IndexNotFoundError as AccessIndexNotFoundError,
-)
-from chunk_me.services.index_access import (
-    IndexNotReadyError as AccessIndexNotReadyError,
-)
+from chunk_me.services.index_access import IndexNotFoundError, IndexNotReadyError
 from chunk_me.services.indexing import (
     DemoDocumentReadOnlyError,
     IndexingService,
-    IndexNotFoundError,
     rename_index,
 )
 from chunk_me.services.projection import (
@@ -227,12 +221,12 @@ async def get_index_projection(
             session_id=session.session_id,
             query=query,
         )
-    except AccessIndexNotFoundError as exc:
+    except IndexNotFoundError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(exc),
         ) from exc
-    except AccessIndexNotReadyError as exc:
+    except IndexNotReadyError as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=str(exc),

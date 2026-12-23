@@ -21,11 +21,7 @@ from chunk_me.schemas.projection import (
     VectorProjectionPoint,
     VectorProjectionResponse,
 )
-from chunk_me.services.embeddings import (
-    EmbeddingProvider,
-    EmbeddingServiceError,
-    MissingEmbeddingApiKeyError,
-)
+from chunk_me.services.embeddings import EmbeddingProvider
 from chunk_me.services.index_access import (
     load_authorized_ready_index,
     resolve_embedding_provider_for_index,
@@ -259,7 +255,7 @@ class VectorProjectionService:
                         scale=cached_entry.scale,
                     )
                     query_point = QueryProjectionPoint(query=cleaned_query, x=qx, y=qy)
-                except (MissingEmbeddingApiKeyError, EmbeddingServiceError, ValueError) as exc:
+                except Exception as exc:
                     sanitized = sanitize_fallback_reason(exc)
                     self._logger.warning(
                         "projection_query_embed_failed",

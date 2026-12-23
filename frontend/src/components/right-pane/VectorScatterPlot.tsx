@@ -172,7 +172,7 @@ export function VectorScatterPlot({
         <svg
           viewBox={`0 0 ${SVG_W} ${SVG_H}`}
           className="w-full overflow-hidden rounded-lg border border-slate-800/80 bg-slate-950"
-          role="img"
+          role="group"
           aria-label="2D PCA scatter plot of chunk and query embeddings"
           onMouseLeave={clearHover}
         >

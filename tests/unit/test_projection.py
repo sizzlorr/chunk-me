@@ -253,6 +253,17 @@ def test_compute_pca_2d_edge_cases() -> None:
     assert identical.scale == 1.0
     assert identical.explained_variance_ratio == (0.0, 0.0)
 
+    one_d = compute_pca_2d([[1.0], [3.0]])
+    assert len(one_d.coords) == 2
+    assert len(one_d.components_2) == 2
+    assert one_d.coords[0][1] == 0.0 and one_d.coords[1][1] == 0.0
+    assert one_d.explained_variance_ratio == (1.0, 0.0)
+
+    with pytest.raises(ValueError, match="scale"):
+        project_query_vector([0.0], mean=[0.0], components_2=[[1.0], [0.0]], scale=0.0)
+    with pytest.raises(ValueError, match="identical length"):
+        project_query_vector([0.0, 1.0], mean=[0.0], components_2=[[1.0], [0.0]], scale=1.0)
+
 
 async def test_projection_service_caches_in_redis_and_projects_query() -> None:
     """First call caches basis in Redis; second call hits cache and projects query."""
@@ -494,6 +505,34 @@ async def test_projection_service_handles_embed_error_and_corrupt_redis_cache() 
     )
     assert res.cached is False
     assert db.execute_calls == 1
+    assert res.projected_chunks == 3
+    assert res.query_point is None
+    assert res.query_warning is not None
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        TimeoutError("upstream timed out"),
+        ConnectionError("connection reset by peer"),
+        RuntimeError("503 backend unavailable"),
+    ],
+)
+async def test_projection_service_degrades_on_raw_provider_errors(exc: Exception) -> None:
+    """Raw SDK/network exceptions from embed_query degrade to query_warning instead of 500."""
+    doc_id = uuid4()
+    index_id = uuid4()
+    rows = _make_rows([[1.0, 0.0], [0.0, 1.0], [-1.0, 0.0]])
+    index_row = _make_index(doc_id=doc_id, index_id=index_id)
+    provider = _StubEmbeddingProvider(dimensions=2, error=exc)
+    service = VectorProjectionService(embedding_provider=provider, redis_client=None)
+
+    res = await service.get_projection(
+        cast(AsyncSession, _FakeAsyncSession(index_row=index_row, rows=rows)),
+        document_id=doc_id,
+        index_id=index_id,
+        query="network flake",
+    )
     assert res.projected_chunks == 3
     assert res.query_point is None
     assert res.query_warning is not None
