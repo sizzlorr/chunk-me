@@ -1053,3 +1053,49 @@ cd frontend && npm run build
 - **Decompose `DocumentInstructionsCard` Mutation Ownership:** Move save/clear mutations into `useLeftPaneDocuments` and lift `activeDocInstructions` cleanly in `WorkbenchShell` to remove the `demoInstructionsVersion` counter.
 - **Per-Side Prompt Override UX Polish:** Add an inline character counter inside `GenerationSettingsSection.tsx` override textareas, auto-expand `promptOpen` when loading an override externally, and show a compact `docRulesBadge` on collapsed `ArenaRunCard` rows.
 - **Prompt Library Presets:** Allow saving custom reusable instruction templates across user-uploaded documents without altering baseline defaults.
+
+---
+
+## Milestone 10: 2D Embedding Space Visualization (Chunk & Query Vector Map)
+
+### 1. Architectural Decisions & Trade-offs
+- **Pure NumPy SVD 2D PCA (Zero New Dependencies / Zero DB Migrations):** Reuses existing `numpy` (`np.linalg.svd(..., full_matrices=False)`) to project 768-dimensional chunk embeddings onto 2 normalized principal components (`[-1, 1]`), safely capped at 1,000 chunks ordered by `(chunk_index, id)` with zero schema changes or Alembic migrations. Deterministic largest-magnitude sign flipping guarantees identical plot orientation across platforms and BLAS implementations.
+- **Redis Projection Basis Caching (`proj:v1:{index_id}`):** Stores both the normalized 2D chunk points and the reusable PCA projection basis (`mean`, `components_2`, `scale`, `explained_variance_ratio`) for 24h. Query points reuse the existing 7-day Redis query-embedding cache (`embed_query`) and project into the identical coordinate space via `(q - mean) @ components_2.T / scale` with zero recomputation. Caches are evicted best-effort after commit on `DELETE /api/v1/indexes/{id}`, `POST /api/v1/indexes/{id}/retry`, and `DELETE /api/v1/documents/{id}`.
+- **Fail-Open Read-Only Resilience:** Projection rate limiters (`projection` session + IP scopes) use `fail_closed=False` so Redis outages degrade cleanly to `InMemorySlidingWindowRateLimiter` while `DailyBudgetTracker` continues protecting uncached query embeddings. Raw SDK/network/timeout exceptions from `embed_query` degrade gracefully to `query_point=None` with a sanitized `query_warning` (never HTTP `500`), while letting `asyncio.CancelledError` propagate.
+- **Shared Authorized Index Access (`services/index_access.py`):** Extracted `IndexNotFoundError`, `IndexNotReadyError`, `load_authorized_ready_index`, and `resolve_embedding_provider_for_index` into a single canonical module reused by `VectorProjectionService`, `HybridRetrievalService`, and `IndexingService`, guaranteeing tenant-isolation predicates (`is_demo=True OR session_id`) and provider routing stay consistent without cross-service coupling.
+- **Fullscreen Map Navigation Modal:** Added a portal modal (`VectorMapFullscreenModal.tsx`) keeping the dialog continuously mounted during strategy switches, pairing a coordinate-transformed SVG `<clipPath>` plot (crisp constant marker/label sizes at any zoom level, minor graticule grid, cursor-anchored non-passive wheel zoom, thresholded drag-to-pan) with floating `Zoom out | % | Zoom in | Reset` controls and keyboard shortcuts (`+`/`-`, `0`, `Esc`).
+
+### 2. File Structure & Data Flow Walkthrough
+- **Feature Docs:** `docs/features/m10-vector-map/{spec,plan}.md`.
+- **Backend Schemas:** `src/chunk_me/schemas/projection.py` (`VectorProjectionPoint`, `QueryProjectionPoint`, `VectorProjectionResponse`), re-exported in `src/chunk_me/schemas/__init__.py`.
+- **Backend Services & Wiring:** `src/chunk_me/services/index_access.py` (canonical exceptions + auth/provider helpers), `src/chunk_me/services/projection.py` (`compute_pca_2d`, `project_query_vector`, `invalidate_projection_cache`, `VectorProjectionService`), `src/chunk_me/services/{indexing.py,retrieval/service.py}` (delegating to `index_access.py`), `src/chunk_me/lifespan.py` (`app.state.projection_service`).
+- **Backend API:** `src/chunk_me/api/v1/indexes.py` (`GET /api/v1/documents/{document_id}/indexes/{index_id}/projection` + cache invalidation on `DELETE`/`POST /retry`), `src/chunk_me/api/v1/documents.py` (cache eviction on `DELETE /api/v1/documents/{id}`), `src/chunk_me/api/v1/router.py` (mounting `indexes.documents_router`).
+- **Frontend:** `frontend/src/api/{types,client}.ts` (`getIndexProjection` with `fetch()` + `AbortSignal`), `frontend/src/components/WorkbenchShell.tsx` (passing `indexes`), `frontend/src/components/right-pane/RightTelemetryPane.tsx` (3-tab bar: `Inspector | Vector Map | Benchmarks`), `frontend/src/components/right-pane/VectorMap.tsx` (state, `scopedRun` isolation, `requestKey` gating, side/index switcher), `frontend/src/components/right-pane/VectorScatterPlot.tsx` (SVG scatter plot, hit targets, clamped tooltip, wheel zoom & drag pan), `frontend/src/components/right-pane/VectorPointDetailCard.tsx` (selected query/chunk metadata & score grid), `frontend/src/components/right-pane/VectorMapFullscreenModal.tsx` (fullscreen portal with map controls & shortcut rail).
+- **Tests:** `tests/conftest.py` (`FakeRedis.set/delete`), `tests/unit/test_projection.py` (15 tests covering PCA math, edge cases, Redis caching/corruption/outage, raw provider errors, auth/validation/`404`/`409`/`200`, and delete/retry cache invalidation).
+
+### 3. Applied Python / AI Engineering Patterns
+- **Off-Thread NumPy Compute:** Raw `row.embedding` sequences pass straight into `asyncio.to_thread(compute_pca_2d, ...)` so neither float64 conversion nor SVD blocks the FastAPI event loop.
+- **Edge-Case-Safe Linear Algebra:** Guards `0`, `1`, `2` (rank-1), `1D`, and identical/zero-variance vectors (`scale = max_abs if max_abs > 1e-12 else 1.0`) to guarantee zero `NaN`s or index errors.
+- **Parent-Child Hydration Matching:** Registers both `source_chunk_id` (embedded child) and `chunk_id` (hydrated parent) when classifying Top-K and Near-Miss markers so hydrated hits highlight the exact child vectors in PCA space.
+- **Synchronous Derived React State:** Replaces `useEffect`-delayed resets with render-time `scopedRun`, `activeSide`, `effectiveFallbackIndexId`, and `requestKey`-keyed cache state to prevent spurious 404 requests, stale flashes, and cross-document run leakage.
+- **Accessible Map Interaction:** Uses `<svg role="group">` with shared interactive marker props (`focus-visible` stroke, `Enter`/`Space` activation, transparent `r=8..12` hit targets) and keeps the fullscreen modal portal mounted across strategy switches.
+
+### 4. Exact CLI Commands to Verify
+```bash
+uv run pytest tests/unit/test_projection.py tests/unit/test_documents_api.py tests/unit/test_retrieval_api.py tests/unit/test_retrieval_rerank_integration.py tests/integration/test_hybrid_retrieval.py tests/integration/test_indexing_db.py -v
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy .
+uv run pytest -v
+cd frontend && npm run build
+```
+
+### 5. Agent's Critical Reflection & Trade-offs
+- **3-Round Adversarial `/review` Payoff:** Round 1 (`ebf7cce`) caught tab-label clipping (`Run Inspec...`) at `1440x900`/`1024x768`/`390x844` via live Playwright, decomposed the initial 791-line `VectorMap.tsx` into 3 focused components, fixed `fail_closed=True` contradicting Redis fail-open behavior, and extracted `services/index_access.py`. Round 2 (`f8ccde1`) caught raw SDK/network errors escaping `embed_query` (HTTP `500` instead of `query_warning`), stale cross-document `selectedRun` leakage on document switches, `<svg role="img">` hiding interactive buttons, and duplicate `IndexNotFoundError` definitions. Round 3 returned `CLEAN PASS` across all 3 reviewers.
+- **Post-Review Fullscreen UX & Blink Fix:** Added the fullscreen portal modal (`bec4e9a`) with zoom/pan/reset navigation, then caught and fixed a strategy-switch blink (`aaff9a3`) where gating the modal on `currentData` unmounted the dialog during refetches (verified via live Playwright `MutationObserver`: `detached: false`, `sameNode: true`).
+- **Non-Blocking Nits (`LOW`) Logged:** Disable the `Retry` button / show spinner while retrying from an error state in `VectorMap.tsx`; add a dedicated test asserting `DELETE /api/v1/documents/{document_id}` evicts child `proj:v1:{index_id}` keys; add `role="tablist"` / `role="tab"` / `aria-selected` semantics in `RightTelemetryPane.tsx`; simplify `get_projection_service` fallback construction in `indexes.py` to match `get_indexing_service`.
+
+### 6. Future Improvements
+- **Cross-Pane Chunk Jump:** Clicking a Top-K or Near-Miss marker in the Vector Map can switch to `Inspector` and scroll directly to that chunk card in `ChunksInspector`.
+- **Optional Non-Linear Projection Mode:** Add opt-in cosine-distance neighborhood or UMAP view for corpora where the first two linear PCA axes capture a low share of variance.
+- **Demo Arena Run Pre-Seed / Live Dual-Strategy Smoke:** Seed a read-only demo Arena run (or fixture) so live Playwright smoke tests also exercise Query diamond, dashed Top-K links, Near-Miss amber markers, and Side A/B switching without billable LLM calls.

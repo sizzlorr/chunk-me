@@ -1,4 +1,4 @@
-← [Master Plan](../PLAN.md) · [Prev: M19](milestone-19-cli-rag-bench.md)
+← [Master Plan](../PLAN.md) · [Prev: M19](milestone-19-cli-rag-bench.md) · [Next: M21](milestone-21-frontend-tests-proxy-observability.md)
 
 # Milestone 20: Codebase Modular Refactoring — Decompose Oversized (>600L) Modules
 

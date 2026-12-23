@@ -105,6 +105,24 @@ class FakeRedis:
             raise ConnectionError("Redis unavailable")
         return self.kv.get(key)
 
+    async def set(self, key: str, value: str, *, ex: int | None = None) -> bool:
+        if not self.healthy:
+            raise ConnectionError("Redis unavailable")
+        self.kv[key] = value
+        self.kv_ttls[key] = ex
+        return True
+
+    async def delete(self, *keys: str) -> int:
+        if not self.healthy:
+            raise ConnectionError("Redis unavailable")
+        removed = 0
+        for key in keys:
+            if key in self.kv:
+                del self.kv[key]
+                self.kv_ttls.pop(key, None)
+                removed += 1
+        return removed
+
     async def incrbyfloat(self, key: str, amount: float = 1.0) -> float:
         if not self.healthy:
             raise ConnectionError("Redis unavailable")

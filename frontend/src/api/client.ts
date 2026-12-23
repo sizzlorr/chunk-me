@@ -19,6 +19,7 @@ import type {
   SuggestQuestionsResponse,
   TokenResponse,
   UploadDocumentResponse,
+  VectorProjectionResponse,
 } from "./types";
 
 const TOKEN_KEY = "chunkme_jwt";
@@ -267,6 +268,20 @@ export const apiClient = {
     return apiFetch<IndexJobStatus>(`/api/v1/indexes/${indexId}/retry`, {
       method: "POST",
     });
+  },
+
+  async getIndexProjection(
+    documentId: string,
+    indexId: string,
+    query?: string | null,
+    signal?: AbortSignal
+  ): Promise<VectorProjectionResponse> {
+    const trimmed = query?.trim();
+    const suffix = trimmed ? `?query=${encodeURIComponent(trimmed)}` : "";
+    return apiFetch<VectorProjectionResponse>(
+      `/api/v1/documents/${encodeURIComponent(documentId)}/indexes/${encodeURIComponent(indexId)}/projection${suffix}`,
+      { signal }
+    );
   },
 
   async listModels(): Promise<ModelCatalogItem[]> {

@@ -11,7 +11,7 @@ from sqlalchemy import bindparam, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from chunk_me.core.logging import get_logger
-from chunk_me.db.models import Chunk, Document, DocumentIndex
+from chunk_me.db.models import Chunk, DocumentIndex
 from chunk_me.observability import TraceHandle
 from chunk_me.schemas.retrieval import (
     FtsMode,
@@ -23,7 +23,17 @@ from chunk_me.schemas.retrieval import (
     RetrievedChunk,
     RetrieveResponse,
 )
-from chunk_me.services.embeddings import EmbeddingProvider, EmbeddingServiceError
+from chunk_me.services.embeddings import EmbeddingProvider
+from chunk_me.services.index_access import (
+    IndexNotFoundError as IndexNotFoundError,
+)
+from chunk_me.services.index_access import (
+    IndexNotReadyError as IndexNotReadyError,
+)
+from chunk_me.services.index_access import (
+    load_authorized_ready_index,
+    resolve_embedding_provider_for_index,
+)
 from chunk_me.services.reranker import LLMListwiseReranker, Reranker, RerankerRegistry
 from chunk_me.services.retrieval.hydration import (
     ChunkLevel,
@@ -42,14 +52,6 @@ from chunk_me.services.retrieval.sql import (
     _SPARSE_ONLY_SQL,
     build_relaxed_or_query,
 )
-
-
-class IndexNotFoundError(LookupError):
-    """Raised when the target document/index does not exist or is outside session scope."""
-
-
-class IndexNotReadyError(RuntimeError):
-    """Raised when retrieval targets an index whose status is not ``ready``."""
 
 
 @dataclass(frozen=True)
@@ -383,36 +385,16 @@ class HybridRetrievalService:
         index_id: UUID,
         session_id: str | None,
     ) -> DocumentIndex:
-        stmt = (
-            select(DocumentIndex)
-            .join(Document, DocumentIndex.document_id == Document.id)
-            .where(
-                DocumentIndex.id == index_id,
-                DocumentIndex.document_id == document_id,
-            )
+        return await load_authorized_ready_index(
+            session,
+            document_id=document_id,
+            index_id=index_id,
+            session_id=session_id,
+            operation="retrieval",
         )
-        if session_id is not None:
-            stmt = stmt.where(Document.is_demo.is_(True) | (Document.session_id == session_id))
-        index_row = await session.scalar(stmt)
-        if index_row is None:
-            raise IndexNotFoundError(f"Index {index_id} for document {document_id} was not found.")
-        if index_row.status != "ready":
-            raise IndexNotReadyError(
-                f"Index {index_id} is not ready for retrieval (status={index_row.status})."
-            )
-        return index_row
 
     def _resolve_embedding_provider_for_index(self, index_row: DocumentIndex) -> EmbeddingProvider:
-        raw_provider = (
-            index_row.config.get("embedding_provider", "gemini")
-            if isinstance(index_row.config, Mapping)
-            else "gemini"
-        )
-        provider_name = str(raw_provider or "gemini")
-        provider = self._embedding_providers.get(provider_name)
-        if provider is None:
-            raise EmbeddingServiceError(f"Embedding provider '{provider_name}' is not configured.")
-        return provider
+        return resolve_embedding_provider_for_index(index_row, self._embedding_providers)
 
     async def _execute_retrieval_query(
         self,

@@ -291,6 +291,7 @@ export function WorkbenchShell({
               documentId={selectedDocumentId}
               selectedRun={selectedRun}
               runs={arenaRuns}
+              indexes={selectedDocument?.indexes ?? []}
               evaluating={evaluating}
               highlightedCitation={citationPreview}
               indexNameById={indexNameById}
