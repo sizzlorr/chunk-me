@@ -1,0 +1,350 @@
+import {
+  AlertTriangle,
+  Compass,
+  RefreshCw,
+  RotateCcw,
+  X,
+  ZoomIn,
+  ZoomOut,
+} from "lucide-react";
+import { useEffect, useId, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import type { VectorProjectionResponse } from "../../api/types";
+import { Tooltip } from "../ui/Tooltip";
+import {
+  VectorPointDetailCard,
+  type RoleEntry,
+  type SelectedVectorItem,
+} from "./VectorPointDetailCard";
+import {
+  DEFAULT_VECTOR_MAP_VIEWPORT,
+  VECTOR_MAP_MAX_ZOOM,
+  VECTOR_MAP_MIN_ZOOM,
+  VectorScatterPlot,
+  type VectorMapViewport,
+} from "./VectorScatterPlot";
+
+interface VectorMapFullscreenModalProps {
+  open: boolean;
+  onClose: () => void;
+  data: VectorProjectionResponse;
+  roleByChunkId: ReadonlyMap<string, RoleEntry>;
+  selected: SelectedVectorItem | null;
+  onSelect: (item: SelectedVectorItem) => void;
+  refreshing: boolean;
+  onRefresh: () => void;
+  controls?: ReactNode;
+}
+
+const ZOOM_STEP = 1.35;
+
+export function VectorMapFullscreenModal({
+  open,
+  onClose,
+  data,
+  roleByChunkId,
+  selected,
+  onSelect,
+  refreshing,
+  onRefresh,
+  controls,
+}: VectorMapFullscreenModalProps) {
+  const titleId = useId();
+  const [viewport, setViewport] = useState<VectorMapViewport>(DEFAULT_VECTOR_MAP_VIEWPORT);
+
+  const queryKey = data.query_point?.query ?? "";
+  useEffect(() => {
+    if (open) {
+      setViewport(DEFAULT_VECTOR_MAP_VIEWPORT);
+    }
+  }, [open, data.index_id, queryKey]);
+
+  const zoomIn = () => {
+    setViewport((prev) => {
+      const nextZoom = Math.min(VECTOR_MAP_MAX_ZOOM, Number((prev.zoom * ZOOM_STEP).toFixed(3)));
+      if (nextZoom === prev.zoom) return prev;
+      const ratio = nextZoom / prev.zoom;
+      return { zoom: nextZoom, pan: { x: prev.pan.x * ratio, y: prev.pan.y * ratio } };
+    });
+  };
+
+  const zoomOut = () => {
+    setViewport((prev) => {
+      const nextZoom = Math.max(VECTOR_MAP_MIN_ZOOM, Number((prev.zoom / ZOOM_STEP).toFixed(3)));
+      if (nextZoom === prev.zoom) return prev;
+      const ratio = nextZoom / prev.zoom;
+      return { zoom: nextZoom, pan: { x: prev.pan.x * ratio, y: prev.pan.y * ratio } };
+    });
+  };
+
+  const resetView = () => {
+    setViewport(DEFAULT_VECTOR_MAP_VIEWPORT);
+  };
+
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      const isFormControl =
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "SELECT" ||
+          target.tagName === "TEXTAREA" ||
+          target.isContentEditable);
+
+      if (event.key === "Escape") {
+        onClose();
+        return;
+      }
+      if (isFormControl) {
+        return;
+      }
+      if (event.key === "+" || event.key === "=") {
+        event.preventDefault();
+        zoomIn();
+      } else if (event.key === "-" || event.key === "_") {
+        event.preventDefault();
+        zoomOut();
+      } else if (event.key === "0") {
+        event.preventDefault();
+        resetView();
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [onClose, open]);
+
+  if (!open || typeof document === "undefined") {
+    return null;
+  }
+
+  const isDefaultView =
+    Math.abs(viewport.zoom - 1) < 0.005 &&
+    Math.abs(viewport.pan.x) < 0.5 &&
+    Math.abs(viewport.pan.y) < 0.5;
+  const zoomPct = Math.round(viewport.zoom * 100);
+
+  let topKCount = 0;
+  let nearMissCount = 0;
+  let otherCount = 0;
+  for (const pt of data.points) {
+    const entry = roleByChunkId.get(pt.chunk_id);
+    if (!entry) otherCount += 1;
+    else if (entry.role === "near_miss") nearMissCount += 1;
+    else topKCount += 1;
+  }
+  const totalVar = (
+    (data.explained_variance_ratio[0] + data.explained_variance_ratio[1]) *
+    100
+  ).toFixed(1);
+
+  return createPortal(
+    <div
+      onClick={(event) => {
+        if (event.target === event.currentTarget) {
+          onClose();
+        }
+      }}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 p-3 backdrop-blur-sm sm:p-5"
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        className="flex h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-slate-700/80 bg-slate-900 shadow-2xl"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/90 bg-slate-950/70 px-4 py-2.5">
+          <div className="flex min-w-0 items-center gap-2">
+            <Compass className="h-4 w-4 shrink-0 text-cyan-400" />
+            <h2
+              id={titleId}
+              className="truncate text-xs font-semibold uppercase tracking-wider text-slate-100"
+            >
+              2D PCA Vector Space
+            </h2>
+            <span className="hidden rounded border border-slate-700 bg-slate-800/80 px-1.5 py-0.5 font-mono text-[10px] text-slate-300 sm:inline">
+              {data.strategy}
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {controls && <div className="max-w-[260px]">{controls}</div>}
+            {data.cached && (
+              <Tooltip
+                align="right"
+                position="bottom"
+                content="Served from the 24h Redis PCA projection cache with zero embedding recomputation."
+              >
+                <span className="cursor-help rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">
+                  Cached
+                </span>
+              </Tooltip>
+            )}
+            <Tooltip
+              align="right"
+              position="bottom"
+              focusable={false}
+              content="Refresh vector projection"
+            >
+              <button
+                type="button"
+                onClick={onRefresh}
+                disabled={refreshing}
+                aria-label="Refresh vector projection"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-800 text-slate-400 transition hover:bg-slate-800 hover:text-slate-100 disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
+              </button>
+            </Tooltip>
+            <Tooltip align="right" position="bottom" focusable={false} content="Exit fullscreen (Esc)">
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Exit fullscreen map"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-800 text-slate-400 transition hover:bg-slate-800 hover:text-slate-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </Tooltip>
+          </div>
+        </div>
+
+        <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-y-auto p-3 lg:grid-cols-[minmax(0,1fr)_310px] lg:overflow-hidden">
+          <div className="relative flex min-h-[340px] flex-col">
+            <VectorScatterPlot
+              data={data}
+              roleByChunkId={roleByChunkId}
+              selected={selected}
+              refreshing={refreshing}
+              onSelect={onSelect}
+              variant="fullscreen"
+              zoom={viewport.zoom}
+              pan={viewport.pan}
+              onViewportChange={setViewport}
+              hideFooter
+            />
+
+            <div className="pointer-events-none absolute bottom-3 left-3 hidden rounded-md border border-slate-800/80 bg-slate-900/80 px-2 py-1 text-[10px] text-slate-400 backdrop-blur-sm sm:block">
+              Scroll to zoom · Drag to pan · Click marker to inspect
+            </div>
+
+            <div
+              role="group"
+              aria-label="Map zoom controls"
+              className="absolute bottom-3 right-3 flex items-center gap-1 rounded-xl border border-slate-700/80 bg-slate-900/95 p-1 shadow-xl backdrop-blur-sm"
+            >
+              <Tooltip align="right" position="top" focusable={false} content="Zoom out (-)">
+                <button
+                  type="button"
+                  onClick={zoomOut}
+                  disabled={viewport.zoom <= VECTOR_MAP_MIN_ZOOM}
+                  aria-label="Zoom out"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-300 transition hover:bg-slate-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <ZoomOut className="h-3.5 w-3.5" />
+                </button>
+              </Tooltip>
+              <span className="min-w-[44px] text-center font-mono text-[11px] font-medium text-slate-200">
+                {zoomPct}%
+              </span>
+              <Tooltip align="right" position="top" focusable={false} content="Zoom in (+)">
+                <button
+                  type="button"
+                  onClick={zoomIn}
+                  disabled={viewport.zoom >= VECTOR_MAP_MAX_ZOOM}
+                  aria-label="Zoom in"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-300 transition hover:bg-slate-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <ZoomIn className="h-3.5 w-3.5" />
+                </button>
+              </Tooltip>
+              <span className="mx-0.5 h-4 w-px bg-slate-700/80" aria-hidden="true" />
+              <Tooltip
+                align="right"
+                position="top"
+                focusable={false}
+                content="Reset to default size (0)"
+              >
+                <button
+                  type="button"
+                  onClick={resetView}
+                  disabled={isDefaultView}
+                  aria-label="Reset map view to default size"
+                  className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] font-medium text-slate-300 transition hover:bg-slate-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  <span>Reset</span>
+                </button>
+              </Tooltip>
+            </div>
+          </div>
+
+          <aside className="flex min-h-0 flex-col gap-3 lg:overflow-y-auto lg:pr-0.5">
+            {data.query_warning && (
+              <div className="flex items-start gap-1.5 rounded-lg border border-amber-500/30 bg-amber-950/25 px-2.5 py-2 text-[11px] text-amber-200">
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+                <span>{data.query_warning}</span>
+              </div>
+            )}
+
+            <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-[11px]">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-slate-300">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="inline-block h-2 w-2 rotate-45 bg-rose-500" />
+                  Query
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="inline-block h-2.5 w-2.5 rounded-full bg-cyan-500" />
+                  Top-K ({topKCount})
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="inline-block h-2 w-2 rounded-full bg-amber-500" />
+                  Near-Miss ({nearMissCount})
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="inline-block h-1.5 w-1.5 rounded-full bg-slate-400" />
+                  Other ({otherCount})
+                </span>
+              </div>
+              <div className="flex items-center justify-between border-t border-slate-800/80 pt-2 font-mono text-[10px] text-slate-400">
+                <span>
+                  {data.projected_chunks}/{data.total_embedded_chunks} chunks
+                  {data.truncated ? " (capped)" : ""}
+                </span>
+                <span>PCA var: {totalVar}%</span>
+              </div>
+            </div>
+
+            {selected ? (
+              <VectorPointDetailCard selected={selected} />
+            ) : (
+              <div className="rounded-xl border border-dashed border-slate-800 bg-slate-950/40 p-4 text-center text-xs leading-relaxed text-slate-400">
+                Click any point or query diamond on the map to inspect its chunk text, coordinates,
+                and retrieval scores.
+              </div>
+            )}
+
+            <div className="mt-auto hidden rounded-lg border border-slate-800/70 bg-slate-950/40 px-2.5 py-2 text-[10px] text-slate-500 lg:block">
+              <div className="flex items-center justify-between">
+                <span>Zoom in / out</span>
+                <span className="font-mono text-slate-400">+ / -</span>
+              </div>
+              <div className="mt-1 flex items-center justify-between">
+                <span>Default size</span>
+                <span className="font-mono text-slate-400">0</span>
+              </div>
+              <div className="mt-1 flex items-center justify-between">
+                <span>Exit fullscreen</span>
+                <span className="font-mono text-slate-400">Esc</span>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </div>,
+    document.body
+  );
+}

@@ -1,4 +1,4 @@
-import { AlertTriangle, ChevronDown, Compass, Loader2, RefreshCw } from "lucide-react";
+import { AlertTriangle, ChevronDown, Compass, Loader2, Maximize2, RefreshCw } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { ApiError, apiClient } from "../../api/client";
 import type {
@@ -14,6 +14,7 @@ import {
   type RoleEntry,
   type SelectedVectorItem,
 } from "./VectorPointDetailCard";
+import { VectorMapFullscreenModal } from "./VectorMapFullscreenModal";
 import { VectorScatterPlot } from "./VectorScatterPlot";
 
 interface VectorMapProps {
@@ -46,6 +47,7 @@ export function VectorMap({
   const [loading, setLoading] = useState(false);
   const [reloadNonce, setReloadNonce] = useState(0);
   const [selected, setSelected] = useState<SelectedVectorItem | null>(null);
+  const [fullscreenOpen, setFullscreenOpen] = useState(false);
 
   const scopedRun =
     selectedRun && (!documentId || selectedRun.document_id === documentId) ? selectedRun : null;
@@ -89,6 +91,12 @@ export function VectorMap({
   useEffect(() => {
     setSelected(null);
   }, [requestKey]);
+
+  useEffect(() => {
+    if (!activeDocumentId || !activeIndexId) {
+      setFullscreenOpen(false);
+    }
+  }, [activeDocumentId, activeIndexId]);
 
   useEffect(() => {
     if (!activeDocumentId || !activeIndexId || !requestKey) {
@@ -166,56 +174,64 @@ export function VectorMap({
   const sideLabelA = scopedRun?.mode === "ablation" ? `Side A · ${strategyNameA}` : strategyNameA;
   const sideLabelB = scopedRun?.mode === "ablation" ? `Side B · ${strategyNameB}` : strategyNameB;
 
+  const switcherControl =
+    hasDualRetrieval && scopedRun ? (
+      <div className="grid grid-cols-2 gap-1 rounded-lg border border-slate-800 bg-slate-900/70 p-0.5 text-[11px]">
+        <Tooltip align="left" position="bottom" focusable={false} content={sideLabelA}>
+          <button
+            type="button"
+            onClick={() => setSideSelection({ runId: scopedRun.id, side: "a" })}
+            className={`w-full truncate rounded-md px-2 py-1 font-medium transition ${
+              activeSide === "a"
+                ? "bg-cyan-500/20 text-cyan-200"
+                : "text-slate-400 hover:text-slate-200"
+            }`}
+          >
+            {sideLabelA}
+          </button>
+        </Tooltip>
+        <Tooltip align="right" position="bottom" focusable={false} content={sideLabelB}>
+          <button
+            type="button"
+            onClick={() => setSideSelection({ runId: scopedRun.id, side: "b" })}
+            className={`w-full truncate rounded-md px-2 py-1 font-medium transition ${
+              activeSide === "b"
+                ? "bg-indigo-500/20 text-indigo-200"
+                : "text-slate-400 hover:text-slate-200"
+            }`}
+          >
+            {sideLabelB}
+          </button>
+        </Tooltip>
+      </div>
+    ) : !scopedRun && readyIndexes.length > 1 && effectiveFallbackIndexId ? (
+      <div className="relative">
+        <select
+          aria-label="Select indexed strategy"
+          value={effectiveFallbackIndexId}
+          onChange={(e) => setFallbackIndexId(e.target.value)}
+          className="w-full appearance-none rounded-lg border border-slate-800 bg-slate-900 py-1.5 pl-2.5 pr-7 text-xs text-slate-200 focus:border-cyan-500 focus:outline-none"
+        >
+          {readyIndexes.map((idx) => (
+            <option key={idx.id} value={idx.id}>
+              {indexNameById?.get(idx.id) ?? idx.name ?? formatStrategyType(idx.strategy)}
+            </option>
+          ))}
+        </select>
+        <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+      </div>
+    ) : null;
+
   return (
     <div className="space-y-3">
       {hasDualRetrieval && scopedRun ? (
-        <div className="grid grid-cols-2 gap-1 rounded-lg border border-slate-800 bg-slate-900/70 p-0.5 text-[11px]">
-          <Tooltip align="left" position="bottom" focusable={false} content={sideLabelA}>
-            <button
-              type="button"
-              onClick={() => setSideSelection({ runId: scopedRun.id, side: "a" })}
-              className={`w-full truncate rounded-md px-2 py-1 font-medium transition ${
-                activeSide === "a"
-                  ? "bg-cyan-500/20 text-cyan-200"
-                  : "text-slate-400 hover:text-slate-200"
-              }`}
-            >
-              {sideLabelA}
-            </button>
-          </Tooltip>
-          <Tooltip align="right" position="bottom" focusable={false} content={sideLabelB}>
-            <button
-              type="button"
-              onClick={() => setSideSelection({ runId: scopedRun.id, side: "b" })}
-              className={`w-full truncate rounded-md px-2 py-1 font-medium transition ${
-                activeSide === "b"
-                  ? "bg-indigo-500/20 text-indigo-200"
-                  : "text-slate-400 hover:text-slate-200"
-              }`}
-            >
-              {sideLabelB}
-            </button>
-          </Tooltip>
-        </div>
+        switcherControl
       ) : !scopedRun && readyIndexes.length > 1 && effectiveFallbackIndexId ? (
         <label className="block space-y-1">
           <span className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
             Index
           </span>
-          <div className="relative">
-            <select
-              value={effectiveFallbackIndexId}
-              onChange={(e) => setFallbackIndexId(e.target.value)}
-              className="w-full appearance-none rounded-lg border border-slate-800 bg-slate-900 py-1.5 pl-2.5 pr-7 text-xs text-slate-200 focus:border-cyan-500 focus:outline-none"
-            >
-              {readyIndexes.map((idx) => (
-                <option key={idx.id} value={idx.id}>
-                  {indexNameById?.get(idx.id) ?? idx.name ?? formatStrategyType(idx.strategy)}
-                </option>
-              ))}
-            </select>
-            <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-          </div>
+          {switcherControl}
         </label>
       ) : null}
 
@@ -237,6 +253,22 @@ export function VectorMap({
                 </span>
               </Tooltip>
             )}
+            <Tooltip
+              align="right"
+              position="bottom"
+              focusable={false}
+              content="Open fullscreen map"
+            >
+              <button
+                type="button"
+                onClick={() => setFullscreenOpen(true)}
+                disabled={!currentData}
+                aria-label="Open fullscreen vector map"
+                className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-slate-800 text-slate-400 transition hover:bg-slate-800 hover:text-slate-200 disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                <Maximize2 className="h-3 w-3" />
+              </button>
+            </Tooltip>
             <Tooltip
               align="right"
               position="bottom"
@@ -285,6 +317,20 @@ export function VectorMap({
       </div>
 
       {selected && <VectorPointDetailCard selected={selected} />}
+
+      {currentData && (
+        <VectorMapFullscreenModal
+          open={fullscreenOpen}
+          onClose={() => setFullscreenOpen(false)}
+          data={currentData}
+          roleByChunkId={roleByChunkId}
+          selected={selected}
+          onSelect={setSelected}
+          refreshing={isRefreshing}
+          onRefresh={() => setReloadNonce((n) => n + 1)}
+          controls={switcherControl}
+        />
+      )}
     </div>
   );
 }

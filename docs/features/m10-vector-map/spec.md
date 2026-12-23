@@ -33,7 +33,7 @@ Visualize the active index's 768-dimensional chunk embeddings alongside the user
    - **Top-K retrieved chunks** (cyan circles labeled with rank `#1..#k`)
    - **Near-Miss cutoff chunks** (amber circles)
    - **Other index chunks** (muted slate dots)
-   Support hover tooltip inside the plot container, click/keyboard selection revealing a detail card below the plot, Side A / Side B switching on dual-retrieval runs, and parent-child matching on both `source_chunk_id` and `chunk_id`.
+   Support hover tooltip inside the plot container, click/keyboard selection revealing a detail card below the plot, Side A / Side B switching on dual-retrieval runs, parent-child matching on both `source_chunk_id` and `chunk_id`, and a fullscreen map modal with zoom in (`+`), zoom out (`-`), default-size reset (`0`), cursor-anchored wheel zoom, and drag-to-pan navigation.
 
 ## 4. Non-Functional & `AGENTS.md` Invariants
 - **Baseline-First & Configurability:** Strictly read-only visualization; zero changes to default baseline ingestion, chunking, retrieval, reranking, or prompting behavior, and no `config_hash` impact.
