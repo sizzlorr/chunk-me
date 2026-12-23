@@ -167,9 +167,8 @@ The production image builds the Vite bundle, pre-downloads FlashRank ONNX weight
 
 - [**docs/SPEC.md**](docs/SPEC.md) — System specification, locked-in stack guardrails, and architectural invariants
 - [**docs/RAG_CONFIG_SPEC.md**](docs/RAG_CONFIG_SPEC.md) — Complete user-tunable RAG configuration reference (all strategies, retrieval/prompt knobs, model catalog, presets, and AI experimentation playbook)
-- [**docs/PLAN.md**](docs/PLAN.md) — Master milestone index, PostgreSQL schema summary, and technical gotchas
+- [**docs/PLAN.md**](docs/PLAN.md) — Master milestone index, PostgreSQL schema summary, deferred V2 backlog, and technical gotchas
 - [**docs/DEPLOYMENT.md**](docs/DEPLOYMENT.md) — Production deployment guide (Google Cloud Run, Neon Postgres, Upstash Redis, Render)
 - [**docs/DEV_LOG.md**](docs/DEV_LOG.md) — Per-milestone engineering decisions, trade-offs, and verification logs
 - [**docs/ENGINEERING_CHALLENGES.md**](docs/ENGINEERING_CHALLENGES.md) — Real-world RAG failure modes & production post-mortems
-- [**docs/IMPROVEMENTS.md**](docs/IMPROVEMENTS.md) — Open security hardening & technical debt backlog
 - [**AGENTS.md**](AGENTS.md) — Engineering standards, strict typing rules, and Definition of Done

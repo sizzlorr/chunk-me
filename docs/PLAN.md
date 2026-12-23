@@ -1,4 +1,4 @@
-# IMPLEMENTATION PLAN: ChunkMe — Master Index & Architecture (Milestones 1–20)
+# IMPLEMENTATION PLAN: ChunkMe — Master Index & Architecture (Milestones 1–21)
 
 This document is the master index and cross-cutting architecture reference for **ChunkMe**, aligned with [SPEC.md](SPEC.md) and [AGENTS.md](../AGENTS.md). Detailed per-milestone blueprints live under [docs/plan/](plan/).
 
@@ -28,7 +28,7 @@ chunk_me/
 │   ├── DEV_LOG.md
 │   ├── ENGINEERING_CHALLENGES.md
 │   ├── PLAN.md                   # Master index & cross-cutting contracts (this file)
-│   └── plan/                     # Upcoming milestone blueprints (M9, M10, M12, M15, M17, M20)
+│   └── plan/                     # Milestone blueprints (M9, M10, M12, M15, M17–M21)
 ├── scripts/
 │   └── seed_demo.py              # Pre-seeded read-only demo docs (M4+)
 ├── src/
@@ -52,7 +52,7 @@ chunk_me/
 ```
 
 ### 0.2 Core PostgreSQL Schema Summary
-Introduced cleanly via Alembic in Milestone 2 (extended with `arena_runs` in Milestone 5, `documents.custom_instructions` in Milestone 9, `documents.cleaned_raw_text` / `cleaned_page_map` in Milestone 14, `document_figures` in Milestone 15, and `benchmark_reports` in Milestone 18; Milestones 8, 10, 11, 12, 13, 16, 19, and 20 require zero new database tables):
+Introduced cleanly via Alembic in Milestone 2 (extended with `arena_runs` in Milestone 5, `documents.custom_instructions` in Milestone 9, `documents.cleaned_raw_text` / `cleaned_page_map` in Milestone 14, `document_figures` in Milestone 15, and `benchmark_reports` in Milestone 18; Milestones 8, 10, 11, 12, 13, 16, 19, 20, and 21 require zero new database tables):
 
 | Table | Purpose | Key Columns & Indexes |
 | :--- | :--- | :--- |
@@ -112,3 +112,17 @@ Introduced cleanly via Alembic in Milestone 2 (extended with `arena_runs` in Mil
 | **Milestone 18** | Done | Persisted Benchmark Reports, `/api/v1/results` API & `/results/{id}` Analytics UI | — *(see [DEV_LOG.md](DEV_LOG.md))* |
 | **Milestone 19** | Done | CLI RAG Benchmark Runner & `rag-design` / `rag-run` Experiment Skills | — *(see [DEV_LOG.md](DEV_LOG.md))* |
 | **Milestone 20** | Done | Codebase Modular Refactoring — Decompose Oversized (>600L) Backend, Frontend & Test Modules | [milestone-20-modular-refactoring.md](plan/milestone-20-modular-refactoring.md) |
+| **Milestone 21** | Planned | Automated Frontend Test Suite (Vitest + Playwright E2E Smoke) & Cloud Run Proxy Client-IP Observability | [milestone-21-frontend-tests-proxy-observability.md](plan/milestone-21-frontend-tests-proxy-observability.md) |
+
+---
+
+## 2. Deferred V2 / Scale-Out Backlog
+
+Former items from the retired `docs/IMPROVEMENTS.md` deferred until scale or product scope requires them:
+
+| ID | Deferred Item | Target Area | Revisit Trigger |
+| :--- | :--- | :--- | :--- |
+| `IMP-17` | External distributed worker queue (ARQ / Redis Streams) & external TTL cron | `src/chunk_me/services/indexing.py`, `src/chunk_me/core/cleanup.py` | Multi-replica horizontal scaling beyond single-container `$0/mo` (`--max-instances=1`). |
+| `IMP-18` | Partial `cancelled` `ArenaRun` persistence on abort + async post-stream judge | `src/chunk_me/services/arena/`, `frontend/src/components/center-pane/useArenaStream.ts` | When preserving partial aborted answers or shaving ~1–2s off `done` outweighs state/SSE complexity. |
+| `IMP-19` | Per-token JWT revocation (`jti` Redis blocklist) / refresh-token rotation | `src/chunk_me/core/security.py` | Multi-user accounts or [Milestone 17](plan/milestone-17-permission-aware-rag.md) RBAC requiring individual session revocation. |
+| `IMP-20` | `asyncpg` binary `COPY` bulk chunk insertion | `src/chunk_me/services/indexing.py` | Document upload limits expanding significantly beyond `10 MB` / 250 pages. |
