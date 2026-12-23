@@ -10,6 +10,8 @@ from chunk_me.schemas.documents import PageSpan
 from chunk_me.services.chunkers import chunk_with_kv_tables, create_chunker, split_kv_table_rows
 from chunk_me.services.embeddings import EmbeddingTaskType
 from chunk_me.services.table_compressor import (
+    _ParsedPipeTable,
+    _validate_kv_table,
     compress_markdown_tables,
     count_dot_leader_stats,
     normalize_dot_leaders,
@@ -393,3 +395,208 @@ async def test_split_kv_table_rows_avoids_orphan_subsection_and_propagates_activ
     target_children = [d for d in pc_children if "5,864" in d.content]
     assert len(target_children) == 1
     assert "Sub-section: NONVETERANS, 18 years and over" in target_children[0].content
+
+
+def test_compress_tables_flattens_bare_year_two_row_headers() -> None:
+    """Two-row headers with bare 4-digit years flatten into semantic period keys."""
+    single_group_doc = (
+        "**Table 1. Annual Revenue**\n\n"
+        "||Revenue||\n"
+        "|---|---|---|\n"
+        "|Segment|2024|2025|\n"
+        "|Cloud|120.5|148.2|\n"
+        "|Services|40.0|42.5|\n"
+    )
+    compressed_single = compress_markdown_tables(single_group_doc)
+    assert compressed_single.rejected_tables == []
+    assert len(compressed_single.table_segments) == 1
+    assert compressed_single.table_segments[0].row_lines == [
+        "- Segment: Cloud | Revenue (2024): 120.5 | Revenue (2025): 148.2",
+        "- Segment: Services | Revenue (2024): 40.0 | Revenue (2025): 42.5",
+    ]
+
+    repeating_group_doc = (
+        "**Table 2. Workforce Totals**\n\n"
+        "||Total||Men||\n"
+        "|---|---|---|---|---|\n"
+        "|Status|2024|2025|2024|2025|\n"
+        "|Employed|100|105|60|62|\n"
+    )
+    compressed_repeating = compress_markdown_tables(repeating_group_doc)
+    assert compressed_repeating.rejected_tables == []
+    assert len(compressed_repeating.table_segments) == 1
+    assert compressed_repeating.table_segments[0].row_lines == [
+        "- Status: Employed | Total (2024): 100 | Total (2025): 105 | "
+        "Men (2024): 60 | Men (2025): 62",
+    ]
+
+
+def test_compress_tables_keeps_valid_non_temporal_and_row_indexed_year_tables() -> None:
+    """Non-temporal numeric tables, caption-only dates, and row-indexed years stay in KV."""
+    blank_corner_doc = (
+        "**Table 3. Hardware Catalog**\n\n"
+        "||Units|Price|\n"
+        "|---|---|---|\n"
+        "|Widget A|1950|2010|\n"
+        "|Widget B|300|45|\n"
+    )
+    compressed_blank = compress_markdown_tables(blank_corner_doc)
+    assert compressed_blank.rejected_tables == []
+    assert len(compressed_blank.table_segments) == 1
+    assert compressed_blank.table_segments[0].row_lines == [
+        "- Col1: Widget A | Units: 1950 | Price: 2010",
+        "- Col1: Widget B | Units: 300 | Price: 45",
+    ]
+
+    caption_only_doc = (
+        "**Balance Sheet as of Dec 31, 2025**\n\n"
+        "|Asset|Amount ($M)|\n"
+        "|---|---|\n"
+        "|Cash|420.5|\n"
+        "|Receivables|115.0|\n"
+    )
+    compressed_caption = compress_markdown_tables(caption_only_doc)
+    assert compressed_caption.rejected_tables == []
+    assert len(compressed_caption.table_segments) == 1
+
+    row_indexed_doc = (
+        "**Table 4. Multi-Year Summary**\n\n"
+        "|Year|Revenue|Margin %|\n"
+        "|---|---|---|\n"
+        "|2023|100.0|18.2|\n"
+        "|2024|120.0|19.5|\n"
+        "|2025|145.0|21.0|\n"
+    )
+    compressed_rows = compress_markdown_tables(row_indexed_doc)
+    assert compressed_rows.rejected_tables == []
+    assert len(compressed_rows.table_segments) == 1
+
+
+def test_compress_tables_rejects_synthetic_and_duplicate_numeric_headers() -> None:
+    """Missing ColN or duplicate keys on numeric columns fall back to raw Markdown."""
+    synthetic_doc = (
+        "**Table 5. Broken Header**\n\n|Metric|Total||\n|---|---|---|\n|Revenue|100|120|\n"
+    )
+    compressed_syn = compress_markdown_tables(synthetic_doc)
+    assert compressed_syn.table_segments == []
+    assert len(compressed_syn.rejected_tables) == 1
+    assert compressed_syn.rejected_tables[0].reason == "synthetic_column_header"
+    assert "|Revenue|100|120|" in compressed_syn.text
+
+    duplicate_doc = (
+        "**Table 6. Duplicate Header**\n\n|Metric|Total|Total|\n|---|---|---|\n|Revenue|100|120|\n"
+    )
+    compressed_dup = compress_markdown_tables(duplicate_doc)
+    assert compressed_dup.table_segments == []
+    assert len(compressed_dup.rejected_tables) == 1
+    assert compressed_dup.rejected_tables[0].reason == "duplicate_numeric_column_keys"
+    assert "|Metric|Total|Total|" in compressed_dup.text
+
+
+def test_compress_tables_rejects_unconsumed_three_row_period_headers() -> None:
+    """Three-row headers leaving a period row in data_rows trigger raw Markdown fallback."""
+    month_year_doc = (
+        "**Table 7. Three-Row Month Header**\n\n"
+        "||Seasonally adjusted||\n"
+        "|---|---|---|\n"
+        "|Series|Rate|Rate|\n"
+        "|Category|Nov. 2025|Nov. 2026|\n"
+        "|All workers|4.1|4.2|\n"
+    )
+    compressed_my = compress_markdown_tables(month_year_doc)
+    assert compressed_my.table_segments == []
+    assert len(compressed_my.rejected_tables) == 1
+    assert compressed_my.rejected_tables[0].reason == "unconsumed_period_row"
+    assert "|Category|Nov. 2025|Nov. 2026|" in compressed_my.text
+
+    bare_year_doc = (
+        "**Table 8. Three-Row Year Header**\n\n"
+        "||Total||Men||\n"
+        "|---|---|---|---|---|\n"
+        "|Group|Level A|Level B|Level C|Level D|\n"
+        "|Category|2024|2025|2024|2025|\n"
+        "|Employed|100.5|105.2|60.1|62.4|\n"
+    )
+    compressed_yr = compress_markdown_tables(bare_year_doc)
+    assert compressed_yr.table_segments == []
+    assert len(compressed_yr.rejected_tables) == 1
+    assert compressed_yr.rejected_tables[0].reason == "unconsumed_period_row"
+    assert "|Category|2024|2025|2024|2025|" in compressed_yr.text
+
+
+def test_validate_kv_table_enforces_conditional_period_preservation() -> None:
+    """Raw period headers missing from final column keys fail; non-period columns pass."""
+    table = _ParsedPipeTable(
+        start_line=0,
+        end_line=3,
+        start_char=0,
+        end_char=100,
+        headers=["Metric", "Nov. 2025", "Nov. 2026", "Change"],
+        rows=[["Rate", "4.1", "4.2", "0.1"]],
+        raw_markdown="",
+        section_path=None,
+        nearest_heading=None,
+        caption="Table 9. Rates",
+    )
+    assert (
+        _validate_kv_table(
+            table,
+            ["Metric", "Prior Period", "Nov. 2026", "Change"],
+            table.rows,
+            used_subheader=False,
+        )
+        == "lost_period_in_column_key"
+    )
+    assert (
+        _validate_kv_table(
+            table,
+            ["Metric", "Nov. 2025", "Nov. 2026", "Change"],
+            table.rows,
+            used_subheader=False,
+        )
+        is None
+    )
+
+
+async def test_mixed_valid_and_rejected_tables_preserve_page_spans_and_chunk() -> None:
+    """A rejected table stays raw Markdown while sibling KV tables and PageSpans stay intact."""
+    page1 = (
+        "## Section One\n\n"
+        "**Table 1. Valid Specs**\n"
+        "|Pin|Voltage|\n"
+        "|---|---|\n"
+        "|GP0|3.3V|\n"
+        "|GP1|1.8V|"
+    )
+    page2 = (
+        "## Section Two\n\n"
+        "**Table 2. Broken Numeric Header**\n"
+        "|Metric|Total||\n"
+        "|---|---|---|\n"
+        "|Revenue|100|120|\n\n"
+        "Closing summary paragraph."
+    )
+    raw = f"{page1}\n\n{page2}"
+    spans = [
+        PageSpan(page_number=1, start_char=0, end_char=len(page1)),
+        PageSpan(page_number=2, start_char=len(page1) + 2, end_char=len(raw)),
+    ]
+
+    compressed = compress_markdown_tables(raw, spans)
+    assert len(compressed.table_segments) == 1
+    assert compressed.table_segments[0].caption == "Table 1. Valid Specs"
+    assert len(compressed.rejected_tables) == 1
+    assert compressed.rejected_tables[0].reason == "synthetic_column_header"
+    assert "|Metric|Total||" in compressed.text
+    assert compressed.page_map[1].end_char == len(compressed.text)
+    page2_text = compressed.text[
+        compressed.page_map[1].start_char : compressed.page_map[1].end_char
+    ]
+    assert page2_text.startswith("## Section Two")
+    assert page2_text.endswith("Closing summary paragraph.")
+
+    cfg = RecursiveConfig(chunk_size=128, chunk_overlap=16, table_format="key_value")
+    drafts = await chunk_with_kv_tables(compressed, config=cfg, chunker=create_chunker(cfg))
+    assert any("Table: Table 1. Valid Specs" in d.content for d in drafts)
+    assert any("|Revenue|100|120|" in d.content for d in drafts)
+    assert any("Closing summary paragraph." in d.content for d in drafts)

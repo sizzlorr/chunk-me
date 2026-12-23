@@ -2,9 +2,12 @@
 
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
+from chunk_me.core.logging import get_logger
 from chunk_me.schemas.documents import PageSpan
+
+_logger = get_logger(__name__)
 
 _FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
 _ATX_HEADER_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
@@ -22,6 +25,21 @@ _SUP_FOOTNOTE_RE = re.compile(r"<sup>[^<]{1,6}</sup>", re.IGNORECASE)
 _SUP_TAG_RE = re.compile(r"</?sup>", re.IGNORECASE)
 _LEADING_DOT_RESIDUAL_RE = re.compile(r"^(?:\.(?:\s*\.){1,4}\s+|,\s+)(?=[-+$€£¥]?\d)")
 _NUMERIC_CELL_RE = re.compile(r"^[-+($€£¥]?\s*\d[\d,]*(?:\.\d+)?%?\)?$")
+_BARE_YEAR_RE = re.compile(r"^(?:19|20)\d{2}$")
+_SYNTHETIC_COL_RE = re.compile(r"^Col\d+$")
+_EXPLICIT_PERIOD_RE = re.compile(
+    r"\b(?:FY\s*['\u2019]?\d{2,4}|Q[1-4](?:\s*['\u2019]?\d{2,4})?|H[12]\s*['\u2019]?\d{2,4}"
+    r"|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec"
+    r"|January|February|March|April|June|July|August|September|October|November|December)\b",
+    re.IGNORECASE,
+)
+_PERIOD_TOKEN_RE = re.compile(
+    r"\b(?:(?:19|20)\d{2}|FY\s*['\u2019]?\d{2,4}|Q[1-4](?:\s*['\u2019]?\d{2,4})?"
+    r"|H[12]\s*['\u2019]?\d{2,4}"
+    r"|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec"
+    r"|January|February|March|April|June|July|August|September|October|November|December)\b",
+    re.IGNORECASE,
+)
 _UNIT_LINE_RE = re.compile(r"^[\[(]\s*(?:numbers?\s+)?in\s+\w+[\])]$", re.IGNORECASE)
 _GENERIC_SECTION_RE = re.compile(
     r"^(?:HOUSEHOLD DATA|ESTABLISHMENT DATA)$",
@@ -114,6 +132,28 @@ class CompressedTableSegment:
     section_path: str | None = None
 
 
+def _is_non_year_numeric(cell: str) -> bool:
+    return bool(_NUMERIC_CELL_RE.match(cell)) and not bool(_BARE_YEAR_RE.match(cell))
+
+
+def _has_period_token(text: str) -> bool:
+    return bool(_PERIOD_TOKEN_RE.search(text))
+
+
+def _is_plausible_year_span(years: Sequence[int]) -> bool:
+    return bool(years) and (max(years) - min(years)) <= 20
+
+
+@dataclass(frozen=True, slots=True)
+class RejectedTableFallback:
+    """Metadata for a pipe table rejected by KV validation and kept as raw Markdown."""
+
+    caption: str
+    reason: str
+    start_char: int
+    end_char: int
+
+
 @dataclass(frozen=True, slots=True)
 class CompressedDocument:
     """Document text and ``PageSpan`` map after Key-Value table compression."""
@@ -121,6 +161,7 @@ class CompressedDocument:
     text: str
     page_map: list[PageSpan]
     table_segments: list[CompressedTableSegment]
+    rejected_tables: list[RejectedTableFallback] = field(default_factory=list)
 
 
 def _update_fence_state(
@@ -574,11 +615,19 @@ def _is_subheader_row(raw_headers: Sequence[str], first_row: Sequence[str]) -> b
     min_required = max(2, (len(clean_sub) * 7 + 9) // 10)
     if len(non_empty_sub) < min_required:
         return False
-    if any(_NUMERIC_CELL_RE.match(cell) for cell in non_empty_sub):
+    if any(_is_non_year_numeric(cell) for cell in non_empty_sub):
         return False
 
     sub_tail = [c.lower() for c in clean_sub[1:] if c]
     sub_has_repeats = len(sub_tail) >= 3 and len(set(sub_tail)) <= len(sub_tail) // 2
+
+    year_cells = [int(c) for c in clean_sub[1:] if _BARE_YEAR_RE.match(c)]
+    if year_cells:
+        if _BARE_YEAR_RE.match(clean_sub[0]) and not sub_has_repeats:
+            return False
+        super_has_data_merge = any(cell == "" for cell in clean_super[1:])
+        return sub_has_repeats or (super_has_data_merge and _is_plausible_year_span(year_cells))
+
     return super_has_merge_signal or sub_has_repeats
 
 
@@ -675,9 +724,94 @@ def _is_subsection_header_row(raw_row: Sequence[str]) -> str | None:
     return None
 
 
-def _serialize_kv_table(table: _ParsedPipeTable) -> tuple[str, list[str]]:
+def _validate_kv_table(
+    table: _ParsedPipeTable,
+    col_names: Sequence[str],
+    data_rows: Sequence[Sequence[str]],
+    *,
+    used_subheader: bool,
+) -> str | None:
+    """Validate flattened KV columns and rows; return a rejection reason or ``None``."""
+    data_only_rows = [row for row in data_rows if _is_subsection_header_row(row) is None]
+    numeric_cols = [
+        idx
+        for idx in range(1, len(col_names))
+        if any(
+            _NUMERIC_CELL_RE.match(_clean_table_cell(row[idx], is_header=False))
+            for row in data_only_rows
+        )
+    ]
+    if not numeric_cols:
+        return None
+
+    # Guard 1: reject synthetic ColN placeholders on populated numeric columns.
+    if any(_SYNTHETIC_COL_RE.match(col_names[idx]) for idx in numeric_cols):
+        return "synthetic_column_header"
+
+    # Guard 2: reject duplicate keys across numeric columns.
+    norm_keys = [col_names[idx].strip().lower() for idx in numeric_cols]
+    if len(set(norm_keys)) < len(norm_keys):
+        return "duplicate_numeric_column_keys"
+
+    # Guard 3: reject unconsumed header/period rows leaking into the top data rows.
+    for row_pos, row in enumerate(data_only_rows[:2]):
+        has_later_numeric = any(
+            _is_non_year_numeric(_clean_table_cell(later_row[col_idx], is_header=False))
+            for later_row in data_only_rows[row_pos + 1 :]
+            for col_idx in range(1, len(col_names))
+        )
+        if not has_later_numeric:
+            continue
+        tail = [_clean_table_cell(cell, is_header=True) for cell in row[1:]]
+        non_empty_tail = [cell for cell in tail if cell]
+        if len(non_empty_tail) < 2 or any(_is_non_year_numeric(cell) for cell in non_empty_tail):
+            continue
+        if sum(1 for cell in non_empty_tail if _EXPLICIT_PERIOD_RE.search(cell)) >= 2:
+            return "unconsumed_period_row"
+        if all(_BARE_YEAR_RE.match(cell) for cell in non_empty_tail):
+            years = [int(cell) for cell in non_empty_tail]
+            has_repeats = (
+                len(non_empty_tail) >= 3
+                and len({cell.lower() for cell in non_empty_tail}) <= len(non_empty_tail) // 2
+            )
+            super_has_data_merge = any(
+                _clean_table_cell(h, is_header=True) == "" for h in table.headers[1:]
+            )
+            col0_empty = not _clean_table_cell(row[0], is_header=True)
+            if _is_plausible_year_span(years) and (
+                has_repeats or col0_empty or super_has_data_merge
+            ):
+                return "unconsumed_period_row"
+
+    # Guard 4: conditional period preservation for columns whose raw header band had a period.
+    raw_super = [_clean_table_cell(h, is_header=True) for h in table.headers]
+    if used_subheader:
+        effective_super = list(raw_super)
+        last_non_empty = ""
+        for idx in range(1, len(effective_super)):
+            if effective_super[idx]:
+                last_non_empty = effective_super[idx]
+            elif last_non_empty:
+                effective_super[idx] = last_non_empty
+    else:
+        effective_super = raw_super
+
+    for idx in numeric_cols:
+        raw_had_period = _has_period_token(effective_super[idx])
+        if used_subheader and table.rows:
+            raw_had_period = raw_had_period or _has_period_token(
+                _clean_table_cell(table.rows[0][idx], is_header=True)
+            )
+        if raw_had_period and not _has_period_token(col_names[idx]):
+            return "lost_period_in_column_key"
+
+    return None
+
+
+def _serialize_kv_table(table: _ParsedPipeTable) -> tuple[str, list[str], str | None]:
     header_line = f"Table: {table.caption}"
-    if table.rows and _is_subheader_row(table.headers, table.rows[0]):
+    used_subheader = bool(table.rows and _is_subheader_row(table.headers, table.rows[0]))
+    if used_subheader:
         col_names = _flatten_two_row_headers(table.headers, table.rows[0])
         data_rows = table.rows[1:]
     else:
@@ -686,6 +820,15 @@ def _serialize_kv_table(table: _ParsedPipeTable) -> tuple[str, list[str]]:
             for i, h in enumerate(table.headers)
         ]
         data_rows = table.rows
+
+    rejection_reason = _validate_kv_table(
+        table,
+        col_names,
+        data_rows,
+        used_subheader=used_subheader,
+    )
+    if rejection_reason is not None:
+        return header_line, [], rejection_reason
 
     row_lines: list[str] = []
     for row in data_rows:
@@ -700,7 +843,7 @@ def _serialize_kv_table(table: _ParsedPipeTable) -> tuple[str, list[str]]:
                 pairs.append(f"{col}: {cleaned_val}")
         if pairs:
             row_lines.append(f"- {' | '.join(pairs)}")
-    return header_line, row_lines
+    return header_line, row_lines, None
 
 
 def compress_markdown_tables(
@@ -718,11 +861,28 @@ def compress_markdown_tables(
     out_parts: list[str] = []
     replacements: list[tuple[int, int, int]] = []
     segments: list[CompressedTableSegment] = []
+    rejected_tables: list[RejectedTableFallback] = []
     cursor = 0
     new_cursor = 0
 
     for table in parsed_tables:
-        header_line, row_lines = _serialize_kv_table(table)
+        header_line, row_lines, rejection_reason = _serialize_kv_table(table)
+        if rejection_reason is not None:
+            _logger.warning(
+                "kv_table_rejected_fallback",
+                caption=table.caption,
+                reason=rejection_reason,
+                column_count=len(table.headers),
+            )
+            rejected_tables.append(
+                RejectedTableFallback(
+                    caption=table.caption,
+                    reason=rejection_reason,
+                    start_char=table.start_char,
+                    end_char=table.end_char,
+                )
+            )
+            continue
         if not row_lines:
             continue
 
@@ -756,4 +916,5 @@ def compress_markdown_tables(
         text=new_text,
         page_map=new_page_map,
         table_segments=segments,
+        rejected_tables=rejected_tables,
     )
