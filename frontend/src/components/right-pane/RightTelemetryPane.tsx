@@ -97,42 +97,43 @@ export function RightTelemetryPane({
         )}
       </div>
 
-      <div className="grid grid-cols-3 gap-1 border-b border-slate-800/80 bg-slate-950/80 px-2.5 py-2 text-[11px]">
+      <div className="grid grid-cols-3 gap-1 border-b border-slate-800/80 bg-slate-950/80 px-2 py-2 text-[11px]">
         <button
           type="button"
+          aria-label="Run Inspector"
           onClick={() => setTab("inspector")}
-          className={`inline-flex items-center justify-center gap-1 rounded-lg px-1 py-1.5 font-medium transition ${
+          className={`inline-flex items-center justify-center gap-1 whitespace-nowrap rounded-lg px-1.5 py-1.5 font-medium transition ${
             tab === "inspector"
               ? "bg-indigo-500/20 text-indigo-200"
               : "text-slate-400 hover:text-slate-200"
           }`}
         >
-          <Layers className="h-3.5 w-3.5 shrink-0" />
-          <span className="truncate">Run Inspector</span>
+          <Layers className="h-3 w-3 shrink-0" />
+          <span>Inspector</span>
         </button>
         <button
           type="button"
           onClick={() => setTab("vector_map")}
-          className={`inline-flex items-center justify-center gap-1 rounded-lg px-1 py-1.5 font-medium transition ${
+          className={`inline-flex items-center justify-center gap-1 whitespace-nowrap rounded-lg px-1.5 py-1.5 font-medium transition ${
             tab === "vector_map"
               ? "bg-cyan-500/20 text-cyan-200"
               : "text-slate-400 hover:text-slate-200"
           }`}
         >
-          <Compass className="h-3.5 w-3.5 shrink-0" />
-          <span className="truncate">Vector Map</span>
+          <Compass className="h-3 w-3 shrink-0" />
+          <span>Vector Map</span>
         </button>
         <button
           type="button"
           onClick={() => setTab("benchmarks")}
-          className={`inline-flex items-center justify-center gap-1 rounded-lg px-1 py-1.5 font-medium transition ${
+          className={`inline-flex items-center justify-center gap-1 whitespace-nowrap rounded-lg px-1.5 py-1.5 font-medium transition ${
             tab === "benchmarks"
               ? "bg-cyan-500/20 text-cyan-200"
               : "text-slate-400 hover:text-slate-200"
           }`}
         >
-          <BarChart3 className="h-3.5 w-3.5 shrink-0" />
-          <span className="truncate">Benchmarks</span>
+          <BarChart3 className="h-3 w-3 shrink-0" />
+          <span>Benchmarks</span>
         </button>
       </div>
 

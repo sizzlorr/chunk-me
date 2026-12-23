@@ -15,6 +15,7 @@ from fastapi import (
     UploadFile,
     status,
 )
+from redis.asyncio import Redis
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -46,6 +47,7 @@ from chunk_me.schemas.query_generator import (
 )
 from chunk_me.services.indexing import IndexingService
 from chunk_me.services.parser import DocumentParseError, DocumentParser
+from chunk_me.services.projection import invalidate_projection_cache
 from chunk_me.services.query_generator import QueryGenerationError, QueryGeneratorService
 
 router = APIRouter(prefix="/documents", tags=["documents"])
@@ -205,6 +207,7 @@ async def get_document_profiler_state(
 @router.delete("/{document_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_document(
     document_id: UUID,
+    request: Request,
     session: SessionClaims = Depends(get_current_session),
     db: AsyncSession = Depends(get_db_session),
 ) -> Response:
@@ -219,8 +222,12 @@ async def delete_document(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Demo documents are read-only and cannot be deleted.",
         )
+    index_ids = [idx.id for idx in doc.indexes]
     await db.delete(doc)
     await db.commit()
+    redis_client = cast(Redis | None, getattr(request.app.state, "redis_client", None))
+    for index_id in index_ids:
+        await invalidate_projection_cache(redis_client, index_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

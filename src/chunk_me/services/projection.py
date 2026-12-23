@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from chunk_me.core.logging import get_logger
 from chunk_me.core.sanitization import sanitize_fallback_reason
-from chunk_me.db.models import Chunk, Document, DocumentIndex
+from chunk_me.db.models import Chunk, DocumentIndex
 from chunk_me.schemas.projection import (
     QueryProjectionPoint,
     VectorProjectionPoint,
@@ -26,7 +26,10 @@ from chunk_me.services.embeddings import (
     EmbeddingServiceError,
     MissingEmbeddingApiKeyError,
 )
-from chunk_me.services.retrieval import IndexNotFoundError, IndexNotReadyError
+from chunk_me.services.index_access import (
+    load_authorized_ready_index,
+    resolve_embedding_provider_for_index,
+)
 
 PROJECTION_CACHE_PREFIX = "proj:v1:"
 DEFAULT_MAX_PROJECTION_CHUNKS = 1000
@@ -257,12 +260,13 @@ class VectorProjectionService:
                     )
                     query_point = QueryProjectionPoint(query=cleaned_query, x=qx, y=qy)
                 except (MissingEmbeddingApiKeyError, EmbeddingServiceError, ValueError) as exc:
+                    sanitized = sanitize_fallback_reason(exc)
                     self._logger.warning(
                         "projection_query_embed_failed",
                         index_id=str(index_id),
-                        error=str(exc),
+                        error=sanitized,
                     )
-                    query_warning = sanitize_fallback_reason(exc)
+                    query_warning = sanitized
 
         return VectorProjectionResponse(
             document_id=document_id,
@@ -311,16 +315,16 @@ class VectorProjectionService:
         result = await db.execute(rows_stmt)
         rows = list(result.all())
 
-        vectors: list[list[float]] = []
+        raw_vectors: list[Sequence[float]] = []
         valid_rows: list[Any] = []
         for row in rows:
             embedding = row.embedding
             if embedding is None:
                 continue
-            vectors.append([float(v) for v in embedding])
+            raw_vectors.append(embedding)
             valid_rows.append(row)
 
-        basis = await asyncio.to_thread(compute_pca_2d, vectors)
+        basis = await asyncio.to_thread(compute_pca_2d, raw_vectors)
         points = [
             VectorProjectionPoint(
                 chunk_id=row.id,
@@ -357,36 +361,16 @@ class VectorProjectionService:
         index_id: UUID,
         session_id: str | None,
     ) -> DocumentIndex:
-        stmt = (
-            select(DocumentIndex)
-            .join(Document, DocumentIndex.document_id == Document.id)
-            .where(
-                DocumentIndex.id == index_id,
-                DocumentIndex.document_id == document_id,
-            )
+        return await load_authorized_ready_index(
+            db,
+            document_id=document_id,
+            index_id=index_id,
+            session_id=session_id,
+            operation="projection",
         )
-        if session_id is not None:
-            stmt = stmt.where(Document.is_demo.is_(True) | (Document.session_id == session_id))
-        index_row = await db.scalar(stmt)
-        if index_row is None:
-            raise IndexNotFoundError(f"Index {index_id} for document {document_id} was not found.")
-        if index_row.status != "ready":
-            raise IndexNotReadyError(
-                f"Index {index_id} is not ready for projection (status={index_row.status})."
-            )
-        return index_row
 
     def _resolve_embedding_provider_for_index(self, index_row: DocumentIndex) -> EmbeddingProvider:
-        raw_provider = (
-            index_row.config.get("embedding_provider", "gemini")
-            if isinstance(index_row.config, Mapping)
-            else "gemini"
-        )
-        provider_name = str(raw_provider or "gemini")
-        provider = self._embedding_providers.get(provider_name)
-        if provider is None:
-            raise EmbeddingServiceError(f"Embedding provider '{provider_name}' is not configured.")
-        return provider
+        return resolve_embedding_provider_for_index(index_row, self._embedding_providers)
 
     async def _read_cache(self, index_id: UUID) -> _CachedProjection | None:
         if self._redis is None:

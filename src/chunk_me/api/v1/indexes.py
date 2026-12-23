@@ -19,6 +19,12 @@ from chunk_me.schemas.auth import SessionClaims
 from chunk_me.schemas.documents import IndexJobStatus, UpdateIndexRequest
 from chunk_me.schemas.projection import VectorProjectionResponse
 from chunk_me.services.embeddings import EmbeddingProvider
+from chunk_me.services.index_access import (
+    IndexNotFoundError as AccessIndexNotFoundError,
+)
+from chunk_me.services.index_access import (
+    IndexNotReadyError as AccessIndexNotReadyError,
+)
 from chunk_me.services.indexing import (
     DemoDocumentReadOnlyError,
     IndexingService,
@@ -28,12 +34,6 @@ from chunk_me.services.indexing import (
 from chunk_me.services.projection import (
     VectorProjectionService,
     invalidate_projection_cache,
-)
-from chunk_me.services.retrieval import (
-    IndexNotFoundError as RetrievalIndexNotFoundError,
-)
-from chunk_me.services.retrieval import (
-    IndexNotReadyError as RetrievalIndexNotReadyError,
 )
 
 router = APIRouter(prefix="/indexes", tags=["indexes"])
@@ -211,9 +211,9 @@ async def get_index_projection(
     index_id: UUID,
     query: str | None = Query(default=None, max_length=4000),
     session: SessionClaims = Depends(get_current_session),
-    _rate_limit: None = Depends(require_session_rate_limit("projection", fail_closed=True)),
+    _rate_limit: None = Depends(require_session_rate_limit("projection", fail_closed=False)),
     _ip_rate_limit: None = Depends(
-        require_ip_rate_limit("projection", limit=30, window_seconds=60, fail_closed=True)
+        require_ip_rate_limit("projection", limit=30, window_seconds=60, fail_closed=False)
     ),
     db: AsyncSession = Depends(get_db_session),
     projection_service: VectorProjectionService = Depends(get_projection_service),
@@ -227,12 +227,12 @@ async def get_index_projection(
             session_id=session.session_id,
             query=query,
         )
-    except RetrievalIndexNotFoundError as exc:
+    except AccessIndexNotFoundError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(exc),
         ) from exc
-    except RetrievalIndexNotReadyError as exc:
+    except AccessIndexNotReadyError as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=str(exc),
