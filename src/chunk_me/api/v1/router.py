@@ -24,6 +24,7 @@ def build_api_v1_router(*, include_demo_routes: bool = True) -> APIRouter:
     router.include_router(admin.router)
     router.include_router(documents.router)
     router.include_router(indexes.router)
+    router.include_router(indexes.documents_router)
     router.include_router(presets.router)
     router.include_router(retrieval.router)
     router.include_router(arena.router)

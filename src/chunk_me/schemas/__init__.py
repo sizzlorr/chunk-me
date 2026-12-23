@@ -37,6 +37,11 @@ from chunk_me.schemas.profiler import (
     ProfilerStateResponse,
     UploadDocumentResponse,
 )
+from chunk_me.schemas.projection import (
+    QueryProjectionPoint,
+    VectorProjectionPoint,
+    VectorProjectionResponse,
+)
 from chunk_me.schemas.results import (
     BenchmarkReportCreate,
     BenchmarkReportDetail,
@@ -92,6 +97,7 @@ __all__ = [
     "ParseResult",
     "ProfilerRecommendation",
     "ProfilerStateResponse",
+    "QueryProjectionPoint",
     "RecursiveConfig",
     "RetrievalSnapshot",
     "RetrievalTelemetry",
@@ -104,5 +110,7 @@ __all__ = [
     "SideMetrics",
     "TokenResponse",
     "UploadDocumentResponse",
+    "VectorProjectionPoint",
+    "VectorProjectionResponse",
     "compute_config_hash",
 ]

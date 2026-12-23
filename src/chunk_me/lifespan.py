@@ -31,6 +31,7 @@ from chunk_me.services.indexing import IndexingService
 from chunk_me.services.llm.base import VisionLLMProvider
 from chunk_me.services.llm.gemini import GeminiProvider
 from chunk_me.services.llm.openrouter import OpenRouterProvider
+from chunk_me.services.projection import VectorProjectionService
 from chunk_me.services.query_generator import QueryGeneratorService
 from chunk_me.services.reranker import LLMListwiseReranker, RerankerRegistry
 from chunk_me.services.retrieval import HybridRetrievalService
@@ -181,6 +182,11 @@ async def app_lifespan(app: FastAPI) -> AsyncIterator[None]:
         min_rerank_pool=settings.retrieval_min_rerank_pool,
         rerank_timeout_seconds=settings.flashrank_timeout_seconds,
     )
+    projection_service = VectorProjectionService(
+        embedding_provider=embedding_provider,
+        embedding_providers=embedding_providers,
+        redis_client=redis_client,
+    )
     arena_service = ArenaService(
         session_factory=db_session_factory,
         retrieval_service=retrieval_service,
@@ -288,6 +294,7 @@ async def app_lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.vision_captioner = vision_captioner
     app.state.indexing_service = indexing_service
     app.state.retrieval_service = retrieval_service
+    app.state.projection_service = projection_service
     app.state.arena_service = arena_service
     app.state.checkpoint_pool = checkpoint_pool
     app.state.checkpointer = checkpointer

@@ -670,3 +670,35 @@ export interface ConfigPresetUpdate {
   is_public?: boolean | null;
   config?: ChunkingConfig | SidePipelineConfig | null;
 }
+
+export interface VectorProjectionPoint {
+  chunk_id: string;
+  chunk_index: number;
+  chunk_level: "standard" | "parent" | "child";
+  x: number;
+  y: number;
+  page_number: number | null;
+  section_path: string | null;
+  token_count: number;
+  snippet: string;
+}
+
+export interface QueryProjectionPoint {
+  query: string;
+  x: number;
+  y: number;
+}
+
+export interface VectorProjectionResponse {
+  document_id: string;
+  index_id: string;
+  strategy: string;
+  total_embedded_chunks: number;
+  projected_chunks: number;
+  truncated: boolean;
+  explained_variance_ratio: [number, number];
+  points: VectorProjectionPoint[];
+  query_point: QueryProjectionPoint | null;
+  query_warning: string | null;
+  cached: boolean;
+}
