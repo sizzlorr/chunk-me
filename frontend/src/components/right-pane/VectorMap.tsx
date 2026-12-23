@@ -318,19 +318,22 @@ export function VectorMap({
 
       {selected && <VectorPointDetailCard selected={selected} />}
 
-      {currentData && (
-        <VectorMapFullscreenModal
-          open={fullscreenOpen}
-          onClose={() => setFullscreenOpen(false)}
-          data={currentData}
-          roleByChunkId={roleByChunkId}
-          selected={selected}
-          onSelect={setSelected}
-          refreshing={isRefreshing}
-          onRefresh={() => setReloadNonce((n) => n + 1)}
-          controls={switcherControl}
-        />
-      )}
+      <VectorMapFullscreenModal
+        open={fullscreenOpen}
+        onClose={() => setFullscreenOpen(false)}
+        data={currentData}
+        loading={isInitialLoading}
+        error={currentError}
+        strategyLabel={
+          activeIndexId ? readyIndexes.find((idx) => idx.id === activeIndexId)?.strategy : undefined
+        }
+        roleByChunkId={roleByChunkId}
+        selected={selected}
+        onSelect={setSelected}
+        refreshing={isRefreshing}
+        onRefresh={() => setReloadNonce((n) => n + 1)}
+        controls={switcherControl}
+      />
     </div>
   );
 }

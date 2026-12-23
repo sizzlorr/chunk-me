@@ -1,6 +1,7 @@
 import {
   AlertTriangle,
   Compass,
+  Loader2,
   RefreshCw,
   RotateCcw,
   X,
@@ -27,7 +28,10 @@ import {
 interface VectorMapFullscreenModalProps {
   open: boolean;
   onClose: () => void;
-  data: VectorProjectionResponse;
+  data: VectorProjectionResponse | null;
+  loading: boolean;
+  error: string | null;
+  strategyLabel?: string;
   roleByChunkId: ReadonlyMap<string, RoleEntry>;
   selected: SelectedVectorItem | null;
   onSelect: (item: SelectedVectorItem) => void;
@@ -42,6 +46,9 @@ export function VectorMapFullscreenModal({
   open,
   onClose,
   data,
+  loading,
+  error,
+  strategyLabel,
   roleByChunkId,
   selected,
   onSelect,
@@ -52,12 +59,13 @@ export function VectorMapFullscreenModal({
   const titleId = useId();
   const [viewport, setViewport] = useState<VectorMapViewport>(DEFAULT_VECTOR_MAP_VIEWPORT);
 
-  const queryKey = data.query_point?.query ?? "";
+  const indexKey = data?.index_id ?? "";
+  const queryKey = data?.query_point?.query ?? "";
   useEffect(() => {
     if (open) {
       setViewport(DEFAULT_VECTOR_MAP_VIEWPORT);
     }
-  }, [open, data.index_id, queryKey]);
+  }, [open, indexKey, queryKey]);
 
   const zoomIn = () => {
     setViewport((prev) => {
@@ -130,16 +138,19 @@ export function VectorMapFullscreenModal({
   let topKCount = 0;
   let nearMissCount = 0;
   let otherCount = 0;
-  for (const pt of data.points) {
-    const entry = roleByChunkId.get(pt.chunk_id);
-    if (!entry) otherCount += 1;
-    else if (entry.role === "near_miss") nearMissCount += 1;
-    else topKCount += 1;
+  if (data) {
+    for (const pt of data.points) {
+      const entry = roleByChunkId.get(pt.chunk_id);
+      if (!entry) otherCount += 1;
+      else if (entry.role === "near_miss") nearMissCount += 1;
+      else topKCount += 1;
+    }
   }
-  const totalVar = (
-    (data.explained_variance_ratio[0] + data.explained_variance_ratio[1]) *
-    100
-  ).toFixed(1);
+  const totalVar = data
+    ? ((data.explained_variance_ratio[0] + data.explained_variance_ratio[1]) * 100).toFixed(1)
+    : "—";
+  const headerStrategy = data?.strategy ?? strategyLabel;
+  const busy = loading || refreshing;
 
   return createPortal(
     <div
@@ -165,14 +176,16 @@ export function VectorMapFullscreenModal({
             >
               2D PCA Vector Space
             </h2>
-            <span className="hidden rounded border border-slate-700 bg-slate-800/80 px-1.5 py-0.5 font-mono text-[10px] text-slate-300 sm:inline">
-              {data.strategy}
-            </span>
+            {headerStrategy && (
+              <span className="hidden rounded border border-slate-700 bg-slate-800/80 px-1.5 py-0.5 font-mono text-[10px] text-slate-300 sm:inline">
+                {headerStrategy}
+              </span>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
             {controls && <div className="max-w-[260px]">{controls}</div>}
-            {data.cached && (
+            {data?.cached && (
               <Tooltip
                 align="right"
                 position="bottom"
@@ -192,11 +205,11 @@ export function VectorMapFullscreenModal({
               <button
                 type="button"
                 onClick={onRefresh}
-                disabled={refreshing}
+                disabled={busy}
                 aria-label="Refresh vector projection"
                 className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-800 text-slate-400 transition hover:bg-slate-800 hover:text-slate-100 disabled:opacity-50"
               >
-                <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
+                <RefreshCw className={`h-3.5 w-3.5 ${busy ? "animate-spin" : ""}`} />
               </button>
             </Tooltip>
             <Tooltip align="right" position="bottom" focusable={false} content="Exit fullscreen (Esc)">
@@ -214,76 +227,97 @@ export function VectorMapFullscreenModal({
 
         <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-y-auto p-3 lg:grid-cols-[minmax(0,1fr)_310px] lg:overflow-hidden">
           <div className="relative flex min-h-[340px] flex-col">
-            <VectorScatterPlot
-              data={data}
-              roleByChunkId={roleByChunkId}
-              selected={selected}
-              refreshing={refreshing}
-              onSelect={onSelect}
-              variant="fullscreen"
-              zoom={viewport.zoom}
-              pan={viewport.pan}
-              onViewportChange={setViewport}
-              hideFooter
-            />
+            {loading && !data ? (
+              <div className="flex h-full min-h-[340px] flex-col items-center justify-center gap-2 rounded-lg border border-slate-800/80 bg-slate-950 text-xs text-slate-400">
+                <Loader2 className="h-6 w-6 animate-spin text-cyan-400" />
+                <span>Projecting 768-dim embeddings…</span>
+              </div>
+            ) : error && !data ? (
+              <div className="flex h-full min-h-[340px] flex-col items-center justify-center gap-3 rounded-lg border border-rose-500/30 bg-rose-950/20 p-6 text-center">
+                <AlertTriangle className="h-6 w-6 text-rose-400" />
+                <p className="max-w-md text-xs text-rose-200">{error}</p>
+                <button
+                  type="button"
+                  onClick={onRefresh}
+                  className="rounded-md border border-rose-500/40 bg-rose-500/15 px-3 py-1.5 text-xs font-medium text-rose-100 transition hover:bg-rose-500/25"
+                >
+                  Retry
+                </button>
+              </div>
+            ) : data ? (
+              <>
+                <VectorScatterPlot
+                  data={data}
+                  roleByChunkId={roleByChunkId}
+                  selected={selected}
+                  refreshing={refreshing}
+                  onSelect={onSelect}
+                  variant="fullscreen"
+                  zoom={viewport.zoom}
+                  pan={viewport.pan}
+                  onViewportChange={setViewport}
+                  hideFooter
+                />
 
-            <div className="pointer-events-none absolute bottom-3 left-3 hidden rounded-md border border-slate-800/80 bg-slate-900/80 px-2 py-1 text-[10px] text-slate-400 backdrop-blur-sm sm:block">
-              Scroll to zoom · Drag to pan · Click marker to inspect
-            </div>
+                <div className="pointer-events-none absolute bottom-3 left-3 hidden rounded-md border border-slate-800/80 bg-slate-900/80 px-2 py-1 text-[10px] text-slate-400 backdrop-blur-sm sm:block">
+                  Scroll to zoom · Drag to pan · Click marker to inspect
+                </div>
 
-            <div
-              role="group"
-              aria-label="Map zoom controls"
-              className="absolute bottom-3 right-3 flex items-center gap-1 rounded-xl border border-slate-700/80 bg-slate-900/95 p-1 shadow-xl backdrop-blur-sm"
-            >
-              <Tooltip align="right" position="top" focusable={false} content="Zoom out (-)">
-                <button
-                  type="button"
-                  onClick={zoomOut}
-                  disabled={viewport.zoom <= VECTOR_MAP_MIN_ZOOM}
-                  aria-label="Zoom out"
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-300 transition hover:bg-slate-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+                <div
+                  role="group"
+                  aria-label="Map zoom controls"
+                  className="absolute bottom-3 right-3 flex items-center gap-1 rounded-xl border border-slate-700/80 bg-slate-900/95 p-1 shadow-xl backdrop-blur-sm"
                 >
-                  <ZoomOut className="h-3.5 w-3.5" />
-                </button>
-              </Tooltip>
-              <span className="min-w-[44px] text-center font-mono text-[11px] font-medium text-slate-200">
-                {zoomPct}%
-              </span>
-              <Tooltip align="right" position="top" focusable={false} content="Zoom in (+)">
-                <button
-                  type="button"
-                  onClick={zoomIn}
-                  disabled={viewport.zoom >= VECTOR_MAP_MAX_ZOOM}
-                  aria-label="Zoom in"
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-300 transition hover:bg-slate-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  <ZoomIn className="h-3.5 w-3.5" />
-                </button>
-              </Tooltip>
-              <span className="mx-0.5 h-4 w-px bg-slate-700/80" aria-hidden="true" />
-              <Tooltip
-                align="right"
-                position="top"
-                focusable={false}
-                content="Reset to default size (0)"
-              >
-                <button
-                  type="button"
-                  onClick={resetView}
-                  disabled={isDefaultView}
-                  aria-label="Reset map view to default size"
-                  className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] font-medium text-slate-300 transition hover:bg-slate-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  <RotateCcw className="h-3 w-3" />
-                  <span>Reset</span>
-                </button>
-              </Tooltip>
-            </div>
+                  <Tooltip align="right" position="top" focusable={false} content="Zoom out (-)">
+                    <button
+                      type="button"
+                      onClick={zoomOut}
+                      disabled={viewport.zoom <= VECTOR_MAP_MIN_ZOOM}
+                      aria-label="Zoom out"
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-300 transition hover:bg-slate-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      <ZoomOut className="h-3.5 w-3.5" />
+                    </button>
+                  </Tooltip>
+                  <span className="min-w-[44px] text-center font-mono text-[11px] font-medium text-slate-200">
+                    {zoomPct}%
+                  </span>
+                  <Tooltip align="right" position="top" focusable={false} content="Zoom in (+)">
+                    <button
+                      type="button"
+                      onClick={zoomIn}
+                      disabled={viewport.zoom >= VECTOR_MAP_MAX_ZOOM}
+                      aria-label="Zoom in"
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-300 transition hover:bg-slate-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      <ZoomIn className="h-3.5 w-3.5" />
+                    </button>
+                  </Tooltip>
+                  <span className="mx-0.5 h-4 w-px bg-slate-700/80" aria-hidden="true" />
+                  <Tooltip
+                    align="right"
+                    position="top"
+                    focusable={false}
+                    content="Reset to default size (0)"
+                  >
+                    <button
+                      type="button"
+                      onClick={resetView}
+                      disabled={isDefaultView}
+                      aria-label="Reset map view to default size"
+                      className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] font-medium text-slate-300 transition hover:bg-slate-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      <span>Reset</span>
+                    </button>
+                  </Tooltip>
+                </div>
+              </>
+            ) : null}
           </div>
 
           <aside className="flex min-h-0 flex-col gap-3 lg:overflow-y-auto lg:pr-0.5">
-            {data.query_warning && (
+            {data?.query_warning && (
               <div className="flex items-start gap-1.5 rounded-lg border border-amber-500/30 bg-amber-950/25 px-2.5 py-2 text-[11px] text-amber-200">
                 <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
                 <span>{data.query_warning}</span>
@@ -311,10 +345,13 @@ export function VectorMapFullscreenModal({
               </div>
               <div className="flex items-center justify-between border-t border-slate-800/80 pt-2 font-mono text-[10px] text-slate-400">
                 <span>
-                  {data.projected_chunks}/{data.total_embedded_chunks} chunks
-                  {data.truncated ? " (capped)" : ""}
+                  {data
+                    ? `${data.projected_chunks}/${data.total_embedded_chunks} chunks${
+                        data.truncated ? " (capped)" : ""
+                      }`
+                    : "Loading…"}
                 </span>
-                <span>PCA var: {totalVar}%</span>
+                <span>PCA var: {totalVar}{data ? "%" : ""}</span>
               </div>
             </div>
 
