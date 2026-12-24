@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import json
 import re
-import shlex
 import sys
-from pathlib import Path
 from typing import Any
+
+from _common import basename, extract_command, repo_root, split_shell_segments, tokenize
 
 try:
     from _metrics import emit_event
@@ -17,96 +17,19 @@ except ImportError:
         return
 
 
-_ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
-_EXIT_CODE_TEXT_RE = re.compile(r"(?i)(?:command\s+)?exited\s+with\s+(?:status|code)\s+(\d+)")
-
-
-def _repo_root(payload: dict[str, Any]) -> Path:
-    cwd = payload.get("cwd")
-    if isinstance(cwd, str) and cwd.strip():
-        return Path(cwd).resolve()
-    return Path(__file__).resolve().parents[2]
-
-
-def _split_shell_segments(command: str) -> list[str]:
-    segments: list[str] = []
-    buf: list[str] = []
-    in_single = False
-    in_double = False
-    escaped = False
-    i = 0
-    length = len(command)
-
-    while i < length:
-        ch = command[i]
-        if escaped:
-            buf.append(ch)
-            escaped = False
-            i += 1
-            continue
-        if ch == "\\" and not in_single:
-            buf.append(ch)
-            escaped = True
-            i += 1
-            continue
-        if ch == "'" and not in_double:
-            in_single = not in_single
-            buf.append(ch)
-            i += 1
-            continue
-        if ch == '"' and not in_single:
-            in_double = not in_double
-            buf.append(ch)
-            i += 1
-            continue
-        if not in_single and not in_double:
-            if ch in {";", "\n"}:
-                segment = "".join(buf).strip()
-                if segment:
-                    segments.append(segment)
-                buf = []
-                i += 1
-                continue
-            if ch in {"&", "|"}:
-                next_ch = command[i + 1] if i + 1 < length else ""
-                segment = "".join(buf).strip()
-                if segment:
-                    segments.append(segment)
-                buf = []
-                i += 2 if next_ch == ch else 1
-                continue
-        buf.append(ch)
-        i += 1
-
-    tail = "".join(buf).strip()
-    if tail:
-        segments.append(tail)
-    return segments
-
-
-def _tokenize(segment: str) -> list[str]:
-    try:
-        tokens = shlex.split(segment)
-    except ValueError:
-        tokens = segment.split()
-    idx = 0
-    while idx < len(tokens) and _ENV_ASSIGN_RE.match(tokens[idx]):
-        idx += 1
-    return tokens[idx:]
-
-
-def _basename(token: str) -> str:
-    return token.rsplit("/", maxsplit=1)[-1].lower()
+_EXIT_CODE_TEXT_RE = re.compile(
+    r"(?i)(?:command\s+)?(?:exited\s+with|exit)\s+(?:status|code)\s+(\d+)"
+)
 
 
 def _detect_tool(tokens: list[str]) -> str | None:
     if not tokens:
         return None
-    head = _basename(tokens[0])
+    head = basename(tokens[0])
     args = tokens[1:]
 
     if head == "uv" and len(args) >= 2 and args[0] == "run":
-        head = _basename(args[1])
+        head = basename(args[1])
         args = args[2:]
 
     if head == "ruff" and args and args[0] in {"check", "format"}:
@@ -140,34 +63,26 @@ def _detect_tool(tokens: list[str]) -> str | None:
 
 def _detect_gate_tools(command: str) -> list[str]:
     seen: list[str] = []
-    for segment in _split_shell_segments(command):
-        tool = _detect_tool(_tokenize(segment))
+    for segment in split_shell_segments(command):
+        tool = _detect_tool(tokenize(segment))
         if tool is not None and tool not in seen:
             seen.append(tool)
     return seen
 
 
-def _extract_command(payload: dict[str, Any]) -> str:
-    tool_call = payload.get("toolCall")
-    if not isinstance(tool_call, dict):
-        return ""
-    args = tool_call.get("args")
-    if not isinstance(args, dict):
-        return ""
-    for key in ("CommandLine", "command_line", "command"):
-        value = args.get(key)
-        if isinstance(value, str):
-            return value
-    return ""
+def _last_exit_code(text: str) -> int | None:
+    matches = _EXIT_CODE_TEXT_RE.findall(text)
+    if not matches:
+        return None
+    return int(matches[-1])
 
 
 def _resolve_outcome(payload: dict[str, Any]) -> tuple[bool, int]:
     error = payload.get("error")
     if error:
         if isinstance(error, str):
-            match = _EXIT_CODE_TEXT_RE.search(error)
-            if match:
-                code = int(match.group(1))
+            code = _last_exit_code(error)
+            if code is not None:
                 return (code == 0, code)
         return (False, 1)
 
@@ -181,21 +96,19 @@ def _resolve_outcome(payload: dict[str, Any]) -> tuple[bool, int]:
             for text_key in ("output", "stdout", "stderr", "text"):
                 raw_text = container.get(text_key)
                 if isinstance(raw_text, str):
-                    match = _EXIT_CODE_TEXT_RE.search(raw_text)
-                    if match:
-                        code = int(match.group(1))
+                    code = _last_exit_code(raw_text)
+                    if code is not None:
                         return (code == 0, code)
         elif isinstance(container, str):
-            match = _EXIT_CODE_TEXT_RE.search(container)
-            if match:
-                code = int(match.group(1))
+            code = _last_exit_code(container)
+            if code is not None:
                 return (code == 0, code)
 
     return (True, 0)
 
 
 def _record_metrics(payload: dict[str, Any]) -> None:
-    command = _extract_command(payload)
+    command = extract_command(payload)
     if not command:
         return
     tools = _detect_gate_tools(command)
@@ -203,7 +116,7 @@ def _record_metrics(payload: dict[str, Any]) -> None:
         return
 
     passed, exit_code = _resolve_outcome(payload)
-    root = _repo_root(payload)
+    root = repo_root(payload)
 
     if passed:
         for tool in tools:

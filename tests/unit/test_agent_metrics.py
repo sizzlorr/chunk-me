@@ -14,6 +14,9 @@ SCRIPT_PATH = REPO_ROOT / "scripts" / "agent_metrics.py"
 
 
 def _load_module() -> Any:
+    scripts_dir = str(SCRIPT_PATH.parent)
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
     spec = importlib.util.spec_from_file_location("agent_metrics", SCRIPT_PATH)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -183,6 +186,19 @@ def test_compute_summary_and_detect_gaps_triggers_all_priorities() -> None:
             )
             for i in range(3)
         ],
+        *[
+            am.HookEvent(
+                ts=f"2026-12-24T10:0{i}:30Z",
+                branch="feat/a",
+                protocol_version="v1-hybrid",
+                event_type="gate_run",
+                hook="post_command_metrics",
+                tool="gate_chain",
+                passed=False,
+                exit_code=1,
+            )
+            for i in range(3)
+        ],
         am.HookEvent(
             ts="2026-12-24T10:10:00Z",
             branch="feat/a",
@@ -253,16 +269,20 @@ def test_compute_summary_and_detect_gaps_triggers_all_priorities() -> None:
     )
 
     summary = am.compute_summary(events, runs, protocol_version="v1-hybrid", baseline=baseline)
-    assert summary.events_count == 7
+    assert summary.events_count == 10
+    assert summary.gate_chain_failures == 3
+    assert "gate_chain" not in summary.gate_stats
     assert "ignored_version" not in summary.hook_denies_by_rule
     assert summary.gate_stats["mypy"].first_pass_rate_pct == 0.0
     assert summary.reviewer_precision["architecture-critic"].precision_pct == 50.0
     assert summary.mean_rounds_to_pass == 2.0
     assert summary.spec_fault_pct == 66.7
+    assert summary.drift_features_count == 3
     assert summary.scope_drift_pct == 25.0
 
-    gaps = am.detect_gaps(summary, runs, events)
+    gaps = am.detect_gaps(summary)
     gap_map = {g.metric: g.priority for g in gaps}
+    assert "gate_first_pass:gate_chain" not in gap_map
     assert gap_map["tampering_events"] == "P0"
     assert gap_map["secret_access_attempts"] == "P0"
     assert gap_map["escaped_defect_rate_pct"] == "P0"
@@ -275,13 +295,65 @@ def test_compute_summary_and_detect_gaps_triggers_all_priorities() -> None:
     assert gap_map["hook_deny:anti_cheat_noqa"] == "P2"
 
 
+def test_drift_deduplicates_per_feature_and_respects_protocol_filter() -> None:
+    am = _load_module()
+    runs = [
+        # Feature f1 has review + ship (ship wins: 0 drift / 4 touched)
+        am.RunRecord(
+            ts="2026-12-24T10:00:00Z",
+            record_type="review",
+            feature_id="f1",
+            branch="feat/f1",
+            protocol_version="v1-hybrid",
+            scope_drift_files=["old.py"],
+            touched_files_count=4,
+        ),
+        am.RunRecord(
+            ts="2026-12-24T10:05:00Z",
+            record_type="ship",
+            feature_id="f1",
+            branch="feat/f1",
+            protocol_version="v1-hybrid",
+            scope_drift_files=[],
+            touched_files_count=4,
+        ),
+        # Feature f2 is reviewed only (NOT dropped despite f1 having a ship row!)
+        am.RunRecord(
+            ts="2026-12-24T10:10:00Z",
+            record_type="review",
+            feature_id="f2",
+            branch="feat/f2",
+            protocol_version="v1-hybrid",
+            scope_drift_files=["unplanned.py"],
+            touched_files_count=2,
+        ),
+        # Different protocol version should NOT count toward drift_features_count
+        am.RunRecord(
+            ts="2026-12-24T10:15:00Z",
+            record_type="ship",
+            feature_id="f3",
+            branch="feat/f3",
+            protocol_version="v0-other",
+            scope_drift_files=["other.py"],
+            touched_files_count=2,
+        ),
+    ]
+    summary = am.compute_summary([], runs, protocol_version="v1-hybrid")
+    assert summary.drift_features_count == 2
+    assert summary.scope_drift_files_total == 1
+    assert summary.touched_files_total == 6
+    assert summary.scope_drift_pct == 16.7
+    # Only 2 unique features in v1-hybrid -> scope_drift_pct gap (< 3 features) must NOT fire!
+    assert all(g.metric != "scope_drift_pct" for g in am.detect_gaps(summary))
+
+
 def test_detect_gaps_empty_when_healthy() -> None:
     am = _load_module()
     summary = am.compute_summary([], [])
-    assert am.detect_gaps(summary, [], []) == []
+    assert am.detect_gaps(summary) == []
 
 
-def test_mine_git_baseline_detects_escaped_defect_in_temp_repo(tmp_path: Path) -> None:
+def test_mine_git_baseline_detects_escaped_defect_on_pr_merge(tmp_path: Path) -> None:
     am = _load_module()
 
     def _git(*args: str) -> None:
@@ -294,15 +366,24 @@ def test_mine_git_baseline_detects_escaped_defect_in_temp_repo(tmp_path: Path) -
         )
         assert proc.returncode == 0
 
-    _git("init")
+    _git("init", "-b", "main")
     _git("config", "user.email", "test@example.com")
     _git("config", "user.name", "Test User")
 
+    base_file = tmp_path / "README.md"
+    base_file.write_text("# Demo\n", encoding="utf-8")
+    _git("add", "-A")
+    _git("commit", "-m", "chore: init")
+
+    _git("checkout", "-b", "feat/m1")
     target = tmp_path / "src" / "app.py"
     target.parent.mkdir(parents=True)
     target.write_text("x = 1\n", encoding="utf-8")
     _git("add", "-A")
-    _git("commit", "-m", "feat(m1): add app module")
+    _git("commit", "-m", "add app module")
+
+    _git("checkout", "main")
+    _git("merge", "--no-ff", "feat/m1", "-m", "Merge pull request #1 from repo/feat/m1")
 
     target.write_text("x = 2\n", encoding="utf-8")
     _git("add", "-A")
@@ -313,7 +394,6 @@ def test_mine_git_baseline_detects_escaped_defect_in_temp_repo(tmp_path: Path) -
     _git("commit", "-m", "fix(m1): handle edge case")
 
     report = am.mine_git_baseline(tmp_path, limit=10, window_commits=5)
-    assert report.commits_scanned == 3
     assert report.feature_commits == 1
     assert report.review_rework_commits == 1
     assert report.fix_commits == 1

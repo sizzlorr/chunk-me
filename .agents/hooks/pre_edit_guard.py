@@ -8,6 +8,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from _common import is_secret_env_name, repo_root
+
 try:
     from _metrics import emit_event
 except ImportError:
@@ -28,7 +30,7 @@ _FORBIDDEN_PYPROJECT_DEP_RE = re.compile(
 _PY_NOQA_RE = re.compile(r"#\s*noqa\b", re.IGNORECASE)
 _PY_SKIP_RE = re.compile(r"@pytest\.mark\.skip(?:if)?\b")
 _PY_EMPTY_EXCEPT_RE = re.compile(
-    r"(?m)^\s*except(?:\s+Exception(?:\s+as\s+[A-Za-z_]\w*)?)?\s*:\s*(?:\n\s+)?pass\b"
+    r"(?m)^\s*except(?:\s+Exception(?:\s+as\s+[A-Za-z_]\w*)?)?\s*:\s*(?:#[^\n]*)?(?:\n\s+)?pass\b"
 )
 
 _TS_SUPPRESS_RE = re.compile(r"@ts-(?:ignore|nocheck)\b")
@@ -36,15 +38,7 @@ _TS_ESLINT_DISABLE_RE = re.compile(r"\beslint-disable(?:-next-line|-line)?\b")
 _TS_AS_ANY_RE = re.compile(r"\bas\s+any\b")
 _TS_SKIP_ONLY_RE = re.compile(r"\b(?:it|test|describe)\.(?:skip|only)\s*\(")
 
-_SAFE_ENV_SUFFIXES = (".example", ".sample", ".template")
 _HOOK_TEST_EXEMPT_PATHS = frozenset({"tests/unit/test_agent_hooks.py"})
-
-
-def _repo_root(payload: dict[str, Any]) -> Path:
-    cwd = payload.get("cwd")
-    if isinstance(cwd, str) and cwd.strip():
-        return Path(cwd).resolve()
-    return Path(__file__).resolve().parents[2]
 
 
 def _extract_target_path(args: dict[str, Any]) -> str:
@@ -76,10 +70,9 @@ def _collect_new_texts(args: dict[str, Any]) -> list[str]:
 
 def _to_rel_posix(raw_path: str, root: Path) -> str | None:
     candidate = Path(raw_path)
-    if not candidate.is_absolute():
-        return candidate.as_posix().removeprefix("./")
+    resolved = candidate.resolve() if candidate.is_absolute() else (root / candidate).resolve()
     try:
-        return candidate.resolve().relative_to(root).as_posix()
+        return resolved.relative_to(root).as_posix()
     except ValueError:
         return None
 
@@ -87,13 +80,6 @@ def _to_rel_posix(raw_path: str, root: Path) -> str | None:
 def _strip_comment_lines(text: str, *, prefixes: tuple[str, ...]) -> str:
     kept = [line for line in text.splitlines() if not line.lstrip().startswith(prefixes)]
     return "\n".join(kept)
-
-
-def _is_secret_env_file(rel_path: str) -> bool:
-    name = rel_path.rsplit("/", maxsplit=1)[-1].lower()
-    if name.endswith(_SAFE_ENV_SUFFIXES):
-        return False
-    return name == ".env" or name.startswith(".env.")
 
 
 def _check_python_app(texts: list[str]) -> tuple[str, str] | None:
@@ -205,19 +191,21 @@ def _evaluate(payload: dict[str, Any]) -> dict[str, str]:
     if not raw_path:
         return {"decision": "allow"}
 
-    root = _repo_root(payload)
+    root = repo_root(payload)
     rel_path = _to_rel_posix(raw_path, root)
-    if rel_path is None:
-        return {"decision": "allow"}
 
-    if _is_secret_env_file(rel_path):
+    # Block secret env edits both inside and outside repo_root.
+    if is_secret_env_name(rel_path if rel_path is not None else raw_path):
         return _deny(
             root,
             "secret_file_edit",
             "Never edit secret environment files (.env / .env.prod / .env.local); "
             "update .env.example instead.",
-            rel_path,
+            rel_path if rel_path is not None else Path(raw_path).name,
         )
+
+    if rel_path is None:
+        return {"decision": "allow"}
 
     texts = _collect_new_texts(args)
     if not texts:

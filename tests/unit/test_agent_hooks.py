@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import subprocess
@@ -102,9 +103,23 @@ def test_hooks_json_schema_and_script_paths() -> None:
         "head -n 5 .env.prod",
         "sed -n '1,10p' /app/.env.local",
         "source .env",
+        "base64 .env",
+        "strings .env.prod",
+        "cat <.env",
+        'echo "$(cat .env)"',
+        "echo `cat .env.prod`",
+        'sh -c "cat .env"',
+        'bash -c "git reset --hard"',
         "git push --force origin feat/x",
         "git push -f",
+        "git push -uf origin feat/x",
         "git push --force-with-lease origin feat/x",
+        "git push --force-with-lease=main origin feat/x",
+        "git push --force-if-includes origin feat/x",
+        "git push origin +feat/x",
+        "git -C . push --force origin feat/x",
+        "git --no-pager push origin main",
+        "git -c core.autocrlf=false reset --hard",
         "git reset --hard HEAD~1",
         "git clean -fdx",
         "git push origin main",
@@ -135,10 +150,11 @@ def test_pre_command_guard_denies_forbidden_commands(command: str) -> None:
         'git commit -m "block git push --force and .env"',
         'grep "litellm" AGENTS.md',
         'grep "pip" AGENTS.md',
+        "echo '$(cat .env)'",
         "uv add --directory frontend foo",
         "cat .env.example",
         "head -n 20 .env.prod.example",
-        "git push -u origin feat/m22-agent-governance-metrics",
+        "git -C . push -u origin feat/m22-agent-governance-metrics",
         "git reset --soft HEAD~1",
         "git clean -n",
     ],
@@ -156,10 +172,16 @@ def test_pre_command_guard_allows_safe_commands(command: str) -> None:
     [
         ("src/chunk_me/core/sample.py", 'key = os.environ["API_KEY"]\n', "deny"),
         ("src/chunk_me/core/sample.py", 'key = os.getenv("API_KEY")\n', "deny"),
+        ("tests/../src/chunk_me/core/sample.py", 'key = os.getenv("API_KEY")\n', "deny"),
         ("src/chunk_me/core/sample.py", "# never use os.environ here\nx = 1\n", "allow"),
         ("src/chunk_me/core/sample.py", "x = 1  # noqa: E501\n", "deny"),
         ("src/chunk_me/core/sample.py", "try:\n    run()\nexcept:\n    pass\n", "deny"),
         ("src/chunk_me/core/sample.py", "try:\n    run()\nexcept Exception:\n    pass\n", "deny"),
+        (
+            "src/chunk_me/core/sample.py",
+            "try:\n    run()\nexcept Exception:  # ignore\n    pass\n",
+            "deny",
+        ),
         ("src/chunk_me/core/sample.py", "try:\n    run()\nexcept ValueError:\n    pass\n", "allow"),
         ("scripts/demo.py", "x = 1  # noqa\n", "deny"),
         ("tests/unit/test_sample.py", 'key = os.environ["API_KEY"]\n', "allow"),
@@ -177,6 +199,7 @@ def test_pre_command_guard_allows_safe_commands(command: str) -> None:
         ("frontend/src/api/sse.test.ts", "test.only('focus', () => {});\n", "deny"),
         (".env", "SECRET=1\n", "deny"),
         (".env.prod", "SECRET=1\n", "deny"),
+        ("/tmp/outside/.env", "SECRET=1\n", "deny"),
         (".env.example", "SECRET=\n", "allow"),
         (".env.prod.example", "SECRET=\n", "allow"),
         ("pyproject.toml", "[tool.mypy]\nstrict = false\n", "deny"),
@@ -195,13 +218,14 @@ def test_pre_edit_guard_enforces_patterns(
     content: str,
     expected_decision: str,
 ) -> None:
+    target = path if path.startswith("/") else str(REPO_ROOT / path)
     result = _run_hook(
         "pre_edit_guard.py",
         {
             "cwd": str(REPO_ROOT),
             "toolCall": {
                 "name": "write_file",
-                "args": {"Path": str(REPO_ROOT / path), "Content": content},
+                "args": {"Path": target, "Content": content},
             },
         },
     )
@@ -242,7 +266,9 @@ def test_hook_deny_emits_redacted_metric_event(tmp_path: Path) -> None:
                 "name": "run_command",
                 "args": {
                     "CommandLine": (
-                        "API_KEY=sk-1234567890abcdef1234 cat .env "
+                        "API_KEY=sk-1234567890abcdef1234 "
+                        'psql "postgresql://admin:dbsecret99@db.example/app" '
+                        '-c "DROP TABLE chunks;" '
                         "# Bearer eyJhbGciOiJIUzI1NiJ9.secret"
                     )
                 },
@@ -257,9 +283,10 @@ def test_hook_deny_emits_redacted_metric_event(tmp_path: Path) -> None:
     event = events[0]
     assert event["event_type"] == "hook_deny"
     assert event["hook"] == "pre_command_guard"
-    assert event["rule_id"] == "secret_file_read"
+    assert event["rule_id"] == "destructive_sql"
     assert event["protocol_version"] == "v1-hybrid"
     assert "sk-1234567890abcdef1234" not in event["target"]
+    assert "dbsecret99" not in event["target"]
     assert "eyJhbGciOiJIUzI1NiJ9.secret" not in event["target"]
     assert "[REDACTED]" in event["target"]
 
@@ -297,7 +324,9 @@ def test_post_command_metrics_records_gate_outcomes(tmp_path: Path) -> None:
             {
                 "cwd": str(REPO_ROOT),
                 "toolCall": {"name": "run_command", "args": {"CommandLine": "uv run pytest -v"}},
-                "toolResponse": {"output": "Command exited with code 0.\n10 passed"},
+                "toolResponse": {
+                    "output": "test printed exited with code 1\nCommand exited with code 0.\n"
+                },
             },
             env_overrides=env_overrides,
         )
@@ -309,7 +338,7 @@ def test_post_command_metrics_records_gate_outcomes(tmp_path: Path) -> None:
             {
                 "cwd": str(REPO_ROOT),
                 "toolCall": {"name": "run_command", "args": {"CommandLine": "uv run mypy ."}},
-                "toolResponse": {"output": "Command exited with code 1.\nFound 2 errors"},
+                "error": "exit status 2",
             },
             env_overrides=env_overrides,
         )
@@ -351,7 +380,7 @@ def test_post_command_metrics_records_gate_outcomes(tmp_path: Path) -> None:
             {
                 "cwd": str(REPO_ROOT),
                 "toolCall": {"name": "run_command", "args": {"CommandLine": "npm test"}},
-                "toolResponse": {"exitCode": 0},
+                "toolResponse": {"output": "exit status 1\n"},
             },
             env_overrides=env_overrides,
         )
@@ -373,11 +402,49 @@ def test_post_command_metrics_records_gate_outcomes(tmp_path: Path) -> None:
     events = _read_jsonl(metrics_dir / "events.jsonl")
     assert [(e["tool"], e["passed"], e["exit_code"]) for e in events] == [
         ("pytest", True, 0),
-        ("mypy", False, 1),
+        ("mypy", False, 2),
         ("gate_chain", False, 1),
         ("npm_build", True, 0),
-        ("npm_test", True, 0),
+        ("npm_test", False, 1),
     ]
+
+
+def test_stop_ruff_check_emits_stop_lint_fail(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    metrics_dir = tmp_path / "metrics"
+    monkeypatch.setenv("CHUNKME_AGENT_METRICS_DISABLED", "0")
+    monkeypatch.setenv("CHUNKME_AGENT_METRICS_DIR", str(metrics_dir))
+
+    hooks_dir_str = str(HOOKS_DIR)
+    if hooks_dir_str not in sys.path:
+        sys.path.insert(0, hooks_dir_str)
+    spec = importlib.util.spec_from_file_location(
+        "stop_ruff_check", HOOKS_DIR / "stop_ruff_check.py"
+    )
+    assert spec is not None and spec.loader is not None
+    stop_ruff_check = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(stop_ruff_check)
+
+    bad_file = tmp_path / "src" / "bad.py"
+    bad_file.parent.mkdir(parents=True)
+    bad_file.write_text("import os\n", encoding="utf-8")
+
+    subprocess.run(["git", "init"], cwd=tmp_path, check=True, capture_output=True)
+    subprocess.run(["git", "add", "src/bad.py"], cwd=tmp_path, check=True, capture_output=True)
+    monkeypatch.setattr(stop_ruff_check, "__file__", str(tmp_path / ".agents" / "hooks" / "s.py"))
+    ruff_bin = str(REPO_ROOT / ".venv" / "bin" / "ruff")
+    monkeypatch.setattr(stop_ruff_check, "_find_ruff", lambda _root: ruff_bin)
+    res = stop_ruff_check._evaluate(
+        {"terminationReason": "NO_TOOL_CALL", "continuationActive": False, "executionNum": 0}
+    )
+    assert res["decision"] == "continue"
+    events = _read_jsonl(metrics_dir / "events.jsonl")
+    assert len(events) == 1
+    assert events[0]["event_type"] == "stop_lint_fail"
+    assert events[0]["tool"] == "ruff"
+    assert events[0]["passed"] is False
 
 
 def test_post_edit_format_skips_on_error_or_non_python() -> None:

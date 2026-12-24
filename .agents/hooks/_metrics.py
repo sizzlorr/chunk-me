@@ -21,6 +21,10 @@ _REDACTION_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bAIza[0-9A-Za-z_\-]{12,}"), "AIza[REDACTED]"),
     (re.compile(r"\bghp_[0-9A-Za-z]{12,}"), "ghp_[REDACTED]"),
     (
+        re.compile(r"([A-Za-z][A-Za-z0-9+.\-]*://[^:/\s@]*:)([^@\s'\"`]+)(@)"),
+        r"\1[REDACTED]\3",
+    ),
+    (
         re.compile(
             r"(?i)\b([A-Z0-9_]*(?:API_KEY|KEY|TOKEN|PASSCODE|SECRET|PASSWORD)[A-Z0-9_]*)"
             r"\s*=\s*([^\s'\"`]+|'[^']*'|\"[^\"]*\")"
