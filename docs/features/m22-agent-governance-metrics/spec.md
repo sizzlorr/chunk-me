@@ -68,10 +68,10 @@ Evolve `.agents/` governance into a lean, evidence-driven **2.5-tier model** tai
 - **Small-N SPC discipline:** Act immediately at `N = 1` on `TAMPERING`, `.env` access attempts, or escaped defects; tune rules every 3–5 features.
 
 ## 7. Acceptance Criteria
-- [ ] `.agent-metrics/` is git-ignored (`git check-ignore -v .agent-metrics/events.jsonl`).
-- [ ] `.agents/hooks/_metrics.py` emits fail-open, secret-redacted JSONL events.
-- [ ] `pre_edit_guard.py`, `pre_command_guard.py`, `stop_ruff_check.py`, and `post_command_metrics.py` enforce all M22 rules and emit telemetry cleanly.
-- [ ] `.agents/hooks.json` registers `chunkme-command-metrics` (`PostToolUse` on `run_command`).
-- [ ] `start-issue`, `review`, `critic-rubric.md`, and `ship` reflect the 2.5-tier governance and metrics recording flow.
-- [ ] `scripts/agent_metrics.py` passes `mypy --strict` and runs `baseline`, `record-review`, `record-ship`, `summary`, and `gaps` cleanly offline.
-- [ ] `uv run ruff check . && uv run ruff check .agents/hooks && uv run ruff format --check . && uv run ruff format --check .agents/hooks && uv run mypy . && uv run pytest -v && (cd frontend && npm run build)` all exit `0`.
+- [x] `.agent-metrics/` is git-ignored (`git check-ignore -v .agent-metrics/events.jsonl`).
+- [x] `.agents/hooks/_metrics.py` emits fail-open, secret-redacted JSONL events.
+- [x] `pre_edit_guard.py`, `pre_command_guard.py`, `stop_ruff_check.py`, and `post_command_metrics.py` enforce all M22 rules and emit telemetry cleanly.
+- [x] `.agents/hooks.json` registers `chunkme-command-metrics` (`PostToolUse` on `run_command`).
+- [x] `start-issue`, `review`, `critic-rubric.md`, and `ship` reflect the 2.5-tier governance and metrics recording flow.
+- [x] `scripts/agent_metrics.py` passes `mypy --strict` and runs `baseline`, `record-review`, `record-ship`, `summary`, and `gaps` cleanly offline.
+- [x] `uv run ruff check . && uv run ruff check .agents/hooks && uv run ruff format --check . && uv run ruff format --check .agents/hooks && uv run mypy . && uv run pytest -v && (cd frontend && npm run build)` all exit `0`.

@@ -125,7 +125,7 @@ Introduced cleanly via Alembic across 8 migrations (`0001` initial schema, `0002
 | **Milestone 19** | Done | CLI RAG Benchmark Runner & `rag-design` / `rag-run` Experiment Skills | [milestone-19-cli-rag-bench.md](plan/milestone-19-cli-rag-bench.md) |
 | **Milestone 20** | Done | Codebase Modular Refactoring — Decompose Oversized (>600L) Backend, Frontend & Test Modules | [milestone-20-modular-refactoring.md](plan/milestone-20-modular-refactoring.md) |
 | **Milestone 21** | Planned | Automated Frontend Test Suite (Vitest + Playwright E2E Smoke) & Cloud Run Proxy Client-IP Observability | [milestone-21-frontend-tests-proxy-observability.md](plan/milestone-21-frontend-tests-proxy-observability.md) |
-| **Milestone 22** | Planned | Hybrid Agent Governance Rebuild (Hardened Hooks, Overseer Review) & Empirical Process Metrics | [milestone-22-agent-governance-metrics.md](plan/milestone-22-agent-governance-metrics.md) |
+| **Milestone 22** | Done | Hybrid Agent Governance Rebuild (Hardened Hooks, Overseer Review) & Empirical Process Metrics | [milestone-22-agent-governance-metrics.md](plan/milestone-22-agent-governance-metrics.md) |
 
 ---
 
