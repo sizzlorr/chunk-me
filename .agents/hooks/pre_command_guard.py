@@ -32,6 +32,7 @@ _PYTHON_BIN_RE = re.compile(r"^python(\d+(\.\d+)*)?$")
 _PKG_SPLIT_RE = re.compile(r"[<>=!~;\[\s]")
 _DESTRUCTIVE_SQL_RE = re.compile(r"(?i)\bDROP\s+(?:DATABASE|TABLE|SCHEMA)\b")
 _SHORT_FORCE_FLAG_RE = re.compile(r"^-[A-Za-z]*f[A-Za-z]*$")
+_ATTACHED_INPUT_REDIR_RE = re.compile(r"(?<!<)(?:<>|<)(?!<)([^<>\s]+)")
 
 _SECRET_ACCESS_CMDS = frozenset(
     {
@@ -246,19 +247,16 @@ def _check_secret_access(head: str, tokens: list[str]) -> tuple[str, str] | None
                     "secret_file_read",
                     f"Never redirect secret env file '{cleaned}'; inspect .env.example instead.",
                 )
-        if tok.endswith("<") and not tok.endswith("<<"):
+        if tok.endswith("<>") or (tok.endswith("<") and not tok.endswith("<<")):
             next_is_redir_target = True
             continue
-        if tok.endswith("<>"):
-            next_is_redir_target = True
-            continue
-        if tok.startswith("<") or (len(tok) > 1 and tok[0].isdigit() and "<" in tok):
-            target = strip_redirection_syntax(tok)
-            if target and is_secret_env_name(target):
-                return (
-                    "secret_file_read",
-                    f"Never redirect secret env file '{target}'; inspect .env.example instead.",
-                )
+        if "<" in tok:
+            for target in _ATTACHED_INPUT_REDIR_RE.findall(tok):
+                if is_secret_env_name(target):
+                    return (
+                        "secret_file_read",
+                        f"Never redirect secret env file '{target}'; inspect .env.example instead.",
+                    )
 
     if head not in _SECRET_ACCESS_CMDS:
         return None

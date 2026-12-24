@@ -107,8 +107,14 @@ def test_hooks_json_schema_and_script_paths() -> None:
         "strings .env.prod",
         "cat <.env",
         "grep KEY < .env",
+        "grep KEY<.env",
         "wc -l < .env",
+        "wc -l<.env",
+        "cat foo<.env",
         "<.env grep KEY",
+        "cat <(cat .env)",
+        "source <(cat .env)",
+        "grep KEY <(cat .env.prod)",
         'echo "$(cat .env)"',
         "echo $(cat .env | head -n 1)",
         "echo $(true; cat .env)",
@@ -215,6 +221,7 @@ def test_pre_command_guard_allows_safe_commands(command: str) -> None:
         ("pyproject.toml", 'dependencies = ["litellm>=1.0"]\n', "deny"),
         ("pyproject.toml", 'dependencies = ["torch"]\n', "deny"),
         ("pyproject.toml", 'dependencies = ["sentence-transformers"]\n', "deny"),
+        ("pyproject.toml", 'dependencies = ["sentence_transformers>=2.0"]\n', "deny"),
         ("pyproject.toml", 'dependencies = ["cohere"]\n', "deny"),
         ("pyproject.toml", 'dependencies = ["httpx>=0.29.0"]\n', "allow"),
         ("pyproject.toml", "# never add 'litellm'\n", "allow"),
@@ -486,6 +493,19 @@ def test_post_edit_format_skips_on_error_or_non_python() -> None:
 )
 def test_stop_ruff_check_allows_when_guarded(payload: dict[str, Any]) -> None:
     assert _run_hook("stop_ruff_check.py", payload) == {"decision": "allow"}
+
+
+def test_common_repo_root_ignores_subdirectory_cwd(tmp_path: Path) -> None:
+    spec = importlib.util.spec_from_file_location("_hook_common", HOOKS_DIR / "_common.py")
+    assert spec is not None and spec.loader is not None
+    common = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(common)
+
+    assert common.repo_root({"cwd": str(REPO_ROOT / "frontend")}) == REPO_ROOT
+    assert common.repo_root({"cwd": str(tmp_path)}) == REPO_ROOT
+
+    (tmp_path / "AGENTS.md").write_text("# test\n", encoding="utf-8")
+    assert common.repo_root({"cwd": str(tmp_path)}) == tmp_path.resolve()
 
 
 def test_scoped_rules_frontmatter_and_agents_md_budget() -> None:

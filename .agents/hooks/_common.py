@@ -114,7 +114,11 @@ def extract_command_substitutions(command: str) -> list[str]:
             i += 1
             continue
         if not in_single:
-            if ch == "$" and i + 1 < length and command[i + 1] == "(":
+            is_cmd_sub = ch == "$" and i + 1 < length and command[i + 1] == "("
+            is_proc_sub = (
+                not in_double and ch in {"<", ">"} and i + 1 < length and command[i + 1] == "("
+            )
+            if is_cmd_sub or is_proc_sub:
                 depth = 1
                 j = i + 2
                 inner_single = False

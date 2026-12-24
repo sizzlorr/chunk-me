@@ -23,7 +23,9 @@ _EVENT_SOURCE_RE = re.compile(r"\bnew\s+EventSource\s*\(")
 _MYPY_STRICT_FALSE_RE = re.compile(r"(?i)\bstrict\s*=\s*false\b")
 _MYPY_IGNORE_ERRORS_RE = re.compile(r"(?i)\bignore_errors\s*=\s*true\b")
 _MYPY_CHUNK_ME_OVERRIDE_RE = re.compile(r"(?i)module\s*=\s*\[[^\]]*chunk_me")
-_FORBIDDEN_DEP_ALTERNATION = "|".join(re.escape(pkg) for pkg in sorted(FORBIDDEN_PACKAGES))
+_FORBIDDEN_DEP_ALTERNATION = "|".join(
+    re.escape(pkg).replace(r"\-", "[-_]") for pkg in sorted(FORBIDDEN_PACKAGES)
+)
 _FORBIDDEN_PYPROJECT_DEP_RE = re.compile(
     rf"""(?i)["'](?:{_FORBIDDEN_DEP_ALTERNATION})(?:[<>=!~;\[\s"']|$)"""
 )
@@ -161,10 +163,10 @@ def _check_pyproject(texts: list[str]) -> tuple[str, str] | None:
                 "Never weaken mypy --strict on src/chunk_me/ in pyproject.toml.",
             )
         if _FORBIDDEN_PYPROJECT_DEP_RE.search(code):
+            banned = ", ".join(sorted(FORBIDDEN_PACKAGES))
             return (
                 "forbidden_dep",
-                "Forbidden dependency in pyproject.toml: "
-                "do not add litellm, torch, sentence-transformers, or cohere.",
+                f"Forbidden dependency in pyproject.toml: do not add {banned}.",
             )
     return None
 
