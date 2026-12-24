@@ -10,6 +10,14 @@ import sys
 from pathlib import Path
 from typing import Any
 
+try:
+    from _metrics import emit_event
+except ImportError:
+
+    def emit_event(**kwargs: Any) -> None:
+        return
+
+
 _CHECKED_PREFIXES = ("src/", "tests/", "scripts/", ".agents/hooks/")
 
 
@@ -88,6 +96,15 @@ def _evaluate(payload: dict[str, Any]) -> dict[str, str]:
         return {"decision": "allow"}
 
     if proc.returncode != 0:
+        emit_event(
+            repo_root=repo_root,
+            event_type="stop_lint_fail",
+            hook="stop_ruff_check",
+            tool="ruff",
+            passed=False,
+            exit_code=proc.returncode,
+            target=",".join(changed_files[:5]),
+        )
         output = (proc.stdout + proc.stderr).strip()
         return {
             "decision": "continue",

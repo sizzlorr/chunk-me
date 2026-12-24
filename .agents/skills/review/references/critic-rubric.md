@@ -64,6 +64,6 @@ api/v1/ (HTTP, SSE, DI, request/response mapping)
 
 ---
 
-## 4. Proportionate Judgment Rule
+## 4. Proportionate Judgment & Anti-Bureaucracy Rule
 
-Do **not** recommend speculative interfaces, factory-of-factory boilerplate, or splitting tiny 15-line helpers into separate files when a direct, explicit module already satisfies SOLID cleanly. Every finding must identify a concrete maintenance, coupling, or correctness cost.
+Do **not** recommend speculative interfaces, factory-of-factory boilerplate, or splitting tiny 15-line helpers into separate files when a direct, explicit module already satisfies SOLID cleanly. **Anti-Bureaucracy Clause:** Never reject work over subjective naming, formatting, or style preferences absent from `AGENTS.md`, `.agents/rules/`, `spec.md`, or `plan.md`. Every finding must identify a concrete maintenance, coupling, or correctness cost grounded in a repository rule or task contract.

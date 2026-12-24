@@ -20,6 +20,32 @@ End-to-end feature kickoff and implementation workflow for `chunk_me`. Supports 
 
 ---
 
+## Hybrid Governance & Subagent Delegation (M22)
+
+Use this lean **2.5-tier model** when a feature benefits from parallelizing disjoint slices (never invent a separate LLM "Executive" tier or remote `story/*` / `task/*` branches):
+
+- **Roles & Authority:**
+  - **Executive (Human Owner):** Defines goals, hard constraints, and owns merges into `main`.
+  - **Tech Lead (Main Coordinator):** Breaks goals into atomic tasks on `feat/<id>-<slug>`, locks shared contracts before fan-out, and performs all integration merges (never delegate merge-conflict resolution to context-blind workers).
+  - **Workers (Stateless Subagents):** Execute narrow atomic tasks on disjoint `target_files` (use `Workspace: "share"` when running parallel workers) and return concise summaries plus actual verification command outputs.
+  - **Overseer (Upgraded `review` Skill):** Audits diffs independently with fresh read-only context.
+- **Worker Roster (by Contract Boundary):**
+  1. **Contract & Schema Worker** (`src/chunk_me/schemas/`, `src/chunk_me/db/`, `alembic/`, `frontend/src/api/types.ts`) — runs **first** whenever cross-layer schemas or migrations change.
+  2. **Backend / RAG Worker** (`src/chunk_me/{api,services,agents,core,bench,observability}`).
+  3. **Frontend UI Worker** (`frontend/src/components/` and hooks against locked `frontend/src/api/types.ts`).
+  4. **Test & Verification Worker** (`tests/`, Vitest, Playwright E2E).
+- **Atomic Task Contract (required per worker delegation):**
+  - Disjoint `target_files` allowlist (zero overlap across parallel workers).
+  - `existing_tests: immutable` by default (prevent silent regression weakening).
+  - Explicit `new_tests_allowed_in` allowlist when the task writes new tests.
+  - Exact verification commands to run and report verbatim.
+  - **Model Routing:** Top reasoning tier for Tech Lead / Overseer and high-risk tasks (concurrency, security/isolation, LangGraph state machines); fast execution tier for well-scoped CRUD, UI, and test slices.
+- **Retry Budget & Clean-Slate Legacy Handoff:**
+  - Max **2 Worker attempts** per task; on the **3rd failure**, run an Overseer **Root-Cause Audit** (`worker_fault` vs. `spec_fault`) before any further retry.
+  - Replacement workers always start fresh with only a concise **Legacy Handoff** note (attempted approach, confirmed repo facts/constraints, exact failure point, concrete advice — never raw chat history). The outgoing agent writes the note on standard failure; the **Overseer** writes it on `TAMPERING`.
+
+---
+
 ## Step 1 — Resolve Feature Input
 
 Determine whether the user passed a **GitHub issue** or a **local milestone**:

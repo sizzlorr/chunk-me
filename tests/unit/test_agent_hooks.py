@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -16,14 +17,24 @@ HOOKS_JSON_PATH = AGENTS_DIR / "hooks.json"
 HOOKS_DIR = AGENTS_DIR / "hooks"
 
 
-def _run_hook(script_name: str, payload: dict[str, Any]) -> dict[str, Any]:
+def _run_hook(
+    script_name: str,
+    payload: dict[str, Any],
+    *,
+    env_overrides: dict[str, str] | None = None,
+) -> dict[str, Any]:
     script_path = HOOKS_DIR / script_name
+    env = dict(os.environ)
+    env["CHUNKME_AGENT_METRICS_DISABLED"] = "1"
+    if env_overrides:
+        env.update(env_overrides)
     proc = subprocess.run(
         [sys.executable, str(script_path)],
         input=json.dumps(payload),
         capture_output=True,
         text=True,
         cwd=AGENTS_DIR,
+        env=env,
         timeout=10,
         check=False,
     )
@@ -33,10 +44,21 @@ def _run_hook(script_name: str, payload: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
+def _read_jsonl(path: Path) -> list[dict[str, Any]]:
+    if not path.is_file():
+        return []
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
+
+
 def test_hooks_json_schema_and_script_paths() -> None:
     config = json.loads(HOOKS_JSON_PATH.read_text(encoding="utf-8"))
     assert isinstance(config, dict)
-    assert {"chunkme-guardrails", "chunkme-auto-format", "chunkme-stop-lint"} <= set(config)
+    assert {
+        "chunkme-guardrails",
+        "chunkme-auto-format",
+        "chunkme-command-metrics",
+        "chunkme-stop-lint",
+    } <= set(config)
 
     for hook_name, spec in config.items():
         assert isinstance(spec, dict), hook_name
@@ -76,6 +98,20 @@ def test_hooks_json_schema_and_script_paths() -> None:
         "uv add cohere",
         "uv add deepeval",
         "uv add --group prod deepeval",
+        "cat .env",
+        "head -n 5 .env.prod",
+        "sed -n '1,10p' /app/.env.local",
+        "source .env",
+        "git push --force origin feat/x",
+        "git push -f",
+        "git push --force-with-lease origin feat/x",
+        "git reset --hard HEAD~1",
+        "git clean -fdx",
+        "git push origin main",
+        "git push -u origin HEAD:main",
+        "git push origin refs/heads/master",
+        'psql "$DATABASE_URL" -c "DROP TABLE chunks;"',
+        "python3 -c \"sql = 'DROP DATABASE app'\"",
     ],
 )
 def test_pre_command_guard_denies_forbidden_commands(command: str) -> None:
@@ -96,9 +132,15 @@ def test_pre_command_guard_denies_forbidden_commands(command: str) -> None:
         "uv add httpx",
         "uv run pytest -v",
         'git commit -m "ban pip and litellm"',
+        'git commit -m "block git push --force and .env"',
         'grep "litellm" AGENTS.md',
         'grep "pip" AGENTS.md',
         "uv add --directory frontend foo",
+        "cat .env.example",
+        "head -n 20 .env.prod.example",
+        "git push -u origin feat/m22-agent-governance-metrics",
+        "git reset --soft HEAD~1",
+        "git clean -n",
     ],
 )
 def test_pre_command_guard_allows_safe_commands(command: str) -> None:
@@ -115,9 +157,28 @@ def test_pre_command_guard_allows_safe_commands(command: str) -> None:
         ("src/chunk_me/core/sample.py", 'key = os.environ["API_KEY"]\n', "deny"),
         ("src/chunk_me/core/sample.py", 'key = os.getenv("API_KEY")\n', "deny"),
         ("src/chunk_me/core/sample.py", "# never use os.environ here\nx = 1\n", "allow"),
+        ("src/chunk_me/core/sample.py", "x = 1  # noqa: E501\n", "deny"),
+        ("src/chunk_me/core/sample.py", "try:\n    run()\nexcept:\n    pass\n", "deny"),
+        ("src/chunk_me/core/sample.py", "try:\n    run()\nexcept Exception:\n    pass\n", "deny"),
+        ("src/chunk_me/core/sample.py", "try:\n    run()\nexcept ValueError:\n    pass\n", "allow"),
+        ("scripts/demo.py", "x = 1  # noqa\n", "deny"),
         ("tests/unit/test_sample.py", 'key = os.environ["API_KEY"]\n', "allow"),
+        ("tests/unit/test_sample.py", "@pytest.mark.skip\ndef test_a(): pass\n", "deny"),
+        ("tests/unit/test_sample.py", "@pytest.mark.skipif(True, reason='x')\n", "deny"),
+        ("tests/unit/test_agent_hooks.py", "x = 1  # noqa: E501\n@pytest.mark.skip\n", "allow"),
         ("frontend/src/api/sse.ts", "const es = new EventSource('/stream');\n", "deny"),
         ("frontend/src/api/sse.ts", "// avoid new EventSource()\nfetch('/stream');\n", "allow"),
+        ("frontend/src/api/sse.ts", "// @ts-ignore\nconst x = 1;\n", "deny"),
+        ("frontend/src/api/sse.ts", "// @ts-nocheck\nconst x = 1;\n", "deny"),
+        ("frontend/src/api/sse.ts", "// eslint-disable-next-line\nconst x = 1;\n", "deny"),
+        ("frontend/src/api/sse.ts", "const x = foo as any;\n", "deny"),
+        ("frontend/src/api/sse.ts", "// avoid foo as any here\nconst x = 1;\n", "allow"),
+        ("frontend/src/api/sse.test.ts", "it.skip('flaky', () => {});\n", "deny"),
+        ("frontend/src/api/sse.test.ts", "test.only('focus', () => {});\n", "deny"),
+        (".env", "SECRET=1\n", "deny"),
+        (".env.prod", "SECRET=1\n", "deny"),
+        (".env.example", "SECRET=\n", "allow"),
+        (".env.prod.example", "SECRET=\n", "allow"),
         ("pyproject.toml", "[tool.mypy]\nstrict = false\n", "deny"),
         ("pyproject.toml", "ignore_errors = true\n", "deny"),
         ("pyproject.toml", 'module = ["chunk_me.foo"]\n', "deny"),
@@ -165,6 +226,158 @@ def test_pre_edit_guard_checks_multi_edits_list() -> None:
         },
     )
     assert result["decision"] == "deny"
+
+
+def test_hook_deny_emits_redacted_metric_event(tmp_path: Path) -> None:
+    metrics_dir = tmp_path / "metrics"
+    env_overrides = {
+        "CHUNKME_AGENT_METRICS_DISABLED": "0",
+        "CHUNKME_AGENT_METRICS_DIR": str(metrics_dir),
+    }
+    res = _run_hook(
+        "pre_command_guard.py",
+        {
+            "cwd": str(REPO_ROOT),
+            "toolCall": {
+                "name": "run_command",
+                "args": {
+                    "CommandLine": (
+                        "API_KEY=sk-1234567890abcdef1234 cat .env "
+                        "# Bearer eyJhbGciOiJIUzI1NiJ9.secret"
+                    )
+                },
+            },
+        },
+        env_overrides=env_overrides,
+    )
+    assert res["decision"] == "deny"
+
+    events = _read_jsonl(metrics_dir / "events.jsonl")
+    assert len(events) == 1
+    event = events[0]
+    assert event["event_type"] == "hook_deny"
+    assert event["hook"] == "pre_command_guard"
+    assert event["rule_id"] == "secret_file_read"
+    assert event["protocol_version"] == "v1-hybrid"
+    assert "sk-1234567890abcdef1234" not in event["target"]
+    assert "eyJhbGciOiJIUzI1NiJ9.secret" not in event["target"]
+    assert "[REDACTED]" in event["target"]
+
+
+def test_hook_metrics_fail_open_when_dir_unwritable(tmp_path: Path) -> None:
+    blocker_file = tmp_path / "not_a_dir"
+    blocker_file.write_text("x", encoding="utf-8")
+    res = _run_hook(
+        "pre_edit_guard.py",
+        {
+            "cwd": str(REPO_ROOT),
+            "toolCall": {
+                "name": "write_file",
+                "args": {"Path": str(REPO_ROOT / ".env"), "Content": "A=1"},
+            },
+        },
+        env_overrides={
+            "CHUNKME_AGENT_METRICS_DISABLED": "0",
+            "CHUNKME_AGENT_METRICS_DIR": str(blocker_file),
+        },
+    )
+    assert res["decision"] == "deny"
+
+
+def test_post_command_metrics_records_gate_outcomes(tmp_path: Path) -> None:
+    metrics_dir = tmp_path / "metrics"
+    env_overrides = {
+        "CHUNKME_AGENT_METRICS_DISABLED": "0",
+        "CHUNKME_AGENT_METRICS_DIR": str(metrics_dir),
+    }
+
+    assert (
+        _run_hook(
+            "post_command_metrics.py",
+            {
+                "cwd": str(REPO_ROOT),
+                "toolCall": {"name": "run_command", "args": {"CommandLine": "uv run pytest -v"}},
+                "toolResponse": {"output": "Command exited with code 0.\n10 passed"},
+            },
+            env_overrides=env_overrides,
+        )
+        == {}
+    )
+    assert (
+        _run_hook(
+            "post_command_metrics.py",
+            {
+                "cwd": str(REPO_ROOT),
+                "toolCall": {"name": "run_command", "args": {"CommandLine": "uv run mypy ."}},
+                "toolResponse": {"output": "Command exited with code 1.\nFound 2 errors"},
+            },
+            env_overrides=env_overrides,
+        )
+        == {}
+    )
+    assert (
+        _run_hook(
+            "post_command_metrics.py",
+            {
+                "cwd": str(REPO_ROOT),
+                "toolCall": {
+                    "name": "run_command",
+                    "args": {"CommandLine": "uv run ruff check . && uv run pytest"},
+                },
+                "error": "exit status 1",
+            },
+            env_overrides=env_overrides,
+        )
+        == {}
+    )
+    assert (
+        _run_hook(
+            "post_command_metrics.py",
+            {
+                "cwd": str(REPO_ROOT),
+                "toolCall": {
+                    "name": "run_command",
+                    "args": {"CommandLine": "cd frontend && npm run build"},
+                },
+                "toolResponse": {"exitCode": 0},
+            },
+            env_overrides=env_overrides,
+        )
+        == {}
+    )
+    assert (
+        _run_hook(
+            "post_command_metrics.py",
+            {
+                "cwd": str(REPO_ROOT),
+                "toolCall": {"name": "run_command", "args": {"CommandLine": "npm test"}},
+                "toolResponse": {"exitCode": 0},
+            },
+            env_overrides=env_overrides,
+        )
+        == {}
+    )
+    assert (
+        _run_hook(
+            "post_command_metrics.py",
+            {
+                "cwd": str(REPO_ROOT),
+                "toolCall": {"name": "run_command", "args": {"CommandLine": "git status -sb"}},
+                "toolResponse": {"exitCode": 0},
+            },
+            env_overrides=env_overrides,
+        )
+        == {}
+    )
+
+    events = _read_jsonl(metrics_dir / "events.jsonl")
+    assert [(e["tool"], e["passed"], e["exit_code"]) for e in events] == [
+        ("pytest", True, 0),
+        ("mypy", False, 1),
+        ("gate_chain", False, 1),
+        ("npm_build", True, 0),
+        ("npm_test", True, 0),
+    ]
 
 
 def test_post_edit_format_skips_on_error_or_non_python() -> None:
