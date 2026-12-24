@@ -208,3 +208,33 @@ When querying November 2026 `NONVETERANS` unemployment figures (`5,864` unemploy
 - Added `test_split_kv_table_rows_avoids_orphan_subsection_and_propagates_active_header` in [tests/unit/test_table_compressor.py](../tests/unit/test_table_compressor.py) covering both `RecursiveConfig` and `ParentChildConfig`.
 - Verified on `US-THE-EMPLOYMENT-SITUATION-NOV-2026.pdf`: `Table A-5` `NONVETERANS` rows (`5,864` and `3.7`) now reside in a continuation chunk explicitly prefixed with `Table: Table A-5...` and `Sub-section: NONVETERANS, 18 years and over`.
 - Verified `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy .`, and `uv run pytest`.
+
+
+---
+
+## Case #8: Truncated Side-Margin & Wrapped Multi-Line PDF Figure Captions in `figure_extractor.py`
+
+### Context
+Benchmarking M15 `include_figures=True` on the 54-page Raspberry Pi datasheet (`RP-008355-DS-1-raspberry-pi-pico-python-sdk.pdf`, 12 numbered figures) across 6 batches / 60 realistic developer queries (`experiments/2026-12-24-include-figures-pico-sdk`, `qwen/qwen3.7-flash` generator & `llm_listwise` reranker, `deepseek/deepseek-v4.1-flash` judge, `openai/text-embedding-3-small` embeddings, FlashRank ONNX `ms-marco-MiniLM-L-12-v2`).
+
+### Symptom
+- Every extracted figure caption was truncated to its first 2–3 words (e.g., `"Figure 1. Enabling a"`, `"Figure 3. Connecting"`, `"Figure 12. Wiring two"`), stripping key technical terms from both the indexed chunk `Caption:` line and the `VisionCaptioner` prompt.
+- `Figure 2` (p. 12, Raspberry Pi 4 ↔ Pico UART0) received `nearby_caption=None` and lost its caption-priority slot inside `max_figures=12` to uncaptioned code-block vector boxes.
+- On `b2/q8` (Run `743b20af-3b75-4301-bd2b-d9ababe8e501`), `parent_child_figures` delivered `FIG-49-1` at `final_rank=2` yet falsely abstained (`F=1.0, R=0.1, abs=True`) because `"UART0 TX to UART1 RX and UART0 RX to UART1 TX"` had been cut off and the Fritzing breadboard image contained no `"UART"` text. On `b1/q5` (Run `904904ac-a833-41dd-a509-d76ca10cb481`), `FIG-20-1` fell to `near_miss_chunks` (`raw_rank=20 -> final_rank=7`), and on `b5/q1` (Run `f31c54bf-d661-4905-931b-822dcd1ed480`), `llm_listwise` dropped `FIG-11-1` out of top-8.
+
+### Root Cause
+1. **Above/below-only placement geometry ([src/chunk_me/services/figure_extractor.py](../src/chunk_me/services/figure_extractor.py)):** `_find_nearby_caption()` only checked `by0 >= cand.y1 - 8.0` (below) and `cand.y0 >= by1 - 8.0` (above), ignoring left/right side-margin caption columns (`x0=56..108` beside figures at `x0=115..433`). Side-margin Line 1 only accidentally matched the `above` tolerance by `~0.3 pt`, while Page 12 (`y0=82.8` inside `cand.y0=56.9..452.7`) missed completely.
+2. **Single-block caption assumption:** PyMuPDF splits narrow margin captions into separate per-line text blocks (`gap ~3.3 pt`), so returning a single matching block discarded lines `2..N`.
+3. **Permissive caption regex & multi-line block height inflation:** `_CAPTION_RE` (`\s*.+`) could match bare inline prose references like `"Figure 1."`, and using raw block height (`sy1 - sy0`) on multi-line PyMuPDF seed blocks inflated the vertical gap threshold and risked swallowing unrelated body paragraphs below a caption.
+
+### Solution
+1. **Side-Margin Detection ([src/chunk_me/services/figure_extractor.py](../src/chunk_me/services/figure_extractor.py)):** Extended `_find_nearby_caption()` to detect left/right side-margin captions (`_SIDE_CAPTION_MAX_DISTANCE_PTS = 72.0`, `_SIDE_CAPTION_VERTICAL_TOLERANCE_PTS = 16.0`) with deterministic placement priority `below -> side -> above`.
+2. **Column-Aware Multi-Line Stitching:** Added `_matches_caption_column()`, `_stitch_caption_lines()`, and `_join_caption_parts()` to filter blocks by the caption's column before walking vertically (preventing interleaved body prose from breaking stitching), merge up to `_CAPTION_MAX_LINES = 8` consecutive lines using line-count-normalized `line_h`, stop on `_CAPTION_STOP_RE`, and preserve intra-word hyphens (`Pico-` + `series` → `Pico-series`).
+3. **Tightened Caption Regex:** Updated `_CAPTION_RE` to require descriptive content after the optional figure number so bare prose references (`"Figure 1."`) are ignored.
+
+### Verification / Impact
+- Added regression tests `test_extract_pdf_figures_stitches_multiline_left_margin_caption` and `test_extract_pdf_figures_stitches_multiline_below_caption` in [tests/unit/test_figure_extractor.py](../tests/unit/test_figure_extractor.py) and passed `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy .`, and `uv run pytest tests/unit/test_figure_extractor.py tests/unit/test_figure_api.py`.
+- Re-ran the exact 20-question / 6-batch benchmark apples-to-apples (`experiments/2026-12-24-include-figures-v2-captions`, `/results/include-figures-v2-captions`, `60/60` queries, `$0.016467`) after deleting the v1 document and clearing all `12` `figure_caption:v1:*` Redis keys:
+  - All `10` unique numbered figures extracted full untruncated captions (including `FIG-12-1` on p. 12 and full `UART0 TX to UART1 RX` on `FIG-49-1`).
+  - Total Side B failures dropped **`-75%`** (`8 → 2`): `b2` (`parent_child_figures` + `$0` FlashRank) hit **`Faithfulness=1.00, Answer Relevancy=1.00, False Abstentions=0, Wins 8/0/2`** (fixing `b2/q8` Run `f8762cfd-40c6-4b1a-995b-fec092c66e80` with `FIG-49-1` at `rank 1`); `b1` `Recall@5` jumped `0.9083 → 0.9750` (`b1/q5` `FIG-20-1` moved `raw_rank=20 -> final_rank=7` to `raw_rank=4 -> final_rank=1`); `b5` `Recall@5` jumped `0.8875 → 0.9875` (`b5/q1` `FIG-11-1` moved to `rank 1`); `b6` held `100%` (`10/10`) abstention pass rate.
+- **Operational Note:** Existing PDF documents parsed prior to this fix must be re-uploaded/re-parsed and their `figure_caption:v1:*` Redis keys cleared so both `document_figures.nearby_caption` and cached Vision prompts pick up full captions.

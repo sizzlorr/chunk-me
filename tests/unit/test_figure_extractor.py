@@ -191,6 +191,73 @@ def test_extract_pdf_figures_deduplicates_two_page_duplicate_preferring_captione
         doc.close()
 
 
+def test_extract_pdf_figures_stitches_multiline_left_margin_caption() -> None:
+    """Wrapped left-margin captions stitch across lines (preserving hyphens) and skip bare refs."""
+    doc = _make_pdf_doc()
+    try:
+        page = doc.new_page(width=612, height=792)
+        img_bytes = _make_raster_bytes(320, 220, (30, 90, 150))
+        # Bare inline reference above figure must NOT be chosen as caption.
+        page.insert_text(cast(Any, pymupdf).Point(115, 240), "Figure 1.", fontsize=9)
+        page.insert_image(cast(Any, pymupdf).Rect(115, 260, 435, 480), stream=img_bytes)
+        # Body prose interleaved vertically between left-margin caption lines.
+        page.insert_text(
+            cast(Any, pymupdf).Point(115, 500),
+            "Body paragraph below figure.",
+            fontsize=9,
+        )
+        # 4-line wrapped left-margin caption with a hyphenated word break.
+        margin_lines = [
+            (268, "Figure 12. Wiring two"),
+            (278, "of the Pico-"),
+            (288, "series ports together."),
+            (298, "Wire UART0 TX to RX."),
+        ]
+        for y, text in margin_lines:
+            page.insert_text(cast(Any, pymupdf).Point(45, y), text, fontsize=6)
+
+        figures = extract_pdf_figures(doc)
+        assert len(figures) == 1
+        cap = figures[0].nearby_caption
+        assert cap is not None
+        assert (
+            cap == "Figure 12. Wiring two of the Pico-series ports together. Wire UART0 TX to RX."
+        )
+    finally:
+        doc.close()
+
+
+def test_extract_pdf_figures_stitches_multiline_below_caption() -> None:
+    """Wrapped bottom captions stitch consecutive lines while stopping before body paragraphs."""
+    doc = _make_pdf_doc()
+    try:
+        page = doc.new_page(width=612, height=792)
+        img_bytes = _make_raster_bytes(280, 180, (50, 120, 70))
+        page.insert_image(cast(Any, pymupdf).Rect(120, 120, 400, 300), stream=img_bytes)
+        page.insert_text(
+            cast(Any, pymupdf).Point(120, 318),
+            "Figure 4: Block diagram of the",
+            fontsize=9,
+        )
+        page.insert_text(
+            cast(Any, pymupdf).Point(120, 330),
+            "sensor readout pipeline.",
+            fontsize=9,
+        )
+        page.insert_text(
+            cast(Any, pymupdf).Point(120, 375),
+            "This unrelated paragraph must not be appended.",
+            fontsize=9,
+        )
+
+        figures = extract_pdf_figures(doc)
+        assert len(figures) == 1
+        cap = figures[0].nearby_caption
+        assert cap == "Figure 4: Block diagram of the sensor readout pipeline."
+    finally:
+        doc.close()
+
+
 def test_parser_pdf_sync_survives_figure_extraction_error(monkeypatch: Any) -> None:
     """DocumentParser._parse_pdf_sync succeeds with figure_count=0 when extractor raises."""
     from chunk_me.services.parser import _parse_pdf_sync

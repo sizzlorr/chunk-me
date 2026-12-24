@@ -44,3 +44,4 @@ data-tests/
 experiments/**/*.pdf
 experiments/**/runs/
 experiments/**/.state.json
+experiments/src_docs/

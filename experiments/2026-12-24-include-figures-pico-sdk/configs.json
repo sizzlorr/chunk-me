@@ -1,0 +1,190 @@
+{
+  "schema_version": 1,
+  "shared": {
+    "slug": "include-figures-pico-sdk",
+    "title": "Index Figures (M15) Benchmark on Raspberry Pi Pico Python SDK",
+    "document": {
+      "path": "../src_docs/RP-008355-DS-1-raspberry-pi-pico-python-sdk.pdf"
+    },
+    "indexes": {
+      "baseline": {
+        "strategy": "recursive",
+        "chunk_size": 512,
+        "chunk_overlap": 64,
+        "separators": ["\n\n", "\n", ". ", " ", ""],
+        "contextual_prefix": false,
+        "embedding_provider": "openrouter",
+        "strip_headers_footers": false,
+        "normalize_dot_leaders": false,
+        "table_format": "markdown",
+        "include_figures": false
+      },
+      "recursive_figures": {
+        "strategy": "recursive",
+        "chunk_size": 512,
+        "chunk_overlap": 64,
+        "separators": ["\n\n", "\n", ". ", " ", ""],
+        "contextual_prefix": false,
+        "embedding_provider": "openrouter",
+        "strip_headers_footers": false,
+        "normalize_dot_leaders": false,
+        "table_format": "markdown",
+        "include_figures": true
+      },
+      "parent_child_figures": {
+        "strategy": "parent_child",
+        "parent_chunk_size": 1200,
+        "parent_overlap": 128,
+        "child_chunk_size": 256,
+        "child_overlap": 32,
+        "contextual_prefix": false,
+        "embedding_provider": "openrouter",
+        "strip_headers_footers": false,
+        "normalize_dot_leaders": false,
+        "table_format": "markdown",
+        "include_figures": true
+      },
+      "recursive_figures_prefix": {
+        "strategy": "recursive",
+        "chunk_size": 512,
+        "chunk_overlap": 64,
+        "separators": ["\n\n", "\n", ". ", " ", ""],
+        "contextual_prefix": true,
+        "embedding_provider": "openrouter",
+        "strip_headers_footers": false,
+        "normalize_dot_leaders": false,
+        "table_format": "markdown",
+        "include_figures": true
+      }
+    },
+    "baseline_index": "baseline",
+    "model": "qwen/qwen3.7-flash",
+    "judge_model": "deepseek/deepseek-v4.1-flash",
+    "run_eval": true,
+    "pipeline_defaults": {
+      "retrieval_mode": "hybrid_rrf",
+      "use_reranker": true,
+      "reranker_model": "ms-marco-MiniLM-L-12-v2",
+      "top_k": 5,
+      "hydrate_parents": true,
+      "rerank_target": "child",
+      "parent_score_aggregation": "max",
+      "rrf_k": 60,
+      "dense_weight": 1.0,
+      "sparse_weight": 1.0,
+      "fts_mode": "strict_with_or_fallback",
+      "fts_length_norm": false,
+      "strict_citations": true,
+      "context_order": "relevance",
+      "include_metadata_headers": true,
+      "temperature": 0.2,
+      "max_tokens": 2048
+    }
+  },
+  "batches": [
+    {
+      "id": "b1-baseline-vs-figures",
+      "label": "Baseline vs Recursive 512/64 + Include Figures (Isolated Effect)",
+      "mode": "strategy_comparison",
+      "question_ids": ["q1", "q2", "q3", "q4", "q5", "q6", "q7", "q8", "q9", "q10"],
+      "side_a": {
+        "label": "Baseline (Recursive 512/64, Figures Off)",
+        "index": "baseline",
+        "is_baseline": true
+      },
+      "side_b": {
+        "label": "Recursive 512/64 + Include Figures",
+        "index": "recursive_figures",
+        "is_baseline": false
+      }
+    },
+    {
+      "id": "b2-baseline-vs-parent-child-figures",
+      "label": "Baseline vs Parent-Child (1200/256) + Include Figures",
+      "mode": "strategy_comparison",
+      "question_ids": ["q1", "q2", "q3", "q4", "q5", "q6", "q7", "q8", "q9", "q10"],
+      "side_a": {
+        "label": "Baseline (Recursive 512/64, Figures Off)",
+        "index": "baseline",
+        "is_baseline": true
+      },
+      "side_b": {
+        "label": "Parent-Child (1200/256) + Include Figures",
+        "index": "parent_child_figures",
+        "is_baseline": false
+      }
+    },
+    {
+      "id": "b3-baseline-vs-figures-prefix",
+      "label": "Baseline vs Recursive 512/64 + Include Figures + Contextual Prefix",
+      "mode": "strategy_comparison",
+      "question_ids": ["q1", "q2", "q3", "q4", "q5", "q6", "q7", "q8", "q9", "q10"],
+      "side_a": {
+        "label": "Baseline (Recursive 512/64, Figures Off)",
+        "index": "baseline",
+        "is_baseline": true
+      },
+      "side_b": {
+        "label": "Recursive 512/64 + Include Figures + Contextual Prefix",
+        "index": "recursive_figures_prefix",
+        "is_baseline": false
+      }
+    },
+    {
+      "id": "b4-figures-flashrank-vs-no-rerank",
+      "label": "Figures + FlashRank vs Pure Hybrid RRF (No Reranker)",
+      "mode": "ablation",
+      "question_ids": ["q1", "q2", "q3", "q4", "q5", "q6", "q7", "q8", "q9", "q10"],
+      "side_a": {
+        "label": "Figures + FlashRank (Ablation Baseline)",
+        "index": "recursive_figures",
+        "is_baseline": true
+      },
+      "side_b": {
+        "label": "Figures + Pure Hybrid RRF (No Reranker)",
+        "index": "recursive_figures",
+        "pipeline_overrides": {
+          "use_reranker": false
+        },
+        "is_baseline": false
+      }
+    },
+    {
+      "id": "b5-figures-flashrank-vs-llm-listwise",
+      "label": "Figures + FlashRank vs LLM Listwise Reranker (Qwen 3.7 Flash)",
+      "mode": "ablation",
+      "question_ids": ["q1", "q2", "q3", "q4", "q5", "q6", "q7", "q8", "q9", "q10"],
+      "side_a": {
+        "label": "Figures + FlashRank (Ablation Baseline)",
+        "index": "recursive_figures",
+        "is_baseline": true
+      },
+      "side_b": {
+        "label": "Figures + LLM Listwise Reranker (Qwen 3.7 Flash)",
+        "index": "recursive_figures",
+        "pipeline_overrides": {
+          "use_reranker": true,
+          "reranker_model": "llm_listwise",
+          "llm_reranker_model": "qwen/qwen3.7-flash"
+        },
+        "is_baseline": false
+      }
+    },
+    {
+      "id": "b6-abstention-baseline-vs-figures",
+      "label": "Abstention Safety Suite: Baseline vs Recursive 512/64 + Include Figures",
+      "mode": "strategy_comparison",
+      "question_ids": ["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "a10"],
+      "side_a": {
+        "label": "Baseline (Recursive 512/64, Figures Off)",
+        "index": "baseline",
+        "is_baseline": true
+      },
+      "side_b": {
+        "label": "Recursive 512/64 + Include Figures",
+        "index": "recursive_figures",
+        "is_baseline": false
+      }
+    }
+  ]
+}

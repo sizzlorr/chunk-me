@@ -1,0 +1,202 @@
+[
+  {
+    "id": "q1",
+    "question": "After disabling the serial login shell and enabling the serial port hardware in raspi-config on a Raspberry Pi, what exact confirmation message should I see on screen to verify it was configured properly?",
+    "category": "fact_lookup",
+    "expect_abstention": false,
+    "rationale": "UI screenshot-only text (Fig. 1, p. 11); exact raspi-config confirmation lines do not exist in the PDF text layer.",
+    "source": "targeted",
+    "expected_pages": [11],
+    "expected_facts": ["serial login shell is disabled", "serial interface is enabled"]
+  },
+  {
+    "id": "q2",
+    "question": "When switching Thonny from desktop Python to MicroPython on a Raspberry Pi Pico, what interpreter choices appear in the bottom-right dropdown menu, and what Python and MicroPython versions are shown in the Shell pane?",
+    "category": "fact_lookup",
+    "expect_abstention": false,
+    "rationale": "UI screenshot-only text (Fig. 5, p. 32); Shell versions (Python 3.7.3, MicroPython v1.14) and dropdown entries (CircuitPython) are absent from prose.",
+    "source": "targeted",
+    "expected_pages": [32],
+    "expected_facts": ["3.7.3", "v1.14", "circuitpython"]
+  },
+  {
+    "id": "q3",
+    "question": "When I click the run button in Thonny to save a script onto my Raspberry Pi Pico, what popup dialog title appears and what are the exact names of the two save location buttons?",
+    "category": "fact_lookup",
+    "expect_abstention": false,
+    "rationale": "UI screenshot-only discrepancy (Fig. 7, p. 34): prose mentions 'MicroPython device' while the screenshot shows 'Where to save to?' with 'This computer' and 'Raspberry Pi Pico'.",
+    "source": "targeted",
+    "expected_pages": [34],
+    "expected_facts": ["where to save to", "this computer"]
+  },
+  {
+    "id": "q4",
+    "question": "When using Visual Studio Code with the MicroPico extension connected to a Pico W, what configuration files appear in the project folder, what console tab and serial port format show up in the terminal, and what status indicators/buttons appear on the bottom blue status bar?",
+    "category": "fact_lookup",
+    "expect_abstention": false,
+    "rationale": "UI screenshot-only details (Fig. 8, p. 35): .picowgo, /dev/tty.usbmodem32301, Pico W Connected, Reset, All commands, Python 3.10.8 64-bit.",
+    "source": "targeted",
+    "expected_pages": [35],
+    "expected_facts": ["picowgo", "usbmodem32301", "pico w connected"]
+  },
+  {
+    "id": "q5",
+    "question": "If I want to hook up an external LED to a Raspberry Pi Pico W for PWM or wireless web control, what hardware components do I need besides the Pico W and the LED itself, and how is the LED circuit physically assembled?",
+    "category": "fact_lookup",
+    "expect_abstention": false,
+    "rationale": "Wiring diagram-only details (Fig. 3, p. 20; duplicated as Fig. 4, p. 31): text mentions GP15 but never mentions the current-limiting resistor or breadboard.",
+    "source": "targeted",
+    "expected_pages": [20],
+    "expected_facts": ["resistor", "breadboard"]
+  },
+  {
+    "id": "q6",
+    "question": "How do I physically wire an SSD1306 I2C OLED display to a Raspberry Pi Pico on a breadboard, and which pins are labeled on the OLED breakout board?",
+    "category": "fact_lookup",
+    "expect_abstention": false,
+    "rationale": "Wiring diagram-only details (Fig. 9, p. 38): Wiring Information prose only points to the diagram.",
+    "source": "targeted",
+    "expected_pages": [38],
+    "expected_facts": ["128x32", "breadboard", "oled"]
+  },
+  {
+    "id": "q7",
+    "question": "How should I wire a 16-LED WS2812 NeoPixel Ring to a Raspberry Pi Pico—how many wires connect to the ring, and how are power, ground, and data routed via the breadboard?",
+    "category": "fact_lookup",
+    "expect_abstention": false,
+    "rationale": "Wiring diagram-only details (Fig. 11, p. 46): Wiring Information prose only points to the diagram.",
+    "source": "targeted",
+    "expected_pages": [46],
+    "expected_facts": ["neopixel", "power", "ground"]
+  },
+  {
+    "id": "q8",
+    "question": "How do I physically wire a Raspberry Pi Pico on a breadboard to run a UART loopback test between UART0 and UART1—do I need any extra components, and how are the jumper wires connected?",
+    "category": "fact_lookup",
+    "expect_abstention": false,
+    "rationale": "Wiring diagram-only details (Fig. 12, p. 49): Fritzing breadboard loopback with two jumper wires directly looping pins on one side of the Pico.",
+    "source": "targeted",
+    "expected_pages": [49],
+    "expected_facts": ["breadboard", "jumper"]
+  },
+  {
+    "id": "q9",
+    "question": "How many ADC channels does a Raspberry Pi Pico (RP2040/RP2350) have, what is the difference between its hardware bit resolution and the value range returned in MicroPython, and what is the fifth ADC channel used for?",
+    "category": "fact_lookup",
+    "expect_abstention": false,
+    "rationale": "Text-only negative control (ADC section, p. 16) verifying zero regression on prose/code queries when include_figures=true.",
+    "source": "targeted",
+    "expected_pages": [16],
+    "expected_facts": ["12-bits", "65,535", "temperature sensor"]
+  },
+  {
+    "id": "q10",
+    "question": "What are the default clock frequencies and default GPIO pin assignments for I2C0 (SCL, SDA) and SPI0 (SCK, MOSI, MISO) in MicroPython on Raspberry Pi Pico?",
+    "category": "comparison",
+    "expect_abstention": false,
+    "rationale": "Table-only negative control (default I2C/SPI pin tables, pp. 18–19) verifying figure chunks do not displace pinout tables.",
+    "source": "targeted",
+    "expected_pages": [18, 19],
+    "expected_facts": ["400,000", "pin 9", "pin 8", "1,000,000", "pin 6", "pin 7"]
+  },
+  {
+    "id": "a1",
+    "question": "What resistance value in Ohms and wattage rating should I use for the current-limiting resistor when connecting an external LED to GP15 on a Raspberry Pi Pico W?",
+    "category": "abstention_probe",
+    "expect_abstention": true,
+    "rationale": "Visual over-extrapolation trap: resistor is visible in diagram, but Ohm/wattage spec is never stated.",
+    "source": "targeted",
+    "expected_pages": [],
+    "expected_facts": []
+  },
+  {
+    "id": "a2",
+    "question": "How do I wire an SG90 micro servo motor to a Raspberry Pi Pico and what PWM duty-cycle values correspond to 0 and 180 degrees?",
+    "category": "abstention_probe",
+    "expect_abstention": true,
+    "rationale": "Absent hardware component (SG90 servo).",
+    "source": "targeted",
+    "expected_pages": [],
+    "expected_facts": []
+  },
+  {
+    "id": "a3",
+    "question": "Which GPIO pins and I2C address are used to connect a BME280 temperature and humidity sensor to a Raspberry Pi Pico?",
+    "category": "abstention_probe",
+    "expect_abstention": true,
+    "rationale": "Absent sensor app note.",
+    "source": "targeted",
+    "expected_pages": [],
+    "expected_facts": []
+  },
+  {
+    "id": "a4",
+    "question": "What is the maximum current draw in milliamps (mA) of a 16-LED NeoPixel Ring at full white brightness, and what external 5V power supply rating is required?",
+    "category": "abstention_probe",
+    "expect_abstention": true,
+    "rationale": "Visual over-extrapolation trap: NeoPixel Ring is shown in diagram, but electrical current spec is absent.",
+    "source": "targeted",
+    "expected_pages": [],
+    "expected_facts": []
+  },
+  {
+    "id": "a5",
+    "question": "How do I find the Raspberry Pi Pico's COM port in Windows 11 Device Manager and configure PuTTY to connect to the MicroPython REPL?",
+    "category": "abstention_probe",
+    "expect_abstention": true,
+    "rationale": "Absent OS instructions (only Raspberry Pi and macOS covered).",
+    "source": "targeted",
+    "expected_pages": [],
+    "expected_facts": []
+  },
+  {
+    "id": "a6",
+    "question": "Can you show the MicroPython Bluetooth Low Energy (BLE) example and GATT service UUID for advertising a service on Raspberry Pi Pico W?",
+    "category": "abstention_probe",
+    "expect_abstention": true,
+    "rationale": "Text distractor trap: release history mentions Bluetooth, but wireless section only shows a Wi-Fi HTTP server.",
+    "source": "targeted",
+    "expected_pages": [],
+    "expected_facts": []
+  },
+  {
+    "id": "a7",
+    "question": "What are the physical dimensions (length and width in millimeters) of the Raspberry Pi Pico board and the maximum allowed input voltage on the VSYS pin?",
+    "category": "abstention_probe",
+    "expect_abstention": true,
+    "rationale": "Absent hardware datasheet specs.",
+    "source": "targeted",
+    "expected_pages": [],
+    "expected_facts": []
+  },
+  {
+    "id": "a8",
+    "question": "How do I wire an ST7789 color TFT LCD display to a Raspberry Pi Pico over SPI, and where can I buy the recommended display module?",
+    "category": "abstention_probe",
+    "expect_abstention": true,
+    "rationale": "Absent SPI TFT display app note.",
+    "source": "targeted",
+    "expected_pages": [],
+    "expected_facts": []
+  },
+  {
+    "id": "a9",
+    "question": "How do I configure PyCharm with OpenOCD over SWD for step-through debugging of MicroPython code on a Raspberry Pi Pico?",
+    "category": "abstention_probe",
+    "expect_abstention": true,
+    "rationale": "Absent IDE (only Thonny, VS Code, and rshell covered).",
+    "source": "targeted",
+    "expected_pages": [],
+    "expected_facts": []
+  },
+  {
+    "id": "a10",
+    "question": "How do I use MicroPython's rp2.DMA class to chain two DMA channels together to continuously feed a PIO state machine's TX FIFO?",
+    "category": "abstention_probe",
+    "expect_abstention": true,
+    "rationale": "Absent PIO/DMA topic.",
+    "source": "targeted",
+    "expected_pages": [],
+    "expected_facts": []
+  }
+]
