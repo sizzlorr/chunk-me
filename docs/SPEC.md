@@ -1,6 +1,6 @@
 # PROJECT SPECIFICATION: ChunkMe — Adaptive RAG & Model Arena Workbench
 
-> **Status:** Living System Specification (Aligned with Milestones 1–21, [PLAN.md](PLAN.md), and [AGENTS.md](../AGENTS.md))
+> **Status:** Living System Specification (Aligned with Milestones 1–22, [PLAN.md](PLAN.md), and [AGENTS.md](../AGENTS.md))
 
 ---
 

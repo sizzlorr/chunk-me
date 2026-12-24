@@ -15,7 +15,7 @@ The Python backend lives at the repository root (matching `pyproject.toml` using
 chunk_me/
 ├── .agents/                      # Hooks, scoped domain rules & skills (rag-design, rag-run, review, ship, etc.)
 ├── .env.example
-├── .gitignore                    # Secrets, venvs, caches, IDE, Node/ONNX artifacts
+├── .gitignore                    # Secrets, venvs, caches, IDE, Node/ONNX artifacts, .agent-metrics/
 ├── .python-version               # 3.12
 ├── AGENTS.md
 ├── Dockerfile                    # Multi-stage single container (M7)
@@ -35,6 +35,8 @@ chunk_me/
 │   └── plan/                     # Milestone blueprints (M9, M10, M12, M15, M17–M22)
 ├── experiments/                  # Git-tracked CLI benchmark runs & _template/ (M19)
 ├── scripts/
+│   ├── agent_metrics.py          # Empirical agent governance metrics & SPC gap CLI (M22)
+│   ├── agent_metrics_core.py     # Core Pydantic models, git baseline mining, KPI rollups & SPC diagnostics (M22)
 │   ├── entrypoint.sh             # Production container entrypoint
 │   ├── rag_bench.py              # CLI RAG benchmark runner (M19)
 │   └── seed_demo.py              # Pre-seeded read-only demo docs (M4+)
@@ -125,7 +127,7 @@ Introduced cleanly via Alembic across 8 migrations (`0001` initial schema, `0002
 | **Milestone 19** | Done | CLI RAG Benchmark Runner & `rag-design` / `rag-run` Experiment Skills | [milestone-19-cli-rag-bench.md](plan/milestone-19-cli-rag-bench.md) |
 | **Milestone 20** | Done | Codebase Modular Refactoring — Decompose Oversized (>600L) Backend, Frontend & Test Modules | [milestone-20-modular-refactoring.md](plan/milestone-20-modular-refactoring.md) |
 | **Milestone 21** | Planned | Automated Frontend Test Suite (Vitest + Playwright E2E Smoke) & Cloud Run Proxy Client-IP Observability | [milestone-21-frontend-tests-proxy-observability.md](plan/milestone-21-frontend-tests-proxy-observability.md) |
-| **Milestone 22** | Planned | Hybrid Agent Governance Rebuild (Hardened Hooks, Overseer Review) & Empirical Process Metrics | [milestone-22-agent-governance-metrics.md](plan/milestone-22-agent-governance-metrics.md) |
+| **Milestone 22** | Done | Hybrid Agent Governance Rebuild (Hardened Hooks, Overseer Review) & Empirical Process Metrics | [milestone-22-agent-governance-metrics.md](plan/milestone-22-agent-governance-metrics.md) |
 
 ---
 

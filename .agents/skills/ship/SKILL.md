@@ -143,6 +143,13 @@ Never force-push (`--force`) and never switch branches with a dirty working tree
 
 Before outputting the final report, run `manage_task` (`Action: "list"`) to confirm no lingering E2E daemon task remains running; include any `browser_close` failure or unreleased `<PORT>` under **Remaining Action Items for You** if teardown hit a block.
 
+**Record Ship Metrics:** Append the ship snapshot (including automatic scope-drift calculation against `plan.md`) to git-ignored `.agent-metrics/runs.jsonl`:
+```bash
+uv run python scripts/agent_metrics.py record-ship \
+  --feature-id "<id>" --branch "<branch>" \
+  --auto-scope-drift-from-plan "docs/features/<id>-<slug>/plan.md"
+```
+
 Output a concise, factual report with three sections:
 
 1. **Where Everything Lives**

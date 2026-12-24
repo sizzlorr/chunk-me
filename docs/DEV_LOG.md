@@ -1102,3 +1102,62 @@ cd frontend && npm run build
 - **Cross-Pane Chunk Jump:** Clicking a Top-K or Near-Miss marker in the Vector Map can switch to `Inspector` and scroll directly to that chunk card in `ChunksInspector`.
 - **Optional Non-Linear Projection Mode:** Add opt-in cosine-distance neighborhood or UMAP view for corpora where the first two linear PCA axes capture a low share of variance.
 - **Demo Arena Run Pre-Seed / Live Dual-Strategy Smoke:** Seed a read-only demo Arena run (or fixture) so live Playwright smoke tests also exercise Query diamond, dashed Top-K links, Near-Miss amber markers, and Side A/B switching without billable LLM calls.
+
+---
+
+## Milestone 22: Hybrid Agent Governance Rebuild & Empirical Process Metrics
+
+### 1. Architectural Decisions & Trade-offs
+- **2.5-Tier Hybrid Governance vs. 4-Tier Org Chart:** Rejected a separate LLM "Executive/CEO" layer, remote `story/*`/`task/*` branch sprawl, and mandatory per-task private journals. Preserved `chunk_me`'s existing `feat/<id>-<slug>` -> `staging` -> PR to `main` flow with `Human Owner = Executive`, `Main Coordinator = Tech Lead`, `Specialized Subagents = Stateless Workers` (`Workspace: "share"` for disjoint parallel slices), and the upgraded `review` skill as `Independent Overseer`.
+- **Shift-Left Deterministic Enforcement:** Moved syntactic anti-cheat (`# noqa`, `@pytest.mark.skip/skipif`, bare `except: pass`, `@ts-ignore/@ts-nocheck`, `eslint-disable`, `as any`, `.skip()/.only()`), secret-file read/edit bans (`.env`/`.env.prod`/`.env.local`, excluding `.example`/`.sample`/`.template`), destructive git/SQL guards, and direct pushes to `main`/`master` out of LLM prompts into zero-token `PreToolUse` hooks.
+- **Git-Ignored Fail-Open Telemetry (`.agent-metrics/`):** Chose append-only local JSONL (`events.jsonl` + `runs.jsonl`) under git-ignored `.agent-metrics/` so high-frequency passive hook logs never cause PR noise or merge conflicts. All hook writes are fail-open (never blocking tools on I/O errors) and redact `Bearer` tokens, API keys (`sk-`, `AIza`, `ghp_`), embedded URI credentials (`scheme://user:pass@`), and secret env assignments.
+- **Small-N Statistical Process Control (SPC):** Because a solo repository ships a few features per week, `scripts/agent_metrics.py gaps` treats `P0` events (`TAMPERING`, `.env` access attempts, escaped defects) as immediate `N >= 1` triggers and reserves `P1`/`P2` process tuning for recurring patterns across 3–5 shipped features.
+
+### 2. File Structure & Data Flow Walkthrough
+- **Ignore Rules:** `.gitignore` adds `.agent-metrics/`.
+- **Hooks (`.agents/hooks/` & `.agents/hooks.json`):**
+  - `_common.py` (stdlib-only): shared `FORBIDDEN_PACKAGES`, guarded `repo_root()` (requires `AGENTS.md` or `.agents/` before trusting `payload["cwd"]`), `split_shell_segments`, `extract_command_substitutions` (covering `$(...)`, backticks, and unquoted `<(...)`/`>(...)`), `tokenize`, `basename`, `is_secret_env_name`, `strip_redirection_syntax`, and `extract_command`.
+  - `_metrics.py` (stdlib-only): fail-open, secret-redacted `emit_event()` tagging `ts`, `branch`, and `protocol_version="v1-hybrid"` with `CHUNKME_AGENT_METRICS_DISABLED` / `CHUNKME_AGENT_METRICS_DIR` test isolation.
+  - `pre_edit_guard.py`: blocks `.env*` edits inside/outside repo root, normalizes `..` paths, checks directive comments on raw text and code patterns on comment-stripped text (exempting `tests/unit/test_agent_hooks.py`), enforces PEP 503 underscore dep parity (`sentence_transformers`), and emits `hook_deny`.
+  - `pre_command_guard.py`: skips leading git global flags (`-C`, `-c`, `--no-pager`, etc.), blocks force-push variants (`-uf`, `--force-with-lease=`, `--force-if-includes`, `+refspec`), inspects substitutions before segment splitting, blocks `sh`/`bash -c` wrappers, handles space-separated/leading/glued `<.env` redirections (skipping `<<`/`<<<` heredocs), blocks `base64`/`strings`/`diff`/`xxd`/`od` on `.env*`, blocks destructive SQL (`DROP DATABASE|TABLE|SCHEMA`), and emits `hook_deny`.
+  - `stop_ruff_check.py`: emits `stop_lint_fail` on forced continuation.
+  - `post_command_metrics.py`: passive `PostToolUse` observer registered as `chunkme-command-metrics` in `.agents/hooks.json`, logging `gate_run` outcomes (`ruff`, `mypy`, `pytest`, `npm_build`, `npm_test`, or unattributed `gate_chain` on chained failures) using last-match exit-code parsing.
+- **Governance Skills & Rubric:**
+  - `.agents/skills/start-issue/SKILL.md`: 4-role contract-boundary Worker Roster, Atomic Task Contract, model routing, max 2 retry budget before Root-Cause Audit, and Legacy Handoff authorship rule (outgoing agent vs. Overseer on `TAMPERING`).
+  - `.agents/skills/review/SKILL.md` & `references/critic-rubric.md`: semantic `ANTI_CHEAT` audit, mandatory Anti-Bureaucracy Clause, max 2 clause-cited Tech Lead appeals, 3rd-iteration Root-Cause Audit (`worker_fault` vs. `spec_fault`), and Step 5 `record-review` invocation.
+  - `.agents/skills/ship/SKILL.md`: Step 7 `record-ship` invocation with `--auto-scope-drift-from-plan`.
+- **Empirical Metrics CLI & Tests:**
+  - `scripts/agent_metrics_core.py`: Pydantic v2 models, PEP 695 generic `_load_jsonl`, `extract_planned_files` (including root filenames), `compute_scope_drift`, `-m --first-parent` `mine_git_baseline`, per-feature deduplicated `compute_summary` (8-KPI scorecard excluding `gate_chain` from per-tool stats), and priority-tiered `detect_gaps`.
+  - `scripts/agent_metrics.py`: focused CLI wrapper (`baseline`, `record-review`, `record-ship`, `summary`, `gaps`).
+  - `tests/unit/test_agent_hooks.py` & `tests/unit/test_agent_metrics.py`: 130 unit tests covering hook rules, exemptions, redaction, fail-open writes, `stop_lint_fail`, `repo_root()`, PR-merge baseline mining, drift deduplication, and SPC diagnostics.
+
+### 3. Applied Python / AI Engineering Concepts
+- **Stdlib-Only Fast Hooks:** Every `.agents/hooks/*.py` script executes under system `python3` with zero `.venv` or third-party dependencies.
+- **Raw vs. Comment-Stripped Static Matching:** Directive comments (`# noqa`, `@ts-ignore`, `@ts-nocheck`, `eslint-disable`) match raw text while code patterns (`as any`, `skip`, `except: pass`, `os.environ`, `EventSource`) match comment-stripped text to prevent prose false positives.
+- **PEP 695 Generics & Modular Decomposition:** `_load_jsonl[ModelT: BaseModel]` eliminates duplicated JSONL loaders, and splitting `scripts/agent_metrics_core.py` from `scripts/agent_metrics.py` keeps the CLI layer concise and cleanly typed under `mypy --strict`.
+- **Deterministic Anti-Cheat + Semantic Overseer Split:** Hooks guarantee 100% enforcement of regex-detectable shortcuts at zero token cost so LLM reviewers focus on semantic bugs, spec gaps, and security edge cases.
+
+### 4. Exact CLI Commands to Verify
+```bash
+uv run pytest tests/unit/test_agent_hooks.py tests/unit/test_agent_metrics.py -v
+uv run ruff check . && uv run ruff check .agents/hooks
+uv run ruff format --check . && uv run ruff format --check .agents/hooks
+uv run mypy .
+uv run pytest -v
+cd frontend && npm run build
+uv run python scripts/agent_metrics.py --help
+uv run python scripts/agent_metrics.py baseline
+uv run python scripts/agent_metrics.py summary
+uv run python scripts/agent_metrics.py gaps
+git check-ignore -v .agent-metrics/events.jsonl
+```
+
+### 5. Agent's Critical Reflection & Trade-offs
+- **3-Round Adversarial `/review` + Option A Payoff:** Fresh read-only reviewers caught real defects across all 3 rounds — global git flag bypasses, unquoted `$(...)`/backticks splitting prematurely, `<(...)`/`>(...)` process substitutions, space-separated/leading/glued `<.env` redirections, outside-repo `.env` edits, `..` path traversal, embedded URI credential leaks, missing `-m --first-parent` on PR merges, `gate_chain` polluting per-tool gap checks, and scope-drift dropping review-only features. Round 3 escalated cleanly on 2 `MEDIUM` `SECURITY` edge cases (`worker_fault`), fixed in Option A (`701f7fe`) with all 460 tests green.
+- **Live Dogfooding Caught a Real Anti-Cheat Event:** During Round 1 refactoring, the newly installed `pre_edit_guard.py` immediately blocked a `# noqa: E402` shortcut in `scripts/agent_metrics.py` and logged it automatically to `.agent-metrics/events.jsonl`, confirming both enforcement and passive telemetry work end-to-end.
+- **Known Shell-Parser Limitation:** Regex/tokenizer-based shell inspection is strong defense-in-depth for agent accidents, not a full POSIX AST parser (e.g., variable indirection like `f=.env; cat $f` cannot be statically resolved without runtime sandboxing). Keep terminal sandboxing as the primary boundary.
+
+### 6. Future Improvements
+- **Trend-Window SPC Rules:** Once `N >= 10` shipped features accumulate in `.agent-metrics/runs.jsonl`, add rolling-window comparisons (last 5 vs. prior 5 features) to `scripts/agent_metrics_core.py` to measure protocol tuning ROI empirically.
+- **Optional Pre-Commit Mirror:** Mirror key `pre_edit_guard.py` anti-cheat checks in a lightweight local git pre-commit hook for human-edited commits.
+- **Cross-Protocol Comparison Table:** Extend `agent_metrics.py summary` with a side-by-side table comparing `v0-baseline` vs. `v1-hybrid` (and future `v2-*` revisions).

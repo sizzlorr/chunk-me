@@ -45,3 +45,6 @@ experiments/**/*.pdf
 experiments/**/runs/
 experiments/**/.state.json
 experiments/src_docs/
+
+# Local Agent Governance Metrics (M22)
+.agent-metrics/

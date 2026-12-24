@@ -40,7 +40,7 @@ Adversarial multi-agent review workflow for `chunk_me`. Runs a Spec & Code Revie
 Define the read-only subagent types via `define_subagent` (all with `EnableWriteTools: false` and `EnableSubagentTools: false`):
 
 1. **`spec-code-reviewer`** (`EnableMCPTools: false`)
-   - **Focus:** Functional correctness, spec & plan completeness, edge cases, bug hunting, test quality, and `AGENTS.md` invariants (baseline-first & opt-in configurability so default settings stay clean and features are toggleable, async discipline with `asyncio.to_thread` / `asyncio.Semaphore`, Bearer JWT iframe-safe auth, `is_demo=True` OR `session_id` isolation, read-only demo protection, per-side SSE `error` isolation in `asyncio.TaskGroup`, `frontend/src/api/types.ts` parity, `fetch()` + `ReadableStream` SSE).
+   - **Focus:** Functional correctness, spec & plan completeness, edge cases, bug hunting, test quality, `AGENTS.md` invariants (baseline-first & opt-in configurability so default settings stay clean and features are toggleable, async discipline with `asyncio.to_thread` / `asyncio.Semaphore`, Bearer JWT iframe-safe auth, `is_demo=True` OR `session_id` isolation, read-only demo protection, per-side SSE `error` isolation in `asyncio.TaskGroup`, `frontend/src/api/types.ts` parity, `fetch()` + `ReadableStream` SSE), and **semantic Anti-Cheat auditing** (unauthorized edits to existing tests, weakened assertions like `toBeTruthy`/`toBeDefined` replacing strict equality, hardcoded/stubbed outputs, edits outside `plan.md`'s declared `target_files`, and unrequested refactoring). Tag any tampering or bypass finding with category `ANTI_CHEAT` (zero-retry replacement trigger).
 2. **`architecture-critic`** (`EnableMCPTools: false`)
    - **Focus:** Strict SOLID principles (SRP, OCP, LSP, ISP, DIP) and `chunk_me` architectural layering (`api/v1` -> `services`/`agents` -> `db`/`schemas`/`core`, plus `observability`), checking [references/critic-rubric.md](./references/critic-rubric.md).
 3. **`ui-ux-reviewer`** (`EnableMCPTools: true`, defined and launched **only when active for this round**)
@@ -71,10 +71,11 @@ Provide each subagent with:
 - For `ui-ux-reviewer`: the list of changed `frontend/` files, `live_mode`, and (when live) `http://127.0.0.1:<PORT>`, the ephemeral `demo` auth payload (`token`, `sessionId`, `role`), and the per-round scratch screenshot directory
 - Required output schema per finding:
   - `severity`: `CRITICAL | HIGH | MEDIUM | LOW`
-  - `category`: (e.g., `SPEC_GAP`, `BUG`, `SECURITY`, `ASYNC`, `SOLID_SRP`, `SOLID_DIP`, `LAYERING`, `TEST_GAP`, `UI_LAYOUT`, `UI_CONSISTENCY`, `UI_RESPONSIVE`, `UI_DISCLOSURE`, `UI_COPY`, `UI_STATE`)
+  - `category`: (e.g., `SPEC_GAP`, `BUG`, `SECURITY`, `ANTI_CHEAT`, `ASYNC`, `SOLID_SRP`, `SOLID_DIP`, `LAYERING`, `TEST_GAP`, `UI_LAYOUT`, `UI_CONSISTENCY`, `UI_RESPONSIVE`, `UI_DISCLOSURE`, `UI_COPY`, `UI_STATE`)
   - `location`: `relative/path.py:line` or `frontend/src/...:line`
   - `evidence`: concise factual description of what the code/UI does (including viewport, DOM check, or scratch screenshot path for live UI findings) and why it violates the spec, invariant, SOLID/layering rule, or UI/UX rubric
   - `recommended_fix`: concrete minimal change
+- **Anti-Bureaucracy Rule (Mandatory for All Reviewers):** Do **not** raise blocking findings over subjective style preferences absent from `AGENTS.md`, `.agents/rules/`, `spec.md`, or `plan.md`. Evaluate strictly requirements, `git diff`, and deterministic check outputs — never worker chat history.
 
 Stop calling tools and wait for all active subagent messages to arrive (never poll).
 
@@ -102,6 +103,7 @@ Once all active reviewers (`spec-code-reviewer`, `architecture-critic`, and `ui-
 3. Classify by blocking threshold:
    - **Blocking:** `CRITICAL`, `HIGH`, `MEDIUM`
    - **Non-blocking:** `LOW` / Nits (record in the final report without blocking or looping)
+4. **Tech Lead Appeals (Max 2):** If disputing an Overseer finding, cite the exact satisfied/violated clause of `spec.md`, `plan.md`, `AGENTS.md`, or `.agents/rules/`. Limit disputes to at most **2 appeals** per finding; persistent deadlocks escalate to the human owner.
 
 ---
 
@@ -110,7 +112,7 @@ Once all active reviewers (`spec-code-reviewer`, `architecture-critic`, and `ui-
 - **If zero confirmed blocking (`CRITICAL`/`HIGH`/`MEDIUM`) issues remain:**
   - Declare **CLEAN PASS** and proceed to Step 5.
 - **If 1+ confirmed blocking issues remain:**
-  - If `round == 3`: **STOP** and escalate to the user with a structured unresolved-issues report (exact remaining findings, why they persisted after 3 rounds, and concrete options to resolve or waive). Do not loop past 3 rounds.
+  - If `round == 3`: **STOP**, run a **Root-Cause Audit** classifying each unresolved blocker as `worker_fault` (implementation/cheating defect) vs. `spec_fault` (ambiguous/flawed `spec.md` or `plan.md`), and escalate to the user with the structured unresolved-issues report, root-cause classification, and concrete options to resolve or waive. Do not loop past 3 rounds. (Also trigger this Root-Cause Audit after a 3rd failed Worker attempt on any single delegated task.)
   - Otherwise (`round < 3`):
     1. Apply minimal, targeted fixes for all confirmed blocking issues, preserving existing docstrings/comments and avoiding speculative refactors.
     2. Re-run **all** `AGENTS.md` quality gates in the repository root:
@@ -137,6 +139,21 @@ Once all active reviewers (`spec-code-reviewer`, `architecture-critic`, and `ui-
 ## Step 5 — Final Review Report
 
 **Pre-Report Cleanup Audit:** Right before presenting the summary, run `manage_task` (`Action: "list"`) and `manage_subagents` (`Action: "list"`) to confirm no background preview daemons, bound preview ports, or active reviewer subagents remain. If any teardown or `browser_close` warning occurred, explicitly include it in the report.
+
+**Record Governance Metrics:** Before printing the summary, append the review outcome to git-ignored `.agent-metrics/runs.jsonl`:
+```bash
+uv run python scripts/agent_metrics.py record-review \
+  --feature-id "<id>" --branch "<branch>" \
+  --verdict "<CLEAN_PASS|ESCALATED>" --rounds <N> \
+  --reviewer "spec-code-reviewer:<raised>:<confirmed>:<dismissed>" \
+  --reviewer "architecture-critic:<raised>:<confirmed>:<dismissed>" \
+  --reviewer "ui-ux-reviewer:<raised>:<confirmed>:<dismissed>" \
+  --category "<CAT>:<count>" --severity "<SEV>:<count>" \
+  --worker-replacements <count> --tampering-events <count> \
+  --worker-faults <count> --spec-faults <count> \
+  --auto-scope-drift-from-plan "docs/features/<id>-<slug>/plan.md"
+```
+(Omit reviewers, categories, or severities with zero counts.)
 
 Present a concise, factual summary:
 1. **Verdict:** `CLEAN PASS` (or `ESCALATED AFTER 3 ROUNDS`)
