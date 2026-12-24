@@ -1,4 +1,4 @@
-← [Master Plan](../PLAN.md) · [Prev: M20](milestone-20-modular-refactoring.md)
+← [Master Plan](../PLAN.md) · [Prev: M20](milestone-20-modular-refactoring.md) · [Next: M22](milestone-22-agent-governance-metrics.md)
 
 # Milestone 21: Automated Frontend Test Suite & Proxy Client-IP Observability
 
