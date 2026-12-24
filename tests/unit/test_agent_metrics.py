@@ -77,13 +77,18 @@ def test_load_events_and_runs_handles_missing_and_corrupt(tmp_path: Path) -> Non
 def test_extract_planned_files_and_scope_drift() -> None:
     am = _load_module()
     plan_text = """
-    - [x] Update `.gitignore`
+    - [x] Update `.gitignore` and `pyproject.toml`
     - [x] Add `scripts/agent_metrics.py`
     - [x] Touch `tests/unit/test_agent_metrics.py`
     - Ignore glob `src/chunk_me/*` and directory `src/chunk_me/`
     """
     planned = am.extract_planned_files(plan_text)
-    assert planned == {".gitignore", "scripts/agent_metrics.py", "tests/unit/test_agent_metrics.py"}
+    assert planned == {
+        ".gitignore",
+        "pyproject.toml",
+        "scripts/agent_metrics.py",
+        "tests/unit/test_agent_metrics.py",
+    }
 
     drift = am.compute_scope_drift(
         planned,
@@ -351,6 +356,24 @@ def test_detect_gaps_empty_when_healthy() -> None:
     am = _load_module()
     summary = am.compute_summary([], [])
     assert am.detect_gaps(summary) == []
+
+
+def test_auto_scope_drift_missing_plan_returns_error(tmp_path: Path) -> None:
+    am = _load_module()
+    exit_code = am.main(
+        [
+            "record-ship",
+            "--metrics-dir",
+            str(tmp_path / "metrics"),
+            "--feature-id",
+            "m22",
+            "--branch",
+            "feat/m22",
+            "--auto-scope-drift-from-plan",
+            str(tmp_path / "missing-plan.md"),
+        ]
+    )
+    assert exit_code == 2
 
 
 def test_mine_git_baseline_detects_escaped_defect_on_pr_merge(tmp_path: Path) -> None:

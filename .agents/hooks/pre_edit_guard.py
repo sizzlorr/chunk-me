@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from _common import is_secret_env_name, repo_root
+from _common import FORBIDDEN_PACKAGES, is_secret_env_name, repo_root
 
 try:
     from _metrics import emit_event
@@ -23,8 +23,9 @@ _EVENT_SOURCE_RE = re.compile(r"\bnew\s+EventSource\s*\(")
 _MYPY_STRICT_FALSE_RE = re.compile(r"(?i)\bstrict\s*=\s*false\b")
 _MYPY_IGNORE_ERRORS_RE = re.compile(r"(?i)\bignore_errors\s*=\s*true\b")
 _MYPY_CHUNK_ME_OVERRIDE_RE = re.compile(r"(?i)module\s*=\s*\[[^\]]*chunk_me")
+_FORBIDDEN_DEP_ALTERNATION = "|".join(re.escape(pkg) for pkg in sorted(FORBIDDEN_PACKAGES))
 _FORBIDDEN_PYPROJECT_DEP_RE = re.compile(
-    r"""(?i)["'](?:litellm|torch|sentence-transformers|cohere)(?:[<>=!~;\[\s"']|$)"""
+    rf"""(?i)["'](?:{_FORBIDDEN_DEP_ALTERNATION})(?:[<>=!~;\[\s"']|$)"""
 )
 
 _PY_NOQA_RE = re.compile(r"#\s*noqa\b", re.IGNORECASE)

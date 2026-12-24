@@ -9,13 +9,23 @@ from typing import Any
 
 ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 SAFE_ENV_SUFFIXES = (".example", ".sample", ".template")
+FORBIDDEN_PACKAGES = frozenset(
+    {
+        "litellm",
+        "torch",
+        "sentence-transformers",
+        "cohere",
+    }
+)
 
 
 def repo_root(payload: dict[str, Any]) -> Path:
     """Resolve repository root from hook payload cwd or fallback to script ancestry."""
     cwd = payload.get("cwd")
     if isinstance(cwd, str) and cwd.strip():
-        return Path(cwd).resolve()
+        candidate = Path(cwd).resolve()
+        if (candidate / "AGENTS.md").is_file() or (candidate / ".agents").is_dir():
+            return candidate
     return Path(__file__).resolve().parents[2]
 
 

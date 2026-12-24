@@ -11,13 +11,13 @@ Evolve `.agents/` governance into a lean, evidence-driven **2.5-tier model** tai
 ## 2. Scope & Non-Goals
 - **In Scope:**
   - `.gitignore` entry for `.agent-metrics/`.
-  - Shared stdlib-only fail-open, secret-redacted hook telemetry helper (`.agents/hooks/_metrics.py`).
+  - Shared stdlib-only hook helpers (`.agents/hooks/_common.py`) and fail-open, secret-redacted hook telemetry helper (`.agents/hooks/_metrics.py`).
   - Hardened `pre_edit_guard.py` (secret file edits + syntactic anti-cheat checks + `hook_deny` events).
   - Hardened `pre_command_guard.py` (secret file reads + destructive git/SQL + direct push to `main` + `hook_deny` events).
   - `stop_ruff_check.py` `stop_lint_fail` event emission.
   - Passive `post_command_metrics.py` `PostToolUse` gate observer wired into `.agents/hooks.json`.
   - Governance upgrades to `.agents/skills/start-issue/SKILL.md`, `.agents/skills/review/SKILL.md`, `.agents/skills/review/references/critic-rubric.md`, and `.agents/skills/ship/SKILL.md`.
-  - Offline CLI `scripts/agent_metrics.py` (`baseline`, `record-review`, `record-ship`, `summary`, `gaps`).
+  - Offline CLI `scripts/agent_metrics.py` (`baseline`, `record-review`, `record-ship`, `summary`, `gaps`) backed by `scripts/agent_metrics_core.py`.
   - Unit tests in `tests/unit/test_agent_hooks.py` and `tests/unit/test_agent_metrics.py`.
 - **Out of Scope / Non-Goals:**
   - Zero database schema changes or Alembic migrations.

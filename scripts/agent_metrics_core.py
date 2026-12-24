@@ -17,7 +17,8 @@ DEFAULT_PROTOCOL_VERSION = "v1-hybrid"
 _IGNORED_DRIFT_PREFIXES = ("docs/features/",)
 _IGNORED_DRIFT_FILES = frozenset({"docs/DEV_LOG.md", "docs/PLAN.md"})
 _BACKTICK_PATH_RE = re.compile(
-    r"`((?:src|tests|scripts|frontend|alembic|\.agents|docs)/[A-Za-z0-9_./\-*]+|\.gitignore)`"
+    r"`((?:src|tests|scripts|frontend|alembic|\.agents|docs)/[A-Za-z0-9_./\-*]+"
+    r"|\.gitignore|pyproject\.toml|AGENTS\.md|README\.md|Dockerfile|uv\.lock)`"
 )
 _FEATURE_COMMIT_RE = re.compile(r"^(?:feat(?:\([^)]*\))?:|Merge pull request #\d+.*feat/)", re.I)
 _REVIEW_COMMIT_RE = re.compile(r"^review\(round-\d+\):", re.I)

@@ -7,9 +7,9 @@
 | Layer | Target Files | Responsibility |
 | :--- | :--- | :--- |
 | Config / Ignore | `.gitignore` | Ignore local `.agent-metrics/` telemetry directory |
-| Hooks (Guardrails + Telemetry) | `.agents/hooks.json`, `.agents/hooks/_metrics.py`, `.agents/hooks/pre_edit_guard.py`, `.agents/hooks/pre_command_guard.py`, `.agents/hooks/stop_ruff_check.py`, `.agents/hooks/post_command_metrics.py` | Zero-token deterministic enforcement, fail-open secret-redacted JSONL emission, and passive gate observation |
+| Hooks (Guardrails + Telemetry) | `.agents/hooks.json`, `.agents/hooks/_common.py`, `.agents/hooks/_metrics.py`, `.agents/hooks/pre_edit_guard.py`, `.agents/hooks/pre_command_guard.py`, `.agents/hooks/stop_ruff_check.py`, `.agents/hooks/post_command_metrics.py` | Zero-token deterministic enforcement, shared stdlib shell/path helpers, fail-open secret-redacted JSONL emission, and passive gate observation |
 | Governance Skills | `.agents/skills/start-issue/SKILL.md`, `.agents/skills/review/SKILL.md`, `.agents/skills/review/references/critic-rubric.md`, `.agents/skills/ship/SKILL.md` | 2.5-tier roles, worker roster, atomic task contracts, legacy handoff, anti-cheat/anti-bureaucracy overseer rules, appeals, and metric recording |
-| Metrics CLI | `scripts/agent_metrics.py` | Offline Pydantic-validated CLI (`baseline`, `record-review`, `record-ship`, `summary`, `gaps`) |
+| Metrics CLI | `scripts/agent_metrics.py`, `scripts/agent_metrics_core.py` | Offline Pydantic-validated CLI (`baseline`, `record-review`, `record-ship`, `summary`, `gaps`) and cohesive core analytics module |
 | Tests | `tests/unit/test_agent_hooks.py`, `tests/unit/test_agent_metrics.py` | Unit tests for guards, exemptions, redaction, fail-open writes, gate observer, git baseline mining, KPI math, scope drift, and gap diagnostics |
 
 ## 2. Ordered Implementation Checklist

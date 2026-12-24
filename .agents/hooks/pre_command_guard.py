@@ -8,6 +8,7 @@ import sys
 from typing import Any
 
 from _common import (
+    FORBIDDEN_PACKAGES,
     basename,
     extract_command,
     extract_command_substitutions,
@@ -31,15 +32,6 @@ _PYTHON_BIN_RE = re.compile(r"^python(\d+(\.\d+)*)?$")
 _PKG_SPLIT_RE = re.compile(r"[<>=!~;\[\s]")
 _DESTRUCTIVE_SQL_RE = re.compile(r"(?i)\bDROP\s+(?:DATABASE|TABLE|SCHEMA)\b")
 _SHORT_FORCE_FLAG_RE = re.compile(r"^-[A-Za-z]*f[A-Za-z]*$")
-
-_FORBIDDEN_PACKAGES = frozenset(
-    {
-        "litellm",
-        "torch",
-        "sentence-transformers",
-        "cohere",
-    }
-)
 
 _SECRET_ACCESS_CMDS = frozenset(
     {
@@ -158,7 +150,7 @@ def _check_uv_add(tokens: list[str]) -> tuple[str, str] | None:
 
     for raw_pkg in packages:
         pkg = _normalize_pkg(raw_pkg)
-        if pkg in _FORBIDDEN_PACKAGES:
+        if pkg in FORBIDDEN_PACKAGES:
             return (
                 "forbidden_dep",
                 f"Forbidden dependency '{pkg}': keep the $0/mo Docker image lean "
@@ -243,8 +235,23 @@ def _check_git(tokens: list[str]) -> tuple[str, str] | None:
 
 
 def _check_secret_access(head: str, tokens: list[str]) -> tuple[str, str] | None:
-    # Check input redirection (<.env) on any command, not only listed readers.
-    for tok in tokens[1:]:
+    # Check input redirection (<.env, < .env, leading <.env cmd) on any command.
+    next_is_redir_target = False
+    for tok in tokens:
+        if next_is_redir_target:
+            next_is_redir_target = False
+            cleaned = strip_redirection_syntax(tok)
+            if cleaned and is_secret_env_name(cleaned):
+                return (
+                    "secret_file_read",
+                    f"Never redirect secret env file '{cleaned}'; inspect .env.example instead.",
+                )
+        if tok.endswith("<") and not tok.endswith("<<"):
+            next_is_redir_target = True
+            continue
+        if tok.endswith("<>"):
+            next_is_redir_target = True
+            continue
         if tok.startswith("<") or (len(tok) > 1 and tok[0].isdigit() and "<" in tok):
             target = strip_redirection_syntax(tok)
             if target and is_secret_env_name(target):
@@ -345,6 +352,13 @@ def _check_command(command: str, *, depth: int = 0) -> tuple[str, str, str] | No
     if depth > 3:
         return None
 
+    # Inspect substitutions on the full command BEFORE splitting on ; / && / || / |
+    # so unquoted $(cmd1 | cmd2) and `cmd1; cmd2` cannot bypass inner checks.
+    for sub_cmd in extract_command_substitutions(command):
+        nested = _check_command(sub_cmd, depth=depth + 1)
+        if nested is not None:
+            return nested
+
     for segment in split_shell_segments(command):
         tokens = tokenize(segment)
         violation = _check_segment(tokens)
@@ -357,11 +371,6 @@ def _check_command(command: str, *, depth: int = 0) -> tuple[str, str, str] | No
                 nested = _check_command(wrapper_cmd, depth=depth + 1)
                 if nested is not None:
                     return nested
-
-        for sub_cmd in extract_command_substitutions(segment):
-            nested = _check_command(sub_cmd, depth=depth + 1)
-            if nested is not None:
-                return nested
 
     return None
 

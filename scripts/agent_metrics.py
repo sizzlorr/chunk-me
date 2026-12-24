@@ -87,12 +87,13 @@ def _resolve_scope_drift_args(
         plan_path = Path(plan_arg)
         if not plan_path.is_absolute():
             plan_path = repo_root / plan_path
-        if plan_path.is_file():
-            planned = extract_planned_files(plan_path.read_text(encoding="utf-8"))
-            touched = git_touched_files(repo_root)
-            drift_files = compute_scope_drift(planned, touched)
-            planned_count = len(planned)
-            touched_count = len(touched)
+        if not plan_path.is_file():
+            raise ValueError(f"Plan file not found for --auto-scope-drift-from-plan: {plan_path}")
+        planned = extract_planned_files(plan_path.read_text(encoding="utf-8"))
+        touched = git_touched_files(repo_root)
+        drift_files = compute_scope_drift(planned, touched)
+        planned_count = len(planned)
+        touched_count = len(touched)
 
     return (drift_files, planned_count, touched_count)
 
