@@ -31,6 +31,7 @@ chunk_me/
 ├── .agents/
 │   ├── hooks.json                                    # Wire chunkme-command-metrics (PostToolUse on run_command)
 │   ├── hooks/
+│   │   ├── _common.py                                # Shared stdlib shell/path helpers & FORBIDDEN_PACKAGES
 │   │   ├── _metrics.py                               # Stdlib-only JSONL emitter (emit_event), branch/version tags, redaction, fail-open
 │   │   ├── pre_edit_guard.py                         # Add .env/.env.prod edit guard, syntactic anti-cheat guards & hook_deny emission
 │   │   ├── pre_command_guard.py                      # Add secret-file read guard, destructive git/DB guard & hook_deny emission
@@ -43,7 +44,8 @@ chunk_me/
 │       │   └── references/critic-rubric.md           # Explicit Anti-Bureaucracy rule barring subjective style rejections
 │       └── ship/SKILL.md                             # Step 7 agent_metrics.py record-ship invocation
 ├── scripts/
-│   └── agent_metrics.py                              # Offline CLI: baseline | record-review | record-ship | summary | gaps
+│   ├── agent_metrics.py                              # Offline CLI: baseline | record-review | record-ship | summary | gaps
+│   └── agent_metrics_core.py                         # Core Pydantic models, JSONL I/O, git-baseline mining, KPI rollups & SPC diagnostics
 └── tests/
     └── unit/
         ├── test_agent_hooks.py                       # Expand tests for new guards, _metrics.py redaction/fail-open & post_command_metrics.py
