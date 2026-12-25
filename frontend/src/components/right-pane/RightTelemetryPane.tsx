@@ -11,6 +11,7 @@ import { SessionBenchmarks } from "./SessionBenchmarks";
 import { VectorMap } from "./VectorMap";
 
 interface RightTelemetryPaneProps {
+  isVisible?: boolean;
   documentId: string | null;
   selectedRun: ArenaRunRead | null;
   runs: ArenaRunRead[];
@@ -25,6 +26,7 @@ type TelemetryTab = "inspector" | "vector_map" | "benchmarks";
 type RightSectionKey = "verdict" | "chunks" | null;
 
 export function RightTelemetryPane({
+  isVisible = true,
   documentId,
   selectedRun,
   runs,
@@ -40,6 +42,12 @@ export function RightTelemetryPane({
   useEffect(() => {
     setOpenSection(null);
   }, [documentId]);
+
+  useEffect(() => {
+    if (!isVisible) {
+      setOpenSection(null);
+    }
+  }, [isVisible]);
 
   useEffect(() => {
     if (highlightedCitation) {

@@ -22,8 +22,11 @@ import { createSideConfig } from "../../utils/pipelineConfig";
 import { buildArenaFeedEntries } from "./arenaFeedGroups";
 
 export const ARENA_PAGE_SIZE = 10;
+export const ARENA_INITIAL_PAGE_SIZE = 30;
+const MAX_INITIAL_AUTOFILL_PAGES = 4;
 
 interface UseArenaHistoryOptions {
+  isVisible?: boolean;
   selectedDocumentId: string | null;
   selectedRunId: string | null;
   indexIdsKey: string;
@@ -65,6 +68,7 @@ interface UseArenaHistoryOptions {
 }
 
 export function useArenaHistory({
+  isVisible = true,
   selectedDocumentId,
   selectedRunId,
   indexIdsKey,
@@ -86,6 +90,9 @@ export function useArenaHistory({
 }: UseArenaHistoryOptions) {
   const [runs, setRuns] = useState<ArenaRunRead[]>([]);
   const [loadingRuns, setLoadingRuns] = useState(false);
+  const [initialHydrating, setInitialHydrating] = useState<boolean>(() =>
+    Boolean(selectedDocumentId)
+  );
   const [loadingMoreRuns, setLoadingMoreRuns] = useState(false);
   const [hasMoreRuns, setHasMoreRuns] = useState(false);
   const [expandedRunIds, setExpandedRunIds] = useState<Set<string>>(() => new Set());
@@ -103,6 +110,9 @@ export function useArenaHistory({
     prevScrollTop: number;
   } | null>(null);
   const loadingMoreRef = useRef(false);
+  const initialAutofillPagesRef = useRef(0);
+  const savedScrollTopRef = useRef<number | null>(null);
+  const wasVisibleRef = useRef<boolean>(isVisible);
   const activeDocIdRef = useRef<string | null>(selectedDocumentId);
   activeDocIdRef.current = selectedDocumentId;
   const requestSeqRef = useRef(0);
@@ -164,8 +174,11 @@ export function useArenaHistory({
     async (documentId: string) => {
       const reqSeq = ++requestSeqRef.current;
       loadingMoreRef.current = false;
+      initialAutofillPagesRef.current = 0;
+      savedScrollTopRef.current = null;
       pendingScrollRestoreRef.current = null;
       shouldScrollToBottomRef.current = true;
+      setInitialHydrating(true);
       setLoadingRuns(true);
       setLoadingMoreRuns(false);
       setHasMoreRuns(false);
@@ -175,19 +188,24 @@ export function useArenaHistory({
 
       try {
         const history = await apiClient.listArenaRuns(documentId, {
-          limit: ARENA_PAGE_SIZE + 1,
+          limit: ARENA_INITIAL_PAGE_SIZE + 1,
         });
         if (reqSeq !== requestSeqRef.current) return;
-        const nextRuns = history.slice(0, ARENA_PAGE_SIZE).reverse();
-        setHasMoreRuns(history.length > ARENA_PAGE_SIZE);
+        const nextRuns = history.slice(0, ARENA_INITIAL_PAGE_SIZE).reverse();
+        setHasMoreRuns(history.length > ARENA_INITIAL_PAGE_SIZE);
         setRuns(nextRuns);
         setExpandedRunIds(
           nextRuns.length > 0 ? new Set([nextRuns[nextRuns.length - 1].id]) : new Set()
         );
         onSelectRun?.(nextRuns[nextRuns.length - 1]?.id ?? null);
+        if (nextRuns.length === 0) {
+          shouldScrollToBottomRef.current = false;
+          setInitialHydrating(false);
+        }
       } catch (err) {
         if (reqSeq !== requestSeqRef.current) return;
         shouldScrollToBottomRef.current = false;
+        setInitialHydrating(false);
         setHistoryError(err instanceof ApiError ? err.detail : "Failed to load Arena history.");
       } finally {
         if (reqSeq === requestSeqRef.current) {
@@ -198,63 +216,79 @@ export function useArenaHistory({
     [onSelectRun]
   );
 
-  const loadOlderRuns = useCallback(async () => {
-    if (
-      !selectedDocumentId ||
-      !hasMoreRuns ||
-      loadingMoreRef.current ||
-      loadingRuns ||
-      shouldScrollToBottomRef.current ||
-      runs.length === 0
-    ) {
-      return;
-    }
-
-    const oldest = runs[0];
-    const reqSeq = requestSeqRef.current;
-    loadingMoreRef.current = true;
-    setLoadingMoreRuns(true);
-
-    try {
-      const olderPage = await apiClient.listArenaRuns(selectedDocumentId, {
-        limit: ARENA_PAGE_SIZE + 1,
-        beforeCreatedAt: oldest.created_at,
-        beforeId: oldest.id,
-      });
-      if (reqSeq !== requestSeqRef.current || activeDocIdRef.current !== selectedDocumentId) {
+  const loadOlderRuns = useCallback(
+    async (options?: { forInitialFill?: boolean }) => {
+      const forInitialFill = options?.forInitialFill ?? false;
+      if (
+        !selectedDocumentId ||
+        !hasMoreRuns ||
+        loadingMoreRef.current ||
+        loadingRuns ||
+        (!forInitialFill && shouldScrollToBottomRef.current) ||
+        runs.length === 0
+      ) {
         return;
       }
 
-      const nextHasMore = olderPage.length > ARENA_PAGE_SIZE;
-      const olderChronological = olderPage.slice(0, ARENA_PAGE_SIZE).reverse();
-      if (feedContainerRef.current) {
-        pendingScrollRestoreRef.current = {
-          prevScrollHeight: feedContainerRef.current.scrollHeight,
-          prevScrollTop: feedContainerRef.current.scrollTop,
-        };
-      }
-      setHasMoreRuns(nextHasMore);
-      setRuns((prev) => {
-        const seen = new Set(prev.map((item) => item.id));
+      const oldest = runs[0];
+      const reqSeq = requestSeqRef.current;
+      loadingMoreRef.current = true;
+      setLoadingMoreRuns(true);
+
+      try {
+        const olderPage = await apiClient.listArenaRuns(selectedDocumentId, {
+          limit: ARENA_PAGE_SIZE + 1,
+          beforeCreatedAt: oldest.created_at,
+          beforeId: oldest.id,
+        });
+        if (reqSeq !== requestSeqRef.current || activeDocIdRef.current !== selectedDocumentId) {
+          return;
+        }
+
+        const nextHasMore = olderPage.length > ARENA_PAGE_SIZE;
+        const olderChronological = olderPage.slice(0, ARENA_PAGE_SIZE).reverse();
+        if (!forInitialFill && feedContainerRef.current) {
+          pendingScrollRestoreRef.current = {
+            prevScrollHeight: feedContainerRef.current.scrollHeight,
+            prevScrollTop: feedContainerRef.current.scrollTop,
+          };
+        }
+        const seen = new Set(runs.map((item) => item.id));
         const uniqueOlder = olderChronological.filter((item) => !seen.has(item.id));
-        return uniqueOlder.length > 0 ? [...uniqueOlder, ...prev] : prev;
-      });
-    } catch (err) {
-      if (reqSeq === requestSeqRef.current) {
-        setHistoryError(err instanceof ApiError ? err.detail : "Failed to load older runs.");
+        if (uniqueOlder.length === 0) {
+          setHasMoreRuns(false);
+          return;
+        }
+        setHasMoreRuns(nextHasMore);
+        setRuns((prev) => {
+          const prevSeen = new Set(prev.map((item) => item.id));
+          const deduped = uniqueOlder.filter((item) => !prevSeen.has(item.id));
+          return deduped.length > 0 ? [...deduped, ...prev] : prev;
+        });
+      } catch (err) {
+        if (reqSeq === requestSeqRef.current) {
+          if (forInitialFill) {
+            shouldScrollToBottomRef.current = false;
+            setInitialHydrating(false);
+          }
+          setHistoryError(err instanceof ApiError ? err.detail : "Failed to load older runs.");
+        }
+      } finally {
+        if (reqSeq === requestSeqRef.current) {
+          loadingMoreRef.current = false;
+          setLoadingMoreRuns(false);
+        }
       }
-    } finally {
-      if (reqSeq === requestSeqRef.current) {
-        loadingMoreRef.current = false;
-        setLoadingMoreRuns(false);
-      }
-    }
-  }, [hasMoreRuns, loadingRuns, runs, selectedDocumentId]);
+    },
+    [hasMoreRuns, loadingRuns, runs, selectedDocumentId]
+  );
 
   useEffect(() => {
     clearActiveRun();
     if (!selectedDocumentId) {
       requestSeqRef.current += 1;
+      savedScrollTopRef.current = null;
+      setInitialHydrating(false);
       setRuns([]);
       setExpandedRunIds(new Set());
       setHasMoreRuns(false);
@@ -277,33 +311,69 @@ export function useArenaHistory({
 
   useLayoutEffect(() => {
     const container = feedContainerRef.current;
+    const becameVisible = isVisible && !wasVisibleRef.current;
+    wasVisibleRef.current = isVisible;
     if (!container) return;
+
+    if (becameVisible && !initialHydrating && savedScrollTopRef.current !== null) {
+      container.scrollTop = savedScrollTopRef.current;
+    }
 
     if (pendingScrollRestoreRef.current) {
       const { prevScrollHeight, prevScrollTop } = pendingScrollRestoreRef.current;
       container.scrollTop = prevScrollTop + (container.scrollHeight - prevScrollHeight);
+      savedScrollTopRef.current = container.scrollTop;
       pendingScrollRestoreRef.current = null;
       return;
     }
 
-    if (shouldScrollToBottomRef.current && !loadingRuns) {
+    if (initialHydrating && !loadingRuns && !loadingMoreRuns && isVisible) {
+      if (runs.length === 0) {
+        shouldScrollToBottomRef.current = false;
+        setInitialHydrating(false);
+        return;
+      }
+
+      const needsMoreToFill =
+        hasMoreRuns &&
+        initialAutofillPagesRef.current < MAX_INITIAL_AUTOFILL_PAGES &&
+        container.clientHeight > 0 &&
+        container.scrollHeight <= container.clientHeight + 120;
+      if (needsMoreToFill) {
+        initialAutofillPagesRef.current += 1;
+        void loadOlderRuns({ forInitialFill: true });
+        return;
+      }
+
       container.scrollTop = container.scrollHeight;
+      savedScrollTopRef.current = container.scrollTop;
       const rafId = window.requestAnimationFrame(() => {
         if (feedContainerRef.current) {
           feedContainerRef.current.scrollTop = feedContainerRef.current.scrollHeight;
+          savedScrollTopRef.current = feedContainerRef.current.scrollTop;
         }
         shouldScrollToBottomRef.current = false;
+        setInitialHydrating(false);
       });
       return () => {
         window.cancelAnimationFrame(rafId);
       };
     }
-  }, [runs, loadingRuns, selectedDocumentId]);
+  }, [
+    runs,
+    loadingRuns,
+    loadingMoreRuns,
+    hasMoreRuns,
+    initialHydrating,
+    isVisible,
+    selectedDocumentId,
+    loadOlderRuns,
+  ]);
 
   useEffect(() => {
     const root = feedContainerRef.current;
     const target = topSentinelRef.current;
-    if (!root || !target || !hasMoreRuns) return;
+    if (!root || !target || !hasMoreRuns || !isVisible || initialHydrating) return;
 
     const observer = new IntersectionObserver(
       (entries) => {
@@ -315,10 +385,19 @@ export function useArenaHistory({
     );
     observer.observe(target);
     return () => observer.disconnect();
-  }, [hasMoreRuns, loadOlderRuns]);
+  }, [hasMoreRuns, initialHydrating, isVisible, loadOlderRuns]);
 
   function handleFeedScroll(event: UIEvent<HTMLDivElement>) {
-    if (!shouldScrollToBottomRef.current && hasMoreRuns && event.currentTarget.scrollTop < 120) {
+    if (isVisible && !initialHydrating) {
+      savedScrollTopRef.current = event.currentTarget.scrollTop;
+    }
+    if (
+      !initialHydrating &&
+      isVisible &&
+      !shouldScrollToBottomRef.current &&
+      hasMoreRuns &&
+      event.currentTarget.scrollTop < 120
+    ) {
       void loadOlderRuns();
     }
   }
@@ -512,6 +591,7 @@ export function useArenaHistory({
   return {
     runs,
     loadingRuns,
+    initialHydrating,
     loadingMoreRuns,
     hasMoreRuns,
     expandedRunIds,

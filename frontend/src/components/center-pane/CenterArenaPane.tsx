@@ -1,4 +1,4 @@
-import { ArrowUp, Columns2, Square } from "lucide-react";
+import { ArrowUp, Columns2, Loader2, Square } from "lucide-react";
 import {
   useEffect,
   useMemo,
@@ -38,6 +38,8 @@ type PendingArenaConfirm =
   | { kind: "delete_run"; runId: string; queryPreview: string };
 
 interface CenterArenaPaneProps {
+  isVisible?: boolean;
+  documentsLoading?: boolean;
   selectedDocument: DocumentSummary | null;
   selectedRunId?: string | null;
   demoInstructionsVersion?: number;
@@ -59,6 +61,8 @@ interface CenterArenaPaneProps {
 }
 
 export function CenterArenaPane({
+  isVisible = true,
+  documentsLoading = false,
   selectedDocument,
   selectedRunId = null,
   demoInstructionsVersion = 0,
@@ -85,6 +89,14 @@ export function CenterArenaPane({
   useEffect(() => {
     setInspectedConfigRun(null);
   }, [selectedDocumentId]);
+
+  useEffect(() => {
+    if (!isVisible) {
+      setPendingConfirm(null);
+      setSaveReportOpen(false);
+      setInspectedConfigRun(null);
+    }
+  }, [isVisible]);
 
   useEffect(() => {
     const el = composerInputRef.current;
@@ -122,6 +134,7 @@ export function CenterArenaPane({
   const cfg = useArenaConfig(selectedDocument, activeDocInstructions);
   const suggestions = useSuggestedQuestions(selectedDocumentId);
   const history = useArenaHistory({
+    isVisible,
     selectedDocumentId,
     selectedRunId,
     indexIdsKey,
@@ -207,6 +220,20 @@ export function CenterArenaPane({
     cfg.isConfigValid;
 
   if (!selectedDocument) {
+    if (documentsLoading) {
+      return (
+        <section className="flex h-full flex-col items-center justify-center bg-transparent px-7 py-6 sm:px-6">
+          <div
+            role="status"
+            aria-live="polite"
+            className="inline-flex items-center gap-2.5 text-sm text-[var(--text-secondary)]"
+          >
+            <Loader2 className="h-4 w-4 animate-spin text-[var(--accent-primary)]" />
+            <span>Loading Arena...</span>
+          </div>
+        </section>
+      );
+    }
     return (
       <section className="flex h-full flex-col items-center justify-center bg-transparent px-7 py-6 text-center sm:px-6">
         <div className="max-w-md space-y-2.5 rounded-2xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)] p-6">
@@ -392,6 +419,7 @@ export function CenterArenaPane({
           feedEntries={history.feedEntries}
           batchIdsInFeed={history.batchIdsInFeed}
           loadingRuns={history.loadingRuns}
+          initialHydrating={history.initialHydrating}
           loadingMoreRuns={history.loadingMoreRuns}
           hasMoreRuns={history.hasMoreRuns}
           historyError={history.historyError}

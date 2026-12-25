@@ -12,12 +12,14 @@ const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 const ALLOWED_EXTENSIONS = [".pdf", ".md", ".txt"];
 
 interface UseLeftPaneDocumentsOptions {
+  isVisible?: boolean;
   selectedDocumentId: string | null;
   onSelectDocument: (documentId: string | null) => void;
   onDocumentChange?: (document: DocumentSummary | null) => void;
 }
 
 export function useLeftPaneDocuments({
+  isVisible = true,
   selectedDocumentId,
   onSelectDocument,
   onDocumentChange,
@@ -327,7 +329,7 @@ export function useLeftPaneDocuments({
     .join(",");
 
   useEffect(() => {
-    if (!activeJobIdsKey) {
+    if (!activeJobIdsKey || !isVisible) {
       return;
     }
     const activeIds = activeJobIdsKey.split(",");
@@ -364,7 +366,7 @@ export function useLeftPaneDocuments({
         window.clearTimeout(timerId);
       }
     };
-  }, [activeJobIdsKey, upsertIndexOnDocument]);
+  }, [activeJobIdsKey, isVisible, upsertIndexOnDocument]);
 
   return {
     documents,

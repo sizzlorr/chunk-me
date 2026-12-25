@@ -43,6 +43,7 @@ function loadPanelOpen(key: string, defaultMinWidth: number): boolean {
 
 interface WorkbenchShellProps {
   auth: StoredAuth;
+  isVisible?: boolean;
   onLogout: () => void;
   onOpenResults: () => void;
   onOpenResultReport?: (idOrSlug: string) => void;
@@ -50,6 +51,7 @@ interface WorkbenchShellProps {
 
 export function WorkbenchShell({
   auth,
+  isVisible = true,
   onLogout,
   onOpenResults,
   onOpenResultReport,
@@ -64,6 +66,7 @@ export function WorkbenchShell({
     loadSelectedDocumentId()
   );
   const [selectedDocument, setSelectedDocument] = useState<DocumentSummary | null>(null);
+  const [documentsLoading, setDocumentsLoading] = useState(true);
   const [arenaRuns, setArenaRuns] = useState<ArenaRunRead[]>([]);
   const [activeRun, setActiveRun] = useState<ArenaRunRead | null>(null);
   const [evaluating, setEvaluating] = useState(false);
@@ -72,6 +75,12 @@ export function WorkbenchShell({
   const [arenaDrawer, setArenaDrawer] = useState<ArenaOpenDrawer>("none");
   const [presets, setPresets] = useState<ConfigPreset[]>([]);
   const [demoInstructionsVersion, setDemoInstructionsVersion] = useState(0);
+
+  useEffect(() => {
+    if (!isVisible) {
+      setArenaDrawer("none");
+    }
+  }, [isVisible]);
 
   const refreshPresets = useCallback(async () => {
     try {
@@ -195,9 +204,11 @@ export function WorkbenchShell({
             }`}
           >
             <LeftPane
+              isVisible={isVisible}
               selectedDocumentId={selectedDocumentId}
               onSelectDocument={setSelectedDocumentId}
               onDocumentChange={setSelectedDocument}
+              onLoadingChange={setDocumentsLoading}
               onDemoInstructionsChange={() => setDemoInstructionsVersion((v) => v + 1)}
               onCollapse={() => setLeftOpen(false)}
               chunkingPresets={chunkingPresets}
@@ -237,6 +248,8 @@ export function WorkbenchShell({
           )}
 
           <CenterArenaPane
+            isVisible={isVisible}
+            documentsLoading={documentsLoading}
             selectedDocument={selectedDocument}
             selectedRunId={selectedRunId}
             demoInstructionsVersion={demoInstructionsVersion}
@@ -290,6 +303,7 @@ export function WorkbenchShell({
             }`}
           >
             <RightTelemetryPane
+              isVisible={isVisible}
               documentId={selectedDocumentId}
               selectedRun={selectedRun}
               runs={arenaRuns}

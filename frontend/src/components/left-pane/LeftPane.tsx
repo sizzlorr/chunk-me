@@ -9,7 +9,7 @@ import {
   Sparkles,
   UploadCloud,
 } from "lucide-react";
-import { useMemo, useRef, useState, type ChangeEvent, type DragEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from "react";
 import type { ConfigPreset, DocumentSummary, SessionRole } from "../../api/types";
 import { getEffectiveDocumentInstructions } from "../../utils/docInstructions";
 import { getIndexDisplayName } from "../../utils/format";
@@ -36,9 +36,11 @@ type PendingDeleteConfirm =
     };
 
 interface LeftPaneProps {
+  isVisible?: boolean;
   selectedDocumentId: string | null;
   onSelectDocument: (documentId: string | null) => void;
   onDocumentChange?: (document: DocumentSummary | null) => void;
+  onLoadingChange?: (loading: boolean) => void;
   onDemoInstructionsChange?: () => void;
   onCollapse?: () => void;
   chunkingPresets?: ConfigPreset[];
@@ -47,9 +49,11 @@ interface LeftPaneProps {
 }
 
 export function LeftPane({
+  isVisible = true,
   selectedDocumentId,
   onSelectDocument,
   onDocumentChange,
+  onLoadingChange,
   onDemoInstructionsChange,
   onCollapse,
   chunkingPresets = [],
@@ -64,10 +68,22 @@ export function LeftPane({
   const dragDepthRef = useRef(0);
 
   const docs = useLeftPaneDocuments({
+    isVisible,
     selectedDocumentId,
     onSelectDocument,
     onDocumentChange,
   });
+
+  useEffect(() => {
+    onLoadingChange?.(docs.loading);
+  }, [docs.loading, onLoadingChange]);
+
+  useEffect(() => {
+    if (!isVisible) {
+      setOpenSection(null);
+      setPendingConfirm(null);
+    }
+  }, [isVisible]);
 
   const { selectedDocument } = docs;
 

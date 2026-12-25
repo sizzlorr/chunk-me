@@ -9,6 +9,11 @@ import { LoginGate } from "./components/LoginGate";
 
 const SELECTED_DOC_STORAGE_KEY = "chunkme_selected_document_id";
 
+function isResultsPath(pathname: string): boolean {
+  const cleanPath = pathname.replace(/\/+$/, "") || "/";
+  return cleanPath === "/results" || cleanPath.startsWith("/results/");
+}
+
 const ResultsReportPage = lazy(() =>
   import("./components/results/ResultsReportPage").then((m) => ({
     default: m.ResultsReportPage,
@@ -34,6 +39,12 @@ export default function App() {
   const [pathname, setPathname] = useState<string>(() =>
     typeof window !== "undefined" ? window.location.pathname : "/"
   );
+  const [hasVisitedWorkbench, setHasVisitedWorkbench] = useState<boolean>(() => {
+    if (typeof window === "undefined") {
+      return false;
+    }
+    return Boolean(loadStoredAuth()) && !isResultsPath(window.location.pathname);
+  });
 
   useEffect(() => {
     function handlePopState() {
@@ -76,6 +87,7 @@ export default function App() {
     } catch {
       // Ignore storage write failures.
     }
+    setHasVisitedWorkbench(false);
     setAuth(null);
   }, []);
 
@@ -89,32 +101,50 @@ export default function App() {
   const reportIdOrSlug = cleanPath.startsWith("/results/")
     ? decodeURIComponent(cleanPath.slice("/results/".length))
     : null;
+  const isResultsRoute = isResultsIndex || reportIdOrSlug !== null;
+  const showWorkbench = Boolean(auth) && !isResultsRoute;
+  const keepWorkbenchMounted = Boolean(auth) && (hasVisitedWorkbench || showWorkbench);
 
-  if (isResultsIndex || reportIdOrSlug !== null) {
-    return (
-      <Suspense fallback={<RouteLoadingFallback />}>
-        <ResultsReportPage
-          reportIdOrSlug={reportIdOrSlug}
-          auth={auth}
-          onNavigate={navigate}
-          onOpenWorkbench={() => navigate("/")}
-        />
-      </Suspense>
-    );
-  }
-
-  if (!auth) {
-    return <LoginGate onAuthenticated={setAuth} onOpenResults={() => navigate("/results")} />;
-  }
+  useEffect(() => {
+    if (showWorkbench) {
+      setHasVisitedWorkbench(true);
+    }
+  }, [showWorkbench]);
 
   return (
-    <Suspense fallback={<RouteLoadingFallback />}>
-      <WorkbenchShell
-        auth={auth}
-        onLogout={handleLogout}
-        onOpenResults={() => navigate("/results")}
-        onOpenResultReport={(idOrSlug) => navigate(`/results/${encodeURIComponent(idOrSlug)}`)}
-      />
-    </Suspense>
+    <>
+      {isResultsRoute ? (
+        <Suspense fallback={<RouteLoadingFallback />}>
+          <ResultsReportPage
+            reportIdOrSlug={reportIdOrSlug}
+            auth={auth}
+            onNavigate={navigate}
+            onOpenWorkbench={() => navigate("/")}
+          />
+        </Suspense>
+      ) : !auth ? (
+        <LoginGate onAuthenticated={setAuth} onOpenResults={() => navigate("/results")} />
+      ) : null}
+
+      {keepWorkbenchMounted && auth && (
+        <div
+          className={showWorkbench ? "contents" : "hidden"}
+          aria-hidden={!showWorkbench}
+          inert={!showWorkbench}
+        >
+          <Suspense fallback={showWorkbench ? <RouteLoadingFallback /> : null}>
+            <WorkbenchShell
+              auth={auth}
+              isVisible={showWorkbench}
+              onLogout={handleLogout}
+              onOpenResults={() => navigate("/results")}
+              onOpenResultReport={(idOrSlug) =>
+                navigate(`/results/${encodeURIComponent(idOrSlug)}`)
+              }
+            />
+          </Suspense>
+        </div>
+      )}
+    </>
   );
 }

@@ -61,6 +61,7 @@ interface ArenaHistoryListProps {
   feedEntries: ArenaFeedEntry[];
   batchIdsInFeed: string[];
   loadingRuns: boolean;
+  initialHydrating: boolean;
   loadingMoreRuns: boolean;
   hasMoreRuns: boolean;
   historyError: string | null;
@@ -115,6 +116,7 @@ export function ArenaHistoryList({
   feedEntries,
   batchIdsInFeed,
   loadingRuns,
+  initialHydrating,
   loadingMoreRuns,
   hasMoreRuns,
   historyError,
@@ -158,11 +160,26 @@ export function ArenaHistoryList({
   onSelectCitation,
 }: ArenaHistoryListProps) {
   return (
-    <div
-      ref={feedContainerRef}
-      onScroll={onFeedScroll}
-      className="min-h-0 flex-1 overflow-y-auto px-7 py-3.5 sm:px-6"
-    >
+    <div className="relative flex min-h-0 flex-1 flex-col">
+      {initialHydrating && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="absolute inset-0 z-10 flex items-center justify-center bg-[var(--bg-canvas)]"
+        >
+          <div className="inline-flex items-center gap-2.5 text-sm text-[var(--text-secondary)]">
+            <Loader2 className="h-4 w-4 animate-spin text-[var(--accent-primary)]" />
+            <span>Loading Arena run history...</span>
+          </div>
+        </div>
+      )}
+      <div
+        ref={feedContainerRef}
+        onScroll={onFeedScroll}
+        className={`min-h-0 flex-1 overflow-y-auto px-7 py-3.5 transition-opacity duration-150 sm:px-6 ${
+          initialHydrating ? "pointer-events-none opacity-0" : "opacity-100"
+        }`}
+      >
       <div className="mx-auto flex min-h-full w-full max-w-7xl flex-col space-y-3.5">
         {!hasReadyIndex && (
           <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--status-warning-soft)] px-4 py-3 text-sm text-[var(--status-warning)]">
@@ -403,6 +420,7 @@ export function ArenaHistoryList({
         )}
         <div ref={feedBottomRef} />
       </div>
+    </div>
     </div>
   );
 }
