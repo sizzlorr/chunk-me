@@ -20,6 +20,11 @@
 - [x] **5.** Workstream 5 — `LoginGate.tsx`, `results/*`, all 7 SVG charts + `chartHelpers.ts`, and `.agents/skills/review/references/ui-ux-rubric.md`
 - [x] **6.** Stale-class audit (`bg-slate-950`, `bg-slate-900`, `border-slate-800`, `text-slate-100`, `prose-invert` in `frontend/src/`)
 - [x] **7.** Run all quality gates (`uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy .`, `uv run pytest`, `cd frontend && npm run build`)
+- [x] **8.** Update M23 requirements docs (`docs/plan/milestone-23-notebooklm-ui-redesign.md`, `docs/features/m23-notebooklm-ui-redesign/{spec,plan}.md`, `.agents/skills/review/references/ui-ux-rubric.md`) for sidepanel spoiler-to-button popups
+- [x] **9.** Create `frontend/src/components/ui/SectionModal.tsx` (`SidepanelSectionButton` + `SectionModal` with `z-[45]` layering & topmost-dialog `Escape` handling)
+- [x] **10.** Refactor `LeftPane.tsx`, `DocumentSelector.tsx`, `ProfilerCard.tsx`, `HitlApprovalCard.tsx`, `IndexList.tsx`, and `DocumentInstructionsCard.tsx` to compact button-to-popup sections with lifted active-index polling
+- [x] **11.** Refactor `RightTelemetryPane.tsx`, `EvalVerdictCard.tsx`, `LatencyBreakdown.tsx`, and `ChunksInspector.tsx` to compact button-to-popup sections with citation-click auto-open
+- [x] **12.** Re-run stale-class audit and all quality gates (`ruff`, `mypy`, `pytest`, `npm run build`) and commit
 
 ## 3. Verification Commands
 - `uv run ruff check .`

@@ -17,9 +17,10 @@ Use this rubric during `ui-ux-reviewer` reviews to evaluate touched `frontend/` 
 - **CSP Compliance (`script-src 'self'`):** Never introduce inline `<script>` tags (including theme bootstrap scripts) in `index.html`; theme initialization and persistence must stay inside external bundled TypeScript modules (`frontend/src/utils/theme.ts`) under `script-src 'self'`.
 - **Core Surfaces:**
   - `LoginGate` (`frontend/src/components/LoginGate.tsx`): Centered calm card with top-right `ThemeToggle` and SVG logo using `stroke="var(--bg-pane)"`.
-  - 3-pane collapsible `WorkbenchShell` (`frontend/src/components/WorkbenchShell.tsx`): `Header` (with `ThemeToggle`), `LeftPane` (documents, profiler, strategy form, indexes), `CenterArenaPane` (compact single-row `ArenaControls`, run cards, `StreamColumn`, `PipelineConfigDrawer`, `BatchRunnerPanel`, `ExportEvalModal`), and `RightTelemetryPane` (`ChunksInspector`, `EvalVerdictCard`, collapsed-by-default `LatencyBreakdown`, `SessionBenchmarks`).
+  - 3-pane collapsible `WorkbenchShell` (`frontend/src/components/WorkbenchShell.tsx`): `Header` (with `ThemeToggle`), `LeftPane` (compact `SidepanelSectionButton` triggers opening `SectionModal` popups for `Documents`, `HITL`, `Document structure`, `Indexed strategies`, and `Document instructions`), `CenterArenaPane` (compact single-row `ArenaControls`, run cards, `StreamColumn`, `PipelineConfigDrawer`, `BatchRunnerPanel`, `ExportEvalModal`), and `RightTelemetryPane` (`Inspector` popup buttons for `Judge Verdict`, `Latency`, and `Retrieved Chunks`, plus `Vector Map` and `Benchmarks` tabs).
   - Public `/results` route (`frontend/src/components/results/ResultsReportPage.tsx`, `ReportHeaderActions.tsx`, `ResultsCharts.tsx`, `charts/*`).
 - **Shared UI Primitives (Reuse Rather Than Reinvent):**
+  - `frontend/src/components/ui/SectionModal.tsx` (`SectionModal`, `SidepanelSectionButton`)
   - `frontend/src/components/ui/ThemeToggle.tsx`
   - `frontend/src/components/ui/Tooltip.tsx`
   - `frontend/src/components/ui/ConfirmModal.tsx`
@@ -34,7 +35,7 @@ Use this rubric during `ui-ux-reviewer` reviews to evaluate touched `frontend/` 
 1. **Dual-Theme Token Parity & Layout Integrity**
    - Enforce dual-theme token parity across Charcoal Dark and Paper Light: flag any hardcoded dark-only Tailwind palette utilities (`slate-*`, `cyan-*`, `indigo-*`, `violet-*`, `emerald-*`, `amber-*`, `rose-*`), `prose-invert`, or hardcoded dark SVG hex/rgba colors in charts.
    - Verify crisp text/surface contrast, legible chart axes/gridlines/labels/tooltips, hairline borders, and sentence-case hierarchy matching neighboring `rounded-[20px]` panes.
-   - Reuse `frontend/src/components/ui/` primitives (`ThemeToggle`, `Tooltip`, `ConfirmModal`, `CopyButton`) and `lucide-react` icons instead of creating inconsistent ad-hoc variants.
+   - Reuse `frontend/src/components/ui/` primitives (`SectionModal`, `SidepanelSectionButton`, `ThemeToggle`, `Tooltip`, `ConfirmModal`, `CopyButton`) and `lucide-react` icons instead of creating inconsistent ad-hoc variants.
    - Ensure no text clipping, overlapping elements, z-index collisions, or broken scroll containers inside `WorkbenchShell`'s `h-screen overflow-hidden` layout.
    - Verify complete interactive states on touched flows (`loading`, `empty`, `error`, `disabled`, `streaming`) and zero runtime console errors, uncaught `pageerror` events, or unexpected `5xx` responses.
 
@@ -46,7 +47,7 @@ Use this rubric during `ui-ux-reviewer` reviews to evaluate touched `frontend/` 
 
 3. **Baseline-First Collapsible Disclosure**
    - Enforce `AGENTS.md` Baseline-First & Opt-In Configurability at the UI layer: default Workbench views must stay calm, uncluttered, and runnable on clean baseline defaults.
-   - Keep `ArenaControls` compact in a single row and `LatencyBreakdown` collapsed by default so primary reading and comparison answers stay front and center.
+   - Keep `ArenaControls` compact in a single row and keep sidepanel sections (`Documents`, `Indexed strategies`, `Document structure`, `HITL`, `Document instructions`, `Judge Verdict`, `Latency`, `Retrieved Chunks`) as compact summary buttons opening elevated `SectionModal` popups so primary reading and comparison answers stay front and center.
    - Advanced RAG, ingestion, retrieval, prompting, and multimodal controls belong behind explicit opt-in toggles, collapsible sections, or drawers (such as `PipelineConfigDrawer`).
    - Active non-baseline overrides must display clear active-override badges or concise summaries alongside an obvious reset-to-baseline path.
 

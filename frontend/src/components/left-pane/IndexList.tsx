@@ -2,7 +2,6 @@ import {
   AlertCircle,
   Check,
   CheckCircle2,
-  Layers,
   Loader2,
   Pencil,
   Plus,
@@ -10,14 +9,12 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
-import { apiClient } from "../../api/client";
+import { useEffect, useState } from "react";
 import type {
   ChunkingConfig,
   ConfigPreset,
   DocumentSummary,
   EmbeddingProvider,
-  IndexJobStatus,
   SessionRole,
 } from "../../api/types";
 import { formatStrategyType, getIndexDisplayName } from "../../utils/format";
@@ -28,7 +25,6 @@ import { StrategyForm, type EmbeddingProviderAvailability } from "./StrategyForm
 
 interface IndexListProps {
   document: DocumentSummary;
-  onIndexUpdated: (updated: IndexJobStatus) => void;
   onAddStrategy: (config: ChunkingConfig, name: string | null) => Promise<void>;
   onRenameIndex?: (indexId: string, name: string | null) => Promise<boolean>;
   addingStrategy: boolean;
@@ -122,7 +118,6 @@ function formatIndexError(
 
 export function IndexList({
   document,
-  onIndexUpdated,
   onAddStrategy,
   onRenameIndex,
   addingStrategy,
@@ -139,54 +134,6 @@ export function IndexList({
   const [editingIndexId, setEditingIndexId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState("");
   const [savingRenameId, setSavingRenameId] = useState<string | null>(null);
-  const onIndexUpdatedRef = useRef(onIndexUpdated);
-  onIndexUpdatedRef.current = onIndexUpdated;
-
-  const activeJobIdsKey = document.indexes
-    .filter((idx) => idx.status === "pending" || idx.status === "running")
-    .map((idx) => idx.id)
-    .sort()
-    .join(",");
-
-  useEffect(() => {
-    if (!activeJobIdsKey) {
-      return;
-    }
-    const activeIds = activeJobIdsKey.split(",");
-    let cancelled = false;
-    let timerId: number | undefined;
-
-    const pollOnce = async () => {
-      await Promise.all(
-        activeIds.map(async (id) => {
-          try {
-            const latest = await apiClient.getIndexStatus(id);
-            if (!cancelled) {
-              onIndexUpdatedRef.current(latest);
-            }
-          } catch {
-            // keep polling silently on transient blips
-          }
-        })
-      );
-      if (!cancelled) {
-        timerId = window.setTimeout(() => {
-          void pollOnce();
-        }, 2000);
-      }
-    };
-
-    timerId = window.setTimeout(() => {
-      void pollOnce();
-    }, 2000);
-
-    return () => {
-      cancelled = true;
-      if (timerId !== undefined) {
-        window.clearTimeout(timerId);
-      }
-    };
-  }, [activeJobIdsKey]);
 
   useEffect(() => {
     setShowAddForm(false);
@@ -210,38 +157,27 @@ export function IndexList({
   }
 
   return (
-    <div className="space-y-2">
-      <div className="flex items-center justify-between px-0.5">
-        <h3 className="flex items-center gap-1.5 text-[13px] font-medium text-[var(--text-secondary)]">
-          <Layers className="h-3.5 w-3.5 text-[var(--text-muted)]" />
-          <span>Indexed strategies</span>
-          <span className="rounded-full bg-[var(--bg-surface-elevated)] px-1.5 py-0.5 font-mono text-[11px] font-medium tabular-nums text-[var(--text-muted)]">
-            {document.indexes.length}
-          </span>
-        </h3>
-        {!document.is_demo && !document.profiler_thread_id && (
-          <Tooltip
-            align="right"
-            position="bottom"
-            focusable={false}
-            content={showAddForm ? "Close add strategy form" : "Add chunking strategy"}
+    <div className="space-y-3">
+      {!document.is_demo && !document.profiler_thread_id && (
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-xs text-[var(--text-muted)]">
+            Compare multiple chunking configs on this document.
+          </p>
+          <button
+            type="button"
+            onClick={() => setShowAddForm((prev) => !prev)}
+            aria-expanded={showAddForm}
+            className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-[var(--accent-soft)] px-3 py-1.5 text-xs font-medium text-[var(--accent-primary)] transition hover:opacity-85"
           >
-            <button
-              type="button"
-              onClick={() => setShowAddForm((prev) => !prev)}
-              aria-label={showAddForm ? "Close add strategy form" : "Add chunking strategy"}
-              aria-expanded={showAddForm}
-              className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full bg-[var(--accent-soft)] text-[var(--accent-primary)] transition hover:opacity-85"
-            >
-              <Plus
-                className={`h-3.5 w-3.5 transition-transform duration-200 ${
-                  showAddForm ? "rotate-45" : ""
-                }`}
-              />
-            </button>
-          </Tooltip>
-        )}
-      </div>
+            <Plus
+              className={`h-3.5 w-3.5 transition-transform duration-200 ${
+                showAddForm ? "rotate-45" : ""
+              }`}
+            />
+            <span>{showAddForm ? "Close form" : "Add strategy"}</span>
+          </button>
+        </div>
+      )}
 
       {showAddForm && (
         <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3">

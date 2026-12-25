@@ -1,4 +1,3 @@
-import { X } from "lucide-react";
 import { useEffect, useState } from "react";
 import type {
   ChunkingConfig,
@@ -69,11 +68,12 @@ export function HitlApprovalCard({
   }, [document.id]);
 
   return (
-    <div className="space-y-2.5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--status-warning-soft)] p-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="text-[13px] font-medium text-[var(--status-warning)]">
-          Human-in-the-loop approval
-        </div>
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[var(--status-warning-soft)] px-3 py-2.5">
+        <p className="min-w-0 flex-1 text-xs leading-relaxed text-[var(--text-secondary)]">
+          Review or customize the Profiler Agent&apos;s chunking and embedding settings before
+          starting background indexing.
+        </p>
         <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
@@ -112,47 +112,30 @@ export function HitlApprovalCard({
                 : `Switch to ${formatStrategyLabel(recommendation.alternative_config.strategy)}`}
             </button>
           )}
-          {onCancel && (
-            <button
-              type="button"
-              disabled={approving || dismissing}
-              onClick={onCancel}
-              aria-label="Cancel Profiler approval"
-              title="Cancel Profiler approval"
-              className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-full bg-[var(--bg-pane)] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-50"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          )}
         </div>
       </div>
-      <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
-        Review or customize the Profiler Agent&apos;s chunking and embedding settings before
-        starting background indexing.
-      </p>
-      <div className="rounded-xl bg-[var(--bg-pane)] p-2.5">
-        <StrategyForm
-          key={`${document.id}-${recommendation ? "hydrated" : "fallback"}-${useCleanBaseline ? "baseline" : "rec"}`}
-          initialConfig={
-            useCleanBaseline
-              ? CLEAN_BASELINE_CHUNKING_CONFIG
-              : ((useAlternativeConfig && recommendation?.alternative_config
-                  ? recommendation.alternative_config
-                  : recommendation?.recommended_config) ?? CLEAN_BASELINE_CHUNKING_CONFIG)
-          }
-          submitLabel="Approve & Index"
-          submitting={approving}
-          cancelling={dismissing}
-          hasCleanedText={document.has_cleaned_text ?? false}
-          figureCount={document.figure_count ?? document.features?.figure_count ?? 0}
-          providerAvailability={providerAvailability}
-          presets={presets}
-          authRole={authRole}
-          onPresetsChanged={onPresetsChanged}
-          onSubmit={onApprove}
-          onCancel={onCancel}
-        />
-      </div>
+
+      <StrategyForm
+        key={`${document.id}-${recommendation ? "hydrated" : "fallback"}-${useCleanBaseline ? "baseline" : "rec"}`}
+        initialConfig={
+          useCleanBaseline
+            ? CLEAN_BASELINE_CHUNKING_CONFIG
+            : ((useAlternativeConfig && recommendation?.alternative_config
+                ? recommendation.alternative_config
+                : recommendation?.recommended_config) ?? CLEAN_BASELINE_CHUNKING_CONFIG)
+        }
+        submitLabel="Approve & Index"
+        submitting={approving}
+        cancelling={dismissing}
+        hasCleanedText={document.has_cleaned_text ?? false}
+        figureCount={document.figure_count ?? document.features?.figure_count ?? 0}
+        providerAvailability={providerAvailability}
+        presets={presets}
+        authRole={authRole}
+        onPresetsChanged={onPresetsChanged}
+        onSubmit={onApprove}
+        onCancel={onCancel}
+      />
     </div>
   );
 }

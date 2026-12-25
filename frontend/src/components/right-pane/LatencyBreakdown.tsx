@@ -1,5 +1,3 @@
-import { ChevronDown, Gauge } from "lucide-react";
-import { useState } from "react";
 import type { ArenaRunRead, RetrievalTelemetry } from "../../api/types";
 import { formatDurationMs } from "../../utils/format";
 import { formatRerankerModelShort, formatRetrievalModeShort } from "../../utils/pipelineConfig";
@@ -81,6 +79,36 @@ function formatSpeedBadge(
   };
 }
 
+export function getLatencySummaryMeta(run: ArenaRunRead): {
+  summaryText: string;
+  badgeText: string;
+  badgeClasses: string;
+} {
+  const retA = run.retrieval_a.telemetry;
+  const retB = run.retrieval_b?.telemetry ?? null;
+  const failedA = Boolean(run.metrics_a.error) && !run.response_a.trim();
+  const failedB = Boolean(run.metrics_b.error) && !run.response_b.trim();
+  const genSummaryA = failedA
+    ? "fail"
+    : run.metrics_a.total_ms !== null && run.metrics_a.total_ms > 0
+      ? formatDurationMs(run.metrics_a.total_ms)
+      : "—";
+  const genSummaryB = failedB
+    ? "fail"
+    : run.metrics_b.total_ms !== null && run.metrics_b.total_ms > 0
+      ? formatDurationMs(run.metrics_b.total_ms)
+      : "—";
+  const retrievalSummary = retB
+    ? `Ret ${formatDurationMs(retA.total_ms)}/${formatDurationMs(retB.total_ms)}`
+    : `Retrieval ${formatDurationMs(retA.total_ms)}`;
+  const badge = formatSpeedBadge(run.metrics_a.total_ms, run.metrics_b.total_ms, failedA, failedB);
+  return {
+    summaryText: `${retrievalSummary} · A ${genSummaryA} vs B ${genSummaryB}`,
+    badgeText: badge.text,
+    badgeClasses: badge.classes,
+  };
+}
+
 function RetrievalWaterfallRow({
   heading,
   headingAccent = "text-[var(--text-secondary)]",
@@ -111,7 +139,7 @@ function RetrievalWaterfallRow({
   const rerankPct = showRerankStage ? (telemetry.rerank_ms / stageSum) * 100 : 0;
 
   return (
-    <div className="space-y-1.5">
+    <div className="space-y-2">
       <div className="flex items-center justify-between gap-2 text-xs">
         <span className={`truncate font-medium ${headingAccent}`}>{heading}</span>
         <span className="shrink-0 font-mono tabular-nums text-[var(--side-a)]">
@@ -119,7 +147,7 @@ function RetrievalWaterfallRow({
         </span>
       </div>
 
-      <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--bg-surface-elevated)]">
+      <div className="h-2.5 w-full overflow-hidden rounded-full bg-[var(--bg-surface-elevated)]">
         <div className="flex h-full overflow-hidden rounded-full" style={{ width: `${barScalePct}%` }}>
           {telemetry.embed_ms > 0 && (
             <div
@@ -146,14 +174,14 @@ function RetrievalWaterfallRow({
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[var(--text-muted)]">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--text-muted)]">
         <Tooltip
           align="left"
           position="top"
           content="Time spent turning your question into a searchable format (faster when cached)."
         >
           <span className="inline-flex cursor-help items-center gap-1 hover:text-[var(--text-primary)]">
-            <span className="h-1.5 w-1.5 rounded-full bg-[var(--side-a)]" />
+            <span className="h-2 w-2 rounded-full bg-[var(--side-a)]" />
             Embed{" "}
             <span className="font-mono tabular-nums">{formatDurationMs(telemetry.embed_ms)}</span>
           </span>
@@ -164,7 +192,7 @@ function RetrievalWaterfallRow({
           content="Time spent searching your document by both meaning and exact keywords, then combining the results."
         >
           <span className="inline-flex cursor-help items-center gap-1 hover:text-[var(--text-primary)]">
-            <span className="h-1.5 w-1.5 rounded-full bg-[var(--side-b)]" />
+            <span className="h-2 w-2 rounded-full bg-[var(--side-b)]" />
             RRF{" "}
             <span className="font-mono tabular-nums">
               {formatDurationMs(telemetry.db_search_ms)}
@@ -192,13 +220,13 @@ function RetrievalWaterfallRow({
               .join(" ")}
           >
             <span className="inline-flex cursor-help items-center gap-1 hover:text-[var(--text-primary)]">
-              <span className="h-1.5 w-1.5 rounded-full bg-[var(--status-warning)]" />
+              <span className="h-2 w-2 rounded-full bg-[var(--status-warning)]" />
               Rerank{" "}
               <span className="font-mono tabular-nums">
                 {formatDurationMs(telemetry.rerank_ms)}
               </span>
               {telemetry.reranker_model && (
-                <span className="rounded bg-[var(--status-warning-soft)] px-1 py-0.5 text-[10px] font-medium text-[var(--status-warning)]">
+                <span className="rounded bg-[var(--status-warning-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--status-warning)]">
                   {formatRerankerModelShort(telemetry.reranker_model, telemetry.llm_reranker_model)}
                 </span>
               )}
@@ -230,7 +258,7 @@ function RetrievalWaterfallRow({
         position="top"
         content="How matches were narrowed down: meaning matches + keyword matches → unique combined results → final passages sent to the AI."
       >
-        <div className="cursor-help text-[11px] text-[var(--text-muted)]">
+        <div className="cursor-help text-xs text-[var(--text-muted)]">
           {formatRetrievalModeShort(telemetry.retrieval_mode ?? "hybrid_rrf")} · Dense{" "}
           <span className="font-mono tabular-nums">{telemetry.dense_candidates}</span> · Sparse{" "}
           <span className="font-mono tabular-nums">{telemetry.sparse_candidates}</span> → Fused{" "}
@@ -289,11 +317,21 @@ function HeadToHeadLatencyRow({
   const shareA = total > 0 ? (safeA / total) * 100 : 0;
   const shareB = total > 0 ? (safeB / total) * 100 : 0;
 
-  const displayA = failedA && safeA === 0 ? "Failed" : valA !== null && valA > 0 ? formatDurationMs(valA) : "—";
-  const displayB = failedB && safeB === 0 ? "Failed" : valB !== null && valB > 0 ? formatDurationMs(valB) : "—";
+  const displayA =
+    failedA && safeA === 0
+      ? "Failed"
+      : valA !== null && valA > 0
+        ? formatDurationMs(valA)
+        : "—";
+  const displayB =
+    failedB && safeB === 0
+      ? "Failed"
+      : valB !== null && valB > 0
+        ? formatDurationMs(valB)
+        : "—";
 
   return (
-    <div className="space-y-1.5 py-2 first:pt-0 last:pb-0">
+    <div className="space-y-1.5 py-2.5 first:pt-0 last:pb-0">
       <div className="flex items-center justify-between gap-2 text-xs">
         <Tooltip align="left" position="top" content={tooltip}>
           <span className="cursor-help font-medium text-[var(--text-primary)] transition-colors hover:text-[var(--accent-primary)]">
@@ -332,7 +370,7 @@ function HeadToHeadLatencyRow({
         </span>
       </div>
 
-      <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-surface-elevated)]">
+      <div className="flex h-2 w-full overflow-hidden rounded-full bg-[var(--bg-surface-elevated)]">
         {total > 0 && (
           <>
             <div
@@ -342,7 +380,7 @@ function HeadToHeadLatencyRow({
               style={{ width: `${shareA}%` }}
             />
             {safeA > 0 && safeB > 0 && (
-              <div className="h-full w-px shrink-0 bg-[var(--bg-surface)]" />
+              <div className="h-full w-px shrink-0 bg-[var(--bg-pane)]" />
             )}
             <div
               className={`h-full bg-[var(--side-b)] transition-all duration-300 ${
@@ -362,121 +400,80 @@ export function LatencyBreakdown({
   strategyNameA,
   strategyNameB,
 }: LatencyBreakdownProps) {
-  const [expanded, setExpanded] = useState(false);
   const hasDualRetrieval = run.retrieval_b !== null;
   const retA = run.retrieval_a.telemetry;
   const retB = run.retrieval_b?.telemetry ?? null;
-  const maxRetrievalMs = retB ? Math.max(1, retA.total_ms, retB.total_ms) : Math.max(1, retA.total_ms);
+  const maxRetrievalMs = retB
+    ? Math.max(1, retA.total_ms, retB.total_ms)
+    : Math.max(1, retA.total_ms);
   const retrievalSpeedBadge = retB ? formatSpeedBadge(retA.total_ms, retB.total_ms) : null;
 
-  const genSummaryA =
-    run.metrics_a.error && !run.response_a.trim()
-      ? "fail"
-      : run.metrics_a.total_ms !== null && run.metrics_a.total_ms > 0
-        ? formatDurationMs(run.metrics_a.total_ms)
-        : "—";
-  const genSummaryB =
-    run.metrics_b.error && !run.response_b.trim()
-      ? "fail"
-      : run.metrics_b.total_ms !== null && run.metrics_b.total_ms > 0
-        ? formatDurationMs(run.metrics_b.total_ms)
-        : "—";
-  const retrievalSummary = retB
-    ? `Ret ${formatDurationMs(retA.total_ms)}/${formatDurationMs(retB.total_ms)}`
-    : `Retrieval ${formatDurationMs(retA.total_ms)}`;
-  const summaryText = `${retrievalSummary} · A ${genSummaryA} vs B ${genSummaryB}`;
-
   return (
-    <div className="rounded-xl bg-[var(--bg-surface)] p-3.5">
-      <button
-        type="button"
-        aria-expanded={expanded}
-        onClick={() => setExpanded((prev) => !prev)}
-        className="flex w-full items-center gap-2 text-left transition hover:text-[var(--text-primary)]"
-      >
-        <div className="flex shrink-0 items-center gap-1.5 text-[13px] font-medium text-[var(--text-secondary)]">
-          <Gauge className="h-3.5 w-3.5 shrink-0 text-[var(--side-a)]" />
-          <span>Latency</span>
-        </div>
-        <span
-          title={summaryText}
-          className="ml-auto min-w-0 truncate font-mono text-[11px] tabular-nums text-[var(--text-muted)]"
-        >
-          {summaryText}
-        </span>
-        <ChevronDown
-          className={`h-3.5 w-3.5 shrink-0 text-[var(--text-muted)] transition-transform duration-200 ${
-            expanded ? "rotate-180" : ""
-          }`}
-        />
-      </button>
-
-      {expanded && (
-        <div className="mt-3 space-y-3 border-t border-[var(--border-subtle)] pt-3">
-          {hasDualRetrieval && retB ? (
-            <div className="space-y-3">
-              <div className="flex items-center justify-between gap-2 text-xs">
-                <span className="font-medium text-[var(--text-secondary)]">
-                  Retrieval Waterfall (A vs B)
+    <div className="space-y-4">
+      <div className="rounded-2xl bg-[var(--bg-surface)] p-4">
+        {hasDualRetrieval && retB ? (
+          <div className="space-y-3.5">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="font-medium text-[var(--text-secondary)]">
+                Retrieval Waterfall (A vs B)
+              </span>
+              {retrievalSpeedBadge && (
+                <span
+                  className={`rounded-md px-1.5 py-0.5 font-mono text-[11px] font-medium tabular-nums ${retrievalSpeedBadge.classes}`}
+                >
+                  {retrievalSpeedBadge.text}
                 </span>
-                {retrievalSpeedBadge && (
-                  <span
-                    className={`rounded-md px-1.5 py-0.5 font-mono text-[11px] font-medium tabular-nums ${retrievalSpeedBadge.classes}`}
-                  >
-                    {retrievalSpeedBadge.text}
-                  </span>
-                )}
-              </div>
-              <RetrievalWaterfallRow
-                heading={`A · ${strategyNameA ?? retA.strategy}`}
-                headingAccent="text-[var(--side-a)]"
-                telemetry={retA}
-                maxTotalMs={maxRetrievalMs}
-              />
-              <div className="border-t border-[var(--border-subtle)] pt-2.5">
-                <RetrievalWaterfallRow
-                  heading={`B · ${strategyNameB ?? retB.strategy}`}
-                  headingAccent="text-[var(--side-b)]"
-                  telemetry={retB}
-                  maxTotalMs={maxRetrievalMs}
-                />
-              </div>
+              )}
             </div>
-          ) : (
             <RetrievalWaterfallRow
-              heading={`Shared Retrieval · ${strategyNameA ?? (retA.strategy || "index")}`}
+              heading={`A · ${strategyNameA ?? retA.strategy}`}
+              headingAccent="text-[var(--side-a)]"
               telemetry={retA}
               maxTotalMs={maxRetrievalMs}
             />
-          )}
-
-          <div className="space-y-2 border-t border-[var(--border-subtle)] pt-3">
-            <div className="text-xs font-medium text-[var(--text-secondary)]">
-              Generation Timing
-            </div>
-
-            <div className="divide-y divide-[var(--border-subtle)]">
-              <HeadToHeadLatencyRow
-                label="TTFT"
-                tooltip="Time to first word — how long until the answer starts appearing on screen."
-                valA={run.metrics_a.ttft_ms}
-                valB={run.metrics_b.ttft_ms}
-                failedA={Boolean(run.metrics_a.error)}
-                failedB={Boolean(run.metrics_b.error)}
-              />
-
-              <HeadToHeadLatencyRow
-                label="Total Generation"
-                tooltip="Total time from starting the answer until the last word finishes (or it fails)."
-                valA={run.metrics_a.total_ms}
-                valB={run.metrics_b.total_ms}
-                failedA={Boolean(run.metrics_a.error) && !run.response_a.trim()}
-                failedB={Boolean(run.metrics_b.error) && !run.response_b.trim()}
+            <div className="border-t border-[var(--border-subtle)] pt-3">
+              <RetrievalWaterfallRow
+                heading={`B · ${strategyNameB ?? retB.strategy}`}
+                headingAccent="text-[var(--side-b)]"
+                telemetry={retB}
+                maxTotalMs={maxRetrievalMs}
               />
             </div>
           </div>
+        ) : (
+          <RetrievalWaterfallRow
+            heading={`Shared Retrieval · ${strategyNameA ?? (retA.strategy || "index")}`}
+            telemetry={retA}
+            maxTotalMs={maxRetrievalMs}
+          />
+        )}
+      </div>
+
+      <div className="space-y-2 rounded-2xl bg-[var(--bg-surface)] p-4">
+        <div className="text-xs font-medium text-[var(--text-secondary)]">
+          Generation Timing
         </div>
-      )}
+
+        <div className="divide-y divide-[var(--border-subtle)]">
+          <HeadToHeadLatencyRow
+            label="TTFT"
+            tooltip="Time to first word — how long until the answer starts appearing on screen."
+            valA={run.metrics_a.ttft_ms}
+            valB={run.metrics_b.ttft_ms}
+            failedA={Boolean(run.metrics_a.error)}
+            failedB={Boolean(run.metrics_b.error)}
+          />
+
+          <HeadToHeadLatencyRow
+            label="Total Generation"
+            tooltip="Total time from starting the answer until the last word finishes (or it fails)."
+            valA={run.metrics_a.total_ms}
+            valB={run.metrics_b.total_ms}
+            failedA={Boolean(run.metrics_a.error) && !run.response_a.trim()}
+            failedB={Boolean(run.metrics_b.error) && !run.response_b.trim()}
+          />
+        </div>
+      </div>
     </div>
   );
 }

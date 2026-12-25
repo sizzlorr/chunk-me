@@ -17,7 +17,8 @@ A read-only UI/UX Architecture audit across `frontend/src/` surfaced 6 concrete 
 1. **Dual Theme (Charcoal Dark + Paper Light Toggle):** Ship both NotebookLM-inspired **Charcoal Dark** (`#131314` / `#1E1F20`) and **Paper Light** (`#F0F4F9` / `#FFFFFF`), defaulting to system `prefers-color-scheme` and persisting explicit choices in `localStorage`.
 2. **Full-App Scope:** Redesign the entire frontend — 3-pane Workbench (`WorkbenchShell`, `Header`, `LeftPane`, `CenterArenaPane`, `RightTelemetryPane`, `presets`), `LoginGate`, and `/results` benchmark report pages & SVG charts — plus sync `.agents/skills/review/references/ui-ux-rubric.md`.
 3. **Floating Rounded Panes:** Adopt NotebookLM-style floating `rounded-[20px]` panes on a subtle canvas with compact `8px` gutters on desktop (`lg+`), collapsing cleanly into slide-over sheets on narrow/mobile viewports.
-4. **Compact Arena & Telemetry Defaults:** Collapse `ArenaControls` from 3 stacked rows into a single clickable setup summary bar (~44px) that opens `PipelineConfigDrawer`, and default `LatencyBreakdown` in `RightTelemetryPane` to collapsed with a 1-line timing summary so Judge Verdict and Citations sit above the fold.
+4. **Compact Arena & Telemetry Defaults:** Collapse `ArenaControls` from 3 stacked rows into a single clickable setup summary bar (~44px) that opens `PipelineConfigDrawer`.
+5. **Sidepanel Spoiler-to-Button Popup Model:** Hide `Documents` and `Indexed strategies` alongside all other sidepanel sections (`Document structure / Profiler`, `Human-in-the-loop approval`, `Document instructions`, `Judge Verdict`, `Latency`, `Retrieved Chunks`) as compact collapsed-by-default summary **Buttons** (`SidepanelSectionButton`) rather than inline expandable spoilers; clicking any sidepanel section button opens an elevated centered **Popup Modal** (`SectionModal`) displaying the full section content. Clicking an inline `[n]` citation in the Arena auto-opens the `Retrieved Chunks` popup scrolled to that chunk.
 
 Zero backend API changes, zero database/Alembic migrations, zero new npm or Python dependencies, and full preservation of `AGENTS.md` Baseline-First & Opt-In Configurability invariants.
 
@@ -93,6 +94,7 @@ chunk_me/
             ├── ui/
             │   ├── ConfirmModal.tsx                          # Elevated tonal modal surface & calm primary/danger buttons
             │   ├── CopyButton.tsx                            # Tokenized ghost icon button
+            │   ├── SectionModal.tsx                          # SidepanelSectionButton & elevated SectionModal popup primitives
             │   ├── ThemeToggle.tsx                           # Compact System / Light / Dark switcher primitive
             │   └── Tooltip.tsx                               # Elevated tonal tooltip surface
             ├── left-pane/
@@ -160,7 +162,7 @@ chunk_me/
 2. **Workstream 2 — Floating Shell, Minimal Header & Calm Left Sources Pane**
    - Slim `Header.tsx` into a borderless `48px` bar sitting directly on `--bg-canvas`: drop the tagline pill, add `ThemeToggle`, and convert `Results`, role chip, admin usage telemetry (monochrome text + subtle semantic dot), and `Sign out` to quiet ghost actions.
    - Convert `WorkbenchShell.tsx` to NotebookLM-style floating `rounded-[20px]` panes (`bg-[var(--bg-pane)] p-2 gap-2`) with calibrated desktop widths (`276–320px` at `lg/xl`, `340px` at `2xl`) to preserve generous Side A/B reading width on `1024×768` and `1440×900`; preserve smooth collapse toggles and mobile backdrop sheets.
-   - Restyle `LeftPane.tsx` and child components: borderless tonal document rows with soft active selection (`DocumentSelector.tsx`), flattened `ProfilerCard.tsx` and `IndexList.tsx` separated by hairline dividers, calm `HitlApprovalCard.tsx` and `DocumentInstructionsCard.tsx`, and a collapsible `"Optional Enhancements (off in baseline)"` disclosure in `StrategyForm.tsx` / `PreprocessingFields.tsx` (auto-expanded when any enhancement is enabled or recommended by the Profiler).
+   - Restyle `LeftPane.tsx` and child components into compact `SidepanelSectionButton` popup triggers opening `SectionModal` (`Documents`, `Human-in-the-loop approval`, `Document structure`, `Indexed strategies`, `Document instructions`). Lift active-index polling into `LeftPane.tsx` so background progress updates live on the `Indexed strategies` button badge while closed. Inside popups, render borderless tonal document rows (`DocumentSelector.tsx`), full `ProfilerCard.tsx` grid & reasoning, calm `HitlApprovalCard.tsx` and `DocumentInstructionsCard.tsx`, and a collapsible `"Optional Enhancements (off in baseline)"` disclosure in `StrategyForm.tsx` / `PreprocessingFields.tsx` (auto-expanded when any enhancement is enabled or recommended by the Profiler).
 
 3. **Workstream 3 — Compact Arena Bar, Readable Answer Feed, Drawers & Floating Gemini Composer**
    - Collapse `ArenaControls.tsx` from 3 stacked rows into a single `~44px` bar: left clickable **Setup Summary Pill** (`Mode · Model/Strategy summary` + active customization count) that opens `PipelineConfigDrawer`; right quiet `Doc Rules`, `Batch`, and `Clear` controls.
@@ -171,9 +173,9 @@ chunk_me/
 
 4. **Workstream 4 — Right Telemetry Studio & Dual-Theme Vector Map**
    - Unify `RightTelemetryPane.tsx` tab styling around a single active accent token (`--accent-soft` + `--accent-primary`) across `Inspector`, `Vector Map`, and `Benchmarks`.
-   - Keep `EvalVerdictCard.tsx` open by default with flattened borderless metric rows and `--side-a` / `--side-b` comparison bars.
-   - Default `LatencyBreakdown.tsx` to **collapsed** with a single-line scannable summary (`Retrieval 142ms · A 1.8s vs B 2.4s`), expanding to the full waterfall on click.
-   - Flatten `ChunksInspector.tsx`, `FigurePreview.tsx`, and `SessionBenchmarks.tsx` with hairline separators instead of nested boxed cards while preserving auto-expand/scroll on citation click and clear near-miss cutoff framing.
+   - Transform all 3 `Inspector` sections (`Judge Verdict`, `Latency`, `Retrieved Chunks`) in `RightTelemetryPane.tsx` into compact `SidepanelSectionButton` triggers opening `SectionModal` popups (`EvalVerdictCard.tsx`, `LatencyBreakdown.tsx`, `ChunksInspector.tsx`) with live summary badges and 1-line metrics previews (`Retrieval 142ms · A 1.8s vs B 2.4s`).
+   - Clicking an inline `[n]` citation auto-switches to `Inspector` and opens the `Retrieved Chunks` popup scrolled to and highlighting `[n]`.
+   - Flatten `EvalVerdictCard.tsx`, `LatencyBreakdown.tsx`, `ChunksInspector.tsx`, `FigurePreview.tsx`, and `SessionBenchmarks.tsx` with hairline separators instead of nested boxed cards while preserving near-miss cutoff framing.
    - Replace hardcoded dark SVG fills/strokes across `VectorMap.tsx`, `VectorScatterPlot.tsx`, `VectorPointDetailCard.tsx`, and `VectorMapFullscreenModal.tsx` with semantic CSS variables so PCA scatter plots remain crisp in both Charcoal Dark and Paper Light themes.
 
 5. **Workstream 5 — `LoginGate`, `/results` Benchmark Reports, SVG Charts & Rubric Sync**
@@ -192,5 +194,5 @@ chunk_me/
    - Zero uncaught `pageerror`, `console.error`, or CSP violation warnings (verifying no inline script errors).
    - Theme toggle switches cleanly, persists across reload, and degrades safely when `localStorage` throws.
    - `VectorScatterPlot` and all 7 `/results` SVG charts render legible axes, gridlines, labels, tooltips, and series contrast in both themes.
-   - Single-row `ArenaControls` opens `PipelineConfigDrawer`, `LatencyBreakdown` defaults collapsed with a 1-line summary, and Baseline-First opt-in controls (`Clean Baseline`, `StrategyForm` enhancements, `Doc Rules`) remain clearly labeled and reachable.
+   - Single-row `ArenaControls` opens `PipelineConfigDrawer`, all `LeftPane` (`Documents`, `HITL`, `Document structure`, `Indexed strategies`, `Document instructions`) and `RightTelemetryPane` Inspector (`Judge Verdict`, `Latency`, `Retrieved Chunks`) sections render as compact buttons opening `SectionModal` popups (with inline citation clicks auto-opening `Retrieved Chunks`), and Baseline-First opt-in controls (`Clean Baseline`, `StrategyForm` enhancements, `Doc Rules`) remain clearly labeled and reachable.
 4. Append Milestone 23 entry to `docs/DEV_LOG.md` and mark Milestone 23 `Done` in `docs/PLAN.md`.

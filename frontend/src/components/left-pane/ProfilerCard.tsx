@@ -1,5 +1,4 @@
-import { AlertTriangle, Bot, ChevronDown, Sparkles } from "lucide-react";
-import { useEffect, useState } from "react";
+import { AlertTriangle, Sparkles } from "lucide-react";
 import type {
   ConfidenceTier,
   DocumentFeatures,
@@ -22,12 +21,19 @@ function formatCodePercentage(ratio: number): string {
   return pct === 0 ? "<1%" : `${pct}%`;
 }
 
-interface ProfilerCardProps {
-  features: DocumentFeatures;
-  recommendation?: ProfilerRecommendation | null;
+export function formatProfilerCompactSummary(features: DocumentFeatures): string {
+  const figureCount = features.figure_count ?? 0;
+  return [
+    features.detected_format.toUpperCase(),
+    `${features.page_count}p`,
+    `${formatCompactTokens(features.token_count)} tok`,
+    `${features.header_count} hdr`,
+    `${features.table_line_count} tbl`,
+    ...(figureCount > 0 ? [`${figureCount} fig`] : []),
+  ].join(" · ");
 }
 
-function resolveConfidenceTier(recommendation: ProfilerRecommendation): ConfidenceTier {
+export function resolveConfidenceTier(recommendation: ProfilerRecommendation): ConfidenceTier {
   if (recommendation.confidence_tier) {
     return recommendation.confidence_tier;
   }
@@ -40,7 +46,7 @@ function resolveConfidenceTier(recommendation: ProfilerRecommendation): Confiden
   return "low";
 }
 
-function tierBadgeClasses(tier: ConfidenceTier): string {
+export function tierBadgeClasses(tier: ConfidenceTier): string {
   switch (tier) {
     case "high":
       return "bg-[var(--status-success-soft)] text-[var(--status-success)]";
@@ -51,7 +57,7 @@ function tierBadgeClasses(tier: ConfidenceTier): string {
   }
 }
 
-function formatTierLabel(tier: ConfidenceTier): string {
+export function formatTierLabel(tier: ConfidenceTier): string {
   switch (tier) {
     case "high":
       return "High";
@@ -62,15 +68,12 @@ function formatTierLabel(tier: ConfidenceTier): string {
   }
 }
 
+interface ProfilerCardProps {
+  features: DocumentFeatures;
+  recommendation?: ProfilerRecommendation | null;
+}
+
 export function ProfilerCard({ features, recommendation }: ProfilerCardProps) {
-  const [expanded, setExpanded] = useState<boolean>(() => Boolean(recommendation));
-
-  useEffect(() => {
-    if (recommendation) {
-      setExpanded(true);
-    }
-  }, [recommendation]);
-
   const p95Tokens = features.paragraph_token_p95 ?? 0;
   const maxCodeTokens = features.max_code_block_tokens ?? 0;
   const lateCodeRatio = features.late_code_ratio ?? 0;
@@ -168,7 +171,6 @@ export function ProfilerCard({ features, recommendation }: ProfilerCardProps) {
     },
   ];
 
-  const heading = recommendation ? "Document structure & profiler" : "Document structure";
   const tier = recommendation ? resolveConfidenceTier(recommendation) : null;
   const confidencePct = recommendation ? Math.round(recommendation.confidence * 100) : 0;
   const calibrationFactors = recommendation?.calibration_factors ?? [];
@@ -187,120 +189,75 @@ export function ProfilerCard({ features, recommendation }: ProfilerCardProps) {
         .join(" ")
     : "";
 
-  const compactSummaryParts = [
-    features.detected_format.toUpperCase(),
-    `${features.page_count}p`,
-    `${formatCompactTokens(features.token_count)} tok`,
-    `${features.header_count} hdr`,
-    `${features.table_line_count} tbl`,
-    ...(figureCount > 0 ? [`${figureCount} fig`] : []),
-  ];
-
   return (
-    <div className="space-y-2.5 rounded-2xl bg-[var(--bg-surface)] p-3">
-      <div className="flex items-center justify-between gap-2">
-        <button
-          type="button"
-          onClick={() => setExpanded((prev) => !prev)}
-          aria-expanded={expanded}
-          className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left text-[13px] font-medium text-[var(--text-secondary)] transition hover:text-[var(--text-primary)]"
-        >
-          <Bot className="h-4 w-4 shrink-0 text-[var(--side-b)]" />
-          <span className="truncate" title={heading}>
-            {heading}
-          </span>
-          <ChevronDown
-            className={`h-3.5 w-3.5 shrink-0 text-[var(--text-muted)] transition-transform ${
-              expanded ? "rotate-180" : ""
-            }`}
-          />
-        </button>
-        {recommendation && tier && (
-          <Tooltip
-            align="right"
-            position="bottom"
-            className="shrink-0"
-            content={badgeTooltip}
-          >
-            <span
-              className={`inline-flex shrink-0 cursor-help items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium ${tierBadgeClasses(tier)}`}
+    <div className="space-y-4">
+      <div className="grid grid-cols-3 gap-x-4 gap-y-3.5 rounded-2xl bg-[var(--bg-surface)] p-4">
+        {stats.map((stat) => {
+          const tile = (
+            <div className={`w-full min-w-0 ${stat.tooltip ? "cursor-help" : ""}`}>
+              <div className="text-[11px] text-[var(--text-muted)]">{stat.label}</div>
+              <div
+                className={`mt-0.5 truncate text-sm font-medium text-[var(--text-primary)] ${
+                  stat.numeric ? "font-mono tabular-nums" : ""
+                }`}
+              >
+                {stat.value}
+              </div>
+            </div>
+          );
+
+          if (!stat.tooltip) {
+            return <div key={stat.label}>{tile}</div>;
+          }
+
+          return (
+            <Tooltip
+              key={stat.label}
+              align={stat.align}
+              position="top"
+              className="w-full"
+              content={stat.tooltip}
             >
-              <Sparkles className="h-3 w-3 shrink-0" />
-              <span>
-                {recommendation.used_fallback ? "Heuristic" : "AI"} · {formatTierLabel(tier)} (
-                <span className="font-mono tabular-nums">{confidencePct}%</span>)
-              </span>
-            </span>
-          </Tooltip>
-        )}
+              {tile}
+            </Tooltip>
+          );
+        })}
       </div>
 
-      {!expanded ? (
-        <div className="truncate font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
-          {compactSummaryParts.join(" · ")}
-        </div>
-      ) : (
-        <>
-          <div className="grid grid-cols-3 gap-x-3 gap-y-2.5 border-t border-[var(--border-subtle)] pt-2.5">
-            {stats.map((stat) => {
-              const tile = (
-                <div
-                  className={`w-full min-w-0 transition-colors ${
-                    stat.tooltip ? "cursor-help" : ""
-                  }`}
-                >
-                  <div className="text-[11px] text-[var(--text-muted)]">{stat.label}</div>
-                  <div
-                    className={`truncate text-xs font-medium text-[var(--text-primary)] ${
-                      stat.numeric ? "font-mono tabular-nums" : ""
-                    }`}
-                  >
-                    {stat.value}
-                  </div>
-                </div>
-              );
-
-              if (!stat.tooltip) {
-                return <div key={stat.label}>{tile}</div>;
-              }
-
-              return (
-                <Tooltip
-                  key={stat.label}
-                  align={stat.align}
-                  position="top"
-                  className="w-full"
-                  content={stat.tooltip}
-                >
-                  {tile}
-                </Tooltip>
-              );
-            })}
+      {recommendation && tier && (
+        <div className="space-y-2.5 text-xs leading-relaxed text-[var(--text-secondary)]">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-[13px] font-medium text-[var(--side-b)]">
+              Recommended: {recommendation.recommended_config.strategy.replace("_", "-")}
+            </div>
+            <Tooltip align="right" position="bottom" className="shrink-0" content={badgeTooltip}>
+              <span
+                className={`inline-flex shrink-0 cursor-help items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium ${tierBadgeClasses(tier)}`}
+              >
+                <Sparkles className="h-3 w-3 shrink-0" />
+                <span>
+                  {recommendation.used_fallback ? "Heuristic" : "AI"} · {formatTierLabel(tier)} (
+                  <span className="font-mono tabular-nums">{confidencePct}%</span>)
+                </span>
+              </span>
+            </Tooltip>
           </div>
+          <p>{recommendation.reasoning}</p>
 
-          {recommendation && (
-            <div className="space-y-2 border-t border-[var(--border-subtle)] pt-2.5 text-xs leading-relaxed text-[var(--text-secondary)]">
-              <div className="text-[12px] font-medium text-[var(--side-b)]">
-                Recommended: {recommendation.recommended_config.strategy.replace("_", "-")}
+          {riskWarnings.length > 0 && (
+            <div className="rounded-xl bg-[var(--status-warning-soft)] p-3 text-xs text-[var(--text-primary)]">
+              <div className="mb-1 flex items-center gap-1.5 font-medium text-[var(--status-warning)]">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                <span>Risk &amp; trade-offs</span>
               </div>
-              <p>{recommendation.reasoning}</p>
-
-              {riskWarnings.length > 0 && (
-                <div className="rounded-xl bg-[var(--status-warning-soft)] p-2.5 text-xs text-[var(--text-primary)]">
-                  <div className="mb-1 flex items-center gap-1.5 font-medium text-[var(--status-warning)]">
-                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                    <span>Risk &amp; trade-offs</span>
-                  </div>
-                  <ul className="list-disc space-y-1 pl-4 leading-snug text-[var(--text-secondary)]">
-                    {riskWarnings.map((warning) => (
-                      <li key={warning}>{warning}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
+              <ul className="list-disc space-y-1 pl-4 leading-snug text-[var(--text-secondary)]">
+                {riskWarnings.map((warning) => (
+                  <li key={warning}>{warning}</li>
+                ))}
+              </ul>
             </div>
           )}
-        </>
+        </div>
       )}
     </div>
   );
