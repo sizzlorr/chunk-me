@@ -2,7 +2,6 @@ import { BarChart3, KeyRound, Loader2 } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { ApiError, apiClient, saveStoredAuth, type StoredAuth } from "../api/client";
 import { ChunkMeMark } from "./ui/ChunkMeLogo";
-import { ThemeToggle } from "./ui/ThemeToggle";
 
 interface LoginGateProps {
   onAuthenticated: (auth: StoredAuth) => void;
@@ -45,11 +44,7 @@ export function LoginGate({ onAuthenticated, onOpenResults }: LoginGateProps) {
   }
 
   return (
-    <div className="relative flex min-h-screen items-center justify-center bg-[var(--bg-canvas)] px-4 py-10 text-[var(--text-primary)]">
-      <div className="absolute top-4 right-4 sm:top-5 sm:right-6">
-        <ThemeToggle />
-      </div>
-
+    <div className="flex min-h-screen items-center justify-center bg-[var(--bg-canvas)] px-4 py-10 text-[var(--text-primary)]">
       <div className="w-full max-w-md rounded-[24px] border border-[var(--border-subtle)] bg-[var(--bg-pane)] p-7 [box-shadow:var(--shadow-pane)]">
         <div className="chunkme-logo group mb-6 flex items-center gap-3">
           <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[var(--bg-surface-elevated)]">

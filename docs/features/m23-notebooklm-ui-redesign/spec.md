@@ -6,15 +6,15 @@
 - **Date:** 2026-12-25
 
 ## 1. Objective
-Transform **ChunkMe** from a dense, border-heavy dark slate interface into a calm, compact, highly readable **NotebookLM / Gemini-inspired** workbench supporting both **Charcoal Dark** and **Paper Light** themes, while preserving 100% of RAG inspection, comparison, benchmarking, and Baseline-First configuration capabilities.
+Transform **ChunkMe** from a dense, border-heavy dark slate interface into a calm, compact, highly readable **NotebookLM / Gemini-inspired** **Charcoal Dark** workbench, while preserving 100% of RAG inspection, comparison, benchmarking, and Baseline-First configuration capabilities.
 
 ## 2. Scope & Non-Goals
 - **In Scope:**
-  - Dual-theme CSS custom property system (`Charcoal Dark` + `Paper Light` + OS `prefers-color-scheme` default) persisted in `localStorage` via `chunkme_theme` and CSP-safe `initTheme()` in `frontend/src/main.tsx`.
+  - Single **Charcoal Dark** semantic CSS custom property system in `frontend/src/index.css` (Paper Light and `ThemeToggle` removed per user refinement).
   - Dedicated `.chunkme-prose` typography stylesheet and compact NotebookLM-style inline citation chips (replacing non-functional `prose prose-invert prose-sm` classes).
-  - Full-app redesign across `Header`, `WorkbenchShell` (floating `rounded-[20px]` panes with `8px` gutters on desktop), `LeftPane` + presets, `CenterArenaPane` (single-row ~44px `ArenaControls` bar + floating `rounded-3xl` composer + flattened run cards/stream columns), `RightTelemetryPane` (single active tab accent, `LatencyBreakdown` collapsed by default with 1-line summary, dual-theme `VectorScatterPlot`), `LoginGate`, and `/results` report pages + all 7 SVG charts.
-  - Shared UI primitives (`SectionModal`, `SidepanelSectionButton`, `ThemeToggle`, `Tooltip`, `ConfirmModal`, `CopyButton`) and `safeMarkdown` helpers migrated to semantic tokens.
-  - Sync `.agents/skills/review/references/ui-ux-rubric.md` with the dual-theme NotebookLM design system and dual-theme Playwright verification.
+  - Full-app redesign across `Header`, `WorkbenchShell` (floating `rounded-[20px]` sidepanels with `8px` gutters on desktop and an open borderless center Arena canvas), `LeftPane` + presets, `CenterArenaPane`, `RightTelemetryPane`, `LoginGate`, `/results` report pages + all 7 SVG charts, and animated isometric `ChunkMeLogo`.
+  - Shared UI primitives (`ChunkMeLogo`, `SectionModal`, `SidepanelSectionButton`, `Tooltip`, `ConfirmModal`, `CopyButton`) and `safeMarkdown` helpers using semantic tokens.
+  - Sync `.agents/skills/review/references/ui-ux-rubric.md` with the Charcoal Dark NotebookLM design system.
 - **Out of Scope / Non-Goals:**
   - Zero backend API, FastAPI middleware, or Pydantic schema changes.
   - Zero database schema or Alembic migration changes.

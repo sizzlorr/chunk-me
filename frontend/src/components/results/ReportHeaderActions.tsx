@@ -16,7 +16,6 @@ import {
 import { useState } from "react";
 import type { BenchmarkReportDetail } from "../../api/types";
 import { copyText } from "../ui/CopyButton";
-import { ThemeToggle } from "../ui/ThemeToggle";
 import type { ParsedResultsDataset } from "./parseResultsJson";
 
 interface ReportHeaderActionsProps {
@@ -256,8 +255,6 @@ export function ReportHeaderActions({
             <Download className="h-3.5 w-3.5" />
             <span>Export CSV</span>
           </button>
-
-          <ThemeToggle />
         </div>
       </div>
     </header>

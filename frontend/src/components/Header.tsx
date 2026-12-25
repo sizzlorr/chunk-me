@@ -3,7 +3,6 @@ import { useEffect, useState } from "react";
 import { apiClient } from "../api/client";
 import type { AdminUsageResponse, SessionRole } from "../api/types";
 import { ChunkMeLogo } from "./ui/ChunkMeLogo";
-import { ThemeToggle } from "./ui/ThemeToggle";
 import { Tooltip } from "./ui/Tooltip";
 
 interface HeaderProps {
@@ -102,8 +101,6 @@ export function Header({ role, sessionId, onLogout, onOpenResults }: HeaderProps
             </span>
           </div>
         </Tooltip>
-
-        <ThemeToggle />
 
         {onOpenResults && (
           <a
