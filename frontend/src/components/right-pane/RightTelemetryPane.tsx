@@ -68,15 +68,13 @@ export function RightTelemetryPane({
         : selectedRun?.model_b || "Side B";
 
   return (
-    <aside className="flex h-full min-h-0 flex-col border-l border-slate-800/90 bg-slate-950">
-      <div className="flex items-center justify-between gap-2 border-b border-slate-800/80 px-3.5 py-2.5">
+    <aside className="flex h-full min-h-0 flex-col bg-[var(--bg-pane)]">
+      <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-3.5 py-2.5">
         <div className="flex items-center gap-2">
-          <Activity className="h-4 w-4 text-indigo-400" />
-          <div>
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-200">
-              Telemetry &amp; Evals
-            </h2>
-          </div>
+          <Activity className="h-4 w-4 text-[var(--accent-primary)]" />
+          <h2 className="text-[13px] font-medium text-[var(--text-secondary)]">
+            Telemetry &amp; Evals
+          </h2>
         </div>
         {onCollapse && (
           <Tooltip
@@ -89,7 +87,7 @@ export function RightTelemetryPane({
               type="button"
               onClick={onCollapse}
               aria-label="Hide Telemetry & Evals panel"
-              className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-800 text-slate-400 transition hover:bg-slate-900 hover:text-slate-200"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
             >
               <PanelRightClose className="h-3.5 w-3.5" />
             </button>
@@ -97,15 +95,15 @@ export function RightTelemetryPane({
         )}
       </div>
 
-      <div className="grid grid-cols-3 gap-1 border-b border-slate-800/80 bg-slate-950/80 px-2 py-2 text-[11px]">
+      <div className="grid grid-cols-3 gap-1 border-b border-[var(--border-subtle)] px-2 py-2 text-[11px]">
         <button
           type="button"
           aria-label="Run Inspector"
           onClick={() => setTab("inspector")}
           className={`inline-flex items-center justify-center gap-1 whitespace-nowrap rounded-lg px-1.5 py-1.5 font-medium transition ${
             tab === "inspector"
-              ? "bg-indigo-500/20 text-indigo-200"
-              : "text-slate-400 hover:text-slate-200"
+              ? "bg-[var(--accent-soft)] text-[var(--accent-primary)]"
+              : "text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-secondary)]"
           }`}
         >
           <Layers className="h-3 w-3 shrink-0" />
@@ -116,8 +114,8 @@ export function RightTelemetryPane({
           onClick={() => setTab("vector_map")}
           className={`inline-flex items-center justify-center gap-1 whitespace-nowrap rounded-lg px-1.5 py-1.5 font-medium transition ${
             tab === "vector_map"
-              ? "bg-cyan-500/20 text-cyan-200"
-              : "text-slate-400 hover:text-slate-200"
+              ? "bg-[var(--accent-soft)] text-[var(--accent-primary)]"
+              : "text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-secondary)]"
           }`}
         >
           <Compass className="h-3 w-3 shrink-0" />
@@ -128,8 +126,8 @@ export function RightTelemetryPane({
           onClick={() => setTab("benchmarks")}
           className={`inline-flex items-center justify-center gap-1 whitespace-nowrap rounded-lg px-1.5 py-1.5 font-medium transition ${
             tab === "benchmarks"
-              ? "bg-cyan-500/20 text-cyan-200"
-              : "text-slate-400 hover:text-slate-200"
+              ? "bg-[var(--accent-soft)] text-[var(--accent-primary)]"
+              : "text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-secondary)]"
           }`}
         >
           <BarChart3 className="h-3 w-3 shrink-0" />
@@ -151,9 +149,9 @@ export function RightTelemetryPane({
           />
         ) : !selectedRun ? (
           <div className="flex h-full items-center justify-center p-2 text-center">
-            <div className="space-y-2 rounded-2xl border border-dashed border-slate-800 bg-slate-900/30 p-5">
-              <Activity className="mx-auto h-6 w-6 text-indigo-400/80" />
-              <p className="text-sm leading-relaxed text-slate-400">
+            <div className="space-y-2 rounded-2xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)] p-5">
+              <Activity className="mx-auto h-6 w-6 text-[var(--accent-primary)] opacity-80" />
+              <p className="text-sm leading-relaxed text-[var(--text-muted)]">
                 Submit a query or click any Arena trial card to inspect retrieval latency
                 waterfalls, retrieved chunk scores, and LLM-as-a-Judge verdicts.
               </p>

@@ -29,16 +29,16 @@ function LeaderboardSection({
 }) {
   return (
     <div className="space-y-2">
-      <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-300">
+      <div className="flex items-center gap-1.5 text-[13px] font-medium text-[var(--text-secondary)]">
         {icon === "models" ? (
-          <Cpu className="h-3.5 w-3.5 text-cyan-400" />
+          <Cpu className="h-3.5 w-3.5 text-[var(--side-a)]" />
         ) : (
-          <Layers className="h-3.5 w-3.5 text-indigo-400" />
+          <Layers className="h-3.5 w-3.5 text-[var(--side-b)]" />
         )}
         <span>{title}</span>
       </div>
 
-      <ul className="space-y-2.5">
+      <ul className="divide-y divide-[var(--border-subtle)] rounded-xl bg-[var(--bg-surface)] px-3.5">
         {buckets.map((row) => {
           const displayLabel = formatLabel ? formatLabel(row.label) : row.label;
           const avgFaith =
@@ -46,41 +46,47 @@ function LeaderboardSection({
           const avgRel = row.avg_relevancy !== null ? Math.round(row.avg_relevancy * 100) : null;
 
           return (
-            <li
-              key={row.label}
-              className="space-y-2 rounded-xl border border-slate-800 bg-slate-900/50 p-3 text-xs"
-            >
+            <li key={row.label} className="space-y-2 py-3 text-xs">
               <div className="flex items-center justify-between gap-2">
-                <span className="truncate text-sm font-semibold text-slate-100">
+                <span className="truncate text-sm font-medium text-[var(--text-primary)]">
                   {displayLabel}
                 </span>
                 <Tooltip align="right" position="top" content={trialsTooltip}>
-                  <span className="shrink-0 cursor-help rounded-full border border-slate-700 bg-slate-950 px-2 py-0.5 font-mono text-[11px] text-cyan-300 transition-colors hover:border-slate-600">
+                  <span className="shrink-0 cursor-help rounded-full bg-[var(--bg-surface-elevated)] px-2 py-0.5 font-mono text-[11px] tabular-nums text-[var(--side-a)] transition-colors hover:bg-[var(--bg-hover)]">
                     {row.wins}W · {row.ties}T · {row.losses}L ({row.trials})
                   </span>
                 </Tooltip>
               </div>
 
-              <div className="grid grid-cols-2 gap-1.5 font-mono text-xs text-slate-400">
+              <div className="grid grid-cols-2 gap-1.5 text-xs text-[var(--text-muted)]">
                 <Tooltip
                   align="left"
                   position="top"
                   content="Average time until the answer starts appearing. Lower feels more responsive."
                 >
-                  <span className="cursor-help hover:text-slate-200">
-                    Avg TTFT: {row.avg_ttft_ms !== null ? formatDurationMs(row.avg_ttft_ms) : "—"}
+                  <span className="cursor-help hover:text-[var(--text-primary)]">
+                    Avg TTFT:{" "}
+                    <span className="font-mono tabular-nums text-[var(--text-secondary)]">
+                      {row.avg_ttft_ms !== null ? formatDurationMs(row.avg_ttft_ms) : "—"}
+                    </span>
                   </span>
                 </Tooltip>
                 <span>
-                  Avg Total: {formatDurationMs(row.avg_total_ms)}
+                  Avg Total:{" "}
+                  <span className="font-mono tabular-nums text-[var(--text-secondary)]">
+                    {formatDurationMs(row.avg_total_ms)}
+                  </span>
                 </span>
                 <Tooltip
                   align="left"
                   position="top"
                   content="Average accuracy score — how consistently answers stick to facts from your document."
                 >
-                  <span className="cursor-help hover:text-slate-200">
-                    Faithfulness: {avgFaith !== null ? `${avgFaith}%` : "—"}
+                  <span className="cursor-help hover:text-[var(--text-primary)]">
+                    Faithfulness:{" "}
+                    <span className="font-mono tabular-nums text-[var(--text-secondary)]">
+                      {avgFaith !== null ? `${avgFaith}%` : "—"}
+                    </span>
                   </span>
                 </Tooltip>
                 <Tooltip
@@ -88,14 +94,20 @@ function LeaderboardSection({
                   position="top"
                   content="Average relevance score — how directly and completely answers address your questions."
                 >
-                  <span className="cursor-help hover:text-slate-200">
-                    Relevancy: {avgRel !== null ? `${avgRel}%` : "—"}
+                  <span className="cursor-help hover:text-[var(--text-primary)]">
+                    Relevancy:{" "}
+                    <span className="font-mono tabular-nums text-[var(--text-secondary)]">
+                      {avgRel !== null ? `${avgRel}%` : "—"}
+                    </span>
                   </span>
                 </Tooltip>
               </div>
-              <span className="font-mono text-xs text-emerald-300">
-                Total Spend: ${row.total_cost_usd.toFixed(4)}
-              </span>
+              <div className="text-xs text-[var(--text-muted)]">
+                Total Spend:{" "}
+                <span className="font-mono tabular-nums text-[var(--status-success)]">
+                  ${row.total_cost_usd.toFixed(4)}
+                </span>
+              </div>
             </li>
           );
         })}
@@ -155,7 +167,7 @@ export function SessionBenchmarks({ documentId, refreshKey }: SessionBenchmarksP
 
   if (!documentId) {
     return (
-      <div className="rounded-xl border border-dashed border-slate-800 bg-slate-900/30 p-4 text-center text-sm text-slate-500">
+      <div className="rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)] p-4 text-center text-sm text-[var(--text-muted)]">
         Select a document to view session benchmarks.
       </div>
     );
@@ -163,8 +175,8 @@ export function SessionBenchmarks({ documentId, refreshKey }: SessionBenchmarksP
 
   if (loading && (!benchmarks || benchmarks.document_id !== documentId)) {
     return (
-      <div className="flex items-center justify-center gap-2 rounded-xl border border-slate-800 bg-slate-900/40 p-6 text-xs text-slate-400">
-        <Loader2 className="h-4 w-4 animate-spin text-cyan-400" />
+      <div className="flex items-center justify-center gap-2 rounded-xl bg-[var(--bg-surface)] p-6 text-xs text-[var(--text-muted)]">
+        <Loader2 className="h-4 w-4 animate-spin text-[var(--accent-primary)]" />
         <span>Aggregating session benchmarks...</span>
       </div>
     );
@@ -172,7 +184,7 @@ export function SessionBenchmarks({ documentId, refreshKey }: SessionBenchmarksP
 
   if (error) {
     return (
-      <div className="rounded-xl border border-rose-500/40 bg-rose-950/30 p-4 text-xs text-rose-200">
+      <div className="rounded-xl bg-[var(--status-danger-soft)] p-4 text-xs text-[var(--status-danger)]">
         {error}
       </div>
     );
@@ -181,7 +193,7 @@ export function SessionBenchmarks({ documentId, refreshKey }: SessionBenchmarksP
   const totalAllRuns = (benchmarks?.baseline_runs ?? 0) + (benchmarks?.prompted_runs ?? 0);
   if (!benchmarks || (benchmarks.total_runs === 0 && totalAllRuns === 0 && filter === "all")) {
     return (
-      <div className="rounded-xl border border-dashed border-slate-800 bg-slate-900/30 p-4 text-center text-sm text-slate-500">
+      <div className="rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)] p-4 text-center text-sm text-[var(--text-muted)]">
         Run at least one Arena comparison to populate session benchmarks.
       </div>
     );
@@ -195,15 +207,15 @@ export function SessionBenchmarks({ documentId, refreshKey }: SessionBenchmarksP
 
   return (
     <div className="space-y-4">
-      <div className="space-y-2.5 rounded-xl border border-slate-800 bg-slate-900/50 p-3.5">
+      <div className="space-y-3 rounded-xl bg-[var(--bg-surface)] p-3.5">
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-300">
-            <BarChart3 className="h-3.5 w-3.5 text-indigo-400" />
+          <div className="flex items-center gap-1.5 text-[13px] font-medium text-[var(--text-secondary)]">
+            <BarChart3 className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
             <span>Session Overview</span>
           </div>
           {(benchmarks.prompted_runs ?? 0) > 0 && (
-            <span className="rounded-full bg-cyan-500/15 px-2 py-0.5 font-mono text-[10px] font-medium text-cyan-200">
-              {benchmarks.prompted_runs} prompted
+            <span className="rounded-full bg-[var(--side-a-soft)] px-2 py-0.5 text-[10px] font-medium text-[var(--side-a)]">
+              <span className="font-mono tabular-nums">{benchmarks.prompted_runs}</span> prompted
             </span>
           )}
         </div>
@@ -211,7 +223,7 @@ export function SessionBenchmarks({ documentId, refreshKey }: SessionBenchmarksP
         <div
           role="group"
           aria-label="Filter benchmarks by document instructions"
-          className="grid grid-cols-3 gap-1 rounded-lg border border-slate-800 bg-slate-950/70 p-0.5 text-[11px]"
+          className="grid grid-cols-3 gap-1 rounded-lg bg-[var(--bg-surface-elevated)] p-0.5 text-[11px]"
         >
           {filterOptions.map((opt) => (
             <button
@@ -221,8 +233,8 @@ export function SessionBenchmarks({ documentId, refreshKey }: SessionBenchmarksP
               onClick={() => setFilter(opt.id)}
               className={`rounded-md px-1.5 py-1 font-medium transition ${
                 filter === opt.id
-                  ? "bg-indigo-500/20 text-indigo-200 ring-1 ring-indigo-500/40"
-                  : "text-slate-400 hover:text-slate-200"
+                  ? "bg-[var(--accent-soft)] text-[var(--accent-primary)]"
+                  : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
               }`}
             >
               {opt.label}
@@ -230,42 +242,51 @@ export function SessionBenchmarks({ documentId, refreshKey }: SessionBenchmarksP
           ))}
         </div>
 
-        <div className="grid grid-cols-3 gap-2 text-xs">
-          <div className="w-full rounded-lg border border-slate-800/80 bg-slate-950/60 p-2">
-            <div className="text-[11px] text-slate-400">Total Runs</div>
-            <div className="mt-0.5 font-mono text-sm font-semibold text-slate-100">
+        <div className="grid grid-cols-3 divide-x divide-[var(--border-subtle)] border-y border-[var(--border-subtle)] py-2.5 text-xs">
+          <div className="pr-2">
+            <div className="text-[11px] text-[var(--text-muted)]">Total Runs</div>
+            <div className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-[var(--text-primary)]">
               {benchmarks.total_runs}
             </div>
           </div>
-          <div className="w-full rounded-lg border border-slate-800/80 bg-slate-950/60 p-2">
-            <div className="text-[11px] text-slate-400">Judged</div>
-            <div className="mt-0.5 font-mono text-sm font-semibold text-indigo-200">
+          <div className="px-2">
+            <div className="text-[11px] text-[var(--text-muted)]">Judged</div>
+            <div className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-[var(--side-b)]">
               {benchmarks.judged_runs}
             </div>
           </div>
-          <div className="w-full rounded-lg border border-slate-800/80 bg-slate-950/60 p-2">
-            <div className="text-[11px] text-slate-400">Spend</div>
-            <div className="mt-0.5 font-mono text-sm font-semibold text-emerald-300">
+          <div className="pl-2">
+            <div className="text-[11px] text-[var(--text-muted)]">Spend</div>
+            <div className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-[var(--status-success)]">
               ${benchmarks.total_cost_usd.toFixed(4)}
             </div>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-slate-400">
-          <span className="rounded border border-slate-800 bg-slate-950/70 px-2 py-0.5">
-            Models: {benchmarks.mode_counts.model_comparison}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--text-muted)]">
+          <span>
+            Models:{" "}
+            <span className="font-mono tabular-nums text-[var(--text-secondary)]">
+              {benchmarks.mode_counts.model_comparison}
+            </span>
           </span>
-          <span className="rounded border border-slate-800 bg-slate-950/70 px-2 py-0.5">
-            Strategies: {benchmarks.mode_counts.strategy_comparison}
+          <span>
+            Strategies:{" "}
+            <span className="font-mono tabular-nums text-[var(--text-secondary)]">
+              {benchmarks.mode_counts.strategy_comparison}
+            </span>
           </span>
-          <span className="rounded border border-slate-800 bg-slate-950/70 px-2 py-0.5">
-            Ablations: {benchmarks.mode_counts.ablation}
+          <span>
+            Ablations:{" "}
+            <span className="font-mono tabular-nums text-[var(--text-secondary)]">
+              {benchmarks.mode_counts.ablation}
+            </span>
           </span>
         </div>
       </div>
 
       {benchmarks.total_runs === 0 && filter !== "all" ? (
-        <p className="rounded-xl border border-dashed border-slate-800/80 bg-slate-900/20 px-3 py-2.5 text-xs text-slate-400">
+        <p className="rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-2.5 text-xs text-[var(--text-muted)]">
           {filter === "baseline"
             ? "No baseline runs yet. Switch to All or With Doc Rules to view existing runs."
             : "No runs with document rules yet. Switch to All or Baseline to view existing runs."}
@@ -278,9 +299,9 @@ export function SessionBenchmarks({ documentId, refreshKey }: SessionBenchmarksP
           trialsTooltip="Wins (W), ties (T), losses (L), and total Model A vs B trials."
         />
       ) : (
-        <p className="rounded-xl border border-dashed border-slate-800/80 bg-slate-900/20 px-3 py-2.5 text-xs text-slate-500">
-          Model Leaderboard tracks <span className="text-slate-300">Model A vs B</span> comparisons
-          so shared models in Strategy or Ablation runs are not double-counted.
+        <p className="rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-2.5 text-xs text-[var(--text-muted)]">
+          Model Leaderboard tracks <span className="text-[var(--text-primary)]">Model A vs B</span>{" "}
+          comparisons so shared models in Strategy or Ablation runs are not double-counted.
         </p>
       )}
 

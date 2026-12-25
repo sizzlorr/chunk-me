@@ -50,23 +50,23 @@ export function RetrievalSettingsSection({
   sectionCardCls,
 }: RetrievalSettingsSectionProps) {
   const diff = (changed: boolean) =>
-    diffRingClass(Boolean(otherConfig && changed), accent) || "border-slate-800";
+    diffRingClass(Boolean(otherConfig && changed), accent) || "border-[var(--border-subtle)]";
 
   return (
     <div className={`space-y-2.5 ${sectionCardCls}`}>
-      <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+      <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
         Retrieval
       </div>
 
       <div className="grid grid-cols-2 gap-2">
-        <label className="space-y-1 text-xs text-slate-400">
+        <label className="space-y-1 text-xs text-[var(--text-secondary)]">
           <Tooltip
             align="left"
             position="top"
             focusable={false}
             content="How matching passages are found: Hybrid blends meaning and keywords, Dense uses meaning only, Sparse uses keywords only."
           >
-            <span className="cursor-help transition-colors hover:text-slate-200">
+            <span className="cursor-help transition-colors hover:text-[var(--text-primary)]">
               Search Mode
             </span>
           </Tooltip>
@@ -87,14 +87,16 @@ export function RetrievalSettingsSection({
           </StyledSelect>
         </label>
 
-        <label className="space-y-1 text-xs text-slate-400">
+        <label className="space-y-1 text-xs text-[var(--text-secondary)]">
           <Tooltip
             align="right"
             position="top"
             focusable={false}
             content="Maximum number of top passages shared with the AI model (1–25)."
           >
-            <span className="cursor-help transition-colors hover:text-slate-200">Top-K</span>
+            <span className="cursor-help transition-colors hover:text-[var(--text-primary)]">
+              Top-K
+            </span>
           </Tooltip>
           <input
             type="number"
@@ -113,7 +115,7 @@ export function RetrievalSettingsSection({
         </label>
       </div>
 
-      <div className="space-y-2 border-t border-dashed border-slate-800/90 pt-2.5">
+      <div className="space-y-2 border-t border-dashed border-[var(--border-subtle)] pt-2.5">
         <CheckboxRow
           label="Rerank Passages"
           tooltip="Re-score initial search matches with a cross-encoder or LLM listwise reranker to push the strongest passages to the top."
@@ -127,14 +129,14 @@ export function RetrievalSettingsSection({
         />
 
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-          <label className="block space-y-1 text-xs text-slate-400">
+          <label className="block space-y-1 text-xs text-[var(--text-secondary)]">
             <Tooltip
               align="left"
               position="top"
               focusable={false}
               content="Choose the local FlashRank ONNX model (512-token cap) or the table-aware LLM Listwise reranker (1500 tokens/passage)."
             >
-              <span className="cursor-help transition-colors hover:text-slate-200">
+              <span className="cursor-help transition-colors hover:text-[var(--text-primary)]">
                 Reranker Model
               </span>
             </Tooltip>
@@ -166,14 +168,14 @@ export function RetrievalSettingsSection({
             </StyledSelect>
           </label>
 
-          <div className="space-y-1 text-xs text-slate-400">
+          <div className="space-y-1 text-xs text-[var(--text-secondary)]">
             <Tooltip
               align="right"
               position="top"
               focusable={false}
               content="Choose which LLM ranks candidate passages when LLM Listwise is active (table-aware listwise ranking via selected LLM; up to 1500 tok/passage, incurs AI spend)."
             >
-              <span className="cursor-help transition-colors hover:text-slate-200">
+              <span className="cursor-help transition-colors hover:text-[var(--text-primary)]">
                 Reranker LLM
               </span>
             </Tooltip>
@@ -195,7 +197,7 @@ export function RetrievalSettingsSection({
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-2 border-t border-dashed border-slate-800/90 pt-2.5 sm:grid-cols-2 sm:items-end">
+      <div className="grid grid-cols-1 gap-2 border-t border-dashed border-[var(--border-subtle)] pt-2.5 sm:grid-cols-2 sm:items-end">
         <CheckboxRow
           label="Parent Hydration"
           tooltip={`Expand matched child snippets to their full parent passage before sending to the AI.${!isParentChild ? " Requires a Parent-Child index." : ""}`}
@@ -210,14 +212,14 @@ export function RetrievalSettingsSection({
           onChange={(next) => onChange({ ...config, hydrate_parents: next })}
         />
 
-        <label className="space-y-1 text-xs text-slate-400">
+        <label className="space-y-1 text-xs text-[var(--text-secondary)]">
           <Tooltip
             align="right"
             position="top"
             focusable={false}
             content={`Whether FlashRank scores concise child snippets before hydration (recommended) or full parent passages.${!isParentChild ? " Requires a Parent-Child index." : ""}`}
           >
-            <span className="cursor-help transition-colors hover:text-slate-200">
+            <span className="cursor-help transition-colors hover:text-[var(--text-primary)]">
               Rerank Target
             </span>
           </Tooltip>
@@ -271,7 +273,7 @@ export function AdvancedSearchTuningSection({
   const isHybrid = config.retrieval_mode === "hybrid_rrf";
   const usesSparse = config.retrieval_mode !== "dense_only";
   const diff = (changed: boolean) =>
-    diffRingClass(Boolean(otherConfig && changed), accent) || "border-slate-800";
+    diffRingClass(Boolean(otherConfig && changed), accent) || "border-[var(--border-subtle)]";
   const advModifiedCount = countAdvancedOverrides(config, isParentChild);
 
   return (
@@ -280,7 +282,7 @@ export function AdvancedSearchTuningSection({
         type="button"
         aria-expanded={showAdvanced}
         onClick={onToggleAdvanced}
-        className="flex w-full items-center justify-between gap-2 rounded-md py-0.5 text-left text-xs font-medium text-slate-400 transition hover:text-slate-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500/60"
+        className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-md py-0.5 text-left text-xs font-medium text-[var(--text-secondary)] transition hover:text-[var(--text-primary)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
       >
         <span className="inline-flex items-center gap-1.5">
           <ChevronDown
@@ -291,23 +293,25 @@ export function AdvancedSearchTuningSection({
           </span>
         </span>
         {advModifiedCount > 0 && (
-          <span className="rounded-full border border-cyan-500/35 bg-cyan-500/10 px-1.5 py-0.5 font-mono text-[10px] font-medium text-cyan-200">
+          <span className="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 font-mono text-[10px] font-medium tabular-nums text-[var(--accent-primary)]">
             {advModifiedCount} modified
           </span>
         )}
       </button>
 
       {showAdvanced && (
-        <div className="mt-2.5 space-y-2.5 border-t border-dashed border-slate-800/90 pt-2.5">
+        <div className="mt-2.5 space-y-2.5 border-t border-dashed border-[var(--border-subtle)] pt-2.5">
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-            <label className="space-y-1 text-xs text-slate-400">
+            <label className="space-y-1 text-xs text-[var(--text-secondary)]">
               <Tooltip
                 align="left"
                 position="top"
                 focusable={false}
                 content={`Smoothing constant k in Reciprocal Rank Fusion (default 60). Lower values amplify top-1 hits.${!isHybrid ? " Applies in Hybrid RRF mode." : ""}`}
               >
-                <span className="cursor-help transition-colors hover:text-slate-200">RRF k</span>
+                <span className="cursor-help transition-colors hover:text-[var(--text-primary)]">
+                  RRF k
+                </span>
               </Tooltip>
               <input
                 type="number"
@@ -328,14 +332,14 @@ export function AdvancedSearchTuningSection({
               />
             </label>
 
-            <label className="space-y-1 text-xs text-slate-400">
+            <label className="space-y-1 text-xs text-[var(--text-secondary)]">
               <Tooltip
                 align="center"
                 position="top"
                 focusable={false}
                 content={`Weight applied to meaning-based vector ranking in RRF fusion.${!isHybrid ? " Applies in Hybrid RRF mode." : ""}`}
               >
-                <span className="cursor-help transition-colors hover:text-slate-200">
+                <span className="cursor-help transition-colors hover:text-[var(--text-primary)]">
                   Dense Wt
                 </span>
               </Tooltip>
@@ -359,14 +363,14 @@ export function AdvancedSearchTuningSection({
               />
             </label>
 
-            <label className="col-span-2 space-y-1 text-xs text-slate-400 sm:col-span-1">
+            <label className="col-span-2 space-y-1 text-xs text-[var(--text-secondary)] sm:col-span-1">
               <Tooltip
                 align="right"
                 position="top"
                 focusable={false}
                 content={`Weight applied to keyword full-text ranking in RRF fusion.${!isHybrid ? " Applies in Hybrid RRF mode." : ""}`}
               >
-                <span className="cursor-help transition-colors hover:text-slate-200">
+                <span className="cursor-help transition-colors hover:text-[var(--text-primary)]">
                   Sparse Wt
                 </span>
               </Tooltip>
@@ -392,14 +396,14 @@ export function AdvancedSearchTuningSection({
           </div>
 
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-            <label className="space-y-1 text-xs text-slate-400">
+            <label className="space-y-1 text-xs text-[var(--text-secondary)]">
               <Tooltip
                 align="left"
                 position="top"
                 focusable={false}
                 content="Multiplier applied to Top-K for the first-stage candidate pool (default 4)."
               >
-                <span className="cursor-help transition-colors hover:text-slate-200">
+                <span className="cursor-help transition-colors hover:text-[var(--text-primary)]">
                   Pool Multiplier
                 </span>
               </Tooltip>
@@ -431,14 +435,14 @@ export function AdvancedSearchTuningSection({
               />
             </label>
 
-            <label className="space-y-1 text-xs text-slate-400">
+            <label className="space-y-1 text-xs text-[var(--text-secondary)]">
               <Tooltip
                 align="center"
                 position="top"
                 focusable={false}
                 content="Minimum number of first-stage candidates fetched per search leg (default 30)."
               >
-                <span className="cursor-help transition-colors hover:text-slate-200">
+                <span className="cursor-help transition-colors hover:text-[var(--text-primary)]">
                   Min Candidates
                 </span>
               </Tooltip>
@@ -467,14 +471,14 @@ export function AdvancedSearchTuningSection({
               />
             </label>
 
-            <label className="col-span-2 space-y-1 text-xs text-slate-400 sm:col-span-1">
+            <label className="col-span-2 space-y-1 text-xs text-[var(--text-secondary)] sm:col-span-1">
               <Tooltip
                 align="right"
                 position="top"
                 focusable={false}
                 content="Exact candidate pool cap sent to FlashRank (1–200). Leave blank for Auto (max(3×K, 20))."
               >
-                <span className="cursor-help transition-colors hover:text-slate-200">
+                <span className="cursor-help transition-colors hover:text-[var(--text-primary)]">
                   Rerank Pool
                 </span>
               </Tooltip>
@@ -505,15 +509,15 @@ export function AdvancedSearchTuningSection({
             </label>
           </div>
 
-          <div className="grid grid-cols-2 items-end gap-2 border-t border-dashed border-slate-800/90 pt-2.5">
-            <label className="space-y-1 text-xs text-slate-400">
+          <div className="grid grid-cols-2 items-end gap-2 border-t border-dashed border-[var(--border-subtle)] pt-2.5">
+            <label className="space-y-1 text-xs text-[var(--text-secondary)]">
               <Tooltip
                 align="left"
                 position="top"
                 focusable={false}
                 content={`Strict Only requires all query words (pure PostgreSQL FTS baseline); Strict + OR Fallback widens empty hits; Always OR matches any word.${!usesSparse ? " Applies in Hybrid RRF or Sparse Only mode." : ""}`}
               >
-                <span className="cursor-help transition-colors hover:text-slate-200">
+                <span className="cursor-help transition-colors hover:text-[var(--text-primary)]">
                   Keyword Mode
                 </span>
               </Tooltip>
@@ -550,15 +554,15 @@ export function AdvancedSearchTuningSection({
             />
           </div>
 
-          <div className="space-y-1 border-t border-dashed border-slate-800/90 pt-2.5">
-            <label className="space-y-1 text-xs text-slate-400">
+          <div className="space-y-1 border-t border-dashed border-[var(--border-subtle)] pt-2.5">
+            <label className="space-y-1 text-xs text-[var(--text-secondary)]">
               <Tooltip
                 align="left"
                 position="top"
                 focusable={false}
                 content={`How multiple matched child hits for the same parent passage are scored: Max keeps the strongest single child (MaxP), RRF Bonus adds a damped boost for extra child hits, and Sum adds all child scores (SumP).${!isParentChild || !config.hydrate_parents ? " Requires a Parent-Child index with Parent Hydration enabled." : ""}`}
               >
-                <span className="cursor-help transition-colors hover:text-slate-200">
+                <span className="cursor-help transition-colors hover:text-[var(--text-primary)]">
                   Parent Aggregation
                 </span>
               </Tooltip>

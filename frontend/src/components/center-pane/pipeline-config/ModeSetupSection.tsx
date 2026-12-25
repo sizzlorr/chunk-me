@@ -75,13 +75,13 @@ export function ModeSetupSection({
   if (mode === "ablation") {
     return (
       <>
-        <div className="space-y-2 rounded-xl border border-slate-800/90 bg-slate-950/60 p-2.5">
-          <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-            <Lock className="h-3 w-3 text-cyan-400" />
+        <div className="space-y-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2.5">
+          <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+            <Lock className="h-3 w-3 text-[var(--text-muted)]" />
             <span>Shared Baseline — held constant across Side A &amp; B</span>
           </div>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            <div className="space-y-1 text-xs text-slate-400">
+            <div className="space-y-1 text-xs text-[var(--text-secondary)]">
               <span className="block">Shared Model</span>
               <ModelSelect
                 models={models}
@@ -94,10 +94,10 @@ export function ModeSetupSection({
               />
             </div>
 
-            <label className="space-y-1 text-xs text-slate-400">
+            <label className="space-y-1 text-xs text-[var(--text-secondary)]">
               <span className="block">Shared Chunking Index</span>
               <StyledSelect
-                focusCls="focus:border-cyan-500"
+                focusCls="focus:border-[var(--border-strong)]"
                 value={indexAId}
                 disabled={disabled || readyIndexes.length === 0}
                 aria-label="Shared Chunking Index"
@@ -117,21 +117,21 @@ export function ModeSetupSection({
           </div>
         </div>
 
-        <div className="flex h-10 items-center gap-1.5 overflow-x-auto whitespace-nowrap rounded-xl border border-slate-800/80 bg-slate-950/50 px-2.5 text-[11px]">
-          <span className="shrink-0 font-semibold uppercase tracking-wider text-slate-500">
+        <div className="flex h-10 items-center gap-1.5 overflow-x-auto whitespace-nowrap rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-[11px]">
+          <span className="shrink-0 font-semibold uppercase tracking-wider text-[var(--text-muted)]">
             Active A vs B Diff:
           </span>
           {ablationDiffs.length > 0 ? (
             ablationDiffs.map((diffLabel) => (
               <span
                 key={diffLabel}
-                className="inline-flex h-[22px] shrink-0 items-center rounded-full border border-cyan-500/35 bg-cyan-500/10 px-2 font-mono text-[11px] leading-none text-cyan-200"
+                className="inline-flex h-[22px] shrink-0 items-center rounded-full bg-[var(--accent-soft)] px-2 font-sans text-[11px] leading-none text-[var(--accent-primary)]"
               >
                 {diffLabel}
               </span>
             ))
           ) : (
-            <span className="truncate text-slate-400">
+            <span className="truncate text-[var(--text-muted)]">
               Identical — change any setting below to compare.
             </span>
           )}
@@ -181,13 +181,14 @@ export function ModeSetupSection({
     return (
       <>
         <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
-          <div className="space-y-2 rounded-xl border border-cyan-500/25 bg-slate-950/70 p-2.5">
-            <div className="flex items-center justify-between gap-2 border-b border-slate-800/80 pb-1.5">
-              <span className="rounded border border-cyan-500/35 bg-cyan-500/15 px-1.5 py-0.5 font-mono text-[11px] font-semibold uppercase text-cyan-200">
+          <div className="space-y-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2.5">
+            <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-1.5">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--side-a-soft)] px-2 py-0.5 text-[11px] font-semibold text-[var(--side-a)]">
+                <span aria-hidden="true" className="h-2 w-2 rounded-full bg-[var(--side-a)]" />
                 Side A
               </span>
             </div>
-            <div className="space-y-1 text-xs text-slate-400">
+            <div className="space-y-1 text-xs text-[var(--text-secondary)]">
               <span className="block">Model A</span>
               <ModelSelect
                 models={models}
@@ -201,13 +202,14 @@ export function ModeSetupSection({
             </div>
           </div>
 
-          <div className="space-y-2 rounded-xl border border-indigo-500/25 bg-slate-950/70 p-2.5">
-            <div className="flex items-center justify-between gap-2 border-b border-slate-800/80 pb-1.5">
-              <span className="rounded border border-indigo-500/35 bg-indigo-500/15 px-1.5 py-0.5 font-mono text-[11px] font-semibold uppercase text-indigo-200">
+          <div className="space-y-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2.5">
+            <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-1.5">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--side-b-soft)] px-2 py-0.5 text-[11px] font-semibold text-[var(--side-b)]">
+                <span aria-hidden="true" className="h-2 w-2 rounded-full bg-[var(--side-b)]" />
                 Side B
               </span>
             </div>
-            <div className="space-y-1 text-xs text-slate-400">
+            <div className="space-y-1 text-xs text-[var(--text-secondary)]">
               <span className="block">Model B</span>
               <ModelSelect
                 models={models}
@@ -223,18 +225,18 @@ export function ModeSetupSection({
         </div>
 
         <div className="flex items-center gap-2 px-0.5 pt-0.5">
-          <div className="inline-flex shrink-0 items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-            <Lock className="h-3 w-3 text-cyan-400" />
+          <div className="inline-flex shrink-0 items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+            <Lock className="h-3 w-3" />
             <span>Shared Baseline &amp; Pipeline Settings</span>
           </div>
-          <span aria-hidden="true" className="h-px flex-1 bg-slate-800/90" />
+          <span aria-hidden="true" className="h-px flex-1 bg-[var(--border-subtle)]" />
         </div>
 
-        <div className="rounded-xl border border-slate-800/80 bg-slate-950/70 p-2.5">
-          <label className="block space-y-1 text-xs text-slate-400">
+        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2.5">
+          <label className="block space-y-1 text-xs text-[var(--text-secondary)]">
             <span className="block">Shared Chunking Index</span>
             <StyledSelect
-              focusCls="focus:border-cyan-500"
+              focusCls="focus:border-[var(--border-strong)]"
               value={indexAId}
               disabled={disabled || readyIndexes.length === 0}
               aria-label="Shared Chunking Index"
@@ -275,16 +277,17 @@ export function ModeSetupSection({
   return (
     <>
       <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
-        <div className="space-y-2 rounded-xl border border-cyan-500/25 bg-slate-950/70 p-2.5">
-          <div className="flex items-center justify-between gap-2 border-b border-slate-800/80 pb-1.5">
-            <span className="rounded border border-cyan-500/35 bg-cyan-500/15 px-1.5 py-0.5 font-mono text-[11px] font-semibold uppercase text-cyan-200">
+        <div className="space-y-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2.5">
+          <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-1.5">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--side-a-soft)] px-2 py-0.5 text-[11px] font-semibold text-[var(--side-a)]">
+              <span aria-hidden="true" className="h-2 w-2 rounded-full bg-[var(--side-a)]" />
               Side A
             </span>
           </div>
-          <label className="block space-y-1 text-xs text-slate-400">
+          <label className="block space-y-1 text-xs text-[var(--text-secondary)]">
             <span className="block">Chunking Index A</span>
             <StyledSelect
-              focusCls="focus:border-cyan-500"
+              focusCls="focus:border-[var(--side-a)]"
               value={indexAId}
               disabled={disabled || readyIndexes.length === 0}
               aria-label="Side A Chunking Index"
@@ -303,16 +306,17 @@ export function ModeSetupSection({
           </label>
         </div>
 
-        <div className="space-y-2 rounded-xl border border-indigo-500/25 bg-slate-950/70 p-2.5">
-          <div className="flex items-center justify-between gap-2 border-b border-slate-800/80 pb-1.5">
-            <span className="rounded border border-indigo-500/35 bg-indigo-500/15 px-1.5 py-0.5 font-mono text-[11px] font-semibold uppercase text-indigo-200">
+        <div className="space-y-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2.5">
+          <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-1.5">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--side-b-soft)] px-2 py-0.5 text-[11px] font-semibold text-[var(--side-b)]">
+              <span aria-hidden="true" className="h-2 w-2 rounded-full bg-[var(--side-b)]" />
               Side B
             </span>
           </div>
-          <label className="block space-y-1 text-xs text-slate-400">
+          <label className="block space-y-1 text-xs text-[var(--text-secondary)]">
             <span className="block">Chunking Index B</span>
             <StyledSelect
-              focusCls="focus:border-indigo-500"
+              focusCls="focus:border-[var(--side-b)]"
               value={indexBId}
               disabled={disabled || readyIndexes.length === 0}
               aria-label="Side B Chunking Index"
@@ -333,15 +337,15 @@ export function ModeSetupSection({
       </div>
 
       <div className="flex items-center gap-2 px-0.5 pt-0.5">
-        <div className="inline-flex shrink-0 items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-          <Lock className="h-3 w-3 text-cyan-400" />
+        <div className="inline-flex shrink-0 items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+          <Lock className="h-3 w-3" />
           <span>Shared Baseline &amp; Pipeline Settings</span>
         </div>
-        <span aria-hidden="true" className="h-px flex-1 bg-slate-800/90" />
+        <span aria-hidden="true" className="h-px flex-1 bg-[var(--border-subtle)]" />
       </div>
 
-      <div className="rounded-xl border border-slate-800/80 bg-slate-950/70 p-2.5">
-        <div className="space-y-1 text-xs text-slate-400">
+      <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2.5">
+        <div className="space-y-1 text-xs text-[var(--text-secondary)]">
           <span className="block">Shared Model</span>
           <ModelSelect
             models={models}

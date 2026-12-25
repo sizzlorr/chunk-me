@@ -39,15 +39,18 @@ export function BatchExecutionProgress({
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="flex items-center gap-2">
           {batchStatus === "running" ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin text-cyan-400" />
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent-primary)]" />
           ) : (
-            <Pause className="h-3.5 w-3.5 text-amber-400" />
+            <Pause className="h-3.5 w-3.5 text-[var(--status-warning)]" />
           )}
-          <span className="font-semibold text-slate-100">
-            Query {Math.min(currentIndex + 1, items.length)} / {items.length}
+          <span className="font-semibold text-[var(--text-primary)]">
+            Query{" "}
+            <span className="font-mono tabular-nums">
+              {Math.min(currentIndex + 1, items.length)} / {items.length}
+            </span>
           </span>
           {countdownSeconds !== null && countdownSeconds > 0 && (
-            <span className="rounded border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 font-mono text-[11px] text-cyan-200">
+            <span className="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 font-mono text-[11px] tabular-nums text-[var(--accent-primary)]">
               Next query in {countdownSeconds}s…
             </span>
           )}
@@ -58,7 +61,7 @@ export function BatchExecutionProgress({
             <button
               type="button"
               onClick={onPauseBatch}
-              className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 font-medium text-amber-200 transition hover:bg-amber-500/25"
+              className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-[var(--status-warning-soft)] px-2.5 py-1 font-medium text-[var(--status-warning)] transition hover:opacity-85"
             >
               <Pause className="h-3 w-3" />
               <span>Pause</span>
@@ -67,7 +70,7 @@ export function BatchExecutionProgress({
             <button
               type="button"
               onClick={onResumeBatch}
-              className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 font-medium text-emerald-200 transition hover:bg-emerald-500/25"
+              className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-[var(--status-success-soft)] px-2.5 py-1 font-medium text-[var(--status-success)] transition hover:opacity-85"
             >
               <Play className="h-3 w-3 fill-current" />
               <span>Resume</span>
@@ -76,7 +79,7 @@ export function BatchExecutionProgress({
           <button
             type="button"
             onClick={onSkipCurrent}
-            className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 font-medium text-slate-200 transition hover:border-slate-600"
+            className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 font-medium text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
           >
             <SkipForward className="h-3 w-3" />
             <span>Skip</span>
@@ -84,7 +87,7 @@ export function BatchExecutionProgress({
           <button
             type="button"
             onClick={onStopBatch}
-            className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-500/15 px-2.5 py-1 font-medium text-rose-200 transition hover:bg-rose-500/25"
+            className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-[var(--status-danger-soft)] px-2.5 py-1 font-medium text-[var(--status-danger)] transition hover:opacity-85"
           >
             <Square className="h-3 w-3 fill-current" />
             <span>Stop</span>
@@ -92,9 +95,9 @@ export function BatchExecutionProgress({
         </div>
       </div>
 
-      <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+      <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-surface-elevated)]">
         <div
-          className="h-full bg-indigo-400 transition-all duration-300"
+          className="h-full bg-[var(--accent-primary)] transition-all duration-300"
           style={{ width: `${progressPct}%` }}
         />
       </div>
@@ -102,12 +105,12 @@ export function BatchExecutionProgress({
       {pauseReason && (
         <div
           role="alert"
-          className="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-950/35 px-3 py-2 text-xs text-amber-200"
+          className="flex items-start gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--status-warning-soft)] px-3 py-2 text-xs text-[var(--status-warning)]"
         >
-          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           <div className="space-y-0.5">
             <div className="font-semibold">Batch auto-paused</div>
-            <p className="text-amber-100/90">
+            <p className="text-[var(--text-primary)]">
               {pauseReason} Wait a moment and click <strong>Resume</strong> to retry this query,
               or <strong>Skip</strong> to continue.
             </p>
@@ -121,35 +124,37 @@ export function BatchExecutionProgress({
             key={item.id}
             className={`flex items-center gap-2 rounded-lg border px-2.5 py-1.5 ${
               item.status === "running"
-                ? "border-cyan-500/40 bg-cyan-950/25 text-cyan-100"
+                ? "border-[var(--border-strong)] bg-[var(--accent-soft)] text-[var(--text-primary)]"
                 : item.status === "paused"
-                  ? "border-amber-500/40 bg-amber-950/25 text-amber-100"
-                  : "border-slate-800/80 bg-slate-950/60 text-slate-300"
+                  ? "border-[var(--border-subtle)] bg-[var(--status-warning-soft)] text-[var(--status-warning)]"
+                  : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)]"
             }`}
           >
-            <span className="w-5 shrink-0 font-mono text-[11px] text-slate-500">#{idx + 1}</span>
+            <span className="w-5 shrink-0 font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
+              #{idx + 1}
+            </span>
             {item.status === "done" && (
-              <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[var(--status-success)]" />
             )}
             {item.status === "running" && (
-              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-cyan-400" />
+              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--accent-primary)]" />
             )}
             {item.status === "paused" && (
-              <Pause className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+              <Pause className="h-3.5 w-3.5 shrink-0 text-[var(--status-warning)]" />
             )}
             {item.status === "skipped" && (
-              <SkipForward className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+              <SkipForward className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
             )}
             {item.status === "pending" && (
-              <span className="h-2 w-2 shrink-0 rounded-full bg-slate-700" />
+              <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--border-strong)]" />
             )}
             <span className="min-w-0 flex-1 truncate">{item.query}</span>
             {item.expectAbstention && (
-              <span className="shrink-0 rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] text-amber-200">
+              <span className="shrink-0 rounded-full bg-[var(--status-warning-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--status-warning)]">
                 Abstention
               </span>
             )}
-            <span className="shrink-0 font-mono text-[10px] uppercase text-slate-500">
+            <span className="shrink-0 font-sans text-[10px] font-medium uppercase text-[var(--text-muted)]">
               {item.status}
             </span>
           </li>

@@ -76,9 +76,9 @@ export function FigurePreview({
   }, [lightboxOpen]);
 
   return (
-    <div className="rounded-lg border border-indigo-500/25 bg-slate-950/75 p-2">
+    <div className="rounded-lg bg-[var(--bg-surface-elevated)] p-2">
       <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px]">
-        <span className="inline-flex items-center gap-1 font-mono font-medium text-indigo-300">
+        <span className="inline-flex items-center gap-1 font-mono font-medium text-[var(--side-b)]">
           <ImageIcon className="h-3 w-3 shrink-0" />
           {figureId}
         </span>
@@ -89,21 +89,21 @@ export function FigurePreview({
               : "Vision description unavailable; indexed using nearby PDF caption only."
           }
         >
-          <span className="cursor-help rounded bg-slate-800/90 px-1.5 py-0.5 text-[10px] font-medium text-slate-300">
+          <span className="cursor-help rounded bg-[var(--bg-surface)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-secondary)]">
             {visionDescribed ? "Vision AI" : "Caption only"}
           </span>
         </Tooltip>
       </div>
 
       {loading && (
-        <div className="flex h-24 items-center justify-center gap-1.5 rounded bg-slate-900/70 text-xs text-slate-400">
-          <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-400" />
+        <div className="flex h-24 items-center justify-center gap-1.5 rounded bg-[var(--bg-surface)] text-xs text-[var(--text-muted)]">
+          <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent-primary)]" />
           <span>Loading figure preview...</span>
         </div>
       )}
 
       {!loading && failed && (
-        <div className="rounded bg-slate-900/70 px-2.5 py-2 text-[11px] text-slate-400">
+        <div className="rounded bg-[var(--bg-surface)] px-2.5 py-2 text-[11px] text-[var(--text-muted)]">
           Figure preview unavailable.
         </div>
       )}
@@ -113,7 +113,7 @@ export function FigurePreview({
           type="button"
           onClick={() => setLightboxOpen(true)}
           aria-label={`Zoom ${figureId}${caption ? `: ${caption}` : ""}`}
-          className="group relative block w-full overflow-hidden rounded border border-slate-800 bg-slate-900/80 transition hover:border-indigo-400/60"
+          className="group relative block w-full overflow-hidden rounded bg-[var(--bg-canvas)] ring-1 ring-[var(--border-subtle)] transition hover:ring-[var(--accent-primary)]"
         >
           <img
             src={blobUrl}
@@ -124,7 +124,7 @@ export function FigurePreview({
             }}
             className={`mx-auto w-full object-contain ${compact ? "max-h-28" : "max-h-44"}`}
           />
-          <span className="pointer-events-none absolute bottom-1.5 right-1.5 inline-flex items-center gap-1 rounded bg-slate-950/85 px-1.5 py-0.5 text-[10px] font-medium text-slate-200 opacity-85 transition group-hover:opacity-100">
+          <span className="pointer-events-none absolute bottom-1.5 right-1.5 inline-flex items-center gap-1 rounded bg-[var(--bg-pane)]/90 px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-primary)] shadow-sm opacity-90 transition group-hover:opacity-100">
             <Maximize2 className="h-2.5 w-2.5" />
             Zoom
           </span>
@@ -138,27 +138,27 @@ export function FigurePreview({
             role="dialog"
             aria-modal="true"
             aria-label={`Figure ${figureId} preview`}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 p-4 backdrop-blur-sm"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--bg-scrim)] p-4 backdrop-blur-sm"
             onClick={() => setLightboxOpen(false)}
           >
             <div
-              className="relative max-h-[90vh] max-w-4xl overflow-auto rounded-xl border border-slate-700 bg-slate-900 p-4 shadow-2xl"
+              className="relative max-h-[90vh] max-w-4xl overflow-auto rounded-xl border border-[var(--border-strong)] bg-[var(--bg-pane)] p-4 shadow-[var(--shadow-floating)]"
               onClick={(event) => event.stopPropagation()}
             >
               <div className="mb-3 flex items-center justify-between gap-3">
                 <div className="min-w-0">
-                  <div className="font-mono text-xs font-semibold text-indigo-300">
+                  <div className="font-mono text-xs font-semibold text-[var(--side-b)]">
                     {figureId}
                   </div>
                   {caption && (
-                    <p className="mt-0.5 text-xs text-slate-300">{caption}</p>
+                    <p className="mt-0.5 text-xs text-[var(--text-secondary)]">{caption}</p>
                   )}
                 </div>
                 <button
                   type="button"
                   onClick={() => setLightboxOpen(false)}
                   aria-label="Close figure preview"
-                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-700 text-slate-300 transition hover:bg-slate-800 hover:text-white"
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
                 >
                   <X className="h-4 w-4" />
                 </button>
@@ -170,7 +170,7 @@ export function FigurePreview({
                   setFailed(true);
                   setLightboxOpen(false);
                 }}
-                className="mx-auto max-h-[75vh] w-auto rounded border border-slate-800 bg-slate-950 object-contain"
+                className="mx-auto max-h-[75vh] w-auto rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] object-contain"
               />
             </div>
           </div>,

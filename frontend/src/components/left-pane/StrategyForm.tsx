@@ -23,6 +23,20 @@ import {
 
 export type { EmbeddingProviderAvailability };
 
+function countActiveEnhancements(
+  config: ChunkingConfig,
+  hasCleanedText: boolean,
+  figureCount: number
+): number {
+  let count = 0;
+  if (config.contextual_prefix) count += 1;
+  if (hasCleanedText && config.strip_headers_footers) count += 1;
+  if (config.normalize_dot_leaders) count += 1;
+  if ((config.table_format ?? "markdown") === "key_value") count += 1;
+  if (figureCount > 0 && config.include_figures) count += 1;
+  return count;
+}
+
 interface StrategyFormProps {
   initialConfig: ChunkingConfig;
   initialName?: string;
@@ -63,6 +77,9 @@ export function StrategyForm({
     table_format: initialConfig.table_format ?? "markdown",
     include_figures: figureCount > 0 ? (initialConfig.include_figures ?? false) : false,
   }));
+  const [showEnhancements, setShowEnhancements] = useState<boolean>(
+    () => countActiveEnhancements(initialConfig, hasCleanedText, figureCount) > 0
+  );
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [separatorsText, setSeparatorsText] = useState(() =>
     initialConfig.strategy === "recursive"
@@ -74,14 +91,18 @@ export function StrategyForm({
 
   useEffect(() => {
     setStrategyName(initialName);
-    setConfig({
+    const nextConfig: ChunkingConfig = {
       ...initialConfig,
       embedding_provider: initialConfig.embedding_provider ?? "gemini",
       strip_headers_footers: hasCleanedText ? (initialConfig.strip_headers_footers ?? false) : false,
       normalize_dot_leaders: initialConfig.normalize_dot_leaders ?? false,
       table_format: initialConfig.table_format ?? "markdown",
       include_figures: figureCount > 0 ? (initialConfig.include_figures ?? false) : false,
-    });
+    };
+    setConfig(nextConfig);
+    if (countActiveEnhancements(nextConfig, hasCleanedText, figureCount) > 0) {
+      setShowEnhancements(true);
+    }
     if (initialConfig.strategy === "recursive") {
       setSeparatorsText(JSON.stringify(initialConfig.separators));
     } else {
@@ -121,6 +142,9 @@ export function StrategyForm({
     };
     setConfig(nextConfig);
     setStrategyName(preset.name.slice(0, 120));
+    if (countActiveEnhancements(nextConfig, hasCleanedText, figureCount) > 0) {
+      setShowEnhancements(true);
+    }
     if (nextConfig.strategy === "recursive") {
       setSeparatorsText(JSON.stringify(nextConfig.separators));
     } else {
@@ -161,6 +185,7 @@ export function StrategyForm({
   }
 
   const selectedEmbeddingProvider: EmbeddingProvider = config.embedding_provider ?? "gemini";
+  const activeEnhancementCount = countActiveEnhancements(config, hasCleanedText, figureCount);
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -196,9 +221,9 @@ export function StrategyForm({
       <div>
         <label
           htmlFor="strategy-name-input"
-          className="mb-1 block text-xs font-medium text-slate-400"
+          className="mb-1 block text-xs font-medium text-[var(--text-secondary)]"
         >
-          Strategy Name <span className="text-slate-500">(optional)</span>
+          Strategy name <span className="font-normal text-[var(--text-muted)]">(optional)</span>
         </label>
         <input
           id="strategy-name-input"
@@ -206,21 +231,24 @@ export function StrategyForm({
           maxLength={120}
           value={strategyName}
           onChange={(event) => setStrategyName(event.target.value)}
-          placeholder="Optional custom name (defaults to strategy type)"
-          className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm text-slate-100 placeholder:text-slate-500 focus:border-cyan-500 focus:outline-none"
+          placeholder="Defaults to strategy type"
+          className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-pane)] px-2.5 py-1.5 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-primary)] focus:outline-none"
         />
       </div>
 
       <div>
-        <label htmlFor="strategy-select" className="mb-1 block text-xs font-medium text-slate-400">
+        <label
+          htmlFor="strategy-select"
+          className="mb-1 block text-xs font-medium text-[var(--text-secondary)]"
+        >
           <Tooltip
             align="left"
             position="top"
             focusable={false}
             content="How your document is broken into smaller passages so the AI can search and reference it."
           >
-            <span className="cursor-help transition-colors hover:text-slate-200">
-              Chunking Strategy
+            <span className="cursor-help transition-colors hover:text-[var(--text-primary)]">
+              Chunking strategy
             </span>
           </Tooltip>
         </label>
@@ -229,14 +257,14 @@ export function StrategyForm({
             id="strategy-select"
             value={config.strategy}
             onChange={(event) => handleStrategyChange(event.target.value as ChunkingStrategy)}
-            className="w-full appearance-none rounded-lg border border-slate-700 bg-slate-950 py-2 pl-2.5 pr-8 text-sm text-slate-100 focus:border-cyan-500 focus:outline-none"
+            className="w-full appearance-none rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-pane)] py-2 pl-2.5 pr-8 text-sm text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
           >
             <option value="recursive">Recursive (Token-Bounded)</option>
             <option value="parent_child">Parent-Child Hydration</option>
             <option value="markdown">Markdown Header Hierarchy</option>
             <option value="semantic">Semantic Breakpoints</option>
           </select>
-          <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+          <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
         </div>
       </div>
 
@@ -245,6 +273,9 @@ export function StrategyForm({
         config={config}
         hasCleanedText={hasCleanedText}
         figureCount={figureCount}
+        activeCount={activeEnhancementCount}
+        expanded={showEnhancements}
+        onToggleExpanded={() => setShowEnhancements((prev) => !prev)}
         onChange={setConfig}
       />
       <StrategyAdvancedFields
@@ -266,17 +297,17 @@ export function StrategyForm({
       {error && (
         <div
           role="alert"
-          className="rounded-lg border border-rose-500/40 bg-rose-950/40 px-2.5 py-1.5 text-sm text-rose-200"
+          className="rounded-xl bg-[var(--status-danger-soft)] px-2.5 py-1.5 text-xs text-[var(--status-danger)]"
         >
           {error}
         </div>
       )}
 
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-2 pt-0.5">
         <button
           type="submit"
           disabled={submitting || cancelling}
-          className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-cyan-500 px-3 py-2 text-sm font-semibold text-slate-950 transition hover:bg-cyan-400 disabled:opacity-60"
+          className="inline-flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-full bg-[var(--accent-primary)] px-3.5 py-2 text-xs font-semibold text-[var(--accent-on-primary)] transition hover:opacity-90 disabled:opacity-60"
         >
           {submitting ? (
             <>
@@ -295,7 +326,7 @@ export function StrategyForm({
             type="button"
             disabled={submitting || cancelling}
             onClick={onCancel}
-            className="rounded-lg border border-slate-700 px-3 py-2 text-sm text-slate-300 transition hover:bg-slate-800 disabled:opacity-60"
+            className="cursor-pointer rounded-full bg-[var(--bg-surface-elevated)] px-3.5 py-2 text-xs font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-60"
           >
             {cancelling ? "Cancelling..." : "Cancel"}
           </button>

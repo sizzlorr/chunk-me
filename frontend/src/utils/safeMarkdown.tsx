@@ -46,7 +46,7 @@ export function safeMarkdownUrlTransform(url: string): string {
 export function SafeMarkdownImage({ alt }: { alt?: string }) {
   const label = alt?.trim() || "external image";
   return (
-    <span className="inline-flex items-center rounded border border-slate-700 bg-slate-800/80 px-1.5 py-0.5 font-mono text-[11px] text-slate-300">
+    <span className="inline-flex items-center rounded border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--text-secondary)]">
       [Image blocked: {label}]
     </span>
   );
@@ -67,7 +67,7 @@ export function SafeMarkdownLink({
       href={href}
       target="_blank"
       rel="noopener noreferrer"
-      className="text-cyan-300 underline hover:text-cyan-200"
+      className="text-[var(--accent-primary)] underline underline-offset-2 transition hover:opacity-80"
     >
       {children}
     </a>

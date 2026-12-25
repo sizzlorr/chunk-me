@@ -288,25 +288,34 @@ export function BatchScorecard({
   }
 
   return (
-    <div className="space-y-3 rounded-2xl border border-indigo-500/35 bg-slate-900/75 p-4">
+    <div className="space-y-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0 space-y-0.5">
           <div className="flex flex-wrap items-center gap-2">
-            <Award className="h-4 w-4 shrink-0 text-indigo-400" />
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-100">
+            <Award className="h-4 w-4 shrink-0 text-[var(--accent-primary)]" />
+            <h3 className="font-sans text-xs font-semibold uppercase tracking-wider text-[var(--text-primary)]">
               Batch Summary Scorecard
             </h3>
-            <span className="rounded-full border border-slate-700 bg-slate-950 px-2 py-0.5 font-mono text-[11px] text-slate-300">
-              {doneItems.length}/{items.length} · {batchStatus === "completed" ? "Complete" : batchStatus}
+            <span className="rounded-full bg-[var(--bg-surface-elevated)] px-2 py-0.5 font-mono text-[11px] tabular-nums text-[var(--text-secondary)]">
+              {doneItems.length}/{items.length} ·{" "}
+              <span className="font-sans">
+                {batchStatus === "completed" ? "Complete" : batchStatus}
+              </span>
             </span>
-            <span className="rounded-full border border-indigo-500/30 bg-indigo-500/10 px-2 py-0.5 text-[11px] text-indigo-200">
+            <span className="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 font-sans text-[11px] text-[var(--accent-primary)]">
               {modeLabel}
             </span>
           </div>
-          <p className="truncate text-[11px] text-slate-400">
-            <span className="text-cyan-300">A: {sideALabel}</span>
-            {" · "}
-            <span className="text-indigo-300">B: {sideBLabel}</span>
+          <p className="flex items-center gap-2 truncate font-sans text-[11px] text-[var(--text-secondary)]">
+            <span className="inline-flex min-w-0 items-center gap-1">
+              <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full bg-[var(--side-a)]" />
+              <span className="truncate">A: {sideALabel}</span>
+            </span>
+            <span className="text-[var(--text-muted)]">·</span>
+            <span className="inline-flex min-w-0 items-center gap-1">
+              <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full bg-[var(--side-b)]" />
+              <span className="truncate">B: {sideBLabel}</span>
+            </span>
           </p>
         </div>
 
@@ -314,12 +323,12 @@ export function BatchScorecard({
           <button
             type="button"
             onClick={() => void handleCopyMarkdown()}
-            className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-slate-200 transition hover:border-cyan-500/45 hover:text-cyan-200"
+            className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-pane)] px-2.5 py-1 text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
           >
             {copiedMd ? (
               <>
-                <Check className="h-3 w-3 text-emerald-400" />
-                <span className="text-emerald-300">Copied</span>
+                <Check className="h-3 w-3 text-[var(--status-success)]" />
+                <span className="text-[var(--status-success)]">Copied</span>
               </>
             ) : (
               <>
@@ -331,7 +340,7 @@ export function BatchScorecard({
           <button
             type="button"
             onClick={handleDownloadJson}
-            className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-slate-200 transition hover:border-indigo-500/45 hover:text-indigo-200"
+            className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-pane)] px-2.5 py-1 text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
           >
             <Download className="h-3 w-3" />
             <span>Export JSON</span>
@@ -340,7 +349,7 @@ export function BatchScorecard({
             <button
               type="button"
               onClick={onOpenSaveReport}
-              className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/45 bg-cyan-500/15 px-2.5 py-1 font-medium text-cyan-200 transition hover:bg-cyan-500/25"
+              className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-[var(--accent-soft)] px-2.5 py-1 font-medium text-[var(--accent-primary)] transition hover:opacity-85"
             >
               <BarChart3 className="h-3 w-3" />
               <span>Save Report</span>
@@ -350,7 +359,7 @@ export function BatchScorecard({
             type="button"
             onClick={onDismiss}
             aria-label="Dismiss batch scorecard"
-            className="rounded-lg p-1 text-slate-400 transition hover:bg-slate-800 hover:text-slate-100"
+            className="cursor-pointer rounded-lg p-1 text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
           >
             <X className="h-4 w-4" />
           </button>
@@ -358,11 +367,11 @@ export function BatchScorecard({
       </div>
 
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-        <div className="rounded-xl border border-slate-800/80 bg-slate-950/60 p-2.5 text-xs">
-          <div className="text-[11px] text-slate-400">
+        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-pane)] p-2.5 text-xs">
+          <div className="font-sans text-[11px] text-[var(--text-muted)]">
             {summary.abstentionCount > 0 ? "Answerable (A · Tie · B)" : "Verdict (A · Tie · B)"}
           </div>
-          <div className="mt-1 font-mono text-sm font-semibold text-slate-100">
+          <div className="mt-1 font-mono text-sm font-semibold tabular-nums text-[var(--text-primary)]">
             {summary.answerableJudgedCount > 0
               ? `${summary.winsA}W · ${summary.ties}T · ${summary.winsB}W`
               : summary.judgedCount > 0
@@ -370,47 +379,47 @@ export function BatchScorecard({
                 : "No judge"}
           </div>
           {summary.abstentionJudgedCount > 0 && (
-            <div className="mt-0.5 font-mono text-[11px] text-amber-300">
+            <div className="mt-0.5 font-mono text-[11px] tabular-nums text-[var(--status-warning)]">
               Abstention: A {summary.abstentionPassA}/{summary.abstentionJudgedCount} · B{" "}
               {summary.abstentionPassB}/{summary.abstentionJudgedCount}
             </div>
           )}
         </div>
-        <div className="rounded-xl border border-slate-800/80 bg-slate-950/60 p-2.5 text-xs">
-          <div className="text-[11px] text-slate-400">Avg Speed (A / B)</div>
-          <div className="mt-1 font-mono text-xs font-medium text-slate-200">
+        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-pane)] p-2.5 text-xs">
+          <div className="font-sans text-[11px] text-[var(--text-muted)]">Avg Speed (A / B)</div>
+          <div className="mt-1 font-mono text-xs font-medium tabular-nums text-[var(--text-primary)]">
             TTFT: {msLabel(summary.avgTtftA)} / {msLabel(summary.avgTtftB)}
           </div>
-          <div className="font-mono text-[11px] text-slate-400">
+          <div className="font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
             Total: {msLabel(summary.avgLatencyA)} / {msLabel(summary.avgLatencyB)}
           </div>
         </div>
-        <div className="rounded-xl border border-slate-800/80 bg-slate-950/60 p-2.5 text-xs">
-          <div className="text-[11px] text-slate-400">Judge Mean (A / B)</div>
-          <div className="mt-1 font-mono text-xs font-medium text-slate-200">
+        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-pane)] p-2.5 text-xs">
+          <div className="font-sans text-[11px] text-[var(--text-muted)]">Judge Mean (A / B)</div>
+          <div className="mt-1 font-mono text-xs font-medium tabular-nums text-[var(--text-primary)]">
             Faith: {pctLabel(summary.avgFaithA)} / {pctLabel(summary.avgFaithB)}
           </div>
-          <div className="font-mono text-[11px] text-slate-400">
+          <div className="font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
             Relev: {pctLabel(summary.avgRelA)} / {pctLabel(summary.avgRelB)} · Cit:{" "}
             {pctLabel(summary.avgCitA)} / {pctLabel(summary.avgCitB)}
           </div>
         </div>
-        <div className="rounded-xl border border-slate-800/80 bg-slate-950/60 p-2.5 text-xs">
-          <div className="text-[11px] text-slate-400">Total Spend</div>
-          <div className="mt-1 font-mono text-sm font-semibold text-emerald-300">
+        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-pane)] p-2.5 text-xs">
+          <div className="font-sans text-[11px] text-[var(--text-muted)]">Total Spend</div>
+          <div className="mt-1 font-mono text-sm font-semibold tabular-nums text-[var(--status-success)]">
             ${summary.totalCostUsd.toFixed(4)}
           </div>
           {summary.totalFacts > 0 && (
-            <div className="font-mono text-[11px] text-cyan-200">
+            <div className="font-mono text-[11px] tabular-nums text-[var(--text-secondary)]">
               Facts: {pctLabel(summary.factsPctA)} / {pctLabel(summary.factsPctB)}
             </div>
           )}
         </div>
       </div>
 
-      <div className="max-h-48 overflow-y-auto rounded-xl border border-slate-800/80 bg-slate-950/60">
+      <div className="max-h-48 overflow-y-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-pane)]">
         <table className="w-full text-left text-xs">
-          <thead className="border-b border-slate-800/80 text-[11px] uppercase tracking-wider text-slate-500">
+          <thead className="border-b border-[var(--border-subtle)] font-sans text-[11px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
             <tr>
               <th className="px-2.5 py-1.5">#</th>
               <th className="px-2.5 py-1.5">Query (click to inspect)</th>
@@ -419,7 +428,7 @@ export function BatchScorecard({
               {summary.totalFacts > 0 && <th className="px-2.5 py-1.5">Facts</th>}
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-800/60">
+          <tbody className="divide-y divide-[var(--border-subtle)]">
             {items.map((item, idx) => {
               const run = item.run;
               const isSelected = Boolean(run && selectedRunId === run.id);
@@ -435,10 +444,10 @@ export function BatchScorecard({
 
               const verdictClasses =
                 run?.eval_result?.winner === "a"
-                  ? "text-cyan-300"
+                  ? "text-[var(--side-a)]"
                   : run?.eval_result?.winner === "b"
-                    ? "text-indigo-300"
-                    : "text-slate-400";
+                    ? "text-[var(--side-b)]"
+                    : "text-[var(--text-muted)]";
 
               return (
                 <tr
@@ -449,13 +458,15 @@ export function BatchScorecard({
                     }
                   }}
                   className={`${
-                    run ? "cursor-pointer hover:bg-slate-900/90" : "opacity-60"
-                  } ${isSelected ? "bg-cyan-950/30" : ""}`}
+                    run ? "cursor-pointer hover:bg-[var(--bg-hover)]" : "opacity-60"
+                  } ${isSelected ? "bg-[var(--accent-soft)]" : ""}`}
                 >
-                  <td className="px-2.5 py-1.5 font-mono text-slate-500">{idx + 1}</td>
-                  <td className="max-w-xs truncate px-2.5 py-1.5 text-slate-200">
+                  <td className="px-2.5 py-1.5 font-mono tabular-nums text-[var(--text-muted)]">
+                    {idx + 1}
+                  </td>
+                  <td className="max-w-xs truncate px-2.5 py-1.5 text-[var(--text-primary)]">
                     {isAbstentionItem(item) && (
-                      <span className="mr-1.5 rounded border border-amber-500/40 bg-amber-500/15 px-1 py-0.5 font-mono text-[10px] text-amber-200">
+                      <span className="mr-1.5 rounded-full bg-[var(--status-warning-soft)] px-1.5 py-0.5 font-sans text-[10px] font-medium text-[var(--status-warning)]">
                         Abst
                       </span>
                     )}
@@ -464,13 +475,13 @@ export function BatchScorecard({
                   <td className={`px-2.5 py-1.5 font-medium ${verdictClasses}`}>
                     {verdictText}
                   </td>
-                  <td className="px-2.5 py-1.5 font-mono text-slate-300">
+                  <td className="px-2.5 py-1.5 font-mono tabular-nums text-[var(--text-secondary)]">
                     {run
                       ? `${msLabel(run.metrics_a.total_ms)} / ${msLabel(run.metrics_b.total_ms)}`
                       : "—"}
                   </td>
                   {summary.totalFacts > 0 && (
-                    <td className="px-2.5 py-1.5 font-mono text-slate-300">
+                    <td className="px-2.5 py-1.5 font-mono tabular-nums text-[var(--text-secondary)]">
                       {run && item.expectedFacts.length > 0
                         ? `${countFactHits(run.response_a, item.expectedFacts)}/${item.expectedFacts.length} · ${countFactHits(run.response_b, item.expectedFacts)}/${item.expectedFacts.length}`
                         : "—"}

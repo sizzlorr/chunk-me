@@ -198,12 +198,11 @@ export function StreamColumn({
   onRetry,
   onCitationClick,
 }: StreamColumnProps) {
-  const accentBorder =
-    side === "a" ? "border-cyan-500/25 bg-slate-900/50" : "border-indigo-500/25 bg-slate-900/50";
+  const dotCls = side === "a" ? "bg-[var(--side-a)]" : "bg-[var(--side-b)]";
   const badgeStyle =
     side === "a"
-      ? "bg-cyan-500/15 text-cyan-300 border-cyan-500/30"
-      : "bg-indigo-500/15 text-indigo-300 border-indigo-500/30";
+      ? "bg-[var(--side-a-soft)] text-[var(--side-a)]"
+      : "bg-[var(--side-b-soft)] text-[var(--side-b)]";
 
   const preparedMarkdown = linkifyCitations(content);
   const isTruncated = Boolean(
@@ -227,14 +226,15 @@ export function StreamColumn({
   const canCopyAnswer = Boolean(content.trim() && !streaming && !retrying);
 
   return (
-    <div className={`flex min-w-0 flex-col rounded-xl border ${accentBorder}`}>
-      <div className="flex items-center justify-between gap-2 border-b border-slate-800/80 px-3 py-2">
+    <div className="flex min-w-0 flex-col rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-pane)]">
+      <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-3.5 py-2">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <span
-              className={`shrink-0 whitespace-nowrap rounded border px-1.5 py-0.5 font-mono text-[11px] font-semibold uppercase ${badgeStyle}`}
+              className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-0.5 font-sans text-[11px] font-semibold ${badgeStyle}`}
             >
-              Side {side.toUpperCase()}
+              <span aria-hidden="true" className={`h-2 w-2 rounded-full ${dotCls}`} />
+              <span>Side {side.toUpperCase()}</span>
             </span>
             <Tooltip
               align="left"
@@ -244,7 +244,9 @@ export function StreamColumn({
             >
               <span className="inline-flex min-w-0 max-w-full cursor-help items-center gap-1.5">
                 {provider && <ProviderIcon provider={provider} />}
-                <span className="truncate text-sm font-semibold text-slate-100">{title}</span>
+                <span className="truncate text-sm font-semibold text-[var(--text-primary)]">
+                  {title}
+                </span>
               </span>
             </Tooltip>
           </div>
@@ -257,7 +259,7 @@ export function StreamColumn({
               "The setup used and how many document passages were shared with this model."
             }
           >
-            <span className="cursor-help truncate font-mono text-xs text-slate-400 transition-colors hover:text-slate-200">
+            <span className="cursor-help truncate font-sans text-xs text-[var(--text-muted)] transition-colors hover:text-[var(--text-secondary)]">
               {subtitle}
             </span>
           </Tooltip>
@@ -265,8 +267,8 @@ export function StreamColumn({
 
         <div className="flex shrink-0 items-center gap-1.5">
           {(streaming || retrying) && !metrics.error && metrics.total_ms === 0 && (
-            <span className="inline-flex items-center gap-1 text-xs font-medium text-cyan-300">
-              <span className="h-1.5 w-1.5 animate-ping rounded-full bg-cyan-400" />
+            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--accent-primary)]">
+              <span className="h-1.5 w-1.5 animate-ping rounded-full bg-[var(--accent-primary)]" />
               {retrying ? "Retrying" : "Streaming"}
             </span>
           )}
@@ -298,7 +300,7 @@ export function StreamColumn({
                 }}
                 disabled={retryDisabled || retrying}
                 aria-label={`Retry Side ${side.toUpperCase()}`}
-                className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-950/50 px-2.5 py-1 text-xs font-medium text-rose-200 transition hover:border-rose-400 hover:bg-rose-900/60 disabled:cursor-not-allowed disabled:opacity-50"
+                className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-[var(--status-danger-soft)] px-2.5 py-1 text-xs font-medium text-[var(--status-danger)] transition hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${retrying ? "animate-spin" : ""}`} />
                 <span>
@@ -310,9 +312,9 @@ export function StreamColumn({
         </div>
       </div>
 
-      <div className="min-h-[92px] flex-1 px-3.5 py-3 text-sm leading-relaxed text-slate-200">
+      <div className="min-h-[92px] flex-1 px-4 py-3.5">
         {content ? (
-          <div className="prose prose-invert prose-sm max-w-none space-y-2.5 break-words [&_code]:rounded [&_code]:bg-slate-800 [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-xs [&_ol]:list-decimal [&_ol]:pl-5 [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:bg-slate-950 [&_pre]:p-3 [&_table]:w-full [&_table]:border-collapse [&_td]:border [&_td]:border-slate-800 [&_td]:px-2.5 [&_td]:py-1.5 [&_th]:border [&_th]:border-slate-800 [&_th]:bg-slate-900 [&_th]:px-2.5 [&_th]:py-1.5 [&_ul]:list-disc [&_ul]:pl-5">
+          <div className="chunkme-prose">
             <ReactMarkdown
               remarkPlugins={[remarkGfm]}
               skipHtml
@@ -330,11 +332,11 @@ export function StreamColumn({
                       citationCheck !== null &&
                       citationCheck !== undefined &&
                       citationCheck.valid_indices.includes(num);
-                    const pillStyle = isInvalid
-                      ? "border-rose-500/50 bg-rose-500/15 text-rose-200 hover:bg-rose-500/25"
+                    const chipStateCls = isInvalid
+                      ? "chunkme-cite-chip-invalid"
                       : isVerified
-                        ? "border-emerald-500/45 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25"
-                        : "border-cyan-500/40 bg-cyan-500/15 text-cyan-200 hover:bg-cyan-400/25";
+                        ? "chunkme-cite-chip-verified"
+                        : "";
                     const pillTitle = isInvalid
                       ? `Citation [${num}] doesn't match any source passage`
                       : isVerified
@@ -345,7 +347,7 @@ export function StreamColumn({
                       <button
                         type="button"
                         onClick={() => onCitationClick(num)}
-                        className={`ml-0.5 inline-flex items-center rounded border px-1.5 py-0.5 font-mono text-xs font-semibold transition ${pillStyle}`}
+                        className={`chunkme-cite-chip cursor-pointer font-mono tabular-nums ${chipStateCls}`}
                         title={pillTitle}
                       >
                         {children}
@@ -360,25 +362,27 @@ export function StreamColumn({
             </ReactMarkdown>
           </div>
         ) : effectiveError ? null : streaming || retrying ? (
-          <span className="text-slate-500">
+          <span className="text-sm text-[var(--text-muted)]">
             {retrying ? "Relaunching request..." : "Waiting for first token..."}
           </span>
         ) : (
-          <span className="text-slate-500">No response yet.</span>
+          <span className="text-sm text-[var(--text-muted)]">No response yet.</span>
         )}
 
         {formattedError && (
-          <div className="mt-2 rounded-lg border border-rose-500/40 bg-rose-950/40 px-3 py-2.5 text-sm text-rose-200">
+          <div className="mt-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--status-danger-soft)] px-3 py-2.5 text-sm text-[var(--status-danger)]">
             <div className="flex min-w-0 items-start gap-2">
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
               <div className="min-w-0 flex-1 space-y-1">
-                <p className="text-sm font-medium text-rose-100">{formattedError.summary}</p>
-                <p className="text-xs leading-snug text-rose-200/80">{formattedError.hint}</p>
+                <p className="text-sm font-medium">{formattedError.summary}</p>
+                <p className="text-xs leading-snug text-[var(--text-secondary)]">
+                  {formattedError.hint}
+                </p>
                 <details className="pt-1">
-                  <summary className="cursor-pointer select-none text-xs font-medium text-rose-300/75 hover:text-rose-200">
+                  <summary className="cursor-pointer select-none text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)]">
                     Technical details
                   </summary>
-                  <pre className="mt-1.5 overflow-x-auto whitespace-pre-wrap break-words rounded border border-rose-500/20 bg-slate-950/70 p-2 font-mono text-xs text-rose-200/85">
+                  <pre className="mt-1.5 overflow-x-auto whitespace-pre-wrap break-words rounded-lg border border-[var(--border-subtle)] bg-[var(--code-bg)] p-2 font-mono text-xs text-[var(--text-secondary)]">
                     {formattedError.raw}
                   </pre>
                 </details>
@@ -388,26 +392,26 @@ export function StreamColumn({
         )}
       </div>
 
-      <div className="flex flex-wrap items-center gap-3.5 border-t border-slate-800/80 px-3.5 py-2 font-mono text-xs text-slate-400">
+      <div className="flex items-center gap-3.5 overflow-x-auto whitespace-nowrap border-t border-[var(--border-subtle)] px-3.5 py-2 font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
         {hasEmptyFailure ? (
           <>
-            <span className="inline-flex items-center gap-1 rounded border border-rose-500/35 bg-rose-500/10 px-1.5 py-0.5 text-[11px] font-medium text-rose-300">
+            <span className="inline-flex shrink-0 items-center rounded-full bg-[var(--status-danger-soft)] px-2 py-0.5 font-sans text-[11px] font-medium text-[var(--status-danger)]">
               Failed
             </span>
             {metrics.total_ms > 0 && (
-              <span className="inline-flex items-center gap-1 text-slate-400">
-                <Clock className="h-3.5 w-3.5 text-rose-400/80" />
+              <span className="inline-flex shrink-0 items-center gap-1">
+                <Clock className="h-3 w-3" />
                 {formatDurationMs(metrics.total_ms)}
               </span>
             )}
             {metrics.input_tokens + metrics.output_tokens > 0 && (
-              <span className="inline-flex items-center gap-1 text-slate-400">
-                <Cpu className="h-3.5 w-3.5 text-indigo-400/80" />
+              <span className="inline-flex shrink-0 items-center gap-1">
+                <Cpu className="h-3 w-3" />
                 {`${metrics.input_tokens}→${metrics.output_tokens} tok`}
               </span>
             )}
             {isTruncated && (
-              <span className="inline-flex items-center rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-medium text-amber-200">
+              <span className="inline-flex shrink-0 items-center rounded-full bg-[var(--status-warning-soft)] px-2 py-0.5 font-sans text-[11px] font-medium text-[var(--status-warning)]">
                 Truncated
               </span>
             )}
@@ -419,14 +423,14 @@ export function StreamColumn({
               position="top"
               content="Time to first word — how quickly the answer starts appearing. Lower feels faster."
             >
-              <span className="inline-flex cursor-help items-center gap-1 transition-colors hover:text-slate-200">
-                <Zap className="h-3.5 w-3.5 text-amber-400" />
+              <span className="inline-flex shrink-0 cursor-help items-center gap-1 transition-colors hover:text-[var(--text-primary)]">
+                <Zap className="h-3 w-3" />
                 TTFT {metrics.ttft_ms !== null ? formatDurationMs(metrics.ttft_ms) : "—"}
               </span>
             </Tooltip>
 
-            <span className="inline-flex items-center gap-1">
-              <Clock className="h-3.5 w-3.5 text-cyan-400" />
+            <span className="inline-flex shrink-0 items-center gap-1">
+              <Clock className="h-3 w-3" />
               {metrics.total_ms > 0 ? formatDurationMs(metrics.total_ms) : "—"}
             </span>
 
@@ -435,8 +439,8 @@ export function StreamColumn({
               position="top"
               content="Text sent to the AI (your question + passages) → text written in the reply, measured in tokens."
             >
-              <span className="inline-flex cursor-help items-center gap-1 transition-colors hover:text-slate-200">
-                <Cpu className="h-3.5 w-3.5 text-indigo-400" />
+              <span className="inline-flex shrink-0 cursor-help items-center gap-1 transition-colors hover:text-[var(--text-primary)]">
+                <Cpu className="h-3 w-3" />
                 {metrics.input_tokens + metrics.output_tokens > 0
                   ? `${metrics.input_tokens}→${metrics.output_tokens} tok`
                   : "—"}
@@ -458,8 +462,8 @@ export function StreamColumn({
                   : "Estimated cost for generating this answer.";
               })()}
             >
-              <span className="inline-flex cursor-help items-center gap-1 text-emerald-300 transition-colors hover:text-emerald-200">
-                <Coins className="h-3.5 w-3.5" />
+              <span className="inline-flex shrink-0 cursor-help items-center gap-1 transition-colors hover:text-[var(--text-primary)]">
+                <Coins className="h-3 w-3" />
                 {formatCost(metrics.cost_usd + (rerankCostUsd ?? 0))}
               </span>
             </Tooltip>
@@ -470,7 +474,7 @@ export function StreamColumn({
                 position="top"
                 content="Answer hit the max output token limit and was cut off early."
               >
-                <span className="inline-flex cursor-help items-center rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-medium text-amber-200">
+                <span className="inline-flex shrink-0 cursor-help items-center rounded-full bg-[var(--status-warning-soft)] px-2 py-0.5 font-sans text-[11px] font-medium text-[var(--status-warning)]">
                   Truncated
                 </span>
               </Tooltip>

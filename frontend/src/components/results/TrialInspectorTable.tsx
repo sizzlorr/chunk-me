@@ -60,7 +60,7 @@ function WinnerBadge({
     return (
       <span
         title={sideALabel}
-        className="inline-flex max-w-[140px] items-center gap-1 truncate rounded-full border border-cyan-500/40 bg-cyan-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-cyan-200"
+        className="inline-flex max-w-[140px] items-center gap-1 truncate rounded-full bg-[var(--side-a-soft)] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[var(--side-a)]"
       >
         {text}
       </span>
@@ -71,7 +71,7 @@ function WinnerBadge({
     return (
       <span
         title={sideBLabel}
-        className="inline-flex max-w-[140px] items-center gap-1 truncate rounded-full border border-indigo-500/40 bg-indigo-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-indigo-200"
+        className="inline-flex max-w-[140px] items-center gap-1 truncate rounded-full bg-[var(--side-b-soft)] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[var(--side-b)]"
       >
         {text}
       </span>
@@ -79,12 +79,12 @@ function WinnerBadge({
   }
   if (winner === "tie") {
     return (
-      <span className="inline-flex items-center rounded-full border border-slate-700 bg-slate-800/80 px-2 py-0.5 font-mono text-[11px] font-medium text-slate-300">
+      <span className="inline-flex items-center rounded-full bg-[var(--bg-surface-elevated)] px-2.5 py-0.5 font-mono text-[11px] font-medium text-[var(--text-secondary)]">
         Tie
       </span>
     );
   }
-  return <span className="text-xs text-slate-500">—</span>;
+  return <span className="text-xs text-[var(--text-muted)]">—</span>;
 }
 
 function FailureBadge({ bucket }: { bucket: FailureBucketName | null }) {
@@ -99,7 +99,7 @@ function FailureBadge({ bucket }: { bucket: FailureBucketName | null }) {
     abstention_error: "Abstention Error",
   };
   return (
-    <span className="inline-flex items-center rounded border border-rose-500/40 bg-rose-500/15 px-1.5 py-0.5 font-mono text-[10px] font-medium text-rose-200">
+    <span className="inline-flex items-center rounded-full bg-[var(--status-danger-soft)] px-2 py-0.5 font-mono text-[10px] font-medium text-[var(--status-danger)]">
       {labels[bucket]}
     </span>
   );
@@ -115,28 +115,28 @@ function ChunkRowCard({
   const [expanded, setExpanded] = useState(false);
   return (
     <div
-      className={`rounded-lg border px-2.5 py-1.5 text-[11px] ${
+      className={`rounded-xl border px-2.5 py-1.5 text-[11px] ${
         isNearMiss
-          ? "border-amber-500/35 bg-amber-950/20"
-          : "border-slate-800/90 bg-slate-950/70"
+          ? "border-[var(--border-subtle)] bg-[var(--status-warning-soft)]"
+          : "border-[var(--border-subtle)] bg-[var(--bg-surface)]"
       }`}
     >
       <button
         type="button"
         onClick={() => setExpanded((prev) => !prev)}
-        className="flex w-full flex-wrap items-center justify-between gap-2 text-left"
+        className="flex w-full cursor-pointer flex-wrap items-center justify-between gap-2 text-left"
       >
-        <span className="font-mono text-slate-200">
+        <span className="font-mono text-[var(--text-primary)]">
           #{chunk.final_rank}
-          <span className="text-slate-500"> (raw #{chunk.raw_rank})</span>
+          <span className="text-[var(--text-muted)]"> (raw #{chunk.raw_rank})</span>
           {chunk.page_number !== null && (
-            <span className="ml-1.5 text-cyan-300">p.{chunk.page_number}</span>
+            <span className="ml-1.5 text-[var(--side-a)]">p.{chunk.page_number}</span>
           )}
           {chunk.section_path && (
-            <span className="ml-1.5 truncate text-slate-400">· {chunk.section_path}</span>
+            <span className="ml-1.5 truncate text-[var(--text-muted)]">· {chunk.section_path}</span>
           )}
         </span>
-        <span className="font-mono text-[10px] text-slate-400">
+        <span className="font-mono text-[10px] text-[var(--text-muted)]">
           {chunk.dense_score !== null && `D:${chunk.dense_score.toFixed(3)} `}
           {chunk.sparse_score !== null && `S:${chunk.sparse_score.toFixed(3)} `}
           RRF:{chunk.rrf_score.toFixed(4)}
@@ -145,7 +145,7 @@ function ChunkRowCard({
         </span>
       </button>
       {expanded && (
-        <pre className="mt-1.5 max-h-40 overflow-y-auto whitespace-pre-wrap rounded border border-slate-800 bg-slate-950 p-2 font-mono text-[10px] leading-relaxed text-slate-300">
+        <pre className="mt-1.5 max-h-40 overflow-y-auto whitespace-pre-wrap rounded-lg border border-[var(--border-subtle)] bg-[var(--code-bg)] p-2 font-mono text-[10px] leading-relaxed text-[var(--text-secondary)]">
           {chunk.content}
         </pre>
       )}
@@ -160,28 +160,30 @@ function RetrievalDrilldownPanel({
 }: {
   label: string;
   snapshot: RetrievalSnapshot;
-  tone: "cyan" | "indigo";
+  tone: "sideA" | "sideB";
 }) {
   const [open, setOpen] = useState(false);
   const nearMisses = snapshot.near_miss_chunks ?? [];
   const tel = snapshot.telemetry;
 
   return (
-    <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-2.5 text-[11px]">
+    <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2.5 text-[11px]">
       <button
         type="button"
         onClick={() => setOpen((prev) => !prev)}
-        className="flex w-full flex-wrap items-center justify-between gap-2 text-left"
+        className="flex w-full cursor-pointer flex-wrap items-center justify-between gap-2 text-left"
       >
         <span
           className={
-            tone === "cyan" ? "font-medium text-cyan-300" : "font-medium text-indigo-300"
+            tone === "sideA"
+              ? "font-medium text-[var(--side-a)]"
+              : "font-medium text-[var(--side-b)]"
           }
         >
           {label}: {snapshot.chunks.length} chunks
           {nearMisses.length > 0 ? ` · ${nearMisses.length} near-miss` : ""}
         </span>
-        <span className="font-mono text-[10px] text-slate-400">
+        <span className="font-mono text-[10px] text-[var(--text-muted)]">
           embed {formatDurationMs(tel.embed_ms)} · db {formatDurationMs(tel.db_search_ms)} · rerank{" "}
           {formatDurationMs(tel.rerank_ms)}
           {tel.reranker_model ? ` (${tel.reranker_model})` : ""}
@@ -194,10 +196,10 @@ function RetrievalDrilldownPanel({
           ))}
           {nearMisses.length > 0 && (
             <>
-              <div className="flex items-center gap-2 pt-1 font-mono text-[10px] uppercase tracking-wider text-amber-300">
-                <span className="h-px flex-1 bg-amber-500/35" />
+              <div className="flex items-center gap-2 pt-1 font-mono text-[10px] uppercase tracking-wider text-[var(--status-warning)]">
+                <span className="h-px flex-1 bg-[var(--border-strong)]" />
                 <span>Near-Miss Cutoff Window</span>
-                <span className="h-px flex-1 bg-amber-500/35" />
+                <span className="h-px flex-1 bg-[var(--border-strong)]" />
               </div>
               {nearMisses.map((chunk) => (
                 <ChunkRowCard
@@ -232,30 +234,30 @@ export function TrialInspectorTable({
   onResetFilters,
 }: TrialInspectorTableProps) {
   return (
-    <section className="overflow-hidden rounded-2xl border border-slate-800/90 bg-slate-900/55">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 px-4 py-3">
+    <section className="overflow-hidden rounded-[20px] border border-[var(--border-subtle)] bg-[var(--bg-pane)] [box-shadow:var(--shadow-pane)]">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] px-4 py-3">
         <div>
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-200">
-            Per-Query Trial Inspector ({runs.length})
+          <h2 className="text-[13px] font-medium text-[var(--text-secondary)]">
+            Per-query trial inspector ({runs.length})
           </h2>
-          <p className="text-[11px] text-slate-400">
+          <p className="text-[11px] text-[var(--text-muted)]">
             Click any row to compare Side A vs Side B responses, citations, and Judge notes
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <div className="relative">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
             <input
               type="text"
               value={searchQuery}
               onChange={(event) => onSearchQueryChange(event.target.value)}
               placeholder="Filter queries or answers..."
-              className="h-8 w-52 rounded-lg border border-slate-800 bg-slate-950 pl-8 pr-2.5 text-xs text-slate-100 placeholder:text-slate-600 focus:border-cyan-500 focus:outline-none"
+              className="h-8 w-52 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] pl-8 pr-3 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-primary)] focus:outline-none"
             />
           </div>
 
-          <div className="inline-flex rounded-lg border border-slate-800 bg-slate-950 p-0.5 text-[11px]">
+          <div className="inline-flex rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-0.5 text-[11px]">
             {(
               [
                 ["all", "All"],
@@ -268,10 +270,10 @@ export function TrialInspectorTable({
                 key={id}
                 type="button"
                 onClick={() => onWinnerFilterChange(id)}
-                className={`rounded-md px-2 py-1 font-medium transition ${
+                className={`cursor-pointer rounded-full px-2.5 py-1 font-medium transition ${
                   winnerFilter === id
-                    ? "bg-indigo-500/20 text-indigo-200"
-                    : "text-slate-400 hover:text-slate-200"
+                    ? "bg-[var(--side-b-soft)] text-[var(--side-b)]"
+                    : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                 }`}
               >
                 {label}
@@ -280,7 +282,7 @@ export function TrialInspectorTable({
           </div>
 
           {abstentionCount > 0 && (
-            <div className="inline-flex rounded-lg border border-slate-800 bg-slate-950 p-0.5 text-[11px]">
+            <div className="inline-flex rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-0.5 text-[11px]">
               {(
                 [
                   ["all", "All Types"],
@@ -292,10 +294,10 @@ export function TrialInspectorTable({
                   key={id}
                   type="button"
                   onClick={() => onQueryTypeFilterChange(id)}
-                  className={`rounded-md px-2 py-1 font-medium transition ${
+                  className={`cursor-pointer rounded-full px-2.5 py-1 font-medium transition ${
                     queryTypeFilter === id
-                      ? "bg-amber-500/20 text-amber-200"
-                      : "text-slate-400 hover:text-slate-200"
+                      ? "bg-[var(--status-warning-soft)] text-[var(--status-warning)]"
+                      : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                   }`}
                 >
                   {label}
@@ -308,7 +310,7 @@ export function TrialInspectorTable({
             aria-label="Sort trials"
             value={sortBy}
             onChange={(event) => onSortByChange(event.target.value as SortKey)}
-            className="h-8 rounded-lg border border-slate-800 bg-slate-950 px-2.5 text-xs text-slate-200 focus:border-cyan-500 focus:outline-none"
+            className="h-8 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
           >
             <option value="default">Sort: Suite &amp; Order</option>
             <option value="relevancy_gap">Sort: Relevancy Gap</option>
@@ -320,7 +322,7 @@ export function TrialInspectorTable({
 
       <div className="overflow-x-auto">
         <table className="w-full text-left text-xs">
-          <thead className="border-b border-slate-800/90 bg-slate-950/60 text-[11px] uppercase text-slate-400">
+          <thead className="border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[11px] font-medium text-[var(--text-muted)]">
             <tr>
               <th className="w-8 px-3 py-2.5" />
               <th className="px-3 py-2.5">Suite</th>
@@ -333,18 +335,18 @@ export function TrialInspectorTable({
               <th className="px-4 py-2.5 text-right">Cost</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-800/70">
+          <tbody className="divide-y divide-[var(--border-subtle)]">
             {runs.length === 0 ? (
               <tr>
                 <td colSpan={9} className="px-4 py-10 text-center">
                   <div className="space-y-2">
-                    <p className="text-xs text-slate-400">
+                    <p className="text-xs text-[var(--text-muted)]">
                       No benchmark trials match the active search or filter criteria.
                     </p>
                     <button
                       type="button"
                       onClick={onResetFilters}
-                      className="inline-flex items-center rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs font-medium text-cyan-200 transition hover:border-cyan-500/45 hover:text-cyan-100"
+                      className="inline-flex cursor-pointer items-center rounded-full border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)]"
                     >
                       Reset filters
                     </button>
@@ -360,24 +362,24 @@ export function TrialInspectorTable({
                     <tr
                       data-result-run-id={run.id}
                       onClick={() => onToggleExpand(run.id)}
-                      className={`cursor-pointer transition hover:bg-slate-800/35 ${
-                        isExpanded ? "bg-slate-800/45" : ""
+                      className={`cursor-pointer transition hover:bg-[var(--bg-hover)] ${
+                        isExpanded ? "bg-[var(--bg-surface-elevated)]" : ""
                       }`}
                     >
-                      <td className="px-3 py-2.5 text-slate-400">
+                      <td className="px-3 py-2.5 text-[var(--text-muted)]">
                         <ChevronDown
                           className={`h-3.5 w-3.5 transition-transform ${
-                            isExpanded ? "rotate-180 text-cyan-300" : ""
+                            isExpanded ? "rotate-180 text-[var(--accent-primary)]" : ""
                           }`}
                         />
                       </td>
-                      <td className="whitespace-nowrap px-3 py-2.5 font-mono text-[11px] text-slate-300">
+                      <td className="whitespace-nowrap px-3 py-2.5 font-mono text-[11px] text-[var(--text-secondary)]">
                         {run.suiteLabel}
                       </td>
-                      <td className="max-w-md px-3 py-2.5 text-slate-100">
+                      <td className="max-w-md px-3 py-2.5 text-[var(--text-primary)]">
                         <div className="line-clamp-2 leading-snug">
                           {run.isAbstentionProbe && (
-                            <span className="mr-1.5 inline-block rounded border border-amber-500/40 bg-amber-500/15 px-1 py-0.5 font-mono text-[10px] text-amber-200">
+                            <span className="mr-1.5 inline-block rounded-full bg-[var(--status-warning-soft)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--status-warning)]">
                               Abstention
                             </span>
                           )}
@@ -392,54 +394,54 @@ export function TrialInspectorTable({
                         />
                       </td>
                       <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono">
-                        <span className="text-cyan-200">
+                        <span className="text-[var(--side-a)]">
                           {pctInt(run.evalA?.answerRelevancy ?? null)}
                         </span>
-                        <span className="text-slate-600"> / </span>
-                        <span className="text-indigo-200">
+                        <span className="text-[var(--text-muted)]"> / </span>
+                        <span className="text-[var(--side-b)]">
                           {pctInt(run.evalB?.answerRelevancy ?? null)}
                         </span>
                       </td>
                       <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono">
-                        <span className="text-cyan-200">
+                        <span className="text-[var(--side-a)]">
                           {pctInt(run.evalA?.faithfulness ?? null)}
                         </span>
-                        <span className="text-slate-600"> / </span>
-                        <span className="text-indigo-200">
+                        <span className="text-[var(--text-muted)]"> / </span>
+                        <span className="text-[var(--side-b)]">
                           {pctInt(run.evalB?.faithfulness ?? null)}
                         </span>
                       </td>
                       <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono">
-                        <span className="text-cyan-200">
+                        <span className="text-[var(--side-a)]">
                           {pctInt(run.evalA?.citationAccuracy ?? null)}
                         </span>
-                        <span className="text-slate-600"> / </span>
-                        <span className="text-indigo-200">
+                        <span className="text-[var(--text-muted)]"> / </span>
+                        <span className="text-[var(--side-b)]">
                           {pctInt(run.evalB?.citationAccuracy ?? null)}
                         </span>
                       </td>
-                      <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono text-slate-300">
+                      <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono text-[var(--text-secondary)]">
                         {formatDurationMs(run.metricsA.totalMs)} /{" "}
                         {formatDurationMs(run.metricsB.totalMs)}
                       </td>
-                      <td className="whitespace-nowrap px-4 py-2.5 text-right font-mono text-emerald-300">
+                      <td className="whitespace-nowrap px-4 py-2.5 text-right font-mono text-[var(--status-success)]">
                         ${runTotalCostUsd(run).toFixed(5)}
                       </td>
                     </tr>
 
                     {isExpanded && (
-                      <tr className="bg-slate-950/75">
+                      <tr className="bg-[var(--bg-surface)]">
                         <td colSpan={9} className="p-3 sm:p-4">
                           <div className="sticky left-0 max-w-[calc(100vw-3rem)] space-y-3 md:static md:max-w-none">
                             {run.reasoning && (
-                              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-500/30 bg-indigo-950/25 px-3.5 py-2 text-xs">
-                                <div className="text-slate-200">
-                                  <span className="font-semibold text-indigo-300">
-                                    Judge Verdict:{" "}
+                              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--side-b-soft)] px-3.5 py-2.5 text-xs">
+                                <div className="text-[var(--text-primary)]">
+                                  <span className="font-semibold text-[var(--side-b)]">
+                                    Judge verdict:{" "}
                                   </span>
                                   {run.reasoning}
                                 </div>
-                                <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-slate-400">
+                                <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-[var(--text-muted)]">
                                   {run.judgeModel && <span>{run.judgeModel}</span>}
                                   {run.evalMs !== null && (
                                     <span>· {formatDurationMs(run.evalMs)}</span>
@@ -450,7 +452,7 @@ export function TrialInspectorTable({
                                       href={safeTraceUrl}
                                       target="_blank"
                                       rel="noopener noreferrer"
-                                      className="inline-flex items-center gap-1 text-cyan-300 underline hover:text-cyan-200"
+                                      className="inline-flex items-center gap-1 text-[var(--accent-primary)] underline hover:opacity-80"
                                     >
                                       <span>Open in Langfuse</span>
                                       <ExternalLink className="h-3 w-3" />
@@ -461,15 +463,15 @@ export function TrialInspectorTable({
                             )}
 
                             <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-                              <div className="space-y-2 rounded-xl border border-cyan-500/30 bg-slate-900/70 p-3.5">
-                                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+                              <div className="space-y-2.5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-pane)] p-3.5">
+                                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-2">
                                   <div className="flex flex-wrap items-center gap-2">
-                                    <span className="font-semibold text-cyan-200">
+                                    <span className="font-semibold text-[var(--side-a)]">
                                       Side A · {sideALabel}
                                     </span>
                                     <FailureBadge bucket={run.failureA} />
                                   </div>
-                                  <span className="font-mono text-[11px] text-slate-400">
+                                  <span className="font-mono text-[11px] text-[var(--text-muted)]">
                                     TTFT{" "}
                                     {run.metricsA.ttftMs
                                       ? formatDurationMs(run.metricsA.ttftMs)
@@ -478,7 +480,7 @@ export function TrialInspectorTable({
                                     {run.metricsA.inputTokens}→{run.metricsA.outputTokens} tok
                                   </span>
                                 </div>
-                                <div className="prose prose-invert prose-sm max-w-none text-xs leading-relaxed text-slate-200">
+                                <div className="chunkme-prose max-w-none text-[13px] leading-relaxed">
                                   <ReactMarkdown
                                     remarkPlugins={[remarkGfm]}
                                     skipHtml
@@ -492,14 +494,14 @@ export function TrialInspectorTable({
                                   </ReactMarkdown>
                                 </div>
                                 {run.evalA && (
-                                  <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-2.5 text-[11px] text-slate-300">
-                                    <div className="mb-1 font-mono text-cyan-300">
+                                  <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2.5 text-[11px] text-[var(--text-secondary)]">
+                                    <div className="mb-1 font-mono text-[var(--side-a)]">
                                       Faith {pctInt(run.evalA.faithfulness)} · Rel{" "}
                                       {pctInt(run.evalA.answerRelevancy)} · Cit{" "}
                                       {pctInt(run.evalA.citationAccuracy)} ({run.evalA.totalCitations}{" "}
                                       refs)
                                     </div>
-                                    <p className="leading-relaxed text-slate-400">
+                                    <p className="leading-relaxed text-[var(--text-muted)]">
                                       {run.evalA.notes}
                                     </p>
                                   </div>
@@ -508,20 +510,20 @@ export function TrialInspectorTable({
                                   <RetrievalDrilldownPanel
                                     label="Side A Retrieved & Near-Miss Chunks"
                                     snapshot={run.retrievalA}
-                                    tone="cyan"
+                                    tone="sideA"
                                   />
                                 )}
                               </div>
 
-                              <div className="space-y-2 rounded-xl border border-indigo-500/30 bg-slate-900/70 p-3.5">
-                                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+                              <div className="space-y-2.5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-pane)] p-3.5">
+                                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-2">
                                   <div className="flex flex-wrap items-center gap-2">
-                                    <span className="font-semibold text-indigo-200">
+                                    <span className="font-semibold text-[var(--side-b)]">
                                       Side B · {sideBLabel}
                                     </span>
                                     <FailureBadge bucket={run.failureB} />
                                   </div>
-                                  <span className="font-mono text-[11px] text-slate-400">
+                                  <span className="font-mono text-[11px] text-[var(--text-muted)]">
                                     TTFT{" "}
                                     {run.metricsB.ttftMs
                                       ? formatDurationMs(run.metricsB.ttftMs)
@@ -530,7 +532,7 @@ export function TrialInspectorTable({
                                     {run.metricsB.inputTokens}→{run.metricsB.outputTokens} tok
                                   </span>
                                 </div>
-                                <div className="prose prose-invert prose-sm max-w-none text-xs leading-relaxed text-slate-200">
+                                <div className="chunkme-prose max-w-none text-[13px] leading-relaxed">
                                   <ReactMarkdown
                                     remarkPlugins={[remarkGfm]}
                                     skipHtml
@@ -544,14 +546,14 @@ export function TrialInspectorTable({
                                   </ReactMarkdown>
                                 </div>
                                 {run.evalB && (
-                                  <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-2.5 text-[11px] text-slate-300">
-                                    <div className="mb-1 font-mono text-indigo-300">
+                                  <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2.5 text-[11px] text-[var(--text-secondary)]">
+                                    <div className="mb-1 font-mono text-[var(--side-b)]">
                                       Faith {pctInt(run.evalB.faithfulness)} · Rel{" "}
                                       {pctInt(run.evalB.answerRelevancy)} · Cit{" "}
                                       {pctInt(run.evalB.citationAccuracy)} ({run.evalB.totalCitations}{" "}
                                       refs)
                                     </div>
-                                    <p className="leading-relaxed text-slate-400">
+                                    <p className="leading-relaxed text-[var(--text-muted)]">
                                       {run.evalB.notes}
                                     </p>
                                   </div>
@@ -560,7 +562,7 @@ export function TrialInspectorTable({
                                   <RetrievalDrilldownPanel
                                     label="Side B Retrieved & Near-Miss Chunks"
                                     snapshot={(run.retrievalB ?? run.retrievalA)!}
-                                    tone="indigo"
+                                    tone="sideB"
                                   />
                                 )}
                               </div>

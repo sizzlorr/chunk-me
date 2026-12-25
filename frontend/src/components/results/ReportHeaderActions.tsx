@@ -16,6 +16,7 @@ import {
 import { useState } from "react";
 import type { BenchmarkReportDetail } from "../../api/types";
 import { copyText } from "../ui/CopyButton";
+import { ThemeToggle } from "../ui/ThemeToggle";
 import type { ParsedResultsDataset } from "./parseResultsJson";
 
 interface ReportHeaderActionsProps {
@@ -38,6 +39,9 @@ interface ReportHeaderActionsProps {
   onResetDefault: () => void;
   onExportCsv: () => void;
 }
+
+const GHOST_BTN_CLS =
+  "inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]";
 
 export function ReportHeaderActions({
   reportIdOrSlug,
@@ -70,36 +74,34 @@ export function ReportHeaderActions({
   }
 
   return (
-    <header className="sticky top-0 z-30 border-b border-slate-800/90 bg-slate-950/90 backdrop-blur">
-      <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-        <div className="flex min-w-0 flex-wrap items-center gap-3">
-          <button
-            type="button"
-            onClick={onOpenWorkbench}
-            className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-300 transition hover:border-cyan-500/45 hover:text-cyan-200"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            <span>Workbench</span>
-          </button>
-
-          {reportIdOrSlug !== null && (
-            <button
-              type="button"
-              onClick={() => onNavigate("/results")}
-              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-300 transition hover:border-indigo-500/45 hover:text-indigo-200"
-            >
-              <FolderOpen className="h-3.5 w-3.5" />
-              <span>All Results</span>
+    <header className="sticky top-0 z-30 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]/95 backdrop-blur">
+      <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-2.5 sm:px-6">
+        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+          <div className="inline-flex items-center gap-0.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-pane)] p-0.5">
+            <button type="button" onClick={onOpenWorkbench} className={GHOST_BTN_CLS}>
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span>Workbench</span>
             </button>
-          )}
 
-          <div className="flex min-w-0 items-center gap-2">
-            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-indigo-500/35 bg-indigo-500/15 text-indigo-300">
+            {reportIdOrSlug !== null && (
+              <button
+                type="button"
+                onClick={() => onNavigate("/results")}
+                className={GHOST_BTN_CLS}
+              >
+                <FolderOpen className="h-3.5 w-3.5" />
+                <span>All Results</span>
+              </button>
+            )}
+          </div>
+
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[var(--side-b-soft)] text-[var(--side-b)]">
               <BarChart3 className="h-4 w-4" />
             </span>
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <h1 className="text-sm font-bold tracking-tight text-slate-100 sm:text-base">
+                <h1 className="text-sm font-semibold tracking-tight text-[var(--text-primary)] sm:text-[15px]">
                   {reportDetail
                     ? reportDetail.title
                     : reportIdOrSlug !== null
@@ -108,10 +110,10 @@ export function ReportHeaderActions({
                 </h1>
                 {reportDetail && (
                   <span
-                    className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                    className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium ${
                       reportDetail.is_public
-                        ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-200"
-                        : "border-slate-700 bg-slate-900 text-slate-300"
+                        ? "bg-[var(--status-success-soft)] text-[var(--status-success)]"
+                        : "bg-[var(--bg-surface-elevated)] text-[var(--text-secondary)]"
                     }`}
                   >
                     {reportDetail.is_public ? (
@@ -123,23 +125,25 @@ export function ReportHeaderActions({
                   </span>
                 )}
               </div>
-              <p className="text-[11px] text-slate-400">
+              <p className="text-[11px] text-[var(--text-muted)]">
                 {reportDetail ? (
                   <>
                     Doc:{" "}
-                    <span className="font-mono text-slate-300">
+                    <span className="font-mono text-[var(--text-secondary)]">
                       {reportDetail.document_filename}
                     </span>
                   </>
                 ) : reportIdOrSlug !== null ? (
                   <>
                     Report:{" "}
-                    <span className="font-mono text-slate-300">{reportIdOrSlug}</span>
+                    <span className="font-mono text-[var(--text-secondary)]">
+                      {reportIdOrSlug}
+                    </span>
                   </>
                 ) : (
                   <>
                     Source:{" "}
-                    <span className="font-mono text-slate-300">
+                    <span className="font-mono text-[var(--text-secondary)]">
                       {dataset?.sourceLabel ?? "data-tests/results.json"}
                     </span>
                   </>
@@ -147,7 +151,7 @@ export function ReportHeaderActions({
                 {dataset?.modelsUsed.length ? (
                   <>
                     {" · Model: "}
-                    <span className="font-mono text-cyan-300">
+                    <span className="font-mono text-[var(--side-a)]">
                       {dataset.modelsUsed.join(", ")}
                     </span>
                   </>
@@ -155,7 +159,7 @@ export function ReportHeaderActions({
                 {dataset?.judgeModels.length ? (
                   <>
                     {" · Judge: "}
-                    <span className="font-mono text-indigo-300">
+                    <span className="font-mono text-[var(--side-b)]">
                       {dataset.judgeModels.join(", ")}
                     </span>
                   </>
@@ -166,101 +170,94 @@ export function ReportHeaderActions({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-xs">
-          {reportDetail && (
-            <button
-              type="button"
-              onClick={() => void handleCopyShareLink()}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 font-medium text-slate-200 transition hover:border-cyan-500/45 hover:text-cyan-200"
-            >
-              {copiedLink ? (
-                <>
-                  <Check className="h-3.5 w-3.5 text-emerald-400" />
-                  <span className="text-emerald-300">Copied Link</span>
-                </>
-              ) : (
-                <>
-                  <Link2 className="h-3.5 w-3.5 text-cyan-400" />
-                  <span>Copy Link</span>
-                </>
-              )}
-            </button>
-          )}
-          {canManageReport && (
-            <>
-              {isAdmin && reportDetail && !reportDetail.is_public && (
+          <div className="inline-flex flex-wrap items-center gap-0.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-pane)] p-0.5">
+            {reportDetail && (
+              <button
+                type="button"
+                onClick={() => void handleCopyShareLink()}
+                className={GHOST_BTN_CLS}
+              >
+                {copiedLink ? (
+                  <>
+                    <Check className="h-3.5 w-3.5 text-[var(--status-success)]" />
+                    <span className="text-[var(--status-success)]">Copied Link</span>
+                  </>
+                ) : (
+                  <>
+                    <Link2 className="h-3.5 w-3.5 text-[var(--side-a)]" />
+                    <span>Copy Link</span>
+                  </>
+                )}
+              </button>
+            )}
+            {canManageReport && (
+              <>
+                {isAdmin && reportDetail && !reportDetail.is_public && (
+                  <button
+                    type="button"
+                    disabled={publishingExisting}
+                    onClick={onQuickPublish}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[var(--status-success-soft)] px-2.5 py-1.5 text-xs font-medium text-[var(--status-success)] transition hover:opacity-85 disabled:opacity-45"
+                  >
+                    {publishingExisting ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Globe className="h-3.5 w-3.5" />
+                    )}
+                    <span>{publishingExisting ? "Publishing..." : "Publish"}</span>
+                  </button>
+                )}
+                <button type="button" onClick={onToggleEdit} className={GHOST_BTN_CLS}>
+                  <Pencil className="h-3.5 w-3.5 text-[var(--side-b)]" />
+                  <span>{editingReport ? "Close Editor" : "Edit Report"}</span>
+                </button>
                 <button
                   type="button"
-                  disabled={publishingExisting}
-                  onClick={onQuickPublish}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 font-semibold text-emerald-200 transition hover:bg-emerald-500/25 disabled:opacity-45"
+                  onClick={onOpenDeleteConfirm}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-1.5 text-xs font-medium text-[var(--status-danger)] transition hover:bg-[var(--status-danger-soft)]"
                 >
-                  {publishingExisting ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>Delete</span>
+                </button>
+              </>
+            )}
+            {!reportIdOrSlug && (
+              <>
+                {isAdmin && dataset && (
+                  <button
+                    type="button"
+                    onClick={onOpenPublishModal}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[var(--status-success-soft)] px-2.5 py-1.5 text-xs font-medium text-[var(--status-success)] transition hover:opacity-85"
+                  >
                     <Globe className="h-3.5 w-3.5" />
-                  )}
-                  <span>{publishingExisting ? "Publishing..." : "Publish"}</span>
+                    <span>Publish Report</span>
+                  </button>
+                )}
+                <button type="button" onClick={onTriggerUpload} className={GHOST_BTN_CLS}>
+                  <Upload className="h-3.5 w-3.5 text-[var(--side-b)]" />
+                  <span>Load JSON</span>
                 </button>
-              )}
-              <button
-                type="button"
-                onClick={onToggleEdit}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 font-medium text-slate-200 transition hover:border-indigo-500/50 hover:text-indigo-200"
-              >
-                <Pencil className="h-3.5 w-3.5 text-indigo-400" />
-                <span>{editingReport ? "Close Editor" : "Edit Report"}</span>
-              </button>
-              <button
-                type="button"
-                onClick={onOpenDeleteConfirm}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/35 bg-rose-500/10 px-3 py-1.5 font-medium text-rose-200 transition hover:bg-rose-500/20"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                <span>Delete</span>
-              </button>
-            </>
-          )}
-          {!reportIdOrSlug && (
-            <>
-              {isAdmin && dataset && (
-                <button
-                  type="button"
-                  onClick={onOpenPublishModal}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 font-semibold text-emerald-200 transition hover:bg-emerald-500/25"
-                >
-                  <Globe className="h-3.5 w-3.5" />
-                  <span>Publish Report</span>
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={onTriggerUpload}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 font-medium text-slate-200 transition hover:border-indigo-500/50 hover:text-indigo-200"
-              >
-                <Upload className="h-3.5 w-3.5 text-indigo-400" />
-                <span>Load JSON</span>
-              </button>
-              {isCustomDataset && (
-                <button
-                  type="button"
-                  onClick={onResetDefault}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 font-medium text-slate-300 transition hover:border-slate-700 hover:text-white"
-                >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  <span>Reset Default</span>
-                </button>
-              )}
-            </>
-          )}
+                {isCustomDataset && (
+                  <button type="button" onClick={onResetDefault} className={GHOST_BTN_CLS}>
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    <span>Reset Default</span>
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+
           <button
             type="button"
             disabled={!canExportCsv}
             onClick={onExportCsv}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-3 py-1.5 font-semibold text-cyan-200 transition hover:bg-cyan-500/25 disabled:opacity-45"
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[var(--accent-primary)] px-3.5 py-1.5 text-xs font-semibold text-[var(--accent-on-primary)] transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
           >
             <Download className="h-3.5 w-3.5" />
             <span>Export CSV</span>
           </button>
+
+          <ThemeToggle />
         </div>
       </div>
     </header>

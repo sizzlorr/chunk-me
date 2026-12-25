@@ -174,7 +174,10 @@ export function ArenaRunCard({
   const displayA = resolveModelDisplay(run.model_a, models);
   const displayB = resolveModelDisplay(run.model_b, models);
   const docRulesBadge = describeRunInstructionsBadge(run.config_a, run.config_b);
-  const runDiffPills = omitRedundantDocRulePills(describeActiveCustomizations(run.config_a, run.config_b), Boolean(docRulesBadge));
+  const runDiffPills = omitRedundantDocRulePills(
+    describeActiveCustomizations(run.config_a, run.config_b),
+    Boolean(docRulesBadge)
+  );
   const safeTraceUrl = sanitizeExternalHttpUrl(run.langfuse_trace_url);
   const isCollapsed = Boolean(collapsed && !streaming && onToggleCollapse);
   const hasError = Boolean(run.metrics_a.error || run.metrics_b.error);
@@ -197,18 +200,6 @@ export function ArenaRunCard({
   const metaLine = isCollapsed
     ? `${modeLabel} · ${comparisonSummary} · ${timeLabel}`
     : `${modeLabel} · ${timeLabel}`;
-  const verdictAccentCls =
-    streaming || (evaluating && !run.eval_result)
-      ? "border-l-amber-400/80"
-      : hasError
-        ? "border-l-rose-500/85"
-        : run.eval_result?.winner === "a"
-          ? "border-l-cyan-400/85"
-          : run.eval_result?.winner === "b"
-            ? "border-l-indigo-400/85"
-            : run.eval_result?.winner === "tie"
-              ? "border-l-slate-400/70"
-              : "border-l-slate-700";
   const badgeLabel = batchPositionLabel ?? (runNumber !== undefined ? `#${runNumber}` : null);
 
   return (
@@ -219,12 +210,12 @@ export function ArenaRunCard({
           onToggleCollapse?.();
         }
       }}
-      className={`rounded-2xl border border-l-[3px] transition ${verdictAccentCls} ${
+      className={`rounded-2xl border transition ${
         isCollapsed ? "cursor-pointer px-4 py-2.5" : "space-y-3 p-4"
       } ${
         selected
-          ? "border-cyan-400/70 bg-cyan-950/20 ring-1 ring-cyan-400/30"
-          : "border-slate-800/90 bg-slate-900/35 hover:border-slate-700/80"
+          ? "border-[var(--accent-primary)] bg-[var(--bg-surface-elevated)]"
+          : "border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)]"
       }`}
     >
       <div className="flex flex-col gap-2 md:flex-row md:items-start md:justify-between md:gap-4">
@@ -241,14 +232,14 @@ export function ArenaRunCard({
             className="group flex min-w-0 flex-1 cursor-pointer items-start gap-2 text-left"
           >
             {isCollapsed ? (
-              <ChevronRight className="mt-0.5 h-4 w-4 shrink-0 text-slate-400 transition group-hover:text-cyan-300" />
+              <ChevronRight className="mt-0.5 h-4 w-4 shrink-0 text-[var(--text-muted)] transition group-hover:text-[var(--text-primary)]" />
             ) : (
-              <ChevronDown className="mt-0.5 h-4 w-4 shrink-0 text-slate-400 transition group-hover:text-cyan-300" />
+              <ChevronDown className="mt-0.5 h-4 w-4 shrink-0 text-[var(--text-muted)] transition group-hover:text-[var(--text-primary)]" />
             )}
             <div className="min-w-0 flex-1">
               <div className="flex min-w-0 items-baseline gap-2">
                 {badgeLabel && (
-                  <span className="shrink-0 rounded bg-slate-800/90 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-400">
+                  <span className="shrink-0 rounded bg-[var(--bg-surface-elevated)] px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-[var(--text-muted)]">
                     {badgeLabel}
                   </span>
                 )}
@@ -256,27 +247,33 @@ export function ArenaRunCard({
                   title={isCollapsed ? run.query : undefined}
                   className={
                     isCollapsed
-                      ? "line-clamp-1 min-w-0 text-sm font-medium text-slate-200 transition group-hover:text-white"
-                      : "min-w-0 text-base font-semibold text-slate-100"
+                      ? "line-clamp-1 min-w-0 text-sm font-medium text-[var(--text-primary)]"
+                      : "min-w-0 text-[15px] font-semibold leading-snug text-[var(--text-primary)]"
                   }
                 >
                   {run.query}
                 </p>
               </div>
-              <p className="mt-0.5 truncate font-mono text-[11px] text-slate-500">{metaLine}</p>
+              <p className="mt-0.5 truncate font-sans text-xs text-[var(--text-muted)]">
+                {metaLine}
+              </p>
             </div>
           </button>
         ) : (
           <div className="min-w-0 flex-1">
             <div className="flex min-w-0 items-baseline gap-2">
               {badgeLabel && (
-                <span className="shrink-0 rounded bg-slate-800/90 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-400">
+                <span className="shrink-0 rounded bg-[var(--bg-surface-elevated)] px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-[var(--text-muted)]">
                   {badgeLabel}
                 </span>
               )}
-              <p className="min-w-0 text-base font-semibold text-slate-100">{run.query}</p>
+              <p className="min-w-0 text-[15px] font-semibold leading-snug text-[var(--text-primary)]">
+                {run.query}
+              </p>
             </div>
-            <p className="mt-0.5 truncate font-mono text-[11px] text-slate-500">{metaLine}</p>
+            <p className="mt-0.5 truncate font-sans text-xs text-[var(--text-muted)]">
+              {metaLine}
+            </p>
           </div>
         )}
         <div
@@ -288,32 +285,39 @@ export function ArenaRunCard({
           className="flex shrink-0 items-center justify-end gap-1.5 text-xs"
         >
           {isCollapsed && hasError && (
-            <span className="inline-flex items-center gap-1 rounded-full border border-rose-500/40 bg-rose-500/10 px-2 py-0.5 font-medium text-rose-300">
+            <span className="inline-flex items-center gap-1 rounded-full bg-[var(--status-danger-soft)] px-2 py-0.5 font-medium text-[var(--status-danger)]">
               <AlertTriangle className="h-3 w-3" />
               <span>Error</span>
             </span>
           )}
           {evaluating && !run.eval_result ? (
-            <span className="inline-flex items-center gap-1 rounded-full border border-indigo-500/40 bg-indigo-500/15 px-2 py-0.5 font-medium text-indigo-200">
+            <span className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 font-medium text-[var(--accent-primary)]">
               <Loader2 className="h-3 w-3 animate-spin" />
               <span>Judging...</span>
             </span>
           ) : run.eval_result ? (
-            <Tooltip
-              align="right"
-              position="bottom"
-              content={run.eval_result.reasoning}
-            >
+            <Tooltip align="right" position="bottom" content={run.eval_result.reasoning}>
               <span
-                className={`inline-flex cursor-help items-center gap-1 rounded-full border px-2 py-0.5 font-medium ${
+                className={`inline-flex cursor-help items-center gap-1.5 rounded-full px-2.5 py-0.5 font-medium ${
                   run.eval_result.winner === "a"
-                    ? "border-cyan-500/40 bg-cyan-500/15 text-cyan-200"
+                    ? "bg-[var(--side-a-soft)] text-[var(--side-a)]"
                     : run.eval_result.winner === "b"
-                      ? "border-indigo-500/40 bg-indigo-500/15 text-indigo-200"
-                      : "border-slate-700 bg-slate-800/80 text-slate-200"
+                      ? "bg-[var(--side-b-soft)] text-[var(--side-b)]"
+                      : "bg-[var(--bg-surface-elevated)] text-[var(--text-secondary)]"
                 }`}
               >
-                <Award className="h-3 w-3" />
+                {run.eval_result.winner === "tie" ? (
+                  <Award className="h-3 w-3" />
+                ) : (
+                  <span
+                    aria-hidden="true"
+                    className={`h-2 w-2 rounded-full ${
+                      run.eval_result.winner === "a"
+                        ? "bg-[var(--side-a)]"
+                        : "bg-[var(--side-b)]"
+                    }`}
+                  />
+                )}
                 <span>
                   {run.eval_result.winner === "a"
                     ? "A"
@@ -339,8 +343,8 @@ export function ArenaRunCard({
                 }}
                 className={`inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg transition ${
                   menuOpen
-                    ? "bg-slate-800 text-cyan-200"
-                    : "text-slate-400 hover:bg-slate-800/80 hover:text-slate-100"
+                    ? "bg-[var(--bg-hover)] text-[var(--text-primary)]"
+                    : "text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
                 }`}
               >
                 <MoreVertical className="h-3.5 w-3.5" />
@@ -351,7 +355,7 @@ export function ArenaRunCard({
                   role="menu"
                   aria-label="Run actions"
                   onClick={(event) => event.stopPropagation()}
-                  className="absolute right-0 top-full z-40 mt-1.5 w-48 rounded-xl border border-slate-700/90 bg-slate-900 p-1 shadow-2xl"
+                  className="absolute right-0 top-full z-40 mt-1.5 w-48 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] p-1 shadow-[var(--shadow-floating)]"
                 >
                   {onRerun && (
                     <button
@@ -363,9 +367,9 @@ export function ArenaRunCard({
                         setMenuOpen(false);
                         onRerun();
                       }}
-                      className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-slate-200 transition hover:bg-cyan-500/15 hover:text-cyan-200 disabled:cursor-not-allowed disabled:opacity-40"
+                      className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-40"
                     >
-                      <RotateCw className="h-3.5 w-3.5 text-cyan-400" />
+                      <RotateCw className="h-3.5 w-3.5 text-[var(--text-muted)]" />
                       <span>Rerun</span>
                     </button>
                   )}
@@ -378,9 +382,9 @@ export function ArenaRunCard({
                         setMenuOpen(false);
                         onInspectConfig();
                       }}
-                      className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-slate-200 transition hover:bg-cyan-500/15 hover:text-cyan-200"
+                      className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)]"
                     >
-                      <SlidersHorizontal className="h-3.5 w-3.5 text-cyan-400" />
+                      <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--text-muted)]" />
                       <span>View Config</span>
                     </button>
                   )}
@@ -392,14 +396,14 @@ export function ArenaRunCard({
                       setMenuOpen(false);
                       setExportOpen(true);
                     }}
-                    className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-slate-200 transition hover:bg-indigo-500/15 hover:text-indigo-200"
+                    className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)]"
                   >
-                    <FileJson2 className="h-3.5 w-3.5 text-indigo-400" />
+                    <FileJson2 className="h-3.5 w-3.5 text-[var(--text-muted)]" />
                     <span>Export Eval Case</span>
                   </button>
                   {run.langfuse_trace_id && (
                     <>
-                      <div className="my-1 border-t border-slate-800" />
+                      <div className="my-1 border-t border-[var(--border-subtle)]" />
                       <button
                         type="button"
                         role="menuitem"
@@ -408,16 +412,16 @@ export function ArenaRunCard({
                           event.stopPropagation();
                           void handleCopyTraceId();
                         }}
-                        className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-slate-200 transition hover:bg-cyan-500/15 hover:text-cyan-200"
+                        className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)]"
                       >
                         {copiedTrace ? (
                           <>
-                            <Check className="h-3.5 w-3.5 text-emerald-400" />
-                            <span className="text-emerald-300">Copied trace ID</span>
+                            <Check className="h-3.5 w-3.5 text-[var(--status-success)]" />
+                            <span className="text-[var(--status-success)]">Copied trace ID</span>
                           </>
                         ) : (
                           <>
-                            <Copy className="h-3.5 w-3.5 text-cyan-400" />
+                            <Copy className="h-3.5 w-3.5 text-[var(--text-muted)]" />
                             <span>Copy trace ID</span>
                           </>
                         )}
@@ -432,9 +436,9 @@ export function ArenaRunCard({
                             event.stopPropagation();
                             setMenuOpen(false);
                           }}
-                          className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-slate-200 transition hover:bg-indigo-500/15 hover:text-indigo-200"
+                          className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)]"
                         >
-                          <ExternalLink className="h-3.5 w-3.5 text-indigo-400" />
+                          <ExternalLink className="h-3.5 w-3.5 text-[var(--text-muted)]" />
                           <span>Open in Langfuse</span>
                         </a>
                       )}
@@ -442,7 +446,7 @@ export function ArenaRunCard({
                   )}
                   {onDelete && (
                     <>
-                      <div className="my-1 border-t border-slate-800" />
+                      <div className="my-1 border-t border-[var(--border-subtle)]" />
                       <button
                         type="button"
                         role="menuitem"
@@ -452,9 +456,9 @@ export function ArenaRunCard({
                           setMenuOpen(false);
                           onDelete();
                         }}
-                        className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-rose-300 transition hover:bg-rose-950/60 hover:text-rose-200 disabled:cursor-not-allowed disabled:opacity-40"
+                        className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-[var(--status-danger)] transition hover:bg-[var(--status-danger-soft)] disabled:cursor-not-allowed disabled:opacity-40"
                       >
-                        <Trash2 className="h-3.5 w-3.5 text-rose-400" />
+                        <Trash2 className="h-3.5 w-3.5" />
                         <span>{deleting ? "Removing..." : "Remove card"}</span>
                       </button>
                     </>
@@ -472,13 +476,16 @@ export function ArenaRunCard({
             <div className="flex flex-wrap items-center gap-1.5">
               {docRulesBadge && (
                 <Tooltip align="left" position="top" content={docRulesBadge.tooltip}>
-                  <span className="cursor-help rounded-full border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 font-mono text-[11px] font-medium text-amber-200">
+                  <span className="cursor-help rounded-full bg-[var(--status-warning-soft)] px-2 py-0.5 font-sans text-[11px] font-medium text-[var(--status-warning)]">
                     {docRulesBadge.label}
                   </span>
                 </Tooltip>
               )}
               {runDiffPills.map((pill) => (
-                <span key={pill} className="rounded-full border border-cyan-500/25 bg-cyan-500/10 px-2 py-0.5 font-mono text-[11px] text-cyan-200">
+                <span
+                  key={pill}
+                  className="rounded-full bg-[var(--bg-surface-elevated)] px-2 py-0.5 font-sans text-[11px] text-[var(--text-secondary)]"
+                >
                   {pill}
                 </span>
               ))}
@@ -486,102 +493,106 @@ export function ArenaRunCard({
           )}
 
           <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
-        <StreamColumn
-          side="a"
-          title={displayA.label}
-          modelId={run.model_a}
-          provider={displayA.provider}
-          subtitle={`Strategy: ${strategyA} · ${run.retrieval_a.chunks.length} chunks`}
-          retrievalTooltip={formatRetrievalTooltip(run.retrieval_a)}
-          content={run.response_a}
-          metrics={run.metrics_a}
-          rerankCostUsd={run.retrieval_a.telemetry.rerank_cost_usd}
-          rerankInputTokens={run.retrieval_a.telemetry.rerank_input_tokens}
-          rerankOutputTokens={run.retrieval_a.telemetry.rerank_output_tokens}
-          sharedRetrieval={run.retrieval_b === null}
-          citationCheck={run.eval_result?.side_a.citation_check ?? null}
-          maxCitationIndex={run.retrieval_a.chunks.length}
-          streaming={streaming}
-          retrying={retryingSide === "a"}
-          retryDisabled={retryDisabled}
-          retryModelLabel={fallbackModelA?.label ?? null}
-          onRetry={onRetrySide ? () => onRetrySide(run.id, "a", fallbackModelA?.id) : undefined}
-          onCitationClick={(num) => handleCitationClick("a", num)}
-        />
-        <StreamColumn
-          side="b"
-          title={displayB.label}
-          modelId={run.model_b}
-          provider={displayB.provider}
-          subtitle={`Strategy: ${strategyB} · ${snapshotB.chunks.length} chunks`}
-          retrievalTooltip={formatRetrievalTooltip(snapshotB)}
-          content={run.response_b}
-          metrics={run.metrics_b}
-          rerankCostUsd={snapshotB.telemetry.rerank_cost_usd}
-          rerankInputTokens={snapshotB.telemetry.rerank_input_tokens}
-          rerankOutputTokens={snapshotB.telemetry.rerank_output_tokens}
-          sharedRetrieval={run.retrieval_b === null}
-          citationCheck={run.eval_result?.side_b.citation_check ?? null}
-          maxCitationIndex={snapshotB.chunks.length}
-          streaming={streaming}
-          retrying={retryingSide === "b"}
-          retryDisabled={retryDisabled}
-          retryModelLabel={fallbackModelB?.label ?? null}
-          onRetry={onRetrySide ? () => onRetrySide(run.id, "b", fallbackModelB?.id) : undefined}
-          onCitationClick={(num) => handleCitationClick("b", num)}
-        />
-      </div>
+            <StreamColumn
+              side="a"
+              title={displayA.label}
+              modelId={run.model_a}
+              provider={displayA.provider}
+              subtitle={`Strategy: ${strategyA} · ${run.retrieval_a.chunks.length} chunks`}
+              retrievalTooltip={formatRetrievalTooltip(run.retrieval_a)}
+              content={run.response_a}
+              metrics={run.metrics_a}
+              rerankCostUsd={run.retrieval_a.telemetry.rerank_cost_usd}
+              rerankInputTokens={run.retrieval_a.telemetry.rerank_input_tokens}
+              rerankOutputTokens={run.retrieval_a.telemetry.rerank_output_tokens}
+              sharedRetrieval={run.retrieval_b === null}
+              citationCheck={run.eval_result?.side_a.citation_check ?? null}
+              maxCitationIndex={run.retrieval_a.chunks.length}
+              streaming={streaming}
+              retrying={retryingSide === "a"}
+              retryDisabled={retryDisabled}
+              retryModelLabel={fallbackModelA?.label ?? null}
+              onRetry={
+                onRetrySide ? () => onRetrySide(run.id, "a", fallbackModelA?.id) : undefined
+              }
+              onCitationClick={(num) => handleCitationClick("a", num)}
+            />
+            <StreamColumn
+              side="b"
+              title={displayB.label}
+              modelId={run.model_b}
+              provider={displayB.provider}
+              subtitle={`Strategy: ${strategyB} · ${snapshotB.chunks.length} chunks`}
+              retrievalTooltip={formatRetrievalTooltip(snapshotB)}
+              content={run.response_b}
+              metrics={run.metrics_b}
+              rerankCostUsd={snapshotB.telemetry.rerank_cost_usd}
+              rerankInputTokens={snapshotB.telemetry.rerank_input_tokens}
+              rerankOutputTokens={snapshotB.telemetry.rerank_output_tokens}
+              sharedRetrieval={run.retrieval_b === null}
+              citationCheck={run.eval_result?.side_b.citation_check ?? null}
+              maxCitationIndex={snapshotB.chunks.length}
+              streaming={streaming}
+              retrying={retryingSide === "b"}
+              retryDisabled={retryDisabled}
+              retryModelLabel={fallbackModelB?.label ?? null}
+              onRetry={
+                onRetrySide ? () => onRetrySide(run.id, "b", fallbackModelB?.id) : undefined
+              }
+              onCitationClick={(num) => handleCitationClick("b", num)}
+            />
+          </div>
 
-      {selectedCite && (
-        <div className="rounded-xl border border-cyan-500/30 bg-slate-950/90 p-3.5 text-sm">
-          <div className="mb-1.5 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 font-semibold text-cyan-200">
-              <BookOpen className="h-4 w-4 text-cyan-400" />
-              <span>
-                Citation [{selectedCite.num}] (Side {selectedCite.side.toUpperCase()})
-              </span>
-              {selectedCite.chunk && (
-                <span className="font-mono text-xs text-slate-400">
-                  {selectedCite.chunk.page_number !== null
-                    ? `Page ${selectedCite.chunk.page_number}`
-                    : "No page"}
-                  {selectedCite.chunk.section_path
-                    ? ` · ${selectedCite.chunk.section_path}`
-                    : ""}
-                </span>
+          {selectedCite && (
+            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] p-3.5 text-sm">
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5 font-semibold text-[var(--text-primary)]">
+                  <BookOpen className="h-4 w-4 text-[var(--accent-primary)]" />
+                  <span>
+                    Citation [{selectedCite.num}] (Side {selectedCite.side.toUpperCase()})
+                  </span>
+                  {selectedCite.chunk && (
+                    <span className="font-sans text-xs font-normal text-[var(--text-muted)]">
+                      {selectedCite.chunk.page_number !== null
+                        ? `Page ${selectedCite.chunk.page_number}`
+                        : "No page"}
+                      {selectedCite.chunk.section_path
+                        ? ` · ${selectedCite.chunk.section_path}`
+                        : ""}
+                    </span>
+                  )}
+                </div>
+                <div className="flex shrink-0 items-center gap-1">
+                  {selectedCite.chunk && (
+                    <CopyButton
+                      text={selectedCite.chunk.content}
+                      label={`Copy citation [${selectedCite.num}] text`}
+                    />
+                  )}
+                  <button
+                    type="button"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      setSelectedCite(null);
+                    }}
+                    aria-label="Close citation preview"
+                    className="cursor-pointer rounded p-1 text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+              {selectedCite.chunk ? (
+                <p className="max-h-48 overflow-y-auto whitespace-pre-wrap text-sm leading-relaxed text-[var(--text-secondary)]">
+                  {selectedCite.chunk.content}
+                </p>
+              ) : (
+                <p className="text-xs text-[var(--status-danger)]">
+                  Out-of-range citation [{selectedCite.num}] — no matching chunk was retrieved.
+                </p>
               )}
             </div>
-            <div className="flex shrink-0 items-center gap-1">
-              {selectedCite.chunk && (
-                <CopyButton
-                  text={selectedCite.chunk.content}
-                  label={`Copy citation [${selectedCite.num}] text`}
-                />
-              )}
-              <button
-                type="button"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  setSelectedCite(null);
-                }}
-                aria-label="Close citation preview"
-                className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-          </div>
-          {selectedCite.chunk ? (
-            <p className="max-h-48 overflow-y-auto whitespace-pre-wrap text-sm leading-relaxed text-slate-300">
-              {selectedCite.chunk.content}
-            </p>
-          ) : (
-              <p className="text-xs text-rose-300">
-                Out-of-range citation [{selectedCite.num}] — no matching chunk was retrieved.
-              </p>
-            )}
-          </div>
-        )}
+          )}
         </>
       )}
 

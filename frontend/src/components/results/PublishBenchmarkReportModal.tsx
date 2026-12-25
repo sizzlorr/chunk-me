@@ -16,6 +16,9 @@ interface PublishBenchmarkReportModalProps {
   onOpenReport: (idOrSlug: string) => void;
 }
 
+const INPUT_CLS =
+  "w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-primary)] focus:outline-none";
+
 export function PublishBenchmarkReportModal({
   open,
   dataset,
@@ -139,28 +142,33 @@ export function PublishBenchmarkReportModal({
           onClose();
         }
       }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--bg-scrim)] p-4 backdrop-blur-sm"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="max-h-[calc(100vh-2rem)] w-full max-w-lg overflow-y-auto rounded-2xl border border-slate-800 bg-slate-900 p-5 shadow-2xl"
+        className="max-h-[calc(100vh-2rem)] w-full max-w-lg overflow-y-auto rounded-[24px] border border-[var(--border-subtle)] bg-[var(--bg-pane)] p-5 [box-shadow:var(--shadow-floating)]"
       >
         <div className="mb-4 flex items-center justify-between gap-2">
           <div>
-            <h2 id="publish-report-modal-title" className="text-sm font-bold text-slate-100">
-              Publish Benchmark Report
+            <h2
+              id="publish-report-modal-title"
+              className="text-sm font-semibold text-[var(--text-primary)]"
+            >
+              Publish benchmark report
             </h2>
-            <p className="text-xs text-slate-400">
+            <p className="text-xs text-[var(--text-muted)]">
               Persist {dataset.runs.length} {dataset.runs.length === 1 ? "run" : "runs"} from{" "}
-              <span className="font-mono text-slate-300">{dataset.sourceLabel}</span> into
-              PostgreSQL
+              <span className="font-mono text-[var(--text-secondary)]">
+                {dataset.sourceLabel}
+              </span>{" "}
+              into PostgreSQL
             </p>
           </div>
           <button
             type="button"
             disabled={submitting}
             onClick={onClose}
-            className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100 disabled:opacity-50"
+            className="cursor-pointer rounded-full p-1.5 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-50"
             aria-label="Close publish report modal"
           >
             <X className="h-4 w-4" />
@@ -169,13 +177,13 @@ export function PublishBenchmarkReportModal({
 
         {publishedReport ? (
           <div className="space-y-4">
-            <div className="rounded-xl border border-emerald-500/35 bg-emerald-950/25 p-3.5 text-xs text-emerald-100">
+            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--status-success-soft)] p-3.5 text-xs text-[var(--status-success)]">
               <div className="font-semibold">
                 {publishedReport.is_public
                   ? "Report published publicly"
                   : "Report saved privately"}
               </div>
-              <p className="mt-1 font-mono text-[11px] text-emerald-200/90">
+              <p className="mt-1 font-mono text-[11px] opacity-90">
                 /results/{publishedReport.slug ?? publishedReport.id}
               </p>
             </div>
@@ -183,7 +191,7 @@ export function PublishBenchmarkReportModal({
               <button
                 type="button"
                 onClick={onClose}
-                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-300 hover:text-white"
+                className="cursor-pointer rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
               >
                 Close
               </button>
@@ -194,7 +202,7 @@ export function PublishBenchmarkReportModal({
                   onClose();
                   onOpenReport(target);
                 }}
-                className="rounded-lg bg-cyan-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-cyan-400"
+                className="cursor-pointer rounded-full bg-[var(--accent-primary)] px-4 py-1.5 text-xs font-semibold text-[var(--accent-on-primary)] hover:opacity-90"
               >
                 Open Report →
               </button>
@@ -205,40 +213,40 @@ export function PublishBenchmarkReportModal({
             {error && (
               <div
                 role="alert"
-                className="rounded-lg border border-rose-500/40 bg-rose-950/35 px-3 py-2 text-xs text-rose-200"
+                className="rounded-xl border border-[var(--border-subtle)] bg-[var(--status-danger-soft)] px-3 py-2 text-xs text-[var(--status-danger)]"
               >
                 {error}
               </div>
             )}
 
             <label className="block space-y-1 text-xs">
-              <span className="font-medium text-slate-300">Report Title</span>
+              <span className="font-medium text-[var(--text-secondary)]">Report title</span>
               <input
                 type="text"
                 required
                 maxLength={200}
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                className="w-full rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-slate-100 focus:border-cyan-500 focus:outline-none"
+                className={INPUT_CLS}
               />
             </label>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <label className="block space-y-1 text-xs">
-                <span className="font-medium text-slate-300">Document Filename</span>
+                <span className="font-medium text-[var(--text-secondary)]">Document filename</span>
                 <input
                   type="text"
                   required
                   maxLength={255}
                   value={documentFilename}
                   onChange={(e) => setDocumentFilename(e.target.value)}
-                  className="w-full rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 focus:border-cyan-500 focus:outline-none"
+                  className={`${INPUT_CLS} font-mono`}
                 />
               </label>
 
               <label className="block space-y-1 text-xs">
-                <span className="font-medium text-slate-300">
-                  Custom URL Slug <span className="text-slate-500">(optional)</span>
+                <span className="font-medium text-[var(--text-secondary)]">
+                  Custom URL slug <span className="text-[var(--text-muted)]">(optional)</span>
                 </span>
                 <input
                   type="text"
@@ -246,38 +254,38 @@ export function PublishBenchmarkReportModal({
                   placeholder="auto-generated-from-title"
                   value={slug}
                   onChange={(e) => setSlug(e.target.value)}
-                  className="w-full rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 placeholder:text-slate-600 focus:border-cyan-500 focus:outline-none"
+                  className={`${INPUT_CLS} font-mono`}
                 />
               </label>
             </div>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <label className="block space-y-1 text-xs">
-                <span className="font-medium text-slate-300">Side A Label</span>
+                <span className="font-medium text-[var(--text-secondary)]">Side A label</span>
                 <input
                   type="text"
                   maxLength={160}
                   value={labelA}
                   onChange={(e) => setLabelA(e.target.value)}
-                  className="w-full rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-slate-100 focus:border-cyan-500 focus:outline-none"
+                  className={INPUT_CLS}
                 />
               </label>
 
               <label className="block space-y-1 text-xs">
-                <span className="font-medium text-slate-300">Side B Label</span>
+                <span className="font-medium text-[var(--text-secondary)]">Side B label</span>
                 <input
                   type="text"
                   maxLength={160}
                   value={labelB}
                   onChange={(e) => setLabelB(e.target.value)}
-                  className="w-full rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-slate-100 focus:border-cyan-500 focus:outline-none"
+                  className={INPUT_CLS}
                 />
               </label>
             </div>
 
             <div className="space-y-1 text-xs">
               <div className="flex items-center justify-between gap-2">
-                <span className="font-medium text-slate-300">
+                <span className="font-medium text-[var(--text-secondary)]">
                   Conclusions (Markdown, optional)
                 </span>
                 <input
@@ -290,7 +298,7 @@ export function PublishBenchmarkReportModal({
                 <button
                   type="button"
                   onClick={() => mdInputRef.current?.click()}
-                  className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-950 px-2 py-0.5 text-[11px] font-medium text-slate-300 hover:border-cyan-500/45 hover:text-cyan-200"
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
                 >
                   <FileText className="h-3 w-3" />
                   <span>Load .md</span>
@@ -301,16 +309,16 @@ export function PublishBenchmarkReportModal({
                 value={conclusions}
                 onChange={(e) => setConclusions(e.target.value)}
                 placeholder="Summarize key findings, tradeoffs, and failure modes..."
-                className="w-full rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 placeholder:text-slate-600 focus:border-cyan-500 focus:outline-none"
+                className={`${INPUT_CLS} font-mono`}
               />
             </div>
 
-            <label className="inline-flex items-center gap-2 text-xs text-slate-300">
+            <label className="inline-flex items-center gap-2 text-xs text-[var(--text-secondary)]">
               <input
                 type="checkbox"
                 checked={isPublic}
                 onChange={(e) => setIsPublic(e.target.checked)}
-                className="rounded border-slate-700 bg-slate-950 text-cyan-500"
+                className="rounded border-[var(--border-strong)] accent-[var(--accent-primary)]"
               />
               <span>Publish publicly (visible on /results without login)</span>
             </label>
@@ -320,7 +328,7 @@ export function PublishBenchmarkReportModal({
                 type="button"
                 disabled={submitting}
                 onClick={onClose}
-                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-300 hover:text-white disabled:opacity-50"
+                className="cursor-pointer rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-50"
               >
                 Cancel
               </button>
@@ -333,7 +341,7 @@ export function PublishBenchmarkReportModal({
                   dataset.runs.length < 1 ||
                   dataset.runs.length > MAX_RUNS_PER_REPORT
                 }
-                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[var(--accent-primary)] px-4 py-1.5 text-xs font-semibold text-[var(--accent-on-primary)] hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                 <span>Publish Report</span>

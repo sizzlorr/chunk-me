@@ -1,0 +1,35 @@
+# Implementation Plan: NotebookLM / Gemini-Inspired Compact UI Redesign
+
+- **Spec:** [spec.md](./spec.md)
+- **Branch:** `feat/m23-notebooklm-ui-redesign`
+
+## 1. Architecture & Layer Mapping
+| Layer | Target Files | Responsibility |
+| :--- | :--- | :--- |
+| Foundation & UI Primitives | `frontend/index.html`, `frontend/src/main.tsx`, `frontend/src/index.css`, `frontend/src/App.tsx`, `frontend/src/utils/theme.ts`, `frontend/src/utils/safeMarkdown.tsx`, `frontend/src/components/ui/*` | Dual-theme semantic tokens, `.chunkme-prose`, CSP-safe `initTheme()`, `ThemeToggle`, tokenized primitives |
+| Shell, Left Pane & Presets | `frontend/src/components/Header.tsx`, `WorkbenchShell.tsx`, `left-pane/*`, `presets/*` | Slim borderless header, floating `rounded-[20px]` panes, calm sources pane, collapsible Baseline-First enhancements |
+| Center Arena & Drawers | `frontend/src/components/center-pane/*` | Single-row `ArenaControls`, unified padding, floating `rounded-3xl` composer, flattened run cards, `.chunkme-prose`, NotebookLM citation chips, tokenized drawers/modals |
+| Right Telemetry & Vector Map | `frontend/src/components/right-pane/*` | Unified tab accent, open `EvalVerdictCard`, collapsed-by-default `LatencyBreakdown` w/ 1-line summary, dual-theme `VectorScatterPlot` |
+| Auth, Results & Rubric | `frontend/src/components/LoginGate.tsx`, `results/*`, `results/charts/*`, `.agents/skills/review/references/ui-ux-rubric.md` | Dual-theme `LoginGate`, `/results` pages, `.chunkme-prose`, 7 tokenized SVG charts, synced review rubric |
+
+## 2. Ordered Implementation Checklist
+- [x] **1.** Workstream 1 — Theme system (`frontend/src/utils/theme.ts`), CSP-safe `frontend/index.html` & `frontend/src/main.tsx`, semantic tokens + `.chunkme-prose` in `frontend/src/index.css`, `App.tsx`, `safeMarkdown.tsx`, and `ui/{ThemeToggle,Tooltip,ConfirmModal,CopyButton}.tsx`
+- [x] **2.** Workstream 2 — `Header.tsx`, `WorkbenchShell.tsx`, `left-pane/*`, and `presets/*`
+- [x] **3.** Workstream 3 — `center-pane/*` (compact `ArenaControls`, floating composer, flattened cards, `.chunkme-prose`, citation chips, drawers, modals, `ModelSelect`, `useSuggestedQuestions`)
+- [x] **4.** Workstream 4 — `right-pane/*` (unified tabs, flattened `EvalVerdictCard`, collapsed-by-default `LatencyBreakdown`, `ChunksInspector`, `FigurePreview`, `SessionBenchmarks`, dual-theme `VectorMap` / `VectorScatterPlot`)
+- [x] **5.** Workstream 5 — `LoginGate.tsx`, `results/*`, all 7 SVG charts + `chartHelpers.ts`, and `.agents/skills/review/references/ui-ux-rubric.md`
+- [x] **6.** Stale-class audit (`bg-slate-950`, `bg-slate-900`, `border-slate-800`, `text-slate-100`, `prose-invert` in `frontend/src/`)
+- [x] **7.** Run all quality gates (`uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy .`, `uv run pytest`, `cd frontend && npm run build`)
+
+## 3. Verification Commands
+- `uv run ruff check .`
+- `uv run ruff format --check .`
+- `uv run mypy .`
+- `uv run pytest`
+- `cd frontend && npm run build`
+
+## 4. Risks & Gotchas
+- **CSP `script-src 'self'`:** Never inject inline `<script>` inside `frontend/index.html`.
+- **Sandboxed iframe:** Guard every `localStorage` and `matchMedia` call in `try/catch`.
+- **Phantom gutter:** Only apply horizontal margin on desktop side-pane wrappers when that pane is open (`leftOpen` / `rightOpen`).
+- **Dual-theme SVGs:** Replace hardcoded dark hex fills/strokes in `VectorScatterPlot` and `/results/charts/*` with CSS custom properties.

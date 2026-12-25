@@ -80,10 +80,10 @@ export function CopyButton({
         type="button"
         onClick={(event) => void handleCopy(event)}
         aria-label={copied ? "Copied" : label}
-        className={`inline-flex items-center justify-center rounded p-1 text-slate-400 transition hover:bg-slate-800 hover:text-slate-200 ${className}`}
+        className={`inline-flex items-center justify-center rounded-full p-1 text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] ${className}`}
       >
         {copied ? (
-          <Check className="h-3.5 w-3.5 text-emerald-400" />
+          <Check className="h-3.5 w-3.5 text-[var(--status-success)]" />
         ) : (
           <Copy className="h-3.5 w-3.5" />
         )}

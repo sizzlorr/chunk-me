@@ -93,38 +93,36 @@ export function DocumentSelector({
   ) {
     const collapsible = options?.collapsible;
     return (
-      <div className="space-y-1.5">
+      <div className="space-y-1">
         {collapsible ? (
           <button
             type="button"
             aria-expanded={!collapsible.collapsed}
             onClick={collapsible.onToggle}
-            className="flex w-full items-center justify-between gap-2 text-left text-xs font-semibold uppercase tracking-wider text-slate-400 transition hover:text-slate-200"
+            className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-1.5 py-1 text-left text-[13px] font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
           >
             <span className="flex items-center gap-1.5">
               <span>{title}</span>
-              <span className="rounded bg-slate-800/90 px-1.5 py-0.5 font-mono text-[11px] font-medium text-slate-400">
+              <span className="rounded-full bg-[var(--bg-surface-elevated)] px-1.5 py-0.5 font-mono text-[11px] font-medium tabular-nums text-[var(--text-muted)]">
                 {items.length}
               </span>
               {collapsible.collapsed && collapsible.hasActiveItem && (
                 <span
-                  className="h-1.5 w-1.5 rounded-full bg-cyan-400"
+                  className="h-1.5 w-1.5 rounded-full bg-[var(--accent-primary)]"
                   title="Your selected document is inside this collapsed section"
                 />
               )}
             </span>
             <ChevronDown
-              className={`h-3.5 w-3.5 shrink-0 transition-transform duration-200 ${
+              className={`h-3.5 w-3.5 shrink-0 text-[var(--text-muted)] transition-transform duration-200 ${
                 collapsible.collapsed ? "-rotate-90" : ""
               }`}
             />
           </button>
         ) : (
-          <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-400">
-            <span>
-              {title}
-            </span>
-            <span className="rounded bg-slate-800/90 px-1.5 py-0.5 font-mono text-[11px] font-medium text-slate-400">
+          <div className="flex items-center gap-1.5 px-1.5 py-1 text-[13px] font-medium text-[var(--text-secondary)]">
+            <span>{title}</span>
+            <span className="rounded-full bg-[var(--bg-surface-elevated)] px-1.5 py-0.5 font-mono text-[11px] font-medium tabular-nums text-[var(--text-muted)]">
               {items.length}
             </span>
           </div>
@@ -135,57 +133,64 @@ export function DocumentSelector({
               type="button"
               onClick={options.onActionClick}
               disabled={options.actionDisabled}
-              className="w-full rounded-lg border border-dashed border-slate-800 px-3 py-2 text-left text-sm text-slate-400 transition hover:border-cyan-500/50 hover:bg-slate-900/50 hover:text-slate-200 disabled:cursor-wait disabled:opacity-50"
+              className="w-full cursor-pointer rounded-xl border border-dashed border-[var(--border-strong)] px-3 py-2.5 text-left text-xs text-[var(--text-muted)] transition hover:border-[var(--accent-primary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:cursor-wait disabled:opacity-50"
             >
               {emptyLabel}
             </button>
           ) : (
-            <p className="rounded-lg border border-dashed border-slate-800 px-3 py-2 text-sm text-slate-400">
+            <p className="rounded-xl border border-dashed border-[var(--border-subtle)] px-3 py-2.5 text-xs text-[var(--text-muted)]">
               {emptyLabel}
             </p>
           )
         ) : (
-          <ul className="space-y-1.5">
+          <ul className="space-y-0.5">
             {items.map((doc) => {
               const selected = doc.id === selectedDocumentId;
               const readyCount = doc.indexes.filter((idx) => idx.status === "ready").length;
               return (
                 <li key={doc.id}>
                   <div
-                    className={`flex items-center justify-between gap-2 rounded-xl border px-2.5 py-2 transition ${
+                    className={`group flex items-center justify-between gap-1.5 rounded-xl px-2 py-2 transition ${
                       selected
-                        ? "border-cyan-500/60 bg-cyan-950/30 text-slate-100"
-                        : "border-slate-800/80 bg-slate-900/50 text-slate-300 hover:border-slate-700 hover:bg-slate-900"
+                        ? "bg-[var(--accent-soft)] text-[var(--text-primary)]"
+                        : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
                     }`}
                   >
                     <button
                       type="button"
                       onClick={() => onSelect(doc.id)}
-                      className="flex min-w-0 flex-1 items-start gap-2.5 text-left"
+                      className="flex min-w-0 flex-1 cursor-pointer items-start gap-2.5 text-left"
                     >
                       <FileText
                         className={`mt-0.5 h-4 w-4 shrink-0 ${
-                          selected ? "text-cyan-400" : "text-slate-500"
+                          selected
+                            ? "text-[var(--accent-primary)]"
+                            : "text-[var(--text-muted)] group-hover:text-[var(--text-secondary)]"
                         }`}
                       />
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5">
-                          <span className="truncate text-sm font-medium">{doc.filename}</span>
+                          <span className="truncate text-[13px] font-medium">{doc.filename}</span>
                           {doc.is_demo && (
-                            <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-slate-800 px-1.5 py-0.5 text-[11px] font-medium text-slate-400">
+                            <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-[var(--bg-surface-elevated)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-muted)]">
                               <Lock className="h-2.5 w-2.5" />
                               Demo
                             </span>
                           )}
                         </div>
-                        <div className="mt-0.5 flex items-center gap-2 text-xs text-slate-400">
-                          <span>{formatBytes(doc.byte_size)}</span>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-[var(--text-muted)]">
+                          <span className="font-mono tabular-nums">
+                            {formatBytes(doc.byte_size)}
+                          </span>
                           <span>·</span>
                           <span>
-                            {readyCount}/{doc.indexes.length} ready
+                            <span className="font-mono tabular-nums">
+                              {readyCount}/{doc.indexes.length}
+                            </span>{" "}
+                            ready
                           </span>
                           {doc.profiler_thread_id && (
-                            <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-medium text-amber-300">
+                            <span className="rounded-full bg-[var(--status-warning-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--status-warning)]">
                               Awaiting approval
                             </span>
                           )}
@@ -199,7 +204,7 @@ export function DocumentSelector({
                         onClick={() => onDelete(doc.id)}
                         disabled={deletingId === doc.id}
                         aria-label={`Delete ${doc.filename}`}
-                        className="rounded-lg p-1.5 text-slate-500 transition hover:bg-rose-950/60 hover:text-rose-300 disabled:opacity-50"
+                        className="cursor-pointer rounded-full p-1.5 text-[var(--text-muted)] transition hover:bg-[var(--status-danger-soft)] hover:text-[var(--status-danger)] disabled:opacity-50"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -215,19 +220,21 @@ export function DocumentSelector({
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       {renderGroup(
-          "Demo Workspace (Read-Only)",
-          demoDocs,
-          "No demo documents seeded yet.", {
-        collapsible: {
-          collapsed: demoCollapsed,
-          hasActiveItem: hasSelectedDemo,
-          onToggle: handleToggleDemo,
-        },
-      })}
+        "Demo workspace (read-only)",
+        demoDocs,
+        "No demo documents seeded yet.",
+        {
+          collapsible: {
+            collapsed: demoCollapsed,
+            hasActiveItem: hasSelectedDemo,
+            onToggle: handleToggleDemo,
+          },
+        }
+      )}
       {renderGroup(
-        "Session Uploads",
+        "Session uploads",
         sessionDocs,
         "Click + above or drop a .pdf, .md, or .txt file here.",
         {

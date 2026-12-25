@@ -127,18 +127,19 @@ export function ManagePresetsModal({
               onClose();
             }
           }}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--bg-scrim)] p-4 backdrop-blur-sm"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="flex max-h-[calc(100vh-2rem)] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-slate-800 bg-slate-900 shadow-2xl"
+            className="flex max-h-[calc(100vh-2rem)] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-pane)] [box-shadow:var(--shadow-floating)]"
           >
-            <div className="flex items-center justify-between gap-2 border-b border-slate-800 px-5 py-3.5">
+            <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-5 py-3.5">
               <div>
-                <h2 id={titleId} className="text-sm font-bold text-slate-100">
-                  Manage {kindLabel} Presets ({presets.length})
+                <h2 id={titleId} className="text-sm font-semibold text-[var(--text-primary)]">
+                  Manage {kindLabel} Presets (
+                  <span className="font-mono tabular-nums">{presets.length}</span>)
                 </h2>
-                <p className="text-xs text-slate-400">
+                <p className="text-xs text-[var(--text-muted)]">
                   Reusable, document-agnostic {kindLabel.toLowerCase()} configurations
                 </p>
               </div>
@@ -146,7 +147,7 @@ export function ManagePresetsModal({
                 type="button"
                 disabled={Boolean(busyId)}
                 onClick={onClose}
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100 disabled:opacity-50"
+                className="cursor-pointer rounded-full p-1 text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-50"
                 aria-label="Close manage presets modal"
               >
                 <X className="h-4 w-4" />
@@ -157,14 +158,14 @@ export function ManagePresetsModal({
               {error && (
                 <div
                   role="alert"
-                  className="rounded-lg border border-rose-500/40 bg-rose-950/35 px-3 py-2 text-xs text-rose-200"
+                  className="rounded-xl bg-[var(--status-danger-soft)] px-3 py-2 text-xs text-[var(--status-danger)]"
                 >
                   {error}
                 </div>
               )}
 
               {presets.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-slate-700 bg-slate-950/50 px-4 py-8 text-center text-xs text-slate-400">
+                <div className="rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)] px-4 py-8 text-center text-xs text-[var(--text-muted)]">
                   No saved {kindLabel.toLowerCase()} presets yet. Use &ldquo;Save&rdquo; in the
                   form to save your current configuration.
                 </div>
@@ -177,7 +178,7 @@ export function ManagePresetsModal({
                   return (
                     <div
                       key={preset.id}
-                      className="rounded-xl border border-slate-800 bg-slate-950/70 p-3"
+                      className="rounded-xl bg-[var(--bg-surface)] p-3"
                     >
                       {isEditing ? (
                         <form
@@ -194,7 +195,7 @@ export function ManagePresetsModal({
                             onChange={(e) => setEditName(e.target.value)}
                             placeholder="Preset name"
                             aria-label="Edit preset name"
-                            className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100 focus:border-cyan-500 focus:outline-none"
+                            className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-pane)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
                           />
                           <input
                             type="text"
@@ -203,15 +204,15 @@ export function ManagePresetsModal({
                             onChange={(e) => setEditDescription(e.target.value)}
                             placeholder="Optional description"
                             aria-label="Edit preset description"
-                            className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-200 placeholder:text-slate-500 focus:border-cyan-500 focus:outline-none"
+                            className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-pane)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-primary)] focus:outline-none"
                           />
                           {authRole === "admin" && (
-                            <label className="inline-flex items-center gap-2 text-xs text-slate-300">
+                            <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-[var(--text-secondary)]">
                               <input
                                 type="checkbox"
                                 checked={editPublic}
                                 onChange={(e) => setEditPublic(e.target.checked)}
-                                className="rounded border-slate-700 bg-slate-900 text-cyan-500"
+                                className="rounded accent-[var(--accent-primary)]"
                               />
                               <span>Public / Global (visible to all sessions)</span>
                             </label>
@@ -221,14 +222,14 @@ export function ManagePresetsModal({
                               type="button"
                               disabled={isBusy}
                               onClick={() => setEditingId(null)}
-                              className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs text-slate-300 hover:text-white disabled:opacity-50"
+                              className="cursor-pointer rounded-full bg-[var(--bg-surface-elevated)] px-3 py-1 text-xs font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-50"
                             >
                               Cancel
                             </button>
                             <button
                               type="submit"
                               disabled={isBusy || !editName.trim()}
-                              className="inline-flex items-center gap-1 rounded-lg bg-cyan-500 px-2.5 py-1 text-xs font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-50"
+                              className="inline-flex cursor-pointer items-center gap-1 rounded-full bg-[var(--accent-primary)] px-3 py-1 text-xs font-semibold text-[var(--accent-on-primary)] transition hover:opacity-90 disabled:opacity-50"
                             >
                               {isBusy ? (
                                 <Loader2 className="h-3 w-3 animate-spin" />
@@ -243,14 +244,14 @@ export function ManagePresetsModal({
                         <div className="flex items-start justify-between gap-3">
                           <div className="min-w-0 flex-1 space-y-1">
                             <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="truncate text-xs font-semibold text-slate-100">
+                              <span className="truncate text-xs font-semibold text-[var(--text-primary)]">
                                 {preset.name}
                               </span>
                               <span
-                                className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] font-medium ${
+                                className={`inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-medium ${
                                   preset.is_public
-                                    ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-200"
-                                    : "border-slate-700 bg-slate-900 text-slate-300"
+                                    ? "bg-[var(--status-success-soft)] text-[var(--status-success)]"
+                                    : "bg-[var(--bg-surface-elevated)] text-[var(--text-muted)]"
                                 }`}
                               >
                                 {preset.is_public ? (
@@ -262,7 +263,7 @@ export function ManagePresetsModal({
                               </span>
                             </div>
                             {preset.description && (
-                              <p className="text-[11px] leading-snug text-slate-400">
+                              <p className="text-[11px] leading-snug text-[var(--text-muted)]">
                                 {preset.description}
                               </p>
                             )}
@@ -276,7 +277,7 @@ export function ManagePresetsModal({
                                 onApply(preset);
                                 onClose();
                               }}
-                              className="rounded-lg border border-cyan-500/35 bg-cyan-500/10 px-2 py-1 text-[11px] font-medium text-cyan-200 hover:bg-cyan-500/20 disabled:opacity-50"
+                              className="cursor-pointer rounded-full bg-[var(--accent-soft)] px-2.5 py-1 text-[11px] font-medium text-[var(--accent-primary)] transition hover:opacity-85 disabled:opacity-50"
                             >
                               Apply
                             </button>
@@ -286,7 +287,7 @@ export function ManagePresetsModal({
                                   type="button"
                                   disabled={isBusy}
                                   onClick={() => startEdit(preset)}
-                                  className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-100 disabled:opacity-50"
+                                  className="cursor-pointer rounded-full p-1.5 text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-50"
                                   aria-label={`Edit preset ${preset.name}`}
                                   title="Edit preset"
                                 >
@@ -296,7 +297,7 @@ export function ManagePresetsModal({
                                   type="button"
                                   disabled={isBusy}
                                   onClick={() => setPendingDelete(preset)}
-                                  className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-950/60 hover:text-rose-300 disabled:opacity-50"
+                                  className="cursor-pointer rounded-full p-1.5 text-[var(--text-muted)] transition hover:bg-[var(--status-danger-soft)] hover:text-[var(--status-danger)] disabled:opacity-50"
                                   aria-label={`Delete preset ${preset.name}`}
                                   title="Delete preset"
                                 >

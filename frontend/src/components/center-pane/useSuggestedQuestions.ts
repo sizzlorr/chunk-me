@@ -10,27 +10,30 @@ export function formatQuestionCategory(category: QuestionCategory): {
     case "fact_lookup":
       return {
         label: "Fact",
-        classes: "border-cyan-500/35 bg-cyan-500/15 text-cyan-200",
+        classes: "border-[var(--border-subtle)] bg-[var(--side-a-soft)] text-[var(--side-a)]",
       };
     case "multi_chunk_synthesis":
       return {
         label: "Synthesis",
-        classes: "border-indigo-500/35 bg-indigo-500/15 text-indigo-200",
+        classes: "border-[var(--border-subtle)] bg-[var(--side-b-soft)] text-[var(--side-b)]",
       };
     case "tail_retrieval":
       return {
         label: "Tail",
-        classes: "border-emerald-500/35 bg-emerald-500/15 text-emerald-200",
+        classes:
+          "border-[var(--border-subtle)] bg-[var(--status-success-soft)] text-[var(--status-success)]",
       };
     case "comparison":
       return {
         label: "Compare",
-        classes: "border-violet-500/35 bg-violet-500/15 text-violet-200",
+        classes:
+          "border-[var(--border-subtle)] bg-[var(--accent-soft)] text-[var(--accent-primary)]",
       };
     case "abstention_probe":
       return {
         label: "Abstention",
-        classes: "border-amber-500/40 bg-amber-500/15 text-amber-200",
+        classes:
+          "border-[var(--border-subtle)] bg-[var(--status-warning-soft)] text-[var(--status-warning)]",
       };
   }
 }

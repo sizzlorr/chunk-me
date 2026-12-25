@@ -175,7 +175,7 @@ export function ResultsReportPage({
       onDragOver={loader.handleDragOver}
       onDragLeave={loader.handleDragLeave}
       onDrop={loader.handleDrop}
-      className="relative min-h-screen bg-slate-950 text-slate-100"
+      className="relative min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)]"
     >
       <input
         ref={loader.fileInputRef}
@@ -186,12 +186,12 @@ export function ResultsReportPage({
       />
 
       {loader.draggingJson && (
-        <div className="pointer-events-none fixed inset-4 z-50 flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-cyan-400 bg-slate-950/85 backdrop-blur-sm">
-          <FileJson2 className="h-10 w-10 text-cyan-400" />
-          <p className="text-base font-semibold text-cyan-100">
+        <div className="pointer-events-none fixed inset-4 z-50 flex flex-col items-center justify-center gap-2 rounded-[24px] border-2 border-dashed border-[var(--accent-primary)] bg-[var(--bg-canvas)]/90 backdrop-blur-sm">
+          <FileJson2 className="h-10 w-10 text-[var(--accent-primary)]" />
+          <p className="text-base font-semibold text-[var(--text-primary)]">
             Drop Benchmark Report, Langfuse, or Batch Scorecard JSON to visualize
           </p>
-          <p className="text-xs text-slate-400">
+          <p className="text-xs text-[var(--text-muted)]">
             Processed 100% client-side in your browser
           </p>
         </div>
@@ -222,14 +222,14 @@ export function ResultsReportPage({
         {loader.error && (
           <div
             role="alert"
-            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-500/40 bg-rose-950/35 px-4 py-3 text-sm text-rose-200"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--status-danger-soft)] px-4 py-3 text-sm text-[var(--status-danger)]"
           >
             <span>{loader.error}</span>
             {reportIdOrSlug && (
               <button
                 type="button"
                 onClick={() => onNavigate("/results")}
-                className="rounded-lg border border-rose-400/40 bg-rose-900/40 px-3 py-1 text-xs font-medium text-rose-100 hover:bg-rose-900/60"
+                className="cursor-pointer rounded-full border border-[var(--border-strong)] bg-[var(--bg-pane)] px-3 py-1 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
               >
                 Back to Results Directory
               </button>
@@ -260,24 +260,24 @@ export function ResultsReportPage({
         )}
 
         {loader.loading && !dataset ? (
-          <div className="flex items-center justify-center gap-2 py-24 text-sm text-slate-400">
-            <Loader2 className="h-5 w-5 animate-spin text-cyan-400" />
+          <div className="flex items-center justify-center gap-2 py-24 text-sm text-[var(--text-muted)]">
+            <Loader2 className="h-5 w-5 animate-spin text-[var(--accent-primary)]" />
             <span>Parsing benchmark results...</span>
           </div>
         ) : dataset && overallSummary ? (
           <>
-            <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800/90 bg-slate-900/45 p-3.5">
+            <section className="flex flex-wrap items-center justify-between gap-3 rounded-[20px] border border-[var(--border-subtle)] bg-[var(--bg-pane)] p-3.5 [box-shadow:var(--shadow-pane)]">
               <div className="flex flex-wrap items-center gap-2 text-xs">
-                <span className="font-semibold uppercase tracking-wider text-slate-400">
+                <span className="text-[13px] font-medium text-[var(--text-secondary)]">
                   Suites:
                 </span>
                 <button
                   type="button"
                   onClick={() => setActiveSuiteKey("all")}
-                  className={`rounded-lg border px-2.5 py-1 font-medium transition ${
+                  className={`cursor-pointer rounded-full border px-3 py-1 font-medium transition ${
                     activeSuiteKey === "all"
-                      ? "border-cyan-500/50 bg-cyan-500/20 text-cyan-200"
-                      : "border-slate-800 bg-slate-950 text-slate-300 hover:border-slate-700"
+                      ? "border-[var(--side-a)] bg-[var(--side-a-soft)] text-[var(--side-a)]"
+                      : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
                   }`}
                 >
                   All Suites ({dataset.runs.length})
@@ -287,10 +287,10 @@ export function ResultsReportPage({
                     key={suite.suiteKey}
                     type="button"
                     onClick={() => setActiveSuiteKey(suite.suiteKey)}
-                    className={`rounded-lg border px-2.5 py-1 font-medium transition ${
+                    className={`cursor-pointer rounded-full border px-3 py-1 font-medium transition ${
                       activeSuiteKey === suite.suiteKey
-                        ? "border-indigo-500/50 bg-indigo-500/20 text-indigo-200"
-                        : "border-slate-800 bg-slate-950 text-slate-300 hover:border-slate-700"
+                        ? "border-[var(--side-b)] bg-[var(--side-b-soft)] text-[var(--side-b)]"
+                        : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
                     }`}
                   >
                     {suite.suiteLabel} ({suite.runsCount})
@@ -300,7 +300,7 @@ export function ResultsReportPage({
 
               <div className="flex flex-wrap items-center gap-2 text-xs">
                 <label className="inline-flex items-center gap-1.5">
-                  <span className="rounded border border-cyan-500/35 bg-cyan-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-cyan-200">
+                  <span className="rounded-full bg-[var(--side-a-soft)] px-2 py-0.5 font-mono text-[10px] font-semibold text-[var(--side-a)]">
                     Side A
                   </span>
                   <input
@@ -308,11 +308,11 @@ export function ResultsReportPage({
                     value={sideALabel}
                     onChange={(event) => loader.setSideALabel(event.target.value)}
                     aria-label="Side A display label"
-                    className="h-7 w-44 rounded-lg border border-slate-800 bg-slate-950 px-2 text-xs text-slate-100 focus:border-cyan-500 focus:outline-none"
+                    className="h-7 w-44 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs text-[var(--text-primary)] focus:border-[var(--side-a)] focus:outline-none"
                   />
                 </label>
                 <label className="inline-flex items-center gap-1.5">
-                  <span className="rounded border border-indigo-500/35 bg-indigo-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-indigo-200">
+                  <span className="rounded-full bg-[var(--side-b-soft)] px-2 py-0.5 font-mono text-[10px] font-semibold text-[var(--side-b)]">
                     Side B
                   </span>
                   <input
@@ -320,7 +320,7 @@ export function ResultsReportPage({
                     value={sideBLabel}
                     onChange={(event) => loader.setSideBLabel(event.target.value)}
                     aria-label="Side B display label"
-                    className="h-7 w-44 rounded-lg border border-slate-800 bg-slate-950 px-2 text-xs text-slate-100 focus:border-indigo-500 focus:outline-none"
+                    className="h-7 w-44 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs text-[var(--text-primary)] focus:border-[var(--side-b)] focus:outline-none"
                   />
                 </label>
               </div>
@@ -375,17 +375,17 @@ export function ResultsReportPage({
               )}
             </section>
 
-            <section className="overflow-hidden rounded-2xl border border-slate-800/90 bg-slate-900/55">
-              <div className="border-b border-slate-800 px-4 py-3">
-                <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-200">
-                  Suite Comparison Summary Table
+            <section className="overflow-hidden rounded-[20px] border border-[var(--border-subtle)] bg-[var(--bg-pane)] [box-shadow:var(--shadow-pane)]">
+              <div className="border-b border-[var(--border-subtle)] px-4 py-3">
+                <h2 className="text-[13px] font-medium text-[var(--text-secondary)]">
+                  Suite comparison summary
                 </h2>
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
-                  <thead className="border-b border-slate-800/90 bg-slate-950/60 text-[11px] uppercase text-slate-400">
+                  <thead className="border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[11px] font-medium text-[var(--text-muted)]">
                     <tr>
-                      <th className="px-4 py-2.5">Retrieval Suite</th>
+                      <th className="px-4 py-2.5">Retrieval suite</th>
                       <th className="px-3 py-2.5 text-center">Runs</th>
                       <th className="px-3 py-2.5 text-center">A / Tie / B</th>
                       <th className="px-3 py-2.5 text-right">Faith (A / B)</th>
@@ -394,10 +394,10 @@ export function ResultsReportPage({
                       <th className="px-3 py-2.5 text-right">Avg TTFT (A / B)</th>
                       <th className="px-3 py-2.5 text-right">Avg Total (A / B)</th>
                       <th className="px-3 py-2.5 text-right">Avg In Tok</th>
-                      <th className="px-4 py-2.5 text-right">Gen Cost</th>
+                      <th className="px-4 py-2.5 text-right">Gen cost</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-800/70">
+                  <tbody className="divide-y divide-[var(--border-subtle)]">
                     {dataset.suites.map((suite) => (
                       <tr
                         key={suite.suiteKey}
@@ -406,50 +406,50 @@ export function ResultsReportPage({
                             prev === suite.suiteKey ? "all" : suite.suiteKey
                           )
                         }
-                        className={`cursor-pointer transition hover:bg-slate-800/35 ${
-                          activeSuiteKey === suite.suiteKey ? "bg-indigo-950/30" : ""
+                        className={`cursor-pointer transition hover:bg-[var(--bg-hover)] ${
+                          activeSuiteKey === suite.suiteKey ? "bg-[var(--side-b-soft)]" : ""
                         }`}
                       >
-                        <td className="whitespace-nowrap px-4 py-2.5 font-medium text-slate-100">
+                        <td className="whitespace-nowrap px-4 py-2.5 font-medium text-[var(--text-primary)]">
                           {suite.suiteLabel}
                         </td>
-                        <td className="px-3 py-2.5 text-center font-mono text-slate-300">
+                        <td className="px-3 py-2.5 text-center font-mono text-[var(--text-secondary)]">
                           {suite.runsCount}
                         </td>
                         <td className="whitespace-nowrap px-3 py-2.5 text-center font-mono">
-                          <span className="text-cyan-300">{suite.winsA}</span>
-                          <span className="text-slate-600"> / </span>
-                          <span className="text-slate-300">{suite.ties}</span>
-                          <span className="text-slate-600"> / </span>
-                          <span className="text-indigo-300">{suite.winsB}</span>
+                          <span className="text-[var(--side-a)]">{suite.winsA}</span>
+                          <span className="text-[var(--text-muted)]"> / </span>
+                          <span className="text-[var(--text-secondary)]">{suite.ties}</span>
+                          <span className="text-[var(--text-muted)]"> / </span>
+                          <span className="text-[var(--side-b)]">{suite.winsB}</span>
                         </td>
                         <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono">
-                          <span className="text-cyan-200">{formatPct(suite.avgFaithA)}</span>
-                          <span className="text-slate-600"> / </span>
-                          <span className="text-indigo-200">{formatPct(suite.avgFaithB)}</span>
+                          <span className="text-[var(--side-a)]">{formatPct(suite.avgFaithA)}</span>
+                          <span className="text-[var(--text-muted)]"> / </span>
+                          <span className="text-[var(--side-b)]">{formatPct(suite.avgFaithB)}</span>
                         </td>
                         <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono">
-                          <span className="text-cyan-200">{formatPct(suite.avgRelA)}</span>
-                          <span className="text-slate-600"> / </span>
-                          <span className="text-indigo-200">{formatPct(suite.avgRelB)}</span>
+                          <span className="text-[var(--side-a)]">{formatPct(suite.avgRelA)}</span>
+                          <span className="text-[var(--text-muted)]"> / </span>
+                          <span className="text-[var(--side-b)]">{formatPct(suite.avgRelB)}</span>
                         </td>
                         <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono">
-                          <span className="text-cyan-200">{formatPct(suite.avgCitA)}</span>
-                          <span className="text-slate-600"> / </span>
-                          <span className="text-indigo-200">{formatPct(suite.avgCitB)}</span>
+                          <span className="text-[var(--side-a)]">{formatPct(suite.avgCitA)}</span>
+                          <span className="text-[var(--text-muted)]"> / </span>
+                          <span className="text-[var(--side-b)]">{formatPct(suite.avgCitB)}</span>
                         </td>
-                        <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono text-slate-300">
+                        <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono text-[var(--text-secondary)]">
                           {suite.avgTtftA ? formatDurationMs(suite.avgTtftA) : "—"} /{" "}
                           {suite.avgTtftB ? formatDurationMs(suite.avgTtftB) : "—"}
                         </td>
-                        <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono text-slate-300">
+                        <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono text-[var(--text-secondary)]">
                           {formatDurationMs(suite.avgTotalMsA)} /{" "}
                           {formatDurationMs(suite.avgTotalMsB)}
                         </td>
-                        <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono text-slate-400">
+                        <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono text-[var(--text-muted)]">
                           {Math.round(suite.avgInputTokensA)} / {Math.round(suite.avgInputTokensB)}
                         </td>
-                        <td className="whitespace-nowrap px-4 py-2.5 text-right font-mono text-emerald-300">
+                        <td className="whitespace-nowrap px-4 py-2.5 text-right font-mono text-[var(--status-success)]">
                           ${suite.totalCostUsd.toFixed(5)}
                         </td>
                       </tr>

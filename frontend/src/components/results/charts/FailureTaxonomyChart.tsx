@@ -46,31 +46,37 @@ export function FailureTaxonomyChart({
   );
 
   return (
-    <div className="flex flex-col rounded-2xl border border-slate-800/90 bg-slate-900/55 p-4 xl:col-span-2">
+    <div className="flex flex-col rounded-[20px] border border-[var(--border-subtle)] bg-[var(--bg-pane)] p-4 [box-shadow:var(--shadow-pane)] xl:col-span-2">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-200">
-            Deterministic 5-Bucket Failure Taxonomy
+          <h3 className="text-[13px] font-medium text-[var(--text-secondary)]">
+            Deterministic 5-bucket failure taxonomy
           </h3>
-          <p className="text-[11px] text-slate-400">
+          <p className="text-[11px] text-[var(--text-muted)]">
             Root-cause failure breakdown across Side A ({taxonomy.side_a.total_failures} failed) vs
             Side B ({taxonomy.side_b.total_failures} failed)
           </p>
         </div>
         <div className="flex items-center gap-3 text-[11px]">
-          <span className="inline-flex items-center gap-1.5 text-cyan-200">
-            <span className="h-2.5 w-2.5 rounded-sm bg-cyan-400" />
+          <span className="inline-flex items-center gap-1.5 text-[var(--side-a)]">
+            <span
+              className="h-2.5 w-2.5 rounded-sm"
+              style={{ backgroundColor: "var(--side-a)" }}
+            />
             <span>A: {sideALabel}</span>
           </span>
-          <span className="inline-flex items-center gap-1.5 text-indigo-200">
-            <span className="h-2.5 w-2.5 rounded-sm bg-indigo-400" />
+          <span className="inline-flex items-center gap-1.5 text-[var(--side-b)]">
+            <span
+              className="h-2.5 w-2.5 rounded-sm"
+              style={{ backgroundColor: "var(--side-b)" }}
+            />
             <span>B: {sideBLabel}</span>
           </span>
         </div>
       </div>
 
       {taxonomy.combined.total_failures === 0 ? (
-        <div className="rounded-xl border border-emerald-500/30 bg-emerald-950/20 px-4 py-3 text-xs text-emerald-200">
+        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--status-success-soft)] px-4 py-3 text-xs text-[var(--status-success)]">
           Zero failure cases detected across faithfulness, relevancy, citations, or abstention probes.
         </div>
       ) : (
@@ -82,32 +88,38 @@ export function FailureTaxonomyChart({
               <div
                 key={bucket.key}
                 title={bucket.hint}
-                className="flex flex-col justify-between rounded-xl border border-slate-800/80 bg-slate-950/60 p-3 text-xs"
+                className="flex flex-col justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 text-xs"
               >
                 <div className="space-y-1">
-                  <div className="font-semibold text-slate-100">{bucket.label}</div>
-                  <p className="text-[11px] leading-snug text-slate-400">{bucket.hint}</p>
+                  <div className="font-semibold text-[var(--text-primary)]">{bucket.label}</div>
+                  <p className="text-[11px] leading-snug text-[var(--text-muted)]">{bucket.hint}</p>
                 </div>
                 <div className="mt-3 space-y-1.5 font-mono text-[11px]">
                   <div className="flex items-center gap-2">
-                    <span className="w-4 text-cyan-300">A</span>
-                    <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-900">
+                    <span className="w-4 text-[var(--side-a)]">A</span>
+                    <div className="h-2 flex-1 overflow-hidden rounded-full bg-[var(--bg-surface-elevated)]">
                       <div
-                        style={{ width: `${(countA / maxCount) * 100}%` }}
-                        className="h-full bg-cyan-400/90"
+                        style={{
+                          width: `${(countA / maxCount) * 100}%`,
+                          backgroundColor: "var(--side-a)",
+                        }}
+                        className="h-full rounded-full"
                       />
                     </div>
-                    <span className="w-5 text-right text-cyan-200">{countA}</span>
+                    <span className="w-5 text-right text-[var(--side-a)]">{countA}</span>
                   </div>
                   <div className="flex items-center gap-2">
-                    <span className="w-4 text-indigo-300">B</span>
-                    <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-900">
+                    <span className="w-4 text-[var(--side-b)]">B</span>
+                    <div className="h-2 flex-1 overflow-hidden rounded-full bg-[var(--bg-surface-elevated)]">
                       <div
-                        style={{ width: `${(countB / maxCount) * 100}%` }}
-                        className="h-full bg-indigo-400/90"
+                        style={{
+                          width: `${(countB / maxCount) * 100}%`,
+                          backgroundColor: "var(--side-b)",
+                        }}
+                        className="h-full rounded-full"
                       />
                     </div>
-                    <span className="w-5 text-right text-indigo-200">{countB}</span>
+                    <span className="w-5 text-right text-[var(--side-b)]">{countB}</span>
                   </div>
                 </div>
               </div>

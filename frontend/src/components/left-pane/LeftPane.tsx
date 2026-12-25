@@ -108,7 +108,7 @@ export function LeftPane({
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
-      className="relative flex h-full flex-col border-r border-slate-800/90 bg-slate-950"
+      className="relative flex h-full flex-col border-r border-[var(--border-subtle)] bg-[var(--bg-pane)] lg:border-r-0"
     >
       <input
         ref={fileInputRef}
@@ -119,21 +119,21 @@ export function LeftPane({
       />
 
       {draggingFile && (
-        <div className="pointer-events-none absolute inset-2 z-40 flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-cyan-400/80 bg-slate-950/85 p-6 text-center backdrop-blur-sm">
-          <UploadCloud className="h-8 w-8 text-cyan-400" />
-          <p className="text-sm font-semibold text-cyan-100">Drop file to upload</p>
-          <p className="text-xs text-slate-400">PDF, Markdown, or TXT · up to 10 MB</p>
+        <div className="pointer-events-none absolute inset-2 z-40 flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-[var(--accent-primary)] bg-[var(--bg-pane)] p-6 text-center opacity-95 backdrop-blur-sm">
+          <UploadCloud className="h-8 w-8 text-[var(--accent-primary)]" />
+          <p className="text-sm font-semibold text-[var(--text-primary)]">Drop file to upload</p>
+          <p className="text-xs text-[var(--text-muted)]">PDF, Markdown, or TXT · up to 10 MB</p>
         </div>
       )}
 
-      <div className="flex items-center justify-between border-b border-slate-800/80 px-3.5 py-2.5">
+      <div className="flex h-12 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-3.5">
         <div className="flex items-center gap-2">
-          <FileText className="h-4 w-4 shrink-0 text-cyan-400" />
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-200">
+          <FileText className="h-4 w-4 shrink-0 text-[var(--text-secondary)]" />
+          <h2 className="text-[13px] font-medium text-[var(--text-secondary)]">
             Documents
           </h2>
         </div>
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1">
           <Tooltip
             align="right"
             position="bottom"
@@ -145,7 +145,7 @@ export function LeftPane({
               onClick={() => fileInputRef.current?.click()}
               disabled={docs.uploading}
               aria-label="Upload document"
-              className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-cyan-500/35 bg-cyan-500/10 text-cyan-300 transition hover:border-cyan-400/60 hover:bg-cyan-500/20 disabled:cursor-wait disabled:opacity-50"
+              className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full bg-[var(--accent-soft)] text-[var(--accent-primary)] transition hover:opacity-85 disabled:cursor-wait disabled:opacity-50"
             >
               {docs.uploading ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -165,7 +165,7 @@ export function LeftPane({
                 type="button"
                 onClick={onCollapse}
                 aria-label="Hide Documents panel"
-                className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-800 text-slate-400 transition hover:bg-slate-900 hover:text-slate-200"
+                className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
               >
                 <PanelLeftClose className="h-3.5 w-3.5" />
               </button>
@@ -174,26 +174,26 @@ export function LeftPane({
         </div>
       </div>
 
-      <div className="flex-1 space-y-4 overflow-y-auto p-3.5">
+      <div className="flex-1 space-y-4 overflow-y-auto p-3">
         {docs.error && (
           <div
             role="alert"
-            className="rounded-lg border border-rose-500/40 bg-rose-950/40 px-3 py-2 text-sm text-rose-200"
+            className="rounded-xl bg-[var(--status-danger-soft)] px-3 py-2 text-xs text-[var(--status-danger)]"
           >
             {docs.error}
           </div>
         )}
 
         {docs.uploading && (
-          <div className="flex items-center gap-2 rounded-xl border border-cyan-500/35 bg-cyan-950/30 px-3 py-2 text-sm text-cyan-200">
-            <Loader2 className="h-4 w-4 shrink-0 animate-spin text-cyan-400" />
+          <div className="flex items-center gap-2 rounded-xl bg-[var(--accent-soft)] px-3 py-2 text-xs text-[var(--accent-primary)]">
+            <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
             <span>Parsing &amp; running Profiler Agent...</span>
           </div>
         )}
 
         {docs.loading && docs.documents.length === 0 ? (
-          <div className="flex items-center gap-2 py-4 text-sm text-slate-400">
-            <Loader2 className="h-4 w-4 animate-spin text-cyan-400" />
+          <div className="flex items-center gap-2 px-1 py-4 text-xs text-[var(--text-muted)]">
+            <Loader2 className="h-4 w-4 animate-spin text-[var(--accent-primary)]" />
             <span>Loading documents...</span>
           </div>
         ) : (
@@ -220,7 +220,7 @@ export function LeftPane({
         )}
 
         {selectedDocument && (
-          <div className="space-y-4 border-t border-slate-800/80 pt-4">
+          <div className="space-y-4 border-t border-[var(--border-subtle)] pt-4">
             {selectedDocument.features && (
               <ProfilerCard
                 features={selectedDocument.features}

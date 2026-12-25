@@ -131,7 +131,7 @@ export function BatchRunnerPanel({
   }
 
   return (
-    <div className="max-h-full space-y-2.5 overflow-y-auto rounded-xl border border-indigo-500/35 bg-slate-900/95 p-3 shadow-xl">
+    <div className="max-h-full space-y-2.5 overflow-y-auto rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-pane)] p-3.5 shadow-[var(--shadow-floating)]">
       <input
         ref={fileInputRef}
         type="file"
@@ -140,22 +140,22 @@ export function BatchRunnerPanel({
         className="hidden"
       />
 
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 pb-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-2.5">
         <div className="flex flex-wrap items-center gap-2">
-          <ListChecks className="h-4 w-4 shrink-0 text-indigo-400" />
-          <span className="text-xs font-semibold uppercase tracking-wider text-slate-200">
+          <ListChecks className="h-4 w-4 shrink-0 text-[var(--accent-primary)]" />
+          <span className="text-xs font-semibold uppercase tracking-wider text-[var(--text-primary)]">
             Sequential Batch Evaluation Suite
           </span>
-          <span className="whitespace-nowrap rounded-full border border-indigo-500/35 bg-indigo-500/15 px-2 py-0.5 font-mono text-[11px] font-medium text-indigo-200">
+          <span className="whitespace-nowrap rounded-full bg-[var(--bg-surface-elevated)] px-2 py-0.5 font-mono text-[11px] font-medium tabular-nums text-[var(--text-secondary)]">
             {items.length}/{MAX_BATCH_QUERIES}
           </span>
           {factsAttachedCount > 0 && (
-            <span className="whitespace-nowrap rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-200">
+            <span className="whitespace-nowrap rounded-full bg-[var(--status-success-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--status-success)]">
               {factsAttachedCount} with expected_facts
             </span>
           )}
           {abstentionCount > 0 && (
-            <span className="whitespace-nowrap rounded-full border border-amber-500/35 bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-200">
+            <span className="whitespace-nowrap rounded-full bg-[var(--status-warning-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--status-warning)]">
               {abstentionCount} abstention
             </span>
           )}
@@ -168,7 +168,7 @@ export function BatchRunnerPanel({
                 type="button"
                 disabled={suggestLoading}
                 onClick={onUseSuggestions}
-                className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/35 bg-cyan-500/10 px-2.5 py-1 font-medium text-cyan-200 transition hover:bg-cyan-500/20 disabled:opacity-50"
+                className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-[var(--accent-soft)] px-2.5 py-1 font-medium text-[var(--accent-primary)] transition hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {suggestLoading ? (
                   <Loader2 className="h-3 w-3 animate-spin" />
@@ -180,7 +180,7 @@ export function BatchRunnerPanel({
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 font-medium text-slate-200 transition hover:border-indigo-500/45 hover:text-indigo-200"
+                className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 font-medium text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
               >
                 <Upload className="h-3 w-3" />
                 <span>Import .json</span>
@@ -189,7 +189,7 @@ export function BatchRunnerPanel({
                 <button
                   type="button"
                   onClick={() => setConfirmClearOpen(true)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-800 px-2 py-1 text-slate-400 transition hover:border-rose-500/40 hover:text-rose-200"
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-lg px-2 py-1 text-[var(--text-secondary)] transition hover:bg-[var(--status-danger-soft)] hover:text-[var(--status-danger)]"
                 >
                   <Trash2 className="h-3 w-3" />
                   <span>Clear</span>
@@ -200,7 +200,7 @@ export function BatchRunnerPanel({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg border border-slate-800 px-2.5 py-1 text-slate-400 transition hover:border-slate-700 hover:text-white"
+            className="cursor-pointer rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
           >
             Close
           </button>
@@ -210,14 +210,14 @@ export function BatchRunnerPanel({
       {importError && (
         <div
           role="alert"
-          className="rounded-lg border border-rose-500/40 bg-rose-950/35 px-3 py-2 text-xs text-rose-200"
+          className="rounded-lg border border-[var(--border-subtle)] bg-[var(--status-danger-soft)] px-3 py-2 text-xs text-[var(--status-danger)]"
         >
           {importError}
         </div>
       )}
 
       {importNotice && (
-        <div className="rounded-lg border border-cyan-500/30 bg-cyan-950/25 px-3 py-1.5 text-xs text-cyan-200">
+        <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--accent-soft)] px-3 py-1.5 text-xs text-[var(--accent-primary)]">
           {importNotice}
         </div>
       )}
