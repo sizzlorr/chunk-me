@@ -208,7 +208,7 @@ export function CenterArenaPane({
 
   if (!selectedDocument) {
     return (
-      <section className="flex h-full flex-col items-center justify-center bg-transparent px-4 py-6 text-center lg:px-6">
+      <section className="flex h-full flex-col items-center justify-center bg-transparent px-7 py-6 text-center sm:px-6">
         <div className="max-w-md space-y-2.5 rounded-2xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)] p-6">
           <Columns2 className="mx-auto h-7 w-7 text-[var(--accent-primary)]" />
           <h2 className="text-base font-semibold text-[var(--text-primary)]">

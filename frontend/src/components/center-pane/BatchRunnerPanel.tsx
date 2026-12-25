@@ -130,8 +130,26 @@ export function BatchRunnerPanel({
     }
   }
 
+  useEffect(() => {
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key !== "Escape" || event.defaultPrevented) {
+        return;
+      }
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) {
+        return;
+      }
+      onClose();
+    }
+    window.addEventListener("keydown", handleKeyDown, true);
+    return () => window.removeEventListener("keydown", handleKeyDown, true);
+  }, [onClose]);
+
   return (
-    <div className="max-h-full space-y-2.5 overflow-y-auto rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-pane)] p-3.5 shadow-[var(--shadow-floating)]">
+    <div
+      role="dialog"
+      aria-label="Sequential Batch Evaluation Suite"
+      className="max-h-full space-y-2.5 overflow-y-auto rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-pane)] p-3.5 shadow-[var(--shadow-floating)]"
+    >
       <input
         ref={fileInputRef}
         type="file"

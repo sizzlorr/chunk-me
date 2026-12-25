@@ -9,8 +9,7 @@ import {
   Sparkles,
   UploadCloud,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from "react";
-import { apiClient } from "../../api/client";
+import { useMemo, useRef, useState, type ChangeEvent, type DragEvent } from "react";
 import type { ConfigPreset, DocumentSummary, SessionRole } from "../../api/types";
 import { getEffectiveDocumentInstructions } from "../../utils/docInstructions";
 import { getIndexDisplayName } from "../../utils/format";
@@ -70,56 +69,7 @@ export function LeftPane({
     onDocumentChange,
   });
 
-  const { selectedDocument, upsertIndexOnDocument } = docs;
-  const upsertIndexRef = useRef(upsertIndexOnDocument);
-  upsertIndexRef.current = upsertIndexOnDocument;
-
-  // Lift active-index polling here so live progress updates on the button badge while popup is closed.
-  const activeJobIdsKey = (selectedDocument?.indexes ?? [])
-    .filter((idx) => idx.status === "pending" || idx.status === "running")
-    .map((idx) => idx.id)
-    .sort()
-    .join(",");
-
-  useEffect(() => {
-    if (!activeJobIdsKey) {
-      return;
-    }
-    const activeIds = activeJobIdsKey.split(",");
-    let cancelled = false;
-    let timerId: number | undefined;
-
-    const pollOnce = async () => {
-      await Promise.all(
-        activeIds.map(async (id) => {
-          try {
-            const latest = await apiClient.getIndexStatus(id);
-            if (!cancelled) {
-              upsertIndexRef.current(latest);
-            }
-          } catch {
-            // Keep polling silently on transient blips.
-          }
-        })
-      );
-      if (!cancelled) {
-        timerId = window.setTimeout(() => {
-          void pollOnce();
-        }, 2000);
-      }
-    };
-
-    timerId = window.setTimeout(() => {
-      void pollOnce();
-    }, 2000);
-
-    return () => {
-      cancelled = true;
-      if (timerId !== undefined) {
-        window.clearTimeout(timerId);
-      }
-    };
-  }, [activeJobIdsKey]);
+  const { selectedDocument } = docs;
 
   const effectiveInstructions = useMemo(() => {
     void instructionsTick;

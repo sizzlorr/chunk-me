@@ -53,7 +53,7 @@ export function ConfirmModal({
     : "bg-[var(--status-danger-soft)] text-[var(--status-danger)]";
   const confirmBtnCls = isPrimary
     ? "bg-[var(--accent-primary)] text-[var(--accent-on-primary)] hover:opacity-90"
-    : "bg-[var(--status-danger)] text-white hover:opacity-90";
+    : "bg-[var(--status-danger)] text-[var(--bg-canvas)] hover:opacity-90";
 
   return createPortal(
     <div

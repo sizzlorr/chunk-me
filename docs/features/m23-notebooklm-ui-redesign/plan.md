@@ -6,10 +6,10 @@
 ## 1. Architecture & Layer Mapping
 | Layer | Target Files | Responsibility |
 | :--- | :--- | :--- |
-| Foundation & UI Primitives | `frontend/index.html`, `frontend/src/main.tsx`, `frontend/src/index.css`, `frontend/src/App.tsx`, `frontend/src/utils/theme.ts`, `frontend/src/utils/safeMarkdown.tsx`, `frontend/src/components/ui/*` | Dual-theme semantic tokens, `.chunkme-prose`, CSP-safe `initTheme()`, `ThemeToggle`, tokenized primitives |
+| Foundation & UI Primitives | `frontend/index.html`, `frontend/src/main.tsx`, `frontend/src/index.css`, `frontend/src/App.tsx`, `frontend/src/utils/safeMarkdown.tsx`, `frontend/src/components/ui/*` | Single Charcoal Dark semantic tokens, `.chunkme-prose`, `ChunkMeLogo`, `SectionModal`, tokenized primitives |
 | Shell, Left Pane & Presets | `frontend/src/components/Header.tsx`, `WorkbenchShell.tsx`, `left-pane/*`, `presets/*` | Slim borderless header, floating `rounded-[20px]` panes, calm sources pane, collapsible Baseline-First enhancements |
 | Center Arena & Drawers | `frontend/src/components/center-pane/*` | Single-row `ArenaControls`, unified padding, floating `rounded-3xl` composer, flattened run cards, `.chunkme-prose`, NotebookLM citation chips, tokenized drawers/modals |
-| Right Telemetry & Vector Map | `frontend/src/components/right-pane/*` | Unified tab accent, open `EvalVerdictCard`, collapsed-by-default `LatencyBreakdown` w/ 1-line summary, dual-theme `VectorScatterPlot` |
+| Right Telemetry & Vector Map | `frontend/src/components/right-pane/*` | Unified tab accent, popup buttons for `Judge Verdict` & 2-col `Retrieved Chunks`, inline collapsed-by-default `Latency Waterfall` spoiler, tokenized `VectorScatterPlot` |
 | Auth, Results & Rubric | `frontend/src/components/LoginGate.tsx`, `results/*`, `results/charts/*`, `.agents/skills/review/references/ui-ux-rubric.md` | Dual-theme `LoginGate`, `/results` pages, `.chunkme-prose`, 7 tokenized SVG charts, synced review rubric |
 
 ## 2. Ordered Implementation Checklist
@@ -40,4 +40,4 @@
 - **CSP `script-src 'self'`:** Never inject inline `<script>` inside `frontend/index.html`.
 - **Sandboxed iframe:** Guard every `localStorage` and `matchMedia` call in `try/catch`.
 - **Phantom gutter:** Only apply horizontal margin on desktop side-pane wrappers when that pane is open (`leftOpen` / `rightOpen`).
-- **Dual-theme SVGs:** Replace hardcoded dark hex fills/strokes in `VectorScatterPlot` and `/results/charts/*` with CSS custom properties.
+- **Dual-theme note (resolved):** Per Step 15, Paper Light, `ThemeToggle`, and `frontend/src/utils/theme.ts` were removed in favor of a single Charcoal Dark `:root` token block.

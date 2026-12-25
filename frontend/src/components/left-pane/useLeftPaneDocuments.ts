@@ -320,6 +320,52 @@ export function useLeftPaneDocuments({
     };
   }, [selectedDocId, selectedThreadId, hasSelectedRecommendation]);
 
+  const activeJobIdsKey = (selectedDocument?.indexes ?? [])
+    .filter((idx) => idx.status === "pending" || idx.status === "running")
+    .map((idx) => idx.id)
+    .sort()
+    .join(",");
+
+  useEffect(() => {
+    if (!activeJobIdsKey) {
+      return;
+    }
+    const activeIds = activeJobIdsKey.split(",");
+    let cancelled = false;
+    let timerId: number | undefined;
+
+    const pollOnce = async () => {
+      await Promise.all(
+        activeIds.map(async (id) => {
+          try {
+            const latest = await apiClient.getIndexStatus(id);
+            if (!cancelled) {
+              upsertIndexOnDocument(latest);
+            }
+          } catch {
+            // Keep polling silently on transient blips.
+          }
+        })
+      );
+      if (!cancelled) {
+        timerId = window.setTimeout(() => {
+          void pollOnce();
+        }, 2000);
+      }
+    };
+
+    timerId = window.setTimeout(() => {
+      void pollOnce();
+    }, 2000);
+
+    return () => {
+      cancelled = true;
+      if (timerId !== undefined) {
+        window.clearTimeout(timerId);
+      }
+    };
+  }, [activeJobIdsKey, upsertIndexOnDocument]);
+
   return {
     documents,
     loading,

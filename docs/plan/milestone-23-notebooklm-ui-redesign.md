@@ -14,7 +14,7 @@ A read-only UI/UX Architecture audit across `frontend/src/` surfaced 6 concrete 
 6. **High-Density Configuration & Report Surfaces:** `StrategyForm` + `PreprocessingFields` expose all opt-in toggles simultaneously inside a narrow left pane, and `/results` renders headers, KPI cards, 7 charts, and 9-column tables with identical visual weight.
 
 #### Locked-In Design Decisions (Confirmed)
-1. **Dual Theme (Charcoal Dark + Paper Light Toggle):** Ship both NotebookLM-inspired **Charcoal Dark** (`#131314` / `#1E1F20`) and **Paper Light** (`#F0F4F9` / `#FFFFFF`), defaulting to system `prefers-color-scheme` and persisting explicit choices in `localStorage`.
+1. **Charcoal Dark Theme (Single Theme):** Ship a calm, NotebookLM-inspired **Charcoal Dark** theme (`#131314` / `#1E1F20`) via a single `:root` CSS custom property block in `frontend/src/index.css` (Paper Light and `ThemeToggle` removed per user refinement).
 2. **Full-App Scope:** Redesign the entire frontend — 3-pane Workbench (`WorkbenchShell`, `Header`, `LeftPane`, `CenterArenaPane`, `RightTelemetryPane`, `presets`), `LoginGate`, and `/results` benchmark report pages & SVG charts — plus sync `.agents/skills/review/references/ui-ux-rubric.md`.
 3. **Floating Rounded Sidepanels & Open Arena Canvas:** Adopt NotebookLM-style floating `rounded-[20px]` sidepanels (`Left`, `Right`) on a subtle canvas with compact `8px` gutters on desktop (`lg+`), collapsing cleanly into slide-over sheets on narrow/mobile viewports; let the center **Arena** fly directly on `--bg-canvas` without outer pane boundaries, while keeping `Config`, `Doc Rules`, `Batch`, and `Clear` controls as crisp bordered pills.
 4. **Compact Arena & Telemetry Defaults:** Collapse `ArenaControls` from 3 stacked rows into a single clickable setup summary bar (~44px) that opens `PipelineConfigDrawer`.
@@ -26,9 +26,7 @@ Zero backend API changes, zero database/Alembic migrations, zero new npm or Pyth
 
 ### Dependencies & Guardrails
 - **Zero new dependencies:** Implement `.chunkme-prose` and dual-theme semantic tokens purely in `frontend/src/index.css` using Tailwind CSS v4 and CSS custom properties. Do **not** install `@tailwindcss/typography` or third-party theme libraries.
-- **CSP `script-src 'self'` Compliance (Critical):** `src/chunk_me/middleware.py` enforces `Content-Security-Policy: ... script-src 'self'`. Do **NOT** add an inline `<script>` inside `frontend/index.html` for theme initialization — it will be blocked by CSP and produce console errors. Instead:
-  - Define default `:root` tokens paired with `@media (prefers-color-scheme: light)` and `@media (prefers-color-scheme: dark)` in `frontend/src/index.css` so initial paint matches OS preference with zero inline JS.
-  - Call a synchronous `initTheme()` at the top of `frontend/src/main.tsx` that reads `localStorage` inside `try/catch`, applies `document.documentElement.dataset.theme = "dark" | "light"` + `color-scheme`, and syncs `<meta name="theme-color">`.
+- **CSP `script-src 'self'` Compliance (Critical):** `src/chunk_me/middleware.py` enforces `Content-Security-Policy: ... script-src 'self'`. Do **NOT** add an inline executable `<script>` inside `frontend/index.html`.
 - **HF Spaces Sandboxed Iframe Resilience:** Guard every `window.localStorage` and `window.matchMedia` call with `try/catch`; never rely on cookies; preserve `h-screen overflow-hidden` scroll containment and zero horizontal overflow (`document.documentElement.scrollWidth <= window.innerWidth`) at `1440×900`, `1024×768`, and `390×844`.
 - **Baseline-First & Opt-In Configurability UX Invariant:** Never hide, remove, or auto-enable opt-in RAG enhancements (`strip_headers_footers`, `normalize_dot_leaders`, `table_format="key_value"`, `include_figures`, `contextual_prefix`, reranking, parent hydration, custom instructions). Keep `Clean Baseline` vs `Customized` visibly labeled with a one-click reset path, and auto-expand optional disclosure sections whenever any non-baseline option is active or recommended by the Profiler.
 - **Schema & SSE Invariants:** Preserve strict Pydantic schema parity in `frontend/src/api/types.ts`, `tsc -b` (`strict: true`), and native `fetch()` + `ReadableStream` SSE parsing with `AbortController`.
@@ -43,7 +41,7 @@ Defined in `frontend/src/index.css` via CSS custom properties keyed off `[data-t
 | Token | Charcoal Dark (`dark`) | Paper Light (`light`) | Usage |
 | :--- | :--- | :--- | :--- |
 | `--bg-canvas` | `#131314` | `#F0F4F9` | Outer shell backdrop, `Header`, `LoginGate` page bg |
-| `--bg-pane` | `#1E1F20` | `#FFFFFF` | Floating `rounded-[20px]` panes (`Left`, `Center`, `Right`) |
+| `--bg-pane` | `#1E1F20` | `#FFFFFF` | Floating `rounded-[20px]` sidepanels (`Left`, `Right`), composer pill & arena cards |
 | `--bg-surface` | `#252628` | `#F8FAFD` | Answer columns, cards, drawers, modals, chart frames |
 | `--bg-surface-elevated` | `#2D2F31` | `#EEF3F8` | Gemini composer pill, active items, popovers, tooltips |
 | `--bg-hover` | `#333538` | `#E3EAF2` | Ghost button & list-row hover states |
@@ -167,7 +165,7 @@ chunk_me/
 3. **Workstream 3 — Compact Arena Bar, Readable Answer Feed, Drawers & Floating Gemini Composer**
    - Collapse `ArenaControls.tsx` from 3 stacked rows into a single `~44px` bar: left clickable **Setup Summary Pill** (`Mode · Model/Strategy summary` + active customization count) that opens `PipelineConfigDrawer`; right quiet `Doc Rules`, `Batch`, and `Clear` controls.
    - Unify horizontal padding (`px-4 lg:px-6`) across `ArenaControls`, `ArenaHistoryList`, and the composer in `CenterArenaPane.tsx`.
-   - Upgrade the composer to a centered (`max-w-4xl`), floating `rounded-3xl` Gemini-style input (`bg-[var(--bg-surface-elevated)]`) with an integrated Suggestions trigger, `Judge: Off` indicator when disabled, and circular primary Send/Stop button. Display `SuggestedQuestionsBar.tsx` as lightweight horizontal starter chips directly above the composer.
+   - Upgrade the composer to a centered (`max-w-4xl`), floating `rounded-3xl` Gemini-style input (`bg-[var(--bg-pane)] border-[var(--border-strong)]`) with an integrated Suggestions trigger, `Judge: Off` indicator when disabled, and circular primary Send/Stop button. Display `SuggestedQuestionsBar.tsx` as lightweight horizontal starter chips directly above the composer.
    - Flatten `ArenaBatchGroupCard.tsx`, `ArenaRunCard.tsx`, `ArenaFeedDivider.tsx`, and `StreamColumn.tsx`: eliminate 3–5 nested card borders and `border-l-[3px]` stripes; distinguish Side A vs B with 8px `--side-a` / `--side-b` dots and subtle tonal tags; render Markdown with `.chunkme-prose` and compact NotebookLM inline citation chips; use a calm monochrome single-line metrics footer.
    - Restyle `PipelineConfigDrawer.tsx`, `pipeline-config/*`, `BatchRunnerPanel.tsx`, `BatchScorecard.tsx`, `ModelSelect.tsx`, `presets/*`, and Arena modals (`ExportEvalModal`, `RunConfigModal`, `SaveBenchmarkReportModal`) onto elevated tonal surfaces with crisp `Clean Baseline` / `Customized` affordances.
 

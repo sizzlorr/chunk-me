@@ -252,6 +252,9 @@ export function IndexList({
                               e.preventDefault();
                               void handleSaveRename(idx.id);
                             } else if (e.key === "Escape") {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              e.nativeEvent.stopPropagation();
                               setEditingIndexId(null);
                             }
                           }}

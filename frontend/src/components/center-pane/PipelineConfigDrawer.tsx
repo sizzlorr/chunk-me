@@ -160,6 +160,8 @@ export function PipelineConfigDrawer({
   return (
     <div
       ref={drawerRef}
+      role="dialog"
+      aria-label="Configure A / B Pipeline Settings"
       className="flex max-h-full flex-col rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-pane)] shadow-[var(--shadow-floating)]"
     >
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-t-2xl border-b border-[var(--border-subtle)] px-3.5 py-2.5">

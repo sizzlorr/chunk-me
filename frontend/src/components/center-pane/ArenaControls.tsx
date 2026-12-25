@@ -13,6 +13,9 @@ import type {
 } from "../../api/types";
 import { getIndexDisplayName } from "../../utils/format";
 import {
+  DEFAULT_SIDE_PIPELINE_CONFIG,
+  areSideConfigsEqual,
+  createCleanBaselineSideConfig,
   describeActiveCustomizations,
   formatChunkingAdvancedTags,
   formatRetrievalModeShort,
@@ -200,10 +203,22 @@ export function ArenaControls({
         ? "On"
         : "Off";
 
+  const cleanBaseline = createCleanBaselineSideConfig();
+  const isCleanBaseline =
+    areSideConfigsEqual(configA, cleanBaseline) && areSideConfigsEqual(configB, cleanBaseline);
+  const isDefaults =
+    areSideConfigsEqual(configA, DEFAULT_SIDE_PIPELINE_CONFIG) &&
+    areSideConfigsEqual(configB, DEFAULT_SIDE_PIPELINE_CONFIG);
+  const configStateLabel = isCleanBaseline
+    ? "Clean Baseline"
+    : isDefaults
+      ? "Defaults"
+      : "Customized";
+
   const pillTooltip = [
     activeModeOption.tooltip,
     `Side A: ${summaryA} · Side B: ${summaryB}`,
-    ...(activePills.length > 0 ? [`Active: ${activePills.join(" · ")}`] : ["Clean baseline"]),
+    ...(activePills.length > 0 ? [`Active: ${activePills.join(" · ")}`] : [configStateLabel]),
   ].join("\n");
 
   return (
@@ -246,8 +261,12 @@ export function ArenaControls({
               {activePills.length}
             </span>
           ) : (
-            <span className="hidden shrink-0 font-sans text-[11px] font-normal text-[var(--text-muted)] md:inline">
-              · Baseline
+            <span
+              className={`hidden shrink-0 font-sans text-[11px] font-normal md:inline ${
+                isCleanBaseline ? "text-[var(--status-success)]" : "text-[var(--text-muted)]"
+              }`}
+            >
+              · {configStateLabel}
             </span>
           )}
           <ChevronDown

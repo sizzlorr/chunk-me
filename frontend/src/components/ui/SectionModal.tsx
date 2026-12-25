@@ -91,7 +91,7 @@ export function SectionModal({
       return;
     }
     function handleKeyDown(event: KeyboardEvent) {
-      if (event.key !== "Escape") {
+      if (event.key !== "Escape" || event.defaultPrevented) {
         return;
       }
       const dialogs = document.querySelectorAll('[role="dialog"]');

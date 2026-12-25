@@ -182,6 +182,7 @@ export function WorkbenchShell({
 
         <div
           aria-hidden={!leftOpen}
+          inert={!leftOpen}
           className={`absolute inset-y-0 left-0 z-30 h-full w-[276px] max-w-[85vw] transition-[transform,width,margin] duration-300 ease-out motion-reduce:transition-none lg:static lg:z-auto lg:max-w-none lg:shrink-0 lg:overflow-hidden ${
             leftOpen
               ? "translate-x-0 [box-shadow:var(--shadow-floating)] lg:mr-2 lg:w-[276px] lg:[box-shadow:none] xl:w-[300px] 2xl:w-[336px]"
@@ -276,6 +277,7 @@ export function WorkbenchShell({
 
         <div
           aria-hidden={!rightOpen}
+          inert={!rightOpen}
           className={`absolute inset-y-0 right-0 z-30 h-full w-[288px] max-w-[85vw] transition-[transform,width,margin] duration-300 ease-out motion-reduce:transition-none lg:static lg:z-auto lg:max-w-none lg:shrink-0 lg:overflow-hidden ${
             rightOpen
               ? "translate-x-0 [box-shadow:var(--shadow-floating)] lg:ml-2 lg:w-[288px] lg:[box-shadow:none] xl:w-[312px] 2xl:w-[340px]"

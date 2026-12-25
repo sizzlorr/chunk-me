@@ -1,5 +1,6 @@
 import { Check, Copy, Download, FileJson2, Plus, Sparkles, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { ArenaRunRead, ArenaSide, RetrievedChunk } from "../../api/types";
 import { copyText } from "../ui/CopyButton";
 
@@ -245,7 +246,11 @@ export function ExportEvalModal({
     URL.revokeObjectURL(url);
   }
 
-  return (
+  if (typeof document === "undefined") {
+    return null;
+  }
+
+  return createPortal(
     <div
       role="dialog"
       aria-modal="true"
@@ -474,6 +479,7 @@ export function ExportEvalModal({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
