@@ -88,4 +88,4 @@
 
 ## 5. Milestone Status & Roadmap
 
-See [PLAN.md](PLAN.md#1-milestone-index) as the single source of truth for milestone status, PostgreSQL schema summaries, API contracts, and upcoming milestone blueprints (`M12`, `M21`, and exploratory `M17`), and [DEV_LOG.md](DEV_LOG.md) for shipped milestone implementation logs.
+See [PLAN.md](PLAN.md#1-milestone-index) as the single source of truth for milestone status, PostgreSQL schema summaries, API contracts, and upcoming milestone blueprints (`M12`, `M21`, `M23`, and exploratory `M17`), and [DEV_LOG.md](DEV_LOG.md) for shipped milestone implementation logs.

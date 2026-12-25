@@ -1,4 +1,4 @@
-← [Master Plan](../PLAN.md) · [Prev: M21](milestone-21-frontend-tests-proxy-observability.md)
+← [Master Plan](../PLAN.md) · [Prev: M21](milestone-21-frontend-tests-proxy-observability.md) · [Next: M23](milestone-23-notebooklm-ui-redesign.md)
 
 # Milestone 22: Hybrid Agent Governance Rebuild & Empirical Process Metrics
 

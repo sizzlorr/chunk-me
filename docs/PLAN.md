@@ -1,4 +1,4 @@
-# IMPLEMENTATION PLAN: ChunkMe — Master Index & Architecture (Milestones 1–22)
+# IMPLEMENTATION PLAN: ChunkMe — Master Index & Architecture (Milestones 1–23)
 
 This document is the master index and cross-cutting architecture reference for **ChunkMe**, aligned with [SPEC.md](SPEC.md) and [AGENTS.md](../AGENTS.md). Detailed per-milestone blueprints live under [docs/plan/](plan/).
 
@@ -32,7 +32,7 @@ chunk_me/
 │   ├── RAG_CONFIG_SPEC.md        # User-tunable RAG config & experimentation playbook
 │   ├── SPEC.md
 │   ├── features/                 # Per-feature implementation specs & plans
-│   └── plan/                     # Milestone blueprints (M9, M10, M12, M15, M17–M22)
+│   └── plan/                     # Milestone blueprints (M9, M10, M12, M15, M17–M23)
 ├── experiments/                  # Git-tracked CLI benchmark runs & _template/ (M19)
 ├── scripts/
 │   ├── agent_metrics.py          # Empirical agent governance metrics & SPC gap CLI (M22)
@@ -65,7 +65,7 @@ chunk_me/
 ```
 
 ### 0.2 Core PostgreSQL Schema Summary
-Introduced cleanly via Alembic across 8 migrations (`0001` initial schema, `0002` ablation configs, `0003` M14 cleaned text, `0004` M18 benchmark reports, `0005` custom index names & config presets, `0006` arena batch metadata, `0007` M15 document figures, and `0008` M9 custom instructions; Milestones 8, 10, 11, 12, 13, 16, 19, 20, 21, and 22 require zero new database tables):
+Introduced cleanly via Alembic across 8 migrations (`0001` initial schema, `0002` ablation configs, `0003` M14 cleaned text, `0004` M18 benchmark reports, `0005` custom index names & config presets, `0006` arena batch metadata, `0007` M15 document figures, and `0008` M9 custom instructions; Milestones 8, 10, 11, 12, 13, 16, 19, 20, 21, 22, and 23 require zero new database tables):
 
 | Table | Purpose | Key Columns & Indexes |
 | :--- | :--- | :--- |
@@ -128,6 +128,7 @@ Introduced cleanly via Alembic across 8 migrations (`0001` initial schema, `0002
 | **Milestone 20** | Done | Codebase Modular Refactoring — Decompose Oversized (>600L) Backend, Frontend & Test Modules | [milestone-20-modular-refactoring.md](plan/milestone-20-modular-refactoring.md) |
 | **Milestone 21** | Planned | Automated Frontend Test Suite (Vitest + Playwright E2E Smoke) & Cloud Run Proxy Client-IP Observability | [milestone-21-frontend-tests-proxy-observability.md](plan/milestone-21-frontend-tests-proxy-observability.md) |
 | **Milestone 22** | Done | Hybrid Agent Governance Rebuild (Hardened Hooks, Overseer Review) & Empirical Process Metrics | [milestone-22-agent-governance-metrics.md](plan/milestone-22-agent-governance-metrics.md) |
+| **Milestone 23** | Planned | NotebookLM / Gemini-Inspired Compact UI Redesign (Charcoal Dark & Paper Light Themes, Floating Panes, Readable Typography & Full-App Visual Calm) | [milestone-23-notebooklm-ui-redesign.md](plan/milestone-23-notebooklm-ui-redesign.md) |
 
 ---
 
