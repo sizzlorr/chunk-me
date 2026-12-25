@@ -1,5 +1,5 @@
 import { Activity, BarChart3, LogOut, ShieldCheck } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { apiClient } from "../api/client";
 import type { AdminUsageResponse, SessionRole } from "../api/types";
 import { ChunkMeLogo } from "./ui/ChunkMeLogo";
@@ -15,35 +15,27 @@ interface HeaderProps {
 
 export function Header({ role, sessionId, onLogout, onOpenResults }: HeaderProps) {
   const [adminUsage, setAdminUsage] = useState<AdminUsageResponse | null>(null);
-  const [refreshingUsage, setRefreshingUsage] = useState(false);
-
-  const loadAdminUsage = useCallback(async (signal?: { cancelled: boolean }) => {
-    setRefreshingUsage(true);
-    try {
-      const res = await apiClient.getAdminUsage();
-      if (!signal?.cancelled) {
-        setAdminUsage(res);
-      }
-    } catch {
-      // Non-fatal; admin pill remains hidden or shows last snapshot.
-    } finally {
-      if (!signal?.cancelled) {
-        setRefreshingUsage(false);
-      }
-    }
-  }, []);
 
   useEffect(() => {
     if (role !== "admin") {
       setAdminUsage(null);
       return;
     }
-    const signal = { cancelled: false };
-    void loadAdminUsage(signal);
+    let cancelled = false;
+    apiClient
+      .getAdminUsage()
+      .then((res) => {
+        if (!cancelled) {
+          setAdminUsage(res);
+        }
+      })
+      .catch(() => {
+        // Non-fatal; admin readout remains hidden or shows last snapshot.
+      });
     return () => {
-      signal.cancelled = true;
+      cancelled = true;
     };
-  }, [loadAdminUsage, role]);
+  }, [role]);
 
   const budget = adminUsage?.budget;
   const spendRatio =
@@ -75,18 +67,12 @@ export function Header({ role, sessionId, onLogout, onOpenResults }: HeaderProps
             align="right"
             position="bottom"
             focusable={false}
-            content={`UTC ${budget.date_utc}: $${budget.spent_usd.toFixed(4)} / $${budget.cap_usd.toFixed(2)} ($${budget.remaining_usd.toFixed(4)} left) · ${adminUsage.active_sessions} active sessions · ${adminUsage.active_session_documents} session docs · ${adminUsage.demo_documents} demo docs · ${adminUsage.total_arena_runs} Arena runs. Click to refresh.`}
+            content={`UTC ${budget.date_utc}: $${budget.spent_usd.toFixed(4)} / $${budget.cap_usd.toFixed(2)} ($${budget.remaining_usd.toFixed(4)} left) · ${adminUsage.active_sessions} active sessions · ${adminUsage.active_session_documents} session docs · ${adminUsage.demo_documents} demo docs · ${adminUsage.total_arena_runs} Arena runs.`}
           >
-            <button
-              type="button"
-              disabled={refreshingUsage}
-              onClick={() => void loadAdminUsage()}
-              aria-label="Refresh admin usage telemetry"
-              className="hidden cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-1 text-xs text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-60 md:inline-flex"
-            >
+            <div className="hidden cursor-help items-center gap-1.5 rounded-full px-2.5 py-1 text-xs text-[var(--text-secondary)] md:inline-flex">
               <span
                 aria-hidden="true"
-                className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusDotCls} ${refreshingUsage ? "animate-pulse" : ""}`}
+                className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusDotCls}`}
               />
               <Activity className="h-3.5 w-3.5 text-[var(--text-muted)]" />
               <span className="font-mono tabular-nums">
@@ -99,7 +85,7 @@ export function Header({ role, sessionId, onLogout, onOpenResults }: HeaderProps
                 </span>{" "}
                 {adminUsage.active_session_documents === 1 ? "doc" : "docs"}
               </span>
-            </button>
+            </div>
           </Tooltip>
         )}
 
