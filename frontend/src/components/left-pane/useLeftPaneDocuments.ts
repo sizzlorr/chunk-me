@@ -26,6 +26,7 @@ export function useLeftPaneDocuments({
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
   const [approving, setApproving] = useState(false);
+  const [dismissingProfiler, setDismissingProfiler] = useState(false);
   const [addingStrategy, setAddingStrategy] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deletingIndexId, setDeletingIndexId] = useState<string | null>(null);
@@ -194,6 +195,31 @@ export function useLeftPaneDocuments({
     }
   }
 
+  async function handleDismissProfiler(documentId: string) {
+    setDismissingProfiler(true);
+    setError(null);
+    try {
+      await apiClient.dismissDocumentProfiler(documentId);
+      setDocuments((prev) =>
+        prev.map((doc) =>
+          doc.id === documentId ? { ...doc, profiler_thread_id: null } : doc
+        )
+      );
+      setRecommendationsByDoc((prev) => {
+        if (!(documentId in prev)) {
+          return prev;
+        }
+        const next = { ...prev };
+        delete next[documentId];
+        return next;
+      });
+    } catch (err) {
+      setError(err instanceof ApiError ? err.detail : "Failed to cancel Profiler approval.");
+    } finally {
+      setDismissingProfiler(false);
+    }
+  }
+
   async function handleAddStrategy(
     documentId: string,
     config: ChunkingConfig,
@@ -299,6 +325,7 @@ export function useLeftPaneDocuments({
     loading,
     uploading,
     approving,
+    dismissingProfiler,
     addingStrategy,
     deletingId,
     deletingIndexId,
@@ -312,6 +339,7 @@ export function useLeftPaneDocuments({
     upsertDocument,
     upsertIndexOnDocument,
     handleApprove,
+    handleDismissProfiler,
     handleAddStrategy,
     handleRenameIndex,
     handleDeleteIndex,

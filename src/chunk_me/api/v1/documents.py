@@ -204,6 +204,29 @@ async def get_document_profiler_state(
     )
 
 
+@router.delete("/{document_id}/profiler", status_code=status.HTTP_204_NO_CONTENT)
+async def dismiss_document_profiler(
+    document_id: UUID,
+    session: SessionClaims = Depends(get_current_session),
+    db: AsyncSession = Depends(get_db_session),
+) -> Response:
+    """Dismiss a pending HITL Profiler approval thread without enqueueing an index."""
+    doc = await _load_accessible_document(
+        db,
+        document_id=document_id,
+        session_id=session.session_id,
+    )
+    if doc.is_demo:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Demo documents are read-only and cannot be modified.",
+        )
+    if doc.profiler_thread_id is not None:
+        doc.profiler_thread_id = None
+        await db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @router.delete("/{document_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_document(
     document_id: UUID,
@@ -448,6 +471,8 @@ async def create_document_index(
         config=payload.config,
         name=payload.name,
     )
+    if doc.profiler_thread_id is not None:
+        doc.profiler_thread_id = None
     await db.commit()
     if should_process:
         indexing_service.start_background_indexing_for_index(index_id=index_row.id)

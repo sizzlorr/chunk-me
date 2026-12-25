@@ -898,3 +898,104 @@ async def test_approve_document_index_passes_custom_name(
     assert resp.status_code == 200
     assert resp.json()["name"] == "Approved Name"
     assert resp.json()["config_hash"] == compute_config_hash(cfg)
+
+
+async def test_dismiss_document_profiler_clears_thread_id_and_is_idempotent(
+    test_app: FastAPI,
+    async_client: AsyncClient,
+    test_settings: Settings,
+) -> None:
+    fake_db = _FakeAsyncSession()
+    doc = _make_doc(session_id="sess-dismiss", is_demo=False)
+    doc.profiler_thread_id = "thread-hitl-dismiss"
+    fake_db.docs[doc.id] = doc
+    stub_profiler = _StubProfilerAgent(fake_db)
+
+    async def _override_db() -> AsyncIterator[AsyncSession]:
+        yield fake_db  # type: ignore[misc]
+
+    test_app.dependency_overrides[get_db_session] = _override_db
+    test_app.dependency_overrides[get_profiler_agent] = lambda: stub_profiler
+    headers = _auth_header(test_settings, session_id="sess-dismiss")
+    try:
+        fake_db.next_scalar_queue.append(doc)
+        first = await async_client.delete(f"/api/v1/documents/{doc.id}/profiler", headers=headers)
+        assert first.status_code == 204
+        assert fake_db.docs[doc.id].profiler_thread_id is None
+
+        fake_db.next_scalar_queue.append(doc)
+        repeat = await async_client.delete(f"/api/v1/documents/{doc.id}/profiler", headers=headers)
+        assert repeat.status_code == 204
+
+        fake_db.next_scalar_queue.append(doc)
+        state = await async_client.get(f"/api/v1/documents/{doc.id}/profiler", headers=headers)
+        assert state.status_code == 404
+    finally:
+        test_app.dependency_overrides.clear()
+
+
+async def test_dismiss_document_profiler_enforces_demo_and_session_isolation(
+    test_app: FastAPI,
+    async_client: AsyncClient,
+    test_settings: Settings,
+) -> None:
+    fake_db = _FakeAsyncSession()
+    demo_doc = _make_doc(session_id=None, is_demo=True)
+    demo_doc.profiler_thread_id = "thread-demo"
+    fake_db.docs[demo_doc.id] = demo_doc
+
+    async def _override_db() -> AsyncIterator[AsyncSession]:
+        yield fake_db  # type: ignore[misc]
+
+    test_app.dependency_overrides[get_db_session] = _override_db
+    headers = _auth_header(test_settings, session_id="sess-other")
+    try:
+        fake_db.next_scalar_queue.append(demo_doc)
+        demo_resp = await async_client.delete(
+            f"/api/v1/documents/{demo_doc.id}/profiler",
+            headers=headers,
+        )
+        assert demo_resp.status_code == 403
+        assert demo_doc.profiler_thread_id == "thread-demo"
+
+        fake_db.next_scalar_queue.append(None)
+        missing_resp = await async_client.delete(
+            f"/api/v1/documents/{uuid4()}/profiler",
+            headers=headers,
+        )
+        assert missing_resp.status_code == 404
+    finally:
+        test_app.dependency_overrides.clear()
+
+
+async def test_create_document_index_clears_pending_profiler_thread_id(
+    test_app: FastAPI,
+    async_client: AsyncClient,
+    test_settings: Settings,
+) -> None:
+    fake_db = _FakeAsyncSession()
+    doc = _make_doc(session_id="sess-manual-idx", is_demo=False)
+    doc.profiler_thread_id = "thread-hitl-manual"
+    fake_db.docs[doc.id] = doc
+    fake_db.next_scalar_queue.append(doc)
+    stub_indexing = _StubIndexingService(fake_db)
+
+    async def _override_db() -> AsyncIterator[AsyncSession]:
+        yield fake_db  # type: ignore[misc]
+
+    test_app.dependency_overrides[get_db_session] = _override_db
+    test_app.dependency_overrides[get_indexing_service] = lambda: stub_indexing
+    headers = _auth_header(test_settings, session_id="sess-manual-idx")
+    cfg = RecursiveConfig(chunk_size=512, chunk_overlap=64)
+    try:
+        resp = await async_client.post(
+            f"/api/v1/documents/{doc.id}/indexes",
+            headers=headers,
+            json={"config": cfg.model_dump(mode="json"), "name": "Manual Baseline"},
+        )
+    finally:
+        test_app.dependency_overrides.clear()
+
+    assert resp.status_code == 201
+    assert fake_db.docs[doc.id].profiler_thread_id is None
+    assert len(stub_indexing.started) == 1

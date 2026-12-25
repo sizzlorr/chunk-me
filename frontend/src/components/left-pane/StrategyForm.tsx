@@ -28,6 +28,7 @@ interface StrategyFormProps {
   initialName?: string;
   submitLabel: string;
   submitting: boolean;
+  cancelling?: boolean;
   hasCleanedText?: boolean;
   figureCount?: number;
   providerAvailability?: EmbeddingProviderAvailability;
@@ -43,6 +44,7 @@ export function StrategyForm({
   initialName = "",
   submitLabel,
   submitting,
+  cancelling = false,
   hasCleanedText = false,
   figureCount = 0,
   providerAvailability = { gemini: true, openrouter: true },
@@ -273,7 +275,7 @@ export function StrategyForm({
       <div className="flex items-center gap-2">
         <button
           type="submit"
-          disabled={submitting}
+          disabled={submitting || cancelling}
           className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-cyan-500 px-3 py-2 text-sm font-semibold text-slate-950 transition hover:bg-cyan-400 disabled:opacity-60"
         >
           {submitting ? (
@@ -291,10 +293,11 @@ export function StrategyForm({
         {onCancel && (
           <button
             type="button"
+            disabled={submitting || cancelling}
             onClick={onCancel}
-            className="rounded-lg border border-slate-700 px-3 py-2 text-sm text-slate-300 hover:bg-slate-800"
+            className="rounded-lg border border-slate-700 px-3 py-2 text-sm text-slate-300 transition hover:bg-slate-800 disabled:opacity-60"
           >
-            Cancel
+            {cancelling ? "Cancelling..." : "Cancel"}
           </button>
         )}
       </div>

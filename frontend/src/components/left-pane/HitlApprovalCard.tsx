@@ -1,3 +1,4 @@
+import { X } from "lucide-react";
 import { useEffect, useState } from "react";
 import type {
   ChunkingConfig,
@@ -38,22 +39,26 @@ interface HitlApprovalCardProps {
   document: DocumentSummary;
   recommendation: ProfilerRecommendation | null;
   approving: boolean;
+  dismissing?: boolean;
   providerAvailability: EmbeddingProviderAvailability;
   presets: ConfigPreset[];
   authRole: SessionRole;
   onPresetsChanged?: () => void;
   onApprove: (config: ChunkingConfig, name: string | null) => void;
+  onCancel?: () => void;
 }
 
 export function HitlApprovalCard({
   document,
   recommendation,
   approving,
+  dismissing = false,
   providerAvailability,
   presets,
   authRole,
   onPresetsChanged,
   onApprove,
+  onCancel,
 }: HitlApprovalCardProps) {
   const [useAlternativeConfig, setUseAlternativeConfig] = useState(false);
   const [useCleanBaseline, setUseCleanBaseline] = useState(false);
@@ -72,7 +77,7 @@ export function HitlApprovalCard({
         <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
-            disabled={approving}
+            disabled={approving || dismissing}
             onClick={() => {
               const next = !useCleanBaseline;
               setUseCleanBaseline(next);
@@ -91,7 +96,7 @@ export function HitlApprovalCard({
           {recommendation?.alternative_config && (
             <button
               type="button"
-              disabled={approving}
+              disabled={approving || dismissing}
               onClick={() => {
                 setUseCleanBaseline(false);
                 setUseAlternativeConfig((prev) => !prev);
@@ -105,6 +110,18 @@ export function HitlApprovalCard({
               {useAlternativeConfig
                 ? `Back to ${formatStrategyLabel(recommendation.recommended_config.strategy)}`
                 : `Switch to ${formatStrategyLabel(recommendation.alternative_config.strategy)}`}
+            </button>
+          )}
+          {onCancel && (
+            <button
+              type="button"
+              disabled={approving || dismissing}
+              onClick={onCancel}
+              aria-label="Cancel Profiler approval"
+              title="Cancel Profiler approval"
+              className="inline-flex h-6 w-6 items-center justify-center rounded-lg border border-slate-700 bg-slate-900/80 text-slate-400 transition hover:border-slate-500 hover:text-white disabled:opacity-50"
+            >
+              <X className="h-3.5 w-3.5" />
             </button>
           )}
         </div>
@@ -124,6 +141,7 @@ export function HitlApprovalCard({
         }
         submitLabel="Approve & Index"
         submitting={approving}
+        cancelling={dismissing}
         hasCleanedText={document.has_cleaned_text ?? false}
         figureCount={document.figure_count ?? document.features?.figure_count ?? 0}
         providerAvailability={providerAvailability}
@@ -131,6 +149,7 @@ export function HitlApprovalCard({
         authRole={authRole}
         onPresetsChanged={onPresetsChanged}
         onSubmit={onApprove}
+        onCancel={onCancel}
       />
     </div>
   );

@@ -233,11 +233,13 @@ export function LeftPane({
                 document={selectedDocument}
                 recommendation={docs.activeRecommendation}
                 approving={docs.approving}
+                dismissing={docs.dismissingProfiler}
                 providerAvailability={docs.providerAvailability}
                 presets={chunkingPresets}
                 authRole={authRole}
                 onPresetsChanged={onPresetsChanged}
                 onApprove={(cfg, name) => void docs.handleApprove(selectedDocument.id, cfg, name)}
+                onCancel={() => void docs.handleDismissProfiler(selectedDocument.id)}
               />
             )}
 

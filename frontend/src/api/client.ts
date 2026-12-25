@@ -182,6 +182,12 @@ export const apiClient = {
     return apiFetch<ProfilerStateResponse>(`/api/v1/documents/${documentId}/profiler`);
   },
 
+  async dismissDocumentProfiler(documentId: string): Promise<void> {
+    await apiFetch<void>(`/api/v1/documents/${documentId}/profiler`, {
+      method: "DELETE",
+    });
+  },
+
   async deleteDocument(documentId: string): Promise<void> {
     await apiFetch<void>(`/api/v1/documents/${documentId}`, {
       method: "DELETE",
