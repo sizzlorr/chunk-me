@@ -1,4 +1,4 @@
-import { ChevronRight, X } from "lucide-react";
+import { X } from "lucide-react";
 import { useEffect, useId, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
@@ -27,12 +27,12 @@ export function SidepanelSectionButton({
 }: SidepanelSectionButtonProps) {
   const toneClasses =
     tone === "warning"
-      ? "border-[var(--border-subtle)] bg-[var(--status-warning-soft)] hover:border-[var(--border-strong)]"
+      ? "border-[var(--border-strong)] bg-[var(--status-warning-soft)] hover:opacity-90"
       : tone === "accent"
-        ? "border-[var(--border-subtle)] bg-[var(--accent-soft)] hover:border-[var(--border-strong)]"
+        ? "border-[var(--accent-primary)] bg-[var(--accent-soft)] hover:opacity-90"
         : active
           ? "border-[var(--accent-primary)] bg-[var(--accent-soft)]"
-          : "border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]";
+          : "border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] hover:border-[var(--accent-primary)] hover:bg-[var(--bg-hover)]";
 
   return (
     <button
@@ -42,7 +42,7 @@ export function SidepanelSectionButton({
       aria-haspopup="dialog"
       aria-expanded={active}
       onClick={onClick}
-      className={`group flex w-full cursor-pointer flex-col rounded-2xl border px-3 py-2.5 text-left transition disabled:cursor-not-allowed disabled:opacity-50 ${toneClasses}`}
+      className={`group flex w-full cursor-pointer flex-col rounded-xl border px-3 py-2.5 text-left shadow-xs transition active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50 ${toneClasses}`}
     >
       <div className="flex w-full items-center justify-between gap-2">
         <div className="flex min-w-0 flex-1 items-center gap-2">
@@ -51,10 +51,7 @@ export function SidepanelSectionButton({
             {title}
           </span>
         </div>
-        <div className="flex shrink-0 items-center gap-1.5">
-          {badge}
-          <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)] transition-transform group-hover:translate-x-0.5 group-hover:text-[var(--text-primary)]" />
-        </div>
+        {badge && <div className="flex shrink-0 items-center gap-1.5">{badge}</div>}
       </div>
       {summary && (
         <div className="mt-1 truncate pl-6 text-xs text-[var(--text-muted)]">{summary}</div>
@@ -70,7 +67,7 @@ export interface SectionModalProps {
   icon?: ReactNode;
   badge?: ReactNode;
   headerActions?: ReactNode;
-  maxWidth?: "max-w-lg" | "max-w-xl" | "max-w-2xl" | "max-w-3xl";
+  maxWidth?: "max-w-lg" | "max-w-xl" | "max-w-2xl" | "max-w-3xl" | "max-w-4xl" | "max-w-5xl";
   onClose: () => void;
   children: ReactNode;
 }

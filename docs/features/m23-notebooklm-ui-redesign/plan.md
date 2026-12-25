@@ -25,6 +25,7 @@
 - [x] **10.** Refactor `LeftPane.tsx`, `DocumentSelector.tsx`, `ProfilerCard.tsx`, `HitlApprovalCard.tsx`, `IndexList.tsx`, and `DocumentInstructionsCard.tsx` to compact button-to-popup sections with lifted active-index polling
 - [x] **11.** Refactor `RightTelemetryPane.tsx`, `EvalVerdictCard.tsx`, `LatencyBreakdown.tsx`, and `ChunksInspector.tsx` to compact button-to-popup sections with citation-click auto-open
 - [x] **12.** Re-run stale-class audit and all quality gates (`ruff`, `mypy`, `pytest`, `npm run build`) and commit
+- [x] **13.** Sidepanel refinements: arrowless button styling on `SidepanelSectionButton`, restore `Document structure` & `Latency Waterfall` as inline spoilers, and switch `Retrieved Chunks` popup (`max-w-5xl`) to 2-column citation grid
 
 ## 3. Verification Commands
 - `uv run ruff check .`

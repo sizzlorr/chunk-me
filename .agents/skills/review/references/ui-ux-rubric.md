@@ -17,7 +17,7 @@ Use this rubric during `ui-ux-reviewer` reviews to evaluate touched `frontend/` 
 - **CSP Compliance (`script-src 'self'`):** Never introduce inline `<script>` tags (including theme bootstrap scripts) in `index.html`; theme initialization and persistence must stay inside external bundled TypeScript modules (`frontend/src/utils/theme.ts`) under `script-src 'self'`.
 - **Core Surfaces:**
   - `LoginGate` (`frontend/src/components/LoginGate.tsx`): Centered calm card with top-right `ThemeToggle` and SVG logo using `stroke="var(--bg-pane)"`.
-  - 3-pane collapsible `WorkbenchShell` (`frontend/src/components/WorkbenchShell.tsx`): `Header` (with `ThemeToggle`), `LeftPane` (compact `SidepanelSectionButton` triggers opening `SectionModal` popups for `Documents`, `HITL`, `Document structure`, `Indexed strategies`, and `Document instructions`), `CenterArenaPane` (compact single-row `ArenaControls`, run cards, `StreamColumn`, `PipelineConfigDrawer`, `BatchRunnerPanel`, `ExportEvalModal`), and `RightTelemetryPane` (`Inspector` popup buttons for `Judge Verdict`, `Latency`, and `Retrieved Chunks`, plus `Vector Map` and `Benchmarks` tabs).
+  - 3-pane collapsible `WorkbenchShell` (`frontend/src/components/WorkbenchShell.tsx`): `Header` (with `ThemeToggle`), `LeftPane` (arrowless popup buttons for `Documents`, `HITL`, `Indexed strategies`, and `Document instructions`, plus inline `Document structure` spoiler), `CenterArenaPane` (compact single-row `ArenaControls`, run cards, `StreamColumn`, `PipelineConfigDrawer`, `BatchRunnerPanel`, `ExportEvalModal`), and `RightTelemetryPane` (arrowless popup buttons for `Judge Verdict` and 2-column `Retrieved Chunks`, inline collapsed-by-default `Latency Waterfall` spoiler, plus `Vector Map` and `Benchmarks` tabs).
   - Public `/results` route (`frontend/src/components/results/ResultsReportPage.tsx`, `ReportHeaderActions.tsx`, `ResultsCharts.tsx`, `charts/*`).
 - **Shared UI Primitives (Reuse Rather Than Reinvent):**
   - `frontend/src/components/ui/SectionModal.tsx` (`SectionModal`, `SidepanelSectionButton`)
@@ -47,7 +47,7 @@ Use this rubric during `ui-ux-reviewer` reviews to evaluate touched `frontend/` 
 
 3. **Baseline-First Collapsible Disclosure**
    - Enforce `AGENTS.md` Baseline-First & Opt-In Configurability at the UI layer: default Workbench views must stay calm, uncluttered, and runnable on clean baseline defaults.
-   - Keep `ArenaControls` compact in a single row and keep sidepanel sections (`Documents`, `Indexed strategies`, `Document structure`, `HITL`, `Document instructions`, `Judge Verdict`, `Latency`, `Retrieved Chunks`) as compact summary buttons opening elevated `SectionModal` popups so primary reading and comparison answers stay front and center.
+   - Keep `ArenaControls` compact in a single row; keep popup-trigger sidepanel sections (`Documents`, `Indexed strategies`, `HITL`, `Document instructions`, `Judge Verdict`, 2-column `Retrieved Chunks`) as arrowless tactile buttons opening `SectionModal` popups, and inline collapsible sections (`Document structure`, `Latency Waterfall`) with chevron arrows so button vs. spoiler affordances remain distinct.
    - Advanced RAG, ingestion, retrieval, prompting, and multimodal controls belong behind explicit opt-in toggles, collapsible sections, or drawers (such as `PipelineConfigDrawer`).
    - Active non-baseline overrides must display clear active-override badges or concise summaries alongside an obvious reset-to-baseline path.
 

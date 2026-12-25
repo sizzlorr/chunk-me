@@ -1,4 +1,4 @@
-import { Activity, BarChart3, Compass, Gauge, Layers, Loader2, PanelRightClose, Scale } from "lucide-react";
+import { Activity, BarChart3, Compass, Layers, Loader2, PanelRightClose, Scale } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { ActiveCitationPreview, ArenaRunRead, IndexJobStatus } from "../../api/types";
 import { formatStrategyType } from "../../utils/format";
@@ -6,7 +6,7 @@ import { SectionModal, SidepanelSectionButton } from "../ui/SectionModal";
 import { Tooltip } from "../ui/Tooltip";
 import { ChunksInspector } from "./ChunksInspector";
 import { EvalVerdictCard, getVerdictSummaryMeta } from "./EvalVerdictCard";
-import { LatencyBreakdown, getLatencySummaryMeta } from "./LatencyBreakdown";
+import { LatencyBreakdown } from "./LatencyBreakdown";
 import { SessionBenchmarks } from "./SessionBenchmarks";
 import { VectorMap } from "./VectorMap";
 
@@ -22,7 +22,7 @@ interface RightTelemetryPaneProps {
 }
 
 type TelemetryTab = "inspector" | "vector_map" | "benchmarks";
-type RightSectionKey = "verdict" | "latency" | "chunks" | null;
+type RightSectionKey = "verdict" | "chunks" | null;
 
 export function RightTelemetryPane({
   documentId,
@@ -78,7 +78,6 @@ export function RightTelemetryPane({
   const verdictMeta = selectedRun
     ? getVerdictSummaryMeta(selectedRun.eval_result, evaluating)
     : null;
-  const latencyMeta = selectedRun ? getLatencySummaryMeta(selectedRun) : null;
   const chunksCountA = selectedRun?.retrieval_a.chunks.length ?? 0;
   const chunksCountB = selectedRun?.retrieval_b?.chunks.length ?? null;
   const nearMissCount = selectedRun
@@ -213,25 +212,10 @@ export function RightTelemetryPane({
               summary={verdictMeta?.summary}
             />
 
-            <SidepanelSectionButton
-              icon={<Gauge className="h-4 w-4 text-[var(--side-a)]" />}
-              title="Latency"
-              active={openSection === "latency"}
-              onClick={() => setOpenSection("latency")}
-              badge={
-                latencyMeta && (
-                  <span
-                    className={`rounded-full px-2 py-0.5 font-mono text-[11px] font-medium tabular-nums ${latencyMeta.badgeClasses}`}
-                  >
-                    {latencyMeta.badgeText}
-                  </span>
-                )
-              }
-              summary={
-                latencyMeta && (
-                  <span className="font-mono tabular-nums">{latencyMeta.summaryText}</span>
-                )
-              }
+            <LatencyBreakdown
+              run={selectedRun}
+              strategyNameA={strategyNameA}
+              strategyNameB={strategyNameB}
             />
 
             <SidepanelSectionButton
@@ -273,24 +257,6 @@ export function RightTelemetryPane({
         )}
       </SectionModal>
 
-      {/* Latency popup */}
-      <SectionModal
-        open={openSection === "latency" && Boolean(selectedRun)}
-        title="Latency Waterfall"
-        subtitle={selectedRun?.query}
-        icon={<Gauge className="h-4 w-4 text-[var(--side-a)]" />}
-        maxWidth="max-w-xl"
-        onClose={() => setOpenSection(null)}
-      >
-        {selectedRun && (
-          <LatencyBreakdown
-            run={selectedRun}
-            strategyNameA={strategyNameA}
-            strategyNameB={strategyNameB}
-          />
-        )}
-      </SectionModal>
-
       {/* Retrieved Chunks popup */}
       <SectionModal
         open={openSection === "chunks" && Boolean(selectedRun)}
@@ -302,7 +268,7 @@ export function RightTelemetryPane({
             {chunksCountB !== null ? `${chunksCountA} / ${chunksCountB}` : chunksCountA}
           </span>
         }
-        maxWidth="max-w-3xl"
+        maxWidth="max-w-5xl"
         onClose={() => setOpenSection(null)}
       >
         {selectedRun && (

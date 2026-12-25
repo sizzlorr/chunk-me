@@ -89,7 +89,7 @@ export function ChunksInspector({ run, highlightedCitation }: ChunksInspectorPro
           No chunks were retrieved for this run.
         </p>
       ) : (
-        <ul className="divide-y divide-[var(--border-subtle)]">
+        <ul className="grid grid-cols-1 gap-3 md:grid-cols-2">
           {chunks.map((chunk, idx) => {
             const citeNumber = idx + 1;
             const isHighlighted = activeHighlightIndex === citeNumber;
@@ -101,10 +101,10 @@ export function ChunksInspector({ run, highlightedCitation }: ChunksInspectorPro
                 ref={(el) => {
                   chunkRefs.current[String(citeNumber)] = el;
                 }}
-                className={`space-y-2 py-3.5 first:pt-1 last:pb-1 transition-all duration-300 ${
+                className={`flex flex-col space-y-2 rounded-2xl border p-3.5 transition-all duration-300 ${
                   isHighlighted
-                    ? "-mx-2 rounded-xl bg-[var(--side-a-soft)] px-3 py-3 ring-1 ring-[var(--side-a)]"
-                    : ""
+                    ? "border-[var(--side-a)] bg-[var(--side-a-soft)] ring-1 ring-[var(--side-a)]"
+                    : "border-[var(--border-subtle)] bg-[var(--bg-surface)]"
                 }`}
               >
                 <div className="flex flex-wrap items-center justify-between gap-1.5">
@@ -232,7 +232,7 @@ export function ChunksInspector({ run, highlightedCitation }: ChunksInspectorPro
                   />
                 )}
 
-                <p className="max-h-56 overflow-y-auto whitespace-pre-wrap rounded-xl bg-[var(--bg-surface)] px-3 py-2.5 text-xs leading-relaxed text-[var(--text-secondary)]">
+                <p className="max-h-52 flex-1 overflow-y-auto whitespace-pre-wrap rounded-xl bg-[var(--bg-pane)] px-3 py-2 text-xs leading-relaxed text-[var(--text-secondary)]">
                   {chunk.content}
                 </p>
               </li>
@@ -258,7 +258,7 @@ export function ChunksInspector({ run, highlightedCitation }: ChunksInspectorPro
             <span className="h-px flex-1 border-t border-dashed border-[var(--border-strong)]" />
           </div>
 
-          <ul className="divide-y divide-[var(--border-subtle)]">
+          <ul className="grid grid-cols-1 gap-3 md:grid-cols-2">
             {nearMissChunks.map((chunk, idx) => {
               const missRank = chunks.length + idx + 1;
               const rankDelta = chunk.raw_rank - chunk.final_rank;
@@ -266,7 +266,7 @@ export function ChunksInspector({ run, highlightedCitation }: ChunksInspectorPro
               return (
                 <li
                   key={`near-miss-${chunk.chunk_id}-${missRank}`}
-                  className="space-y-2 py-3 opacity-80 transition-opacity hover:opacity-100"
+                  className="flex flex-col space-y-2 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 opacity-80 transition-opacity hover:opacity-100"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-1.5">
                     <div className="flex items-center gap-1.5">
@@ -344,7 +344,7 @@ export function ChunksInspector({ run, highlightedCitation }: ChunksInspectorPro
                     />
                   )}
 
-                  <p className="max-h-40 overflow-y-auto whitespace-pre-wrap rounded-xl bg-[var(--bg-surface)] px-3 py-2 text-xs leading-relaxed text-[var(--text-muted)]">
+                  <p className="max-h-40 flex-1 overflow-y-auto whitespace-pre-wrap rounded-xl bg-[var(--bg-pane)] px-3 py-2 text-xs leading-relaxed text-[var(--text-muted)]">
                     {chunk.content}
                   </p>
                 </li>

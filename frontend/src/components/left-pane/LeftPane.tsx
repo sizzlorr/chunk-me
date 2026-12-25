@@ -1,6 +1,5 @@
 import {
   AlertCircle,
-  Bot,
   FileText,
   Layers,
   Loader2,
@@ -22,16 +21,10 @@ import { DocumentInstructionsCard } from "./DocumentInstructionsCard";
 import { DocumentSelector } from "./DocumentSelector";
 import { HitlApprovalCard } from "./HitlApprovalCard";
 import { IndexList } from "./IndexList";
-import {
-  ProfilerCard,
-  formatProfilerCompactSummary,
-  formatTierLabel,
-  resolveConfidenceTier,
-  tierBadgeClasses,
-} from "./ProfilerCard";
+import { ProfilerCard } from "./ProfilerCard";
 import { useLeftPaneDocuments } from "./useLeftPaneDocuments";
 
-type LeftSectionKey = "documents" | "hitl" | "profiler" | "indexes" | "instructions" | null;
+type LeftSectionKey = "documents" | "hitl" | "indexes" | "instructions" | null;
 
 type PendingDeleteConfirm =
   | { kind: "document"; documentId: string; filename: string; indexCount: number }
@@ -228,22 +221,6 @@ export function LeftPane({
     </span>
   );
 
-  const profilerHeading = docs.activeRecommendation
-    ? "Document structure & profiler"
-    : "Document structure";
-  const profilerTier = docs.activeRecommendation
-    ? resolveConfidenceTier(docs.activeRecommendation)
-    : null;
-  const profilerBadge =
-    docs.activeRecommendation && profilerTier ? (
-      <span
-        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${tierBadgeClasses(profilerTier)}`}
-      >
-        <Sparkles className="h-3 w-3 shrink-0" />
-        <span>{formatTierLabel(profilerTier)}</span>
-      </span>
-    ) : null;
-
   const instructionsActive = effectiveInstructions.length > 0;
   const instructionsBadge = instructionsActive ? (
     <span className="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent-primary)]">
@@ -394,17 +371,9 @@ export function LeftPane({
             )}
 
             {selectedDocument.features && (
-              <SidepanelSectionButton
-                icon={<Bot className="h-4 w-4 text-[var(--side-b)]" />}
-                title={profilerHeading}
-                active={openSection === "profiler"}
-                onClick={() => setOpenSection("profiler")}
-                badge={profilerBadge}
-                summary={
-                  <span className="font-mono tabular-nums">
-                    {formatProfilerCompactSummary(selectedDocument.features)}
-                  </span>
-                }
+              <ProfilerCard
+                features={selectedDocument.features}
+                recommendation={docs.activeRecommendation}
               />
             )}
 
@@ -521,23 +490,6 @@ export function LeftPane({
               await docs.handleDismissProfiler(selectedDocument.id);
               setOpenSection(null);
             }}
-          />
-        )}
-      </SectionModal>
-
-      {/* Document structure & profiler popup */}
-      <SectionModal
-        open={openSection === "profiler" && Boolean(selectedDocument?.features)}
-        title={profilerHeading}
-        subtitle={selectedDocument?.filename}
-        icon={<Bot className="h-4 w-4 text-[var(--side-b)]" />}
-        maxWidth="max-w-xl"
-        onClose={() => setOpenSection(null)}
-      >
-        {selectedDocument?.features && (
-          <ProfilerCard
-            features={selectedDocument.features}
-            recommendation={docs.activeRecommendation}
           />
         )}
       </SectionModal>
