@@ -207,17 +207,17 @@ export function ArenaControls({
   ].join("\n");
 
   return (
-    <div className="relative z-20 shrink-0 border-b border-[var(--border-subtle)] bg-[var(--bg-pane)] px-4 py-1.5 lg:px-6">
+    <div className="relative z-20 shrink-0 bg-transparent px-4 py-2 lg:px-6">
       <div className="mx-auto flex min-h-[32px] w-full max-w-7xl items-center justify-between gap-2">
         <button
           type="button"
           aria-expanded={configOpen}
           title={pillTooltip}
           onClick={() => onConfigOpenChange(!configOpen)}
-          className={`group flex h-8 min-w-0 max-w-full cursor-pointer items-center gap-2 rounded-full border px-2.5 text-xs transition ${
+          className={`group flex h-8 min-w-0 max-w-full cursor-pointer items-center gap-2 rounded-full border px-2.5 text-xs shadow-[var(--shadow-pane)] transition ${
             configOpen
-              ? "border-[var(--border-strong)] bg-[var(--accent-soft)] text-[var(--text-primary)]"
-              : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              ? "border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--text-primary)]"
+              : "border-[var(--border-strong)] bg-[var(--bg-pane)] text-[var(--text-secondary)] hover:border-[var(--accent-primary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
           }`}
         >
           <SlidersHorizontal className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)] group-hover:text-[var(--text-primary)]" />
@@ -257,7 +257,7 @@ export function ArenaControls({
           />
         </button>
 
-        <div className="flex shrink-0 items-center gap-1 text-xs">
+        <div className="flex shrink-0 items-center gap-1.5 text-xs">
           {hasDocumentInstructions && onToggleDocRules && (
             <button
               type="button"
@@ -266,10 +266,10 @@ export function ArenaControls({
               disabled={disabled}
               onClick={onToggleDocRules}
               title="Toggle document custom instructions for the next Arena run"
-              className={`inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-2 font-medium transition disabled:cursor-not-allowed disabled:opacity-45 ${
+              className={`inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 font-medium shadow-[var(--shadow-pane)] transition disabled:cursor-not-allowed disabled:opacity-45 ${
                 docRulesActive
-                  ? "bg-[var(--accent-soft)] text-[var(--accent-primary)]"
-                  : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                  ? "border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--accent-primary)]"
+                  : "border-[var(--border-strong)] bg-[var(--bg-pane)] text-[var(--text-secondary)] hover:border-[var(--accent-primary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
               }`}
             >
               <ScrollText className="h-3.5 w-3.5" />
@@ -282,10 +282,10 @@ export function ArenaControls({
               type="button"
               aria-expanded={batchOpen}
               onClick={onToggleBatch}
-              className={`inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-2 font-medium transition ${
+              className={`inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 font-medium shadow-[var(--shadow-pane)] transition ${
                 batchOpen
-                  ? "bg-[var(--accent-soft)] text-[var(--accent-primary)]"
-                  : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                  ? "border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--accent-primary)]"
+                  : "border-[var(--border-strong)] bg-[var(--bg-pane)] text-[var(--text-secondary)] hover:border-[var(--accent-primary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
               }`}
             >
               <ListChecks className="h-3.5 w-3.5" />
@@ -303,7 +303,7 @@ export function ArenaControls({
               disabled={disabled || clearingHistory}
               onClick={onClearHistory}
               aria-label="Clear Arena history"
-              className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-xs font-medium text-[var(--text-secondary)] transition hover:bg-[var(--status-danger-soft)] hover:text-[var(--status-danger)] disabled:cursor-not-allowed disabled:opacity-45"
+              className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--border-strong)] bg-[var(--bg-pane)] px-2.5 text-xs font-medium text-[var(--text-secondary)] shadow-[var(--shadow-pane)] transition hover:border-[var(--status-danger)] hover:bg-[var(--status-danger-soft)] hover:text-[var(--status-danger)] disabled:cursor-not-allowed disabled:opacity-45"
             >
               <Trash2 className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">

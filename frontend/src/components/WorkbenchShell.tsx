@@ -213,7 +213,7 @@ export function WorkbenchShell({
           </div>
         </div>
 
-        <div className="relative z-10 min-h-0 min-w-0 flex-1 overflow-hidden bg-[var(--bg-pane)] lg:z-auto lg:rounded-[20px] lg:border lg:border-[var(--border-subtle)] lg:[box-shadow:var(--shadow-pane)]">
+        <div className="relative z-10 min-h-0 min-w-0 flex-1 overflow-hidden lg:z-auto">
           {!leftOpen && arenaDrawer === "none" && (
             <div className="absolute left-0 top-1/2 z-30 -translate-y-1/2">
               <Tooltip

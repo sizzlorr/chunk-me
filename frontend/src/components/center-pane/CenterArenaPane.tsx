@@ -208,7 +208,7 @@ export function CenterArenaPane({
 
   if (!selectedDocument) {
     return (
-      <section className="flex h-full flex-col items-center justify-center bg-[var(--bg-pane)] px-4 py-6 text-center lg:px-6">
+      <section className="flex h-full flex-col items-center justify-center bg-transparent px-4 py-6 text-center lg:px-6">
         <div className="max-w-md space-y-2.5 rounded-2xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)] p-6">
           <Columns2 className="mx-auto h-7 w-7 text-[var(--accent-primary)]" />
           <h2 className="text-base font-semibold text-[var(--text-primary)]">
@@ -231,7 +231,7 @@ export function CenterArenaPane({
   }
 
   return (
-    <section className="flex h-full min-h-0 flex-col bg-[var(--bg-pane)]">
+    <section className="flex h-full min-h-0 flex-col bg-transparent">
       <ArenaControls
         models={cfg.models}
         readyIndexes={cfg.readyIndexes}
@@ -439,7 +439,7 @@ export function CenterArenaPane({
 
         <form
           onSubmit={handleSubmit}
-          className="shrink-0 bg-[var(--bg-pane)] px-4 pb-3.5 pt-2 lg:px-6"
+          className="shrink-0 bg-transparent px-4 pb-3.5 pt-2 lg:px-6"
         >
           <div className="mx-auto w-full max-w-4xl space-y-2">
             <SuggestedQuestionsBar
@@ -466,7 +466,7 @@ export function CenterArenaPane({
               }}
             />
 
-            <div className="flex items-end gap-2 rounded-3xl border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] py-2 pl-4 pr-2 transition focus-within:border-[var(--border-strong)]">
+            <div className="flex items-end gap-2 rounded-3xl border border-[var(--border-strong)] bg-[var(--bg-pane)] py-2 pl-4 pr-2 shadow-[var(--shadow-pane)] transition focus-within:border-[var(--accent-primary)]">
               <textarea
                 ref={composerInputRef}
                 rows={1}

@@ -26,6 +26,7 @@
 - [x] **11.** Refactor `RightTelemetryPane.tsx`, `EvalVerdictCard.tsx`, `LatencyBreakdown.tsx`, and `ChunksInspector.tsx` to compact button-to-popup sections with citation-click auto-open
 - [x] **12.** Re-run stale-class audit and all quality gates (`ruff`, `mypy`, `pytest`, `npm run build`) and commit
 - [x] **13.** Sidepanel refinements: arrowless button styling on `SidepanelSectionButton`, restore `Document structure` & `Latency Waterfall` as inline spoilers, and switch `Retrieved Chunks` popup (`max-w-5xl`) to 2-column citation grid
+- [x] **14.** Open floating Arena canvas: remove outer pane borders/bg/divider on Center Arena (`WorkbenchShell`, `CenterArenaPane`, `ArenaControls`) while keeping `Config`, `Doc Rules`, `Batch`, and `Clear` as crisp bordered pill buttons
 
 ## 3. Verification Commands
 - `uv run ruff check .`
