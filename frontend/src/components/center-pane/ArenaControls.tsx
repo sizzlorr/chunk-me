@@ -214,10 +214,10 @@ export function ArenaControls({
           aria-expanded={configOpen}
           title={pillTooltip}
           onClick={() => onConfigOpenChange(!configOpen)}
-          className={`group flex h-8 min-w-0 max-w-full cursor-pointer items-center gap-2 rounded-full border px-2.5 text-xs shadow-[var(--shadow-pane)] transition ${
+          className={`group flex h-8 min-w-0 max-w-full cursor-pointer items-center gap-2 rounded-full border px-3 text-xs transition ${
             configOpen
               ? "border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--text-primary)]"
-              : "border-[var(--border-strong)] bg-[var(--bg-pane)] text-[var(--text-secondary)] hover:border-[var(--accent-primary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              : "border-[var(--border-strong)] bg-transparent text-[var(--text-secondary)] hover:border-[var(--accent-primary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
           }`}
         >
           <SlidersHorizontal className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)] group-hover:text-[var(--text-primary)]" />
@@ -246,8 +246,8 @@ export function ArenaControls({
               {activePills.length}
             </span>
           ) : (
-            <span className="hidden shrink-0 rounded-full bg-[var(--bg-surface-elevated)] px-1.5 py-0.5 font-sans text-[10px] font-medium leading-none text-[var(--text-muted)] md:inline-flex">
-              Baseline
+            <span className="hidden shrink-0 font-sans text-[11px] font-normal text-[var(--text-muted)] md:inline">
+              · Baseline
             </span>
           )}
           <ChevronDown
@@ -266,10 +266,10 @@ export function ArenaControls({
               disabled={disabled}
               onClick={onToggleDocRules}
               title="Toggle document custom instructions for the next Arena run"
-              className={`inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 font-medium shadow-[var(--shadow-pane)] transition disabled:cursor-not-allowed disabled:opacity-45 ${
+              className={`inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border px-3 font-medium transition disabled:cursor-not-allowed disabled:opacity-45 ${
                 docRulesActive
                   ? "border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--accent-primary)]"
-                  : "border-[var(--border-strong)] bg-[var(--bg-pane)] text-[var(--text-secondary)] hover:border-[var(--accent-primary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                  : "border-[var(--border-strong)] bg-transparent text-[var(--text-secondary)] hover:border-[var(--accent-primary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
               }`}
             >
               <ScrollText className="h-3.5 w-3.5" />
@@ -282,10 +282,10 @@ export function ArenaControls({
               type="button"
               aria-expanded={batchOpen}
               onClick={onToggleBatch}
-              className={`inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 font-medium shadow-[var(--shadow-pane)] transition ${
+              className={`inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border px-3 font-medium transition ${
                 batchOpen
                   ? "border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--accent-primary)]"
-                  : "border-[var(--border-strong)] bg-[var(--bg-pane)] text-[var(--text-secondary)] hover:border-[var(--accent-primary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                  : "border-[var(--border-strong)] bg-transparent text-[var(--text-secondary)] hover:border-[var(--accent-primary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
               }`}
             >
               <ListChecks className="h-3.5 w-3.5" />
@@ -303,7 +303,7 @@ export function ArenaControls({
               disabled={disabled || clearingHistory}
               onClick={onClearHistory}
               aria-label="Clear Arena history"
-              className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--border-strong)] bg-[var(--bg-pane)] px-2.5 text-xs font-medium text-[var(--text-secondary)] shadow-[var(--shadow-pane)] transition hover:border-[var(--status-danger)] hover:bg-[var(--status-danger-soft)] hover:text-[var(--status-danger)] disabled:cursor-not-allowed disabled:opacity-45"
+              className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--border-strong)] bg-transparent px-3 text-xs font-medium text-[var(--text-secondary)] transition hover:border-[var(--status-danger)] hover:bg-[var(--status-danger-soft)] hover:text-[var(--status-danger)] disabled:cursor-not-allowed disabled:opacity-45"
             >
               <Trash2 className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">

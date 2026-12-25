@@ -36,9 +36,11 @@ export function ArenaBatchGroupCard({
   return (
     <section
       data-batch-id={batchId}
-      className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] transition hover:border-[var(--border-strong)]"
+      className={`rounded-[20px] bg-[var(--bg-pane)] shadow-[var(--shadow-pane)] transition ${
+        expanded ? "" : "hover:bg-[var(--bg-surface)]"
+      }`}
     >
-      <div className="flex flex-col gap-2 px-4 py-3 md:flex-row md:items-center md:justify-between md:gap-4">
+      <div className="flex flex-col gap-2 px-4 py-3.5 md:flex-row md:items-center md:justify-between md:gap-4">
         <button
           type="button"
           aria-expanded={expanded}
@@ -50,19 +52,19 @@ export function ArenaBatchGroupCard({
           ) : (
             <ChevronRight className="mt-0.5 h-4 w-4 shrink-0 text-[var(--text-muted)] transition group-hover:text-[var(--text-primary)]" />
           )}
-          <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-[var(--accent-soft)] text-[var(--accent-primary)]">
+          <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-[var(--accent-soft)] text-[var(--accent-primary)]">
             {stats.isStreaming ? (
-              <Loader2 className="h-3 w-3 animate-spin" />
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
             ) : (
-              <Layers className="h-3 w-3" />
+              <Layers className="h-3.5 w-3.5" />
             )}
           </span>
           <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
               <span className="font-sans text-sm font-semibold text-[var(--text-primary)]">
                 Batch Run
               </span>
-              <span className="rounded-full bg-[var(--bg-surface-elevated)] px-2 py-0.5 font-mono text-[11px] font-medium tabular-nums text-[var(--text-secondary)]">
+              <span className="font-mono text-xs tabular-nums text-[var(--text-muted)]">
                 {progressLabel}
               </span>
             </div>
@@ -73,53 +75,56 @@ export function ArenaBatchGroupCard({
           </div>
         </button>
 
-        <div className="flex flex-wrap items-center justify-end gap-1.5 text-[11px]">
+        <div className="flex flex-wrap items-center justify-end gap-2.5 text-xs">
           {stats.judged > 0 && (
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--bg-surface-elevated)] px-2.5 py-0.5 font-mono tabular-nums text-[var(--text-secondary)]">
+            <span className="inline-flex items-center gap-1.5 font-mono tabular-nums text-[var(--text-secondary)]">
               <span className="inline-flex items-center gap-1">
-                <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[var(--side-a)]" />
+                <span aria-hidden="true" className="h-2 w-2 rounded-full bg-[var(--side-a)]" />
                 {stats.winsA}
               </span>
               <span className="text-[var(--text-muted)]">/</span>
-              <span>Tie {stats.ties}</span>
+              <span className="text-[var(--text-muted)]">Tie {stats.ties}</span>
               <span className="text-[var(--text-muted)]">/</span>
               <span className="inline-flex items-center gap-1">
-                <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[var(--side-b)]" />
+                <span aria-hidden="true" className="h-2 w-2 rounded-full bg-[var(--side-b)]" />
                 {stats.winsB}
               </span>
             </span>
           )}
           {stats.errors > 0 && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-[var(--status-danger-soft)] px-2 py-0.5 font-mono font-medium tabular-nums text-[var(--status-danger)]">
+            <span className="inline-flex items-center gap-1 rounded-full bg-[var(--status-danger-soft)] px-2 py-0.5 font-mono text-[11px] font-medium tabular-nums text-[var(--status-danger)]">
               <AlertTriangle className="h-3 w-3" />
               <span>{stats.errors} err</span>
             </span>
           )}
           {costLabel && (
-            <span className="rounded-full bg-[var(--bg-surface-elevated)] px-2 py-0.5 font-mono tabular-nums text-[var(--text-secondary)]">
-              {costLabel}
-            </span>
+            <>
+              <span aria-hidden="true" className="text-[var(--border-strong)]">
+                ·
+              </span>
+              <span className="font-mono tabular-nums text-[var(--text-muted)]">{costLabel}</span>
+            </>
           )}
         </div>
       </div>
 
       {expanded && (
-        <div className="space-y-2.5 border-t border-[var(--border-subtle)] px-3 pb-3 pt-2.5 sm:px-4">
+        <div className="space-y-2.5 border-t border-[var(--border-subtle)] px-3 pb-3.5 pt-3 sm:px-4">
           {queryCount > 1 && (
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center justify-between gap-2 px-1">
               <span className="font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
                 {stats.judged}/{queryCount} judged
               </span>
               <button
                 type="button"
                 onClick={onToggleAllChildren}
-                className="cursor-pointer rounded-full bg-[var(--bg-surface-elevated)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                className="cursor-pointer rounded-full border border-[var(--border-strong)] bg-transparent px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] transition hover:border-[var(--accent-primary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
               >
                 {allChildrenExpanded ? "Collapse all queries" : "Expand all queries"}
               </button>
             </div>
           )}
-          <div className="space-y-2.5">{children}</div>
+          <div className="space-y-2">{children}</div>
         </div>
       )}
     </section>

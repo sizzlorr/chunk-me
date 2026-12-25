@@ -226,7 +226,7 @@ export function StreamColumn({
   const canCopyAnswer = Boolean(content.trim() && !streaming && !retrying);
 
   return (
-    <div className="flex min-w-0 flex-col rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-pane)]">
+    <div className="flex min-w-0 flex-col rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
       <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-3.5 py-2">
         <div className="min-w-0">
           <div className="flex items-center gap-2">

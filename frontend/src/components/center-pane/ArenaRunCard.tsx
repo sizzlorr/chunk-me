@@ -201,6 +201,7 @@ export function ArenaRunCard({
     ? `${modeLabel} · ${comparisonSummary} · ${timeLabel}`
     : `${modeLabel} · ${timeLabel}`;
   const badgeLabel = batchPositionLabel ?? (runNumber !== undefined ? `#${runNumber}` : null);
+  const isNestedInBatch = Boolean(batchPositionLabel);
 
   return (
     <article
@@ -210,13 +211,17 @@ export function ArenaRunCard({
           onToggleCollapse?.();
         }
       }}
-      className={`rounded-2xl border transition ${
-        isCollapsed ? "cursor-pointer px-4 py-2.5" : "space-y-3 p-4"
+      className={`transition ${
+        isNestedInBatch
+          ? "rounded-2xl bg-[var(--bg-surface)]"
+          : "rounded-[20px] bg-[var(--bg-pane)] shadow-[var(--shadow-pane)]"
       } ${
-        selected
-          ? "border-[var(--accent-primary)] bg-[var(--bg-surface-elevated)]"
-          : "border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)]"
-      }`}
+        isCollapsed
+          ? `cursor-pointer px-4 py-2.5 ${
+              isNestedInBatch ? "hover:bg-[var(--bg-surface-elevated)]" : "hover:bg-[var(--bg-surface)]"
+            }`
+          : "space-y-3 p-4"
+      } ${selected ? "ring-1 ring-[var(--accent-primary)]" : ""}`}
     >
       <div className="flex flex-col gap-2 md:flex-row md:items-start md:justify-between md:gap-4">
         {onToggleCollapse && !streaming ? (
