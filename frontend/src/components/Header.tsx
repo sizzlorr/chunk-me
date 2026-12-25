@@ -2,6 +2,7 @@ import { Activity, BarChart3, LogOut, ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { apiClient } from "../api/client";
 import type { AdminUsageResponse, SessionRole } from "../api/types";
+import { ChunkMeLogo } from "./ui/ChunkMeLogo";
 import { ThemeToggle } from "./ui/ThemeToggle";
 import { Tooltip } from "./ui/Tooltip";
 
@@ -61,42 +62,10 @@ export function Header({ role, sessionId, onLogout, onOpenResults }: HeaderProps
         <a
           href="#top"
           onClick={(event) => event.preventDefault()}
-          className="chunkme-logo group relative inline-flex items-center gap-2 rounded-lg px-1 py-0.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
+          className="chunkme-logo group relative inline-flex items-center rounded-lg px-1 py-0.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
           aria-label="ChunkMe Adaptive RAG Workbench"
         >
-          <svg
-            viewBox="0 0 36 32"
-            className="h-6 w-7 overflow-visible"
-            aria-hidden="true"
-          >
-            <polygon
-              points="2,6 16,2 14,16 3,18"
-              className="chunk-piece chunk-piece-a fill-[var(--side-a)] stroke-[var(--bg-canvas)]"
-              strokeWidth="1.2"
-            />
-            <polygon
-              points="16,2 33,5 28,17 14,16"
-              className="chunk-piece chunk-piece-b fill-[var(--side-b)] stroke-[var(--bg-canvas)]"
-              strokeWidth="1.2"
-            />
-            <polygon
-              points="4,19 15,17 31,19 26,30 8,29"
-              className="chunk-piece chunk-piece-c fill-[var(--status-warning)] stroke-[var(--bg-canvas)]"
-              strokeWidth="1.2"
-            />
-          </svg>
-
-          <span className="flex items-baseline text-base font-semibold tracking-tight">
-            <span className="chunk-piece chunk-piece-a inline-block text-[var(--text-primary)]">
-              Chu
-            </span>
-            <span className="chunk-piece chunk-piece-b inline-block text-[var(--side-a)]">
-              nk
-            </span>
-            <span className="chunk-piece chunk-piece-c inline-block text-[var(--side-b)]">
-              Me
-            </span>
-          </span>
+          <ChunkMeLogo size="sm" />
         </a>
       </div>
 

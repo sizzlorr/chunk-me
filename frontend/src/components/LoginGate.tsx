@@ -1,6 +1,7 @@
 import { BarChart3, KeyRound, Loader2 } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { ApiError, apiClient, saveStoredAuth, type StoredAuth } from "../api/client";
+import { ChunkMeMark } from "./ui/ChunkMeLogo";
 import { ThemeToggle } from "./ui/ThemeToggle";
 
 interface LoginGateProps {
@@ -50,31 +51,9 @@ export function LoginGate({ onAuthenticated, onOpenResults }: LoginGateProps) {
       </div>
 
       <div className="w-full max-w-md rounded-[24px] border border-[var(--border-subtle)] bg-[var(--bg-pane)] p-7 [box-shadow:var(--shadow-pane)]">
-        <div className="chunkme-logo mb-6 flex items-center gap-3">
+        <div className="chunkme-logo group mb-6 flex items-center gap-3">
           <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[var(--bg-surface-elevated)]">
-            <svg viewBox="0 0 36 32" className="h-6 w-7 overflow-visible" aria-hidden="true">
-              <polygon
-                points="2,6 16,2 14,16 3,18"
-                className="chunk-piece chunk-piece-a"
-                fill="var(--side-a)"
-                stroke="var(--bg-pane)"
-                strokeWidth="1.2"
-              />
-              <polygon
-                points="16,2 33,5 28,17 14,16"
-                className="chunk-piece chunk-piece-b"
-                fill="var(--side-b)"
-                stroke="var(--bg-pane)"
-                strokeWidth="1.2"
-              />
-              <polygon
-                points="4,19 15,17 31,19 26,30 8,29"
-                className="chunk-piece chunk-piece-c"
-                fill="var(--status-warning)"
-                stroke="var(--bg-pane)"
-                strokeWidth="1.2"
-              />
-            </svg>
+            <ChunkMeMark className="h-7 w-7" />
           </div>
           <div>
             <h1 className="text-xl font-semibold tracking-tight text-[var(--text-primary)]">

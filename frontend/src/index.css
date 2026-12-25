@@ -370,23 +370,36 @@
   color: var(--status-danger);
 }
 
-.chunkme-logo .chunk-piece {
-  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1), filter 280ms ease;
+.chunkme-logo .chunk-iso-piece {
+  transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1), opacity 260ms ease;
 }
 
-.chunkme-logo:hover .chunk-piece-a,
-.chunkme-logo:focus-visible .chunk-piece-a {
-  transform: translate(-3px, -2px) rotate(-1.5deg);
+.chunkme-logo .chunk-iso-core {
+  transform-origin: 20px 20px;
+  opacity: 0;
+  transform: scale(0.86);
+  transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1), opacity 260ms ease;
 }
 
-.chunkme-logo:hover .chunk-piece-b,
-.chunkme-logo:focus-visible .chunk-piece-b {
-  transform: translate(1px, 2px);
+.chunkme-logo:hover .chunk-iso-top,
+.chunkme-logo:focus-visible .chunk-iso-top {
+  transform: translate(0px, -2.5px);
 }
 
-.chunkme-logo:hover .chunk-piece-c,
-.chunkme-logo:focus-visible .chunk-piece-c {
-  transform: translate(4px, -2px) rotate(1.5deg);
+.chunkme-logo:hover .chunk-iso-left,
+.chunkme-logo:focus-visible .chunk-iso-left {
+  transform: translate(-2.16px, 1.25px);
+}
+
+.chunkme-logo:hover .chunk-iso-right,
+.chunkme-logo:focus-visible .chunk-iso-right {
+  transform: translate(2.16px, 1.25px);
+}
+
+.chunkme-logo:hover .chunk-iso-core,
+.chunkme-logo:focus-visible .chunk-iso-core {
+  opacity: 0.9;
+  transform: scale(1);
 }
 
 @keyframes chunkme-tooltip-in {
@@ -403,12 +416,18 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .chunkme-logo .chunk-piece {
+  .chunkme-logo .chunk-iso-piece,
+  .chunkme-logo .chunk-iso-core {
     transition: none;
   }
-  .chunkme-logo:hover .chunk-piece-a,
-  .chunkme-logo:hover .chunk-piece-b,
-  .chunkme-logo:hover .chunk-piece-c {
+  .chunkme-logo:hover .chunk-iso-top,
+  .chunkme-logo:focus-visible .chunk-iso-top,
+  .chunkme-logo:hover .chunk-iso-left,
+  .chunkme-logo:focus-visible .chunk-iso-left,
+  .chunkme-logo:hover .chunk-iso-right,
+  .chunkme-logo:focus-visible .chunk-iso-right,
+  .chunkme-logo:hover .chunk-iso-core,
+  .chunkme-logo:focus-visible .chunk-iso-core {
     transform: none;
   }
   .chunkme-tooltip {
