@@ -218,7 +218,11 @@ export function ArenaControls({
   const pillTooltip = [
     activeModeOption.tooltip,
     `Side A: ${summaryA} · Side B: ${summaryB}`,
-    ...(activePills.length > 0 ? [`Active: ${activePills.join(" · ")}`] : [configStateLabel]),
+    ...(isCleanBaseline && !strategyDiffPill
+      ? ["Clean Baseline"]
+      : activePills.length > 0
+        ? [`Active: ${activePills.join(" · ")}`]
+        : [configStateLabel]),
   ].join("\n");
 
   return (
@@ -256,17 +260,17 @@ export function ArenaControls({
             />
             <span className="max-w-[160px] truncate lg:max-w-[220px]">{summaryB}</span>
           </span>
-          {activePills.length > 0 ? (
+          {isCleanBaseline && !strategyDiffPill ? (
+            <span className="hidden shrink-0 font-sans text-[11px] font-medium text-[var(--status-success)] md:inline">
+              · Clean Baseline
+            </span>
+          ) : activePills.length > 0 ? (
             <span className="shrink-0 rounded-full bg-[var(--accent-soft)] px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums leading-none text-[var(--accent-primary)]">
               {activePills.length}
             </span>
           ) : (
-            <span
-              className={`hidden shrink-0 font-sans text-[11px] font-normal md:inline ${
-                isCleanBaseline ? "text-[var(--status-success)]" : "text-[var(--text-muted)]"
-              }`}
-            >
-              · {configStateLabel}
+            <span className="hidden shrink-0 font-sans text-[11px] font-normal text-[var(--text-muted)] md:inline">
+              · Defaults
             </span>
           )}
           <ChevronDown

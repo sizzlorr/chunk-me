@@ -10,7 +10,7 @@
 | Shell, Left Pane & Presets | `frontend/src/components/Header.tsx`, `WorkbenchShell.tsx`, `left-pane/*`, `presets/*` | Slim borderless header, floating `rounded-[20px]` panes, calm sources pane, collapsible Baseline-First enhancements |
 | Center Arena & Drawers | `frontend/src/components/center-pane/*` | Single-row `ArenaControls`, unified padding, floating `rounded-3xl` composer, flattened run cards, `.chunkme-prose`, NotebookLM citation chips, tokenized drawers/modals |
 | Right Telemetry & Vector Map | `frontend/src/components/right-pane/*` | Unified tab accent, popup buttons for `Judge Verdict` & 2-col `Retrieved Chunks`, inline collapsed-by-default `Latency Waterfall` spoiler, tokenized `VectorScatterPlot` |
-| Auth, Results & Rubric | `frontend/src/components/LoginGate.tsx`, `results/*`, `results/charts/*`, `.agents/skills/review/references/ui-ux-rubric.md` | Dual-theme `LoginGate`, `/results` pages, `.chunkme-prose`, 7 tokenized SVG charts, synced review rubric |
+| Auth, Results & Rubric | `frontend/src/components/LoginGate.tsx`, `results/*`, `results/charts/*`, `.agents/skills/review/references/ui-ux-rubric.md` | Charcoal Dark `LoginGate`, `/results` pages, `.chunkme-prose`, 7 tokenized SVG charts, synced review rubric |
 
 ## 2. Ordered Implementation Checklist
 - [x] **1.** Workstream 1 — Theme system (`frontend/src/utils/theme.ts`), CSP-safe `frontend/index.html` & `frontend/src/main.tsx`, semantic tokens + `.chunkme-prose` in `frontend/src/index.css`, `App.tsx`, `safeMarkdown.tsx`, and `ui/{ThemeToggle,Tooltip,ConfirmModal,CopyButton}.tsx`
