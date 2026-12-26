@@ -129,7 +129,7 @@ Introduced cleanly via Alembic across 9 migrations (`0001` initial schema, `0002
 | **Milestone 21** | Planned | Automated Frontend Test Suite (Vitest + Playwright E2E Smoke) & Cloud Run Proxy Client-IP Observability | [milestone-21-frontend-tests-proxy-observability.md](plan/milestone-21-frontend-tests-proxy-observability.md) |
 | **Milestone 22** | Done | Hybrid Agent Governance Rebuild (Hardened Hooks, Overseer Review) & Empirical Process Metrics | [milestone-22-agent-governance-metrics.md](plan/milestone-22-agent-governance-metrics.md) |
 | **Milestone 23** | Done | NotebookLM / Gemini-Inspired Compact UI Redesign (Charcoal Dark Single Theme, Floating Panes & Open Arena Canvas, Popup-Button Sidepanels, Architectural Isometric Logo & Full-App Visual Calm) | [milestone-23-notebooklm-ui-redesign.md](plan/milestone-23-notebooklm-ui-redesign.md) |
-| **Milestone 24** | In Progress | PostgreSQL Query, Index & Storage Optimization (HNSW `iterative_scan`, Single-Pass Benchmarks SQL, TOAST Deferral, Alembic `0009` Index Hygiene & Checkpoint Cleanup) | [milestone-24-db-performance-optimization.md](plan/milestone-24-db-performance-optimization.md) |
+| **Milestone 24** | Done | PostgreSQL Query, Index & Storage Optimization (HNSW `iterative_scan`, Single-Pass Benchmarks SQL, TOAST Deferral, Alembic `0009` Index Hygiene & Checkpoint Cleanup) | [milestone-24-db-performance-optimization.md](plan/milestone-24-db-performance-optimization.md) |
 
 ---
 
