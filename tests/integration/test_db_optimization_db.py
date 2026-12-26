@@ -100,6 +100,18 @@ async def test_deferred_document_loading_reads_generated_has_cleaned_text(
             assert summary.has_cleaned_text is True
             assert summary.id == doc_id
             assert summary.indexes == []
+
+            # Updating a deferred Document and committing must keep has_cleaned_text_flag loaded
+            # via __mapper_args__ = {"eager_defaults": True} (UPDATE ... RETURNING).
+            loaded.custom_instructions = "Use concise bullets."
+            await session.commit()
+            post_unloaded = inspect(loaded).unloaded
+            assert "cleaned_raw_text" in post_unloaded
+            assert "has_cleaned_text_flag" not in post_unloaded
+            assert loaded.has_cleaned_text is True
+            updated_summary = DocumentSummary.model_validate(loaded)
+            assert updated_summary.has_cleaned_text is True
+            assert updated_summary.custom_instructions == "Use concise bullets."
     finally:
         async with pg_session_factory() as session:
             row = await session.get(Document, doc_id)
