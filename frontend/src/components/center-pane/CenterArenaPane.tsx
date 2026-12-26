@@ -309,7 +309,7 @@ export function CenterArenaPane({
               className="absolute inset-0 z-20 bg-[var(--bg-scrim)] backdrop-blur-[2px]"
             />
             <div className="pointer-events-none absolute inset-0 z-[25] flex flex-col px-4 py-2.5 lg:px-6">
-              <div className="pointer-events-auto mx-auto flex min-h-0 w-full max-w-7xl flex-1 flex-col">
+              <div className="pointer-events-auto mx-auto flex min-h-0 w-full max-w-4xl flex-1 flex-col">
                 {configOpen && (
                   <PipelineConfigDrawer
                     mode={cfg.mode}

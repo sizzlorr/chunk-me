@@ -180,7 +180,7 @@ export function ArenaHistoryList({
           initialHydrating ? "pointer-events-none opacity-0" : "opacity-100"
         }`}
       >
-      <div className="mx-auto flex min-h-full w-full max-w-7xl flex-col space-y-3.5">
+      <div className="mx-auto flex min-h-full w-full max-w-4xl flex-col space-y-3.5">
         {!hasReadyIndex && (
           <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--status-warning-soft)] px-4 py-3 text-sm text-[var(--status-warning)]">
             This document has no <span className="font-semibold">ready</span> index yet. Approve

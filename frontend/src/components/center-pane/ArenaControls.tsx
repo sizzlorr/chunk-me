@@ -227,7 +227,7 @@ export function ArenaControls({
 
   return (
     <div className="relative z-20 shrink-0 bg-transparent px-4 py-2 lg:px-6">
-      <div className="mx-auto flex min-h-[32px] w-full max-w-7xl items-center justify-between gap-2">
+      <div className="mx-auto flex min-h-[32px] w-full max-w-4xl items-center justify-between gap-2">
         <button
           type="button"
           aria-expanded={configOpen}

@@ -4,8 +4,8 @@
   "description": "Side-by-side RAG experimentation workbench for chunking strategies, hybrid retrieval, reranking, and LLM-as-a-Judge evaluation.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#020617",
-  "theme_color": "#020617",
+  "background_color": "#131314",
+  "theme_color": "#131314",
   "icons": [
     {
       "src": "/favicon.svg",
