@@ -1,5 +1,4 @@
-import { AlertTriangle, Award, ChevronDown, Loader2, Scale } from "lucide-react";
-import { useState } from "react";
+import { AlertTriangle, Award, Loader2 } from "lucide-react";
 import type { ArenaEvalResult, SideEvalScore } from "../../api/types";
 import { formatDurationMs } from "../../utils/format";
 import { Tooltip } from "../ui/Tooltip";
@@ -13,6 +12,64 @@ interface EvalVerdictCardProps {
   sideBFailed?: boolean;
   strictCitationsA?: boolean;
   strictCitationsB?: boolean;
+}
+
+export function getVerdictSummaryMeta(
+  evalResult: ArenaEvalResult | null,
+  evaluating: boolean
+): {
+  tone: "default" | "accent";
+  badgeText: string;
+  badgeClasses: string;
+  summary: string;
+  isJudging: boolean;
+} {
+  if (evaluating && !evalResult) {
+    return {
+      tone: "accent",
+      badgeText: "Judging...",
+      badgeClasses: "bg-[var(--bg-pane)] text-[var(--accent-primary)]",
+      summary: "Auditing citations, faithfulness & relevancy...",
+      isJudging: true,
+    };
+  }
+  if (!evalResult) {
+    return {
+      tone: "default",
+      badgeText: "None",
+      badgeClasses: "bg-[var(--bg-surface-elevated)] text-[var(--text-muted)]",
+      summary: "No judge verdict recorded for this run yet",
+      isJudging: false,
+    };
+  }
+  const isInconclusive = Boolean(
+    evalResult.used_fallback && evalResult.reasoning.startsWith("Inconclusive")
+  );
+  const badgeText = isInconclusive
+    ? "Inconclusive"
+    : evalResult.winner === "a"
+      ? "Side A Wins"
+      : evalResult.winner === "b"
+        ? "Side B Wins"
+        : "Tie Verdict";
+  const badgeClasses = isInconclusive
+    ? "bg-[var(--status-warning-soft)] text-[var(--status-warning)]"
+    : evalResult.winner === "a"
+      ? "bg-[var(--side-a-soft)] text-[var(--side-a)]"
+      : evalResult.winner === "b"
+        ? "bg-[var(--side-b-soft)] text-[var(--side-b)]"
+        : "bg-[var(--bg-surface-elevated)] text-[var(--text-secondary)]";
+  const faithA = Math.round(evalResult.side_a.faithfulness * 100);
+  const faithB = Math.round(evalResult.side_b.faithfulness * 100);
+  const relA = Math.round(evalResult.side_a.answer_relevancy * 100);
+  const relB = Math.round(evalResult.side_b.answer_relevancy * 100);
+  return {
+    tone: "default",
+    badgeText,
+    badgeClasses,
+    summary: `Faith ${faithA}% / ${faithB}% · Rel ${relA}% / ${relB}%`,
+    isJudging: false,
+  };
 }
 
 function formatJudgeNote(note: string, failed: boolean): string {
@@ -60,28 +117,28 @@ function ScoreMetricRow({
     diff > 0
       ? {
           text: `+${diff}% A`,
-          classes: "border-cyan-500/30 bg-cyan-500/10 text-cyan-300",
+          classes: "bg-[var(--side-a-soft)] text-[var(--side-a)]",
         }
       : diff < 0
         ? {
             text: `+${Math.abs(diff)}% B`,
-            classes: "border-indigo-500/30 bg-indigo-500/10 text-indigo-300",
+            classes: "bg-[var(--side-b-soft)] text-[var(--side-b)]",
           }
         : {
             text: "Tie",
-            classes: "border-slate-700/80 bg-slate-800/60 text-slate-400",
+            classes: "bg-[var(--bg-surface-elevated)] text-[var(--text-muted)]",
           };
 
   return (
-    <div className="space-y-1 rounded-lg border border-slate-800/70 bg-slate-950/40 px-2.5 py-1.5">
+    <div className="space-y-1.5 py-2.5 first:pt-0 last:pb-0">
       <div className="flex items-center justify-between gap-2 text-xs">
         <Tooltip align="left" position="bottom" content={tooltip}>
-          <span className="cursor-help font-medium text-slate-200 transition-colors hover:text-white">
+          <span className="cursor-help font-medium text-[var(--text-primary)] transition-colors hover:text-[var(--accent-primary)]">
             {label}
           </span>
         </Tooltip>
         <span
-          className={`rounded border px-1.5 py-0.5 font-mono text-[11px] font-semibold ${deltaBadge.classes}`}
+          className={`rounded-md px-1.5 py-0.5 font-mono text-[11px] font-medium tabular-nums ${deltaBadge.classes}`}
         >
           {deltaBadge.text}
         </span>
@@ -89,27 +146,37 @@ function ScoreMetricRow({
 
       <div className="space-y-1">
         <div className="flex items-center justify-between font-mono text-xs tabular-nums">
-          <span className={pctA >= pctB ? "font-semibold text-cyan-200" : "text-cyan-300/75"}>
+          <span
+            className={
+              pctA >= pctB ? "font-semibold text-[var(--side-a)]" : "text-[var(--side-a)] opacity-75"
+            }
+          >
             A {pctA}%
           </span>
-          <span className={pctB >= pctA ? "font-semibold text-indigo-200" : "text-indigo-300/75"}>
+          <span
+            className={
+              pctB >= pctA ? "font-semibold text-[var(--side-b)]" : "text-[var(--side-b)] opacity-75"
+            }
+          >
             B {pctB}%
           </span>
         </div>
 
-        <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-slate-800/90">
+        <div className="flex h-2 w-full overflow-hidden rounded-full bg-[var(--bg-surface-elevated)]">
           {total > 0 && (
             <>
               <div
-                className={`h-full transition-all duration-300 ${
-                  pctA >= pctB ? "bg-cyan-400" : "bg-cyan-400/55"
+                className={`h-full bg-[var(--side-a)] transition-all duration-300 ${
+                  pctA >= pctB ? "opacity-100" : "opacity-45"
                 }`}
                 style={{ width: `${shareA}%` }}
               />
-              {pctA > 0 && pctB > 0 && <div className="h-full w-px shrink-0 bg-slate-950" />}
+              {pctA > 0 && pctB > 0 && (
+                <div className="h-full w-px shrink-0 bg-[var(--bg-pane)]" />
+              )}
               <div
-                className={`h-full transition-all duration-300 ${
-                  pctB >= pctA ? "bg-indigo-400" : "bg-indigo-400/55"
+                className={`h-full bg-[var(--side-b)] transition-all duration-300 ${
+                  pctB >= pctA ? "opacity-100" : "opacity-45"
                 }`}
                 style={{ width: `${shareB}%` }}
               />
@@ -138,18 +205,21 @@ function CitationWarnings({
   const { citation_check } = score;
   if (citation_check.invalid_indices.length > 0) {
     return (
-      <div className="flex items-center gap-1.5 text-xs text-rose-300">
+      <div className="flex items-center gap-1.5 text-xs text-[var(--status-danger)]">
         <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
         <span>
           {sideLabel}: out-of-range citation(s) [
-          {citation_check.invalid_indices.join(", ")}]
+          <span className="font-mono tabular-nums">
+            {citation_check.invalid_indices.join(", ")}
+          </span>
+          ]
         </span>
       </div>
     );
   }
   if (!citation_check.has_citations && score.citation_accuracy === 0) {
     return (
-      <div className="flex items-center gap-1.5 text-xs text-amber-300">
+      <div className="flex items-center gap-1.5 text-xs text-[var(--status-warning)]">
         <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
         <span>{sideLabel}: answer omitted inline [n] citations</span>
       </div>
@@ -168,16 +238,14 @@ export function EvalVerdictCard({
   strictCitationsA = true,
   strictCitationsB = true,
 }: EvalVerdictCardProps) {
-  const [expanded, setExpanded] = useState(true);
-
   if (evaluating && !evalResult) {
     return (
-      <div className="rounded-xl border border-indigo-500/30 bg-indigo-950/20 p-3.5">
-        <div className="flex items-center gap-2 text-sm font-medium text-indigo-200">
-          <Loader2 className="h-4 w-4 animate-spin text-indigo-400" />
+      <div className="rounded-2xl bg-[var(--accent-soft)] p-4">
+        <div className="flex items-center gap-2 text-sm font-medium text-[var(--accent-primary)]">
+          <Loader2 className="h-4 w-4 animate-spin" />
           <span>Running LLM-as-a-Judge evaluation...</span>
         </div>
-        <p className="mt-1 text-xs text-slate-400">
+        <p className="mt-1.5 text-xs leading-relaxed text-[var(--text-secondary)]">
           Auditing inline [n] citations, faithfulness, and answer relevancy across both sides.
         </p>
       </div>
@@ -186,7 +254,7 @@ export function EvalVerdictCard({
 
   if (!evalResult) {
     return (
-      <div className="rounded-xl border border-dashed border-slate-800 bg-slate-900/30 p-3.5 text-xs text-slate-500">
+      <div className="rounded-2xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)] p-5 text-center text-xs text-[var(--text-muted)]">
         No judge verdict recorded for this run yet.
       </div>
     );
@@ -196,78 +264,40 @@ export function EvalVerdictCard({
   const bFailed = sideBFailed || evalResult.side_b.notes.toLowerCase().startsWith("side failed");
   const noteA = formatJudgeNote(evalResult.side_a.notes, aFailed);
   const noteB = formatJudgeNote(evalResult.side_b.notes, bFailed);
-
-  const isInconclusive = Boolean(
-    evalResult.used_fallback && evalResult.reasoning.startsWith("Inconclusive")
-  );
-  const winnerBadge = isInconclusive
-    ? {
-        text: "Inconclusive",
-        classes: "border-amber-500/40 bg-amber-500/15 text-amber-200",
-      }
-    : evalResult.winner === "a"
-      ? {
-          text: "Side A Wins",
-          classes: "border-cyan-500/40 bg-cyan-500/15 text-cyan-200",
-        }
-      : evalResult.winner === "b"
-        ? {
-            text: "Side B Wins",
-            classes: "border-indigo-500/40 bg-indigo-500/15 text-indigo-200",
-          }
-        : {
-            text: "Tie Verdict",
-            classes: "border-slate-700 bg-slate-800/80 text-slate-200",
-          };
+  const meta = getVerdictSummaryMeta(evalResult, evaluating);
 
   return (
-    <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-3.5">
-      <button
-        type="button"
-        aria-expanded={expanded}
-        onClick={() => setExpanded((prev) => !prev)}
-        className="flex w-full items-center justify-between gap-2 text-left transition hover:text-white"
-      >
-        <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-300">
-          <Scale className="h-3.5 w-3.5 shrink-0 text-indigo-400" />
-          <span>Judge Verdict</span>
-        </div>
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span
+          className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ${meta.badgeClasses}`}
+        >
+          <Award className="h-3.5 w-3.5 shrink-0" />
+          <span>{meta.badgeText}</span>
+        </span>
+        <span className="font-mono text-xs tabular-nums text-[var(--text-muted)]">
+          {formatDurationMs(evalResult.eval_ms)}
+        </span>
+      </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
-          <span
-            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-semibold ${winnerBadge.classes}`}
-          >
-            <Award className="h-3.5 w-3.5 shrink-0" />
-            <span>{winnerBadge.text}</span>
-          </span>
-          <ChevronDown
-            className={`h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform duration-200 ${
-              expanded ? "rotate-180" : ""
-            }`}
-          />
-        </div>
-      </button>
-
-      {expanded && (
-        <div className="mt-3 space-y-3">
-      <div className="grid grid-cols-2 gap-1.5 text-xs">
+      <div className="grid grid-cols-1 gap-2 text-xs sm:grid-cols-2">
         <div
-          className="flex min-w-0 items-center gap-1.5 rounded-md border border-cyan-500/20 bg-cyan-950/20 px-2 py-1"
+          className="flex min-w-0 items-center gap-2 rounded-xl bg-[var(--side-a-soft)] px-3 py-2"
           title={`Side A: ${labelA}`}
         >
-          <span className="shrink-0 font-mono font-bold text-cyan-300">A</span>
-          <span className="truncate text-slate-300">{labelA}</span>
+          <span className="shrink-0 font-mono font-bold text-[var(--side-a)]">A</span>
+          <span className="truncate font-medium text-[var(--text-secondary)]">{labelA}</span>
         </div>
         <div
-          className="flex min-w-0 items-center gap-1.5 rounded-md border border-indigo-500/20 bg-indigo-950/20 px-2 py-1"
+          className="flex min-w-0 items-center gap-2 rounded-xl bg-[var(--side-b-soft)] px-3 py-2"
           title={`Side B: ${labelB}`}
         >
-          <span className="shrink-0 font-mono font-bold text-indigo-300">B</span>
-          <span className="truncate text-slate-300">{labelB}</span>
+          <span className="shrink-0 font-mono font-bold text-[var(--side-b)]">B</span>
+          <span className="truncate font-medium text-[var(--text-secondary)]">{labelB}</span>
         </div>
       </div>
 
-      <div className="space-y-2.5">
+      <div className="divide-y divide-[var(--border-subtle)] rounded-2xl bg-[var(--bg-surface)] px-4 py-2">
         <ScoreMetricRow
           label="Faithfulness"
           tooltip="How well the answer sticks to facts actually found in your document (less guessing or making things up)."
@@ -292,16 +322,16 @@ export function EvalVerdictCard({
         />
       </div>
 
-      <div className="space-y-1.5 rounded-lg border border-slate-800/80 bg-slate-950/60 p-2.5 text-xs leading-relaxed text-slate-300">
-        <p className="text-slate-200">{evalResult.reasoning}</p>
+      <div className="space-y-2 text-xs leading-relaxed text-[var(--text-secondary)]">
+        <p className="text-[13px] text-[var(--text-primary)]">{evalResult.reasoning}</p>
         {noteA && (
-          <p className="text-slate-400">
-            <span className="font-semibold text-cyan-300">Side A:</span> {noteA}
+          <p className="text-[var(--text-muted)]">
+            <span className="font-medium text-[var(--side-a)]">Side A:</span> {noteA}
           </p>
         )}
         {noteB && (
-          <p className="text-slate-400">
-            <span className="font-semibold text-indigo-300">Side B:</span> {noteB}
+          <p className="text-[var(--text-muted)]">
+            <span className="font-medium text-[var(--side-b)]">Side B:</span> {noteB}
           </p>
         )}
         <CitationWarnings
@@ -317,60 +347,55 @@ export function EvalVerdictCard({
           strictCitations={strictCitationsB}
         />
         {evalResult.used_fallback && evalResult.fallback_reason && (
-          <div className="flex items-start gap-1.5 rounded border border-amber-500/25 bg-amber-950/25 px-2 py-1.5 text-xs text-amber-200">
-            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+          <div className="flex items-start gap-2 rounded-xl bg-[var(--status-warning-soft)] px-3 py-2 text-xs text-[var(--status-warning)]">
+            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
             <span className="break-words">
-              <span className="font-semibold">Fallback reason:</span> {evalResult.fallback_reason}
+              <span className="font-medium">Fallback reason:</span> {evalResult.fallback_reason}
             </span>
           </div>
         )}
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-xs text-slate-400">
-        <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2 border-t border-[var(--border-subtle)] pt-3 text-xs text-[var(--text-muted)]">
+        <Tooltip
+          align="left"
+          position="top"
+          content={
+            evalResult.used_fallback
+              ? evalResult.fallback_reason
+                ? `The AI judge fell back to citation checks: ${evalResult.fallback_reason}`
+                : "The AI judge wasn't available, so scores were estimated automatically from citation checks."
+              : "The AI model that graded this run. Each answer is scored separately so order doesn't bias the verdict."
+          }
+        >
+          <span className="cursor-help transition-colors hover:text-[var(--text-primary)]">
+            Judge: <span className="font-mono">{evalResult.judge_model}</span>
+            {evalResult.used_fallback ? " (fallback)" : ""}
+          </span>
+        </Tooltip>
+        {evalResult.rubric === "no_citations" && (
           <Tooltip
             align="left"
             position="top"
-            content={
-              evalResult.used_fallback
-                ? evalResult.fallback_reason
-                  ? `The AI judge fell back to citation checks: ${evalResult.fallback_reason}`
-                  : "The AI judge wasn't available, so scores were estimated automatically from citation checks."
-                : "The AI model that graded this run. Each answer is scored separately so order doesn't bias the verdict."
-            }
+            content="Citations were disabled on at least one side, so the winner was decided on Faithfulness (55%) and Relevancy (45%)."
           >
-            <span className="cursor-help transition-colors hover:text-slate-300">
-              Judge: {evalResult.judge_model}
-              {evalResult.used_fallback ? " (fallback)" : ""}
+            <span className="cursor-help rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent-primary)]">
+              55/45 rubric
             </span>
           </Tooltip>
-          {evalResult.rubric === "no_citations" && (
-            <Tooltip
-              align="left"
-              position="top"
-              content="Citations were disabled on at least one side, so the winner was decided on Faithfulness (55%) and Relevancy (45%)."
-            >
-              <span className="cursor-help rounded border border-indigo-500/30 bg-indigo-500/10 px-1.5 py-0.5 text-[10px] font-medium text-indigo-200">
-                55/45 rubric
-              </span>
-            </Tooltip>
-          )}
-          {evalResult.rubric === "abstention" && (
-            <Tooltip
-              align="left"
-              position="top"
-              content="Graded as an unanswerable abstention probe: both faithful refusals tie without penalizing missing answers."
-            >
-              <span className="cursor-help rounded border border-amber-500/35 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-200">
-                Abstention rubric
-              </span>
-            </Tooltip>
-          )}
-        </div>
-        <span>{formatDurationMs(evalResult.eval_ms)}</span>
+        )}
+        {evalResult.rubric === "abstention" && (
+          <Tooltip
+            align="left"
+            position="top"
+            content="Graded as an unanswerable abstention probe: both faithful refusals tie without penalizing missing answers."
+          >
+            <span className="cursor-help rounded-full bg-[var(--status-warning-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--status-warning)]">
+              Abstention rubric
+            </span>
+          </Tooltip>
+        )}
       </div>
-        </div>
-      )}
     </div>
   );
 }

@@ -49,11 +49,11 @@ export function ConfirmModal({
 
   const isPrimary = tone === "primary";
   const badgeCls = isPrimary
-    ? "border-indigo-500/35 bg-indigo-500/15 text-indigo-300"
-    : "border-rose-500/35 bg-rose-500/15 text-rose-300";
+    ? "bg-[var(--accent-soft)] text-[var(--accent-primary)]"
+    : "bg-[var(--status-danger-soft)] text-[var(--status-danger)]";
   const confirmBtnCls = isPrimary
-    ? "bg-indigo-500 text-slate-950 hover:bg-indigo-400"
-    : "bg-rose-600 text-white hover:bg-rose-500";
+    ? "bg-[var(--accent-primary)] text-[var(--accent-on-primary)] hover:opacity-90"
+    : "bg-[var(--status-danger)] text-[var(--bg-canvas)] hover:opacity-90";
 
   return createPortal(
     <div
@@ -62,19 +62,19 @@ export function ConfirmModal({
           onCancel();
         }
       }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--bg-scrim)] p-4 backdrop-blur-sm"
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
         aria-describedby={descId}
-        className="w-full max-w-md rounded-2xl border border-slate-700/80 bg-slate-900 p-5 shadow-2xl"
+        className="w-full max-w-md rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-pane)] p-5 [box-shadow:var(--shadow-floating)]"
       >
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <span
-              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border ${badgeCls}`}
+              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${badgeCls}`}
             >
               {isPrimary ? (
                 <Play className="h-4 w-4 fill-current" />
@@ -82,7 +82,7 @@ export function ConfirmModal({
                 <AlertTriangle className="h-4 w-4" />
               )}
             </span>
-            <h2 id={titleId} className="text-sm font-semibold text-slate-100">
+            <h2 id={titleId} className="text-sm font-semibold text-[var(--text-primary)]">
               {title}
             </h2>
           </div>
@@ -92,18 +92,18 @@ export function ConfirmModal({
             disabled={confirming}
             onClick={onCancel}
             aria-label="Close confirmation dialog"
-            className="rounded-lg p-1 text-slate-400 transition hover:bg-slate-800 hover:text-slate-100 disabled:opacity-45"
+            className="rounded-full p-1.5 text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-45"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
         <div className="mt-3.5 space-y-2.5">
-          <p id={descId} className="text-xs leading-relaxed text-slate-300">
+          <p id={descId} className="text-xs leading-relaxed text-[var(--text-secondary)]">
             {description}
           </p>
           {detail && (
-            <div className="rounded-lg border border-slate-800 bg-slate-950/80 px-3 py-2 font-mono text-xs text-slate-200 break-words">
+            <div className="rounded-xl bg-[var(--bg-surface-elevated)] px-3 py-2 font-mono text-xs text-[var(--text-primary)] break-words">
               {detail}
             </div>
           )}
@@ -114,7 +114,7 @@ export function ConfirmModal({
             type="button"
             disabled={confirming}
             onClick={onCancel}
-            className="inline-flex h-8 items-center justify-center rounded-lg border border-slate-700 bg-slate-950 px-3 text-xs font-medium text-slate-200 transition hover:border-slate-600 hover:text-white disabled:cursor-not-allowed disabled:opacity-45"
+            className="inline-flex h-8 items-center justify-center rounded-full border border-[var(--border-strong)] bg-transparent px-3.5 text-xs font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-45"
           >
             {cancelLabel}
           </button>
@@ -122,7 +122,7 @@ export function ConfirmModal({
             type="button"
             disabled={confirming}
             onClick={() => void onConfirm()}
-            className={`inline-flex h-8 items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-60 ${confirmBtnCls}`}
+            className={`inline-flex h-8 items-center justify-center gap-1.5 rounded-full px-4 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-60 ${confirmBtnCls}`}
           >
             {confirming && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
             <span>{confirmLabel}</span>

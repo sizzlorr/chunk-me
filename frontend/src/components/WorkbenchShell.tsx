@@ -43,6 +43,7 @@ function loadPanelOpen(key: string, defaultMinWidth: number): boolean {
 
 interface WorkbenchShellProps {
   auth: StoredAuth;
+  isVisible?: boolean;
   onLogout: () => void;
   onOpenResults: () => void;
   onOpenResultReport?: (idOrSlug: string) => void;
@@ -50,6 +51,7 @@ interface WorkbenchShellProps {
 
 export function WorkbenchShell({
   auth,
+  isVisible = true,
   onLogout,
   onOpenResults,
   onOpenResultReport,
@@ -64,6 +66,7 @@ export function WorkbenchShell({
     loadSelectedDocumentId()
   );
   const [selectedDocument, setSelectedDocument] = useState<DocumentSummary | null>(null);
+  const [documentsLoading, setDocumentsLoading] = useState(true);
   const [arenaRuns, setArenaRuns] = useState<ArenaRunRead[]>([]);
   const [activeRun, setActiveRun] = useState<ArenaRunRead | null>(null);
   const [evaluating, setEvaluating] = useState(false);
@@ -72,6 +75,12 @@ export function WorkbenchShell({
   const [arenaDrawer, setArenaDrawer] = useState<ArenaOpenDrawer>("none");
   const [presets, setPresets] = useState<ConfigPreset[]>([]);
   const [demoInstructionsVersion, setDemoInstructionsVersion] = useState(0);
+
+  useEffect(() => {
+    if (!isVisible) {
+      setArenaDrawer("none");
+    }
+  }, [isVisible]);
 
   const refreshPresets = useCallback(async () => {
     try {
@@ -160,7 +169,7 @@ export function WorkbenchShell({
     null;
 
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-slate-950 text-slate-100">
+    <div className="flex h-screen flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
       <Header
         role={auth.role}
         sessionId={auth.sessionId}
@@ -168,7 +177,7 @@ export function WorkbenchShell({
         onOpenResults={onOpenResults}
       />
 
-      <main className="relative flex min-h-0 flex-1 overflow-hidden">
+      <main className="relative flex min-h-0 flex-1 overflow-hidden lg:px-2 lg:pb-2">
         {(leftOpen || rightOpen) && (
           <div
             aria-hidden="true"
@@ -176,27 +185,30 @@ export function WorkbenchShell({
               setLeftOpen(false);
               setRightOpen(false);
             }}
-            className="absolute inset-0 z-20 bg-slate-950/60 backdrop-blur-[1px] lg:hidden"
+            className="absolute inset-0 z-20 bg-[var(--bg-scrim)] backdrop-blur-[1px] lg:hidden"
           />
         )}
 
         <div
           aria-hidden={!leftOpen}
-          className={`absolute inset-y-0 left-0 z-30 h-full w-[300px] max-w-[85vw] transition-[transform,width] duration-300 ease-out motion-reduce:transition-none lg:static lg:z-auto lg:max-w-none lg:shrink-0 lg:overflow-hidden ${
+          inert={!leftOpen}
+          className={`absolute inset-y-0 left-0 z-30 h-full w-[276px] max-w-[85vw] transition-[transform,width,margin] duration-300 ease-out motion-reduce:transition-none lg:static lg:z-auto lg:max-w-none lg:shrink-0 lg:overflow-hidden ${
             leftOpen
-              ? "translate-x-0 shadow-2xl lg:w-[300px] lg:shadow-none xl:w-[312px] 2xl:w-[360px]"
-              : "pointer-events-none -translate-x-full lg:w-0 lg:translate-x-0"
+              ? "translate-x-0 [box-shadow:var(--shadow-floating)] lg:mr-2 lg:w-[276px] lg:[box-shadow:none] xl:w-[300px] 2xl:w-[336px]"
+              : "pointer-events-none -translate-x-full lg:mr-0 lg:w-0 lg:translate-x-0"
           }`}
         >
           <div
-            className={`relative h-full w-[300px] max-w-[85vw] transition-transform duration-300 ease-out motion-reduce:transition-none lg:w-[300px] lg:max-w-none xl:w-[312px] 2xl:w-[360px] ${
+            className={`relative h-full w-[276px] max-w-[85vw] transition-transform duration-300 ease-out motion-reduce:transition-none lg:w-[276px] lg:max-w-none lg:overflow-hidden lg:rounded-[20px] lg:border lg:border-[var(--border-subtle)] lg:bg-[var(--bg-pane)] lg:[box-shadow:var(--shadow-pane)] xl:w-[300px] 2xl:w-[336px] ${
               leftOpen ? "translate-x-0" : "lg:-translate-x-full"
             }`}
           >
             <LeftPane
+              isVisible={isVisible}
               selectedDocumentId={selectedDocumentId}
               onSelectDocument={setSelectedDocumentId}
               onDocumentChange={setSelectedDocument}
+              onLoadingChange={setDocumentsLoading}
               onDemoInstructionsChange={() => setDemoInstructionsVersion((v) => v + 1)}
               onCollapse={() => setLeftOpen(false)}
               chunkingPresets={chunkingPresets}
@@ -207,7 +219,7 @@ export function WorkbenchShell({
               <div
                 aria-hidden="true"
                 onClick={() => setArenaDrawer("none")}
-                className="absolute inset-0 z-40 bg-slate-950/60 backdrop-blur-[2px]"
+                className="absolute inset-0 z-40 bg-[var(--bg-scrim)] backdrop-blur-[2px] lg:rounded-[20px]"
               />
             )}
           </div>
@@ -227,7 +239,7 @@ export function WorkbenchShell({
                   onClick={() => setLeftOpen(true)}
                   aria-label="Show Documents panel"
                   aria-expanded={false}
-                  className="flex items-center justify-center rounded-r-lg border border-l-0 border-slate-700/75 bg-slate-900/90 px-0.5 py-4 text-slate-400 shadow-md backdrop-blur-sm transition-all duration-200 hover:border-cyan-500/60 hover:bg-slate-800 hover:px-1 hover:text-cyan-200"
+                  className="flex cursor-pointer items-center justify-center rounded-r-xl border border-l-0 border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] px-0.5 py-4 text-[var(--text-muted)] transition-all duration-200 hover:bg-[var(--bg-hover)] hover:px-1 hover:text-[var(--text-primary)] [box-shadow:var(--shadow-pane)]"
                 >
                   <ChevronRight className="h-3.5 w-3.5" />
                 </button>
@@ -236,6 +248,8 @@ export function WorkbenchShell({
           )}
 
           <CenterArenaPane
+            isVisible={isVisible}
+            documentsLoading={documentsLoading}
             selectedDocument={selectedDocument}
             selectedRunId={selectedRunId}
             demoInstructionsVersion={demoInstructionsVersion}
@@ -265,7 +279,7 @@ export function WorkbenchShell({
                   onClick={() => setRightOpen(true)}
                   aria-label="Show Telemetry & Evals panel"
                   aria-expanded={false}
-                  className="flex items-center justify-center rounded-l-lg border border-r-0 border-slate-700/75 bg-slate-900/90 px-0.5 py-4 text-slate-400 shadow-md backdrop-blur-sm transition-all duration-200 hover:border-indigo-500/60 hover:bg-slate-800 hover:px-1 hover:text-indigo-200"
+                  className="flex cursor-pointer items-center justify-center rounded-l-xl border border-r-0 border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] px-0.5 py-4 text-[var(--text-muted)] transition-all duration-200 hover:bg-[var(--bg-hover)] hover:px-1 hover:text-[var(--text-primary)] [box-shadow:var(--shadow-pane)]"
                 >
                   <ChevronLeft className="h-3.5 w-3.5" />
                 </button>
@@ -276,18 +290,20 @@ export function WorkbenchShell({
 
         <div
           aria-hidden={!rightOpen}
-          className={`absolute inset-y-0 right-0 z-30 h-full w-[308px] max-w-[85vw] transition-[transform,width] duration-300 ease-out motion-reduce:transition-none lg:static lg:z-auto lg:max-w-none lg:shrink-0 lg:overflow-hidden ${
+          inert={!rightOpen}
+          className={`absolute inset-y-0 right-0 z-30 h-full w-[288px] max-w-[85vw] transition-[transform,width,margin] duration-300 ease-out motion-reduce:transition-none lg:static lg:z-auto lg:max-w-none lg:shrink-0 lg:overflow-hidden ${
             rightOpen
-              ? "translate-x-0 shadow-2xl lg:w-[308px] lg:shadow-none xl:w-[320px] 2xl:w-[360px]"
-              : "pointer-events-none translate-x-full lg:w-0 lg:translate-x-0"
+              ? "translate-x-0 [box-shadow:var(--shadow-floating)] lg:ml-2 lg:w-[288px] lg:[box-shadow:none] xl:w-[312px] 2xl:w-[340px]"
+              : "pointer-events-none translate-x-full lg:ml-0 lg:w-0 lg:translate-x-0"
           }`}
         >
           <div
-            className={`relative h-full w-[308px] max-w-[85vw] transition-transform duration-300 ease-out motion-reduce:transition-none lg:w-[308px] lg:max-w-none xl:w-[320px] 2xl:w-[360px] ${
+            className={`relative h-full w-[288px] max-w-[85vw] transition-transform duration-300 ease-out motion-reduce:transition-none lg:w-[288px] lg:max-w-none lg:overflow-hidden lg:rounded-[20px] lg:border lg:border-[var(--border-subtle)] lg:bg-[var(--bg-pane)] lg:[box-shadow:var(--shadow-pane)] xl:w-[312px] 2xl:w-[340px] ${
               rightOpen ? "translate-x-0" : "lg:translate-x-full"
             }`}
           >
             <RightTelemetryPane
+              isVisible={isVisible}
               documentId={selectedDocumentId}
               selectedRun={selectedRun}
               runs={arenaRuns}
@@ -301,7 +317,7 @@ export function WorkbenchShell({
               <div
                 aria-hidden="true"
                 onClick={() => setArenaDrawer("none")}
-                className="absolute inset-0 z-40 bg-slate-950/60 backdrop-blur-[2px]"
+                className="absolute inset-0 z-40 bg-[var(--bg-scrim)] backdrop-blur-[2px] lg:rounded-[20px]"
               />
             )}
           </div>

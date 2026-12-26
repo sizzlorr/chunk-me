@@ -51,14 +51,16 @@ export function PipelineSettingsPanel({
     accent,
     Boolean(sideLabel)
   );
+  const dotCls = accent === "indigo" ? "bg-[var(--side-b)]" : "bg-[var(--side-a)]";
 
   return (
     <div className="space-y-2.5">
       {sideLabel && (
         <div className="flex items-center gap-2 px-0.5">
           <span
-            className={`shrink-0 rounded border px-1.5 py-0.5 font-mono text-[11px] font-semibold uppercase ${badgeCls}`}
+            className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-semibold ${badgeCls}`}
           >
+            <span aria-hidden="true" className={`h-2 w-2 rounded-full ${dotCls}`} />
             {sideLabel}
           </span>
           <span aria-hidden="true" className={`h-px flex-1 ${headerRuleCls}`} />

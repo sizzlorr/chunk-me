@@ -39,7 +39,7 @@ export function GenerationSettingsSection({
     Boolean((config.custom_instructions ?? "").trim())
   );
   const diff = (changed: boolean) =>
-    diffRingClass(Boolean(otherConfig && changed), accent) || "border-slate-800";
+    diffRingClass(Boolean(otherConfig && changed), accent) || "border-[var(--border-subtle)]";
   const useDocRules = config.use_custom_instructions ?? true;
   const otherUseDocRules = otherConfig ? (otherConfig.use_custom_instructions ?? true) : useDocRules;
   const promptOverride = config.custom_instructions ?? "";
@@ -48,19 +48,19 @@ export function GenerationSettingsSection({
   return (
     <>
       <div className={`space-y-2.5 ${sectionCardCls}`}>
-        <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+        <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
           Prompt &amp; Context
         </div>
 
         <div className="grid grid-cols-2 gap-2">
-          <label className="space-y-1 text-xs text-slate-400">
+          <label className="space-y-1 text-xs text-[var(--text-secondary)]">
             <Tooltip
               align="left"
               position="top"
               focusable={false}
               content="Order in which retrieved passages are placed into the AI prompt."
             >
-              <span className="cursor-help transition-colors hover:text-slate-200">
+              <span className="cursor-help transition-colors hover:text-[var(--text-primary)]">
                 Context Order
               </span>
             </Tooltip>
@@ -81,14 +81,14 @@ export function GenerationSettingsSection({
             </StyledSelect>
           </label>
 
-          <label className="space-y-1 text-xs text-slate-400">
+          <label className="space-y-1 text-xs text-[var(--text-secondary)]">
             <Tooltip
               align="right"
               position="top"
               focusable={false}
               content="Optional token cap on retrieved context so strategies can be compared at equal context volume. Leave blank for no cap."
             >
-              <span className="cursor-help transition-colors hover:text-slate-200">
+              <span className="cursor-help transition-colors hover:text-[var(--text-primary)]">
                 Max Context Tokens
               </span>
             </Tooltip>
@@ -121,7 +121,7 @@ export function GenerationSettingsSection({
           </label>
         </div>
 
-        <div className="grid grid-cols-2 gap-2 border-t border-dashed border-slate-800/90 pt-2">
+        <div className="grid grid-cols-2 gap-2 border-t border-dashed border-[var(--border-subtle)] pt-2">
           <CheckboxRow
             label="Strict Citations"
             tooltip="Require inline [1] citations on every claim. Turn off to let the model write freely without citation markers."
@@ -151,7 +151,7 @@ export function GenerationSettingsSection({
           />
         </div>
 
-        <div className="space-y-2 border-t border-dashed border-slate-800/90 pt-2">
+        <div className="space-y-2 border-t border-dashed border-[var(--border-subtle)] pt-2">
           <CheckboxRow
             label="Doc Rules (Instructions)"
             tooltip="Apply document-level custom instructions (or the side-specific override below) to generation and Judge grading."
@@ -170,14 +170,14 @@ export function GenerationSettingsSection({
                 type="button"
                 aria-expanded={promptOpen}
                 onClick={() => setPromptOpen((prev) => !prev)}
-                className="flex w-full items-center justify-between rounded-lg border border-slate-800 bg-slate-950/70 px-2.5 py-1.5 text-[11px] font-medium text-slate-300 transition hover:border-slate-700 hover:text-slate-100"
+                className="flex w-full cursor-pointer items-center justify-between rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-pane)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
               >
                 <span>
                   {sideLabel} Prompt Override
                   {promptOverride.trim() ? ` (${promptOverride.trim().length}c)` : " (optional)"}
                 </span>
                 <ChevronDown
-                  className={`h-3.5 w-3.5 text-slate-400 transition-transform ${
+                  className={`h-3.5 w-3.5 text-[var(--text-muted)] transition-transform ${
                     promptOpen ? "" : "-rotate-90"
                   }`}
                 />
@@ -198,13 +198,13 @@ export function GenerationSettingsSection({
                     }
                     placeholder="Leave blank to inherit shared Document Instructions."
                     aria-label={`${sideLabel} custom instructions override`}
-                    className={`w-full resize-y rounded-lg border bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none disabled:opacity-50 ${diff(
+                    className={`w-full resize-y rounded-lg border bg-[var(--bg-pane)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none disabled:opacity-50 ${diff(
                       otherConfig !== undefined &&
                         promptOverride.trim() !== otherPromptOverride.trim()
                     )}`}
                   />
-                  <div className="flex items-start gap-1.5 rounded-lg border border-amber-500/25 bg-amber-950/20 px-2 py-1.5 text-[10px] leading-snug text-amber-200/90">
-                    <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0 text-amber-400" />
+                  <div className="flex items-start gap-1.5 rounded-lg bg-[var(--status-warning-soft)] px-2.5 py-1.5 text-[10px] leading-snug text-[var(--status-warning)]">
+                    <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
                     <span>{GROUNDING_WARNING_HINT}</span>
                   </div>
                 </div>
@@ -215,19 +215,19 @@ export function GenerationSettingsSection({
       </div>
 
       <div className={`space-y-2.5 ${sectionCardCls}`}>
-        <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+        <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
           Generation
         </div>
 
         <div className="grid grid-cols-2 gap-2">
-          <label className="space-y-1 text-xs text-slate-400">
+          <label className="space-y-1 text-xs text-[var(--text-secondary)]">
             <Tooltip
               align="left"
               position="top"
               focusable={false}
               content="Controls answer creativity (0.0 = focused & deterministic, higher = more varied)."
             >
-              <span className="cursor-help transition-colors hover:text-slate-200">
+              <span className="cursor-help transition-colors hover:text-[var(--text-primary)]">
                 Temperature
               </span>
             </Tooltip>
@@ -249,17 +249,19 @@ export function GenerationSettingsSection({
                 otherConfig !== undefined && config.temperature !== otherConfig.temperature
               )}`}
             />
-            {tempHelperText && <p className="text-[10px] text-amber-300/80">{tempHelperText}</p>}
+            {tempHelperText && (
+              <p className="text-[10px] text-[var(--status-warning)]">{tempHelperText}</p>
+            )}
           </label>
 
-          <label className="space-y-1 text-xs text-slate-400">
+          <label className="space-y-1 text-xs text-[var(--text-secondary)]">
             <Tooltip
               align="right"
               position="top"
               focusable={false}
               content="Maximum length of the AI's reply in tokens (64–8192)."
             >
-              <span className="cursor-help transition-colors hover:text-slate-200">
+              <span className="cursor-help transition-colors hover:text-[var(--text-primary)]">
                 Max Tokens
               </span>
             </Tooltip>

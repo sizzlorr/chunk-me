@@ -93,7 +93,7 @@ function buildInteractiveProps(
     role: "button" as const,
     "aria-label": ariaLabel,
     className:
-      "cursor-pointer outline-none focus-visible:[&_.marker-focus]:stroke-sky-300 focus-visible:[&_.marker-focus]:stroke-[2.5]",
+      "cursor-pointer outline-none focus-visible:[&_.marker-focus]:stroke-[var(--accent-primary)] focus-visible:[&_.marker-focus]:stroke-[2.5]",
     onMouseEnter: onHover,
     onFocus: onHover,
     onBlur: onLeave,
@@ -351,7 +351,7 @@ export function VectorScatterPlot({
   if (data.points.length === 0) {
     return (
       <div
-        className={`flex items-center justify-center text-xs text-slate-500 ${
+        className={`flex items-center justify-center text-xs text-[var(--text-muted)] ${
           isFullscreen ? "h-full min-h-[320px]" : "h-[180px]"
         }`}
       >
@@ -366,7 +366,7 @@ export function VectorScatterPlot({
         <svg
           ref={svgRef}
           viewBox={`0 0 ${geom.svgW} ${geom.svgH}`}
-          className={`w-full select-none overflow-hidden rounded-lg border border-slate-800/80 bg-slate-950 ${
+          className={`w-full select-none overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] ${
             isFullscreen ? "h-full min-h-[300px] max-h-full" : ""
           } ${
             interactiveNav ? (dragging ? "cursor-grabbing touch-none" : "cursor-grab touch-none") : ""
@@ -391,7 +391,7 @@ export function VectorScatterPlot({
             width={plotW}
             height={plotH}
             fill="none"
-            stroke="#1e293b"
+            stroke="var(--chart-grid)"
             strokeWidth="1"
             rx={4}
           />
@@ -408,7 +408,7 @@ export function VectorScatterPlot({
                       y1={geom.padTop}
                       x2={gx}
                       y2={geom.svgH - geom.padBottom}
-                      stroke="#1e293b"
+                      stroke="var(--chart-grid)"
                       strokeWidth="0.75"
                     />
                     <line
@@ -416,7 +416,7 @@ export function VectorScatterPlot({
                       y1={gy}
                       x2={geom.svgW - geom.padX}
                       y2={gy}
-                      stroke="#1e293b"
+                      stroke="var(--chart-grid)"
                       strokeWidth="0.75"
                     />
                   </g>
@@ -428,7 +428,7 @@ export function VectorScatterPlot({
               y1={zeroY}
               x2={geom.svgW - geom.padX}
               y2={zeroY}
-              stroke="#334155"
+              stroke="var(--chart-axis)"
               strokeWidth={isFullscreen ? "1" : "0.75"}
               strokeDasharray="3 3"
             />
@@ -437,7 +437,7 @@ export function VectorScatterPlot({
               y1={geom.padTop}
               x2={zeroX}
               y2={geom.svgH - geom.padBottom}
-              stroke="#334155"
+              stroke="var(--chart-axis)"
               strokeWidth={isFullscreen ? "1" : "0.75"}
               strokeDasharray="3 3"
             />
@@ -450,8 +450,8 @@ export function VectorScatterPlot({
                   y1={toY(data.query_point!.y)}
                   x2={toX(point.x)}
                   y2={toY(point.y)}
-                  stroke="#22d3ee"
-                  strokeOpacity="0.26"
+                  stroke="var(--side-a)"
+                  strokeOpacity="0.32"
                   strokeWidth={isFullscreen ? "1.2" : "0.9"}
                   strokeDasharray="3 4"
                 />
@@ -478,9 +478,9 @@ export function VectorScatterPlot({
                     cx={cx}
                     cy={cy}
                     r={active ? otherActiveR : otherR}
-                    fill={active ? "#e2e8f0" : "#94a3b8"}
-                    fillOpacity={active ? 0.95 : 0.68}
-                    stroke={active ? "#38bdf8" : "transparent"}
+                    fill={active ? "var(--text-primary)" : "var(--chart-point-muted)"}
+                    fillOpacity={active ? 0.95 : 0.7}
+                    stroke={active ? "var(--accent-primary)" : "transparent"}
                     strokeWidth={active ? 1.8 : 0}
                   />
                 </g>
@@ -508,9 +508,9 @@ export function VectorScatterPlot({
                     cx={cx}
                     cy={cy}
                     r={active ? nearMissActiveR : nearMissR}
-                    fill="#f59e0b"
-                    fillOpacity={0.92}
-                    stroke={active ? "#ffffff" : "#fef3c7"}
+                    fill="var(--status-warning)"
+                    fillOpacity={0.94}
+                    stroke={active ? "var(--text-primary)" : "var(--bg-pane)"}
                     strokeWidth={active ? 2 : 1.2}
                   />
                 </g>
@@ -537,8 +537,8 @@ export function VectorScatterPlot({
                     cx={cx}
                     cy={cy}
                     r={active ? topKActiveR : topKR}
-                    fill="#06b6d4"
-                    stroke={active ? "#ffffff" : "#ecfeff"}
+                    fill="var(--side-a)"
+                    stroke={active ? "var(--text-primary)" : "var(--bg-pane)"}
                     strokeWidth={active ? 2.2 : 1.3}
                   />
                   <text
@@ -546,7 +546,7 @@ export function VectorScatterPlot({
                     y={cy + 0.5}
                     textAnchor="middle"
                     dominantBaseline="central"
-                    fill="#082f49"
+                    fill="var(--bg-pane)"
                     fontSize={isFullscreen ? "11" : "8.5"}
                     fontWeight="700"
                     className="pointer-events-none select-none"
@@ -589,12 +589,18 @@ export function VectorScatterPlot({
                   const diamond = `${qx},${qy - d} ${qx + d},${qy} ${qx},${qy + d} ${qx - d},${qy}`;
                   return (
                     <>
-                      <circle cx={qx} cy={qy} r={d + (isFullscreen ? 6 : 4)} fill="#f43f5e" fillOpacity="0.18" />
+                      <circle
+                        cx={qx}
+                        cy={qy}
+                        r={d + (isFullscreen ? 6 : 4)}
+                        fill="var(--status-danger)"
+                        fillOpacity="0.18"
+                      />
                       <polygon
                         className="marker-focus"
                         points={diamond}
-                        fill="#f43f5e"
-                        stroke={selected?.kind === "query" ? "#ffffff" : "#fff1f2"}
+                        fill="var(--status-danger)"
+                        stroke={selected?.kind === "query" ? "var(--text-primary)" : "var(--bg-pane)"}
                         strokeWidth={selected?.kind === "query" ? 2.2 : 1.4}
                       />
                     </>
@@ -608,7 +614,7 @@ export function VectorScatterPlot({
             x={geom.svgW / 2}
             y={geom.svgH - (isFullscreen ? 12 : 7)}
             textAnchor="middle"
-            fill="#94a3b8"
+            fill="var(--chart-label)"
             fontSize={isFullscreen ? "11.5" : "9"}
             className="pointer-events-none select-none"
           >
@@ -618,7 +624,7 @@ export function VectorScatterPlot({
             x={isFullscreen ? 16 : 10}
             y={geom.svgH / 2}
             textAnchor="middle"
-            fill="#94a3b8"
+            fill="var(--chart-label)"
             fontSize={isFullscreen ? "11.5" : "9"}
             transform={`rotate(-90 ${isFullscreen ? 16 : 10} ${geom.svgH / 2})`}
             className="pointer-events-none select-none"
@@ -628,25 +634,27 @@ export function VectorScatterPlot({
         </svg>
 
         {refreshing && (
-          <div className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-lg bg-slate-950/55 backdrop-blur-[1px]">
-            <Loader2 className="h-5 w-5 animate-spin text-cyan-400" />
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-lg bg-[var(--bg-canvas)]/70 backdrop-blur-[1px]">
+            <Loader2 className="h-5 w-5 animate-spin text-[var(--accent-primary)]" />
           </div>
         )}
 
         {hovered && !dragging && (
           <div
             style={{ left: `${tooltipLeftPct}%` }}
-            className={`pointer-events-none absolute z-10 -translate-x-1/2 rounded-md border border-slate-700 bg-slate-900/95 px-2.5 py-1.5 shadow-lg ${
+            className={`pointer-events-none absolute z-10 -translate-x-1/2 rounded-md border border-[var(--border-strong)] bg-[var(--bg-pane)]/95 px-2.5 py-1.5 shadow-[var(--shadow-floating)] ${
               isFullscreen ? "max-w-[44%] text-xs" : "max-w-[64%] text-[10px]"
             } ${tooltipTop ? "bottom-12" : "top-3"}`}
           >
-            <div className="flex items-center justify-between gap-2 font-semibold text-slate-100">
+            <div className="flex items-center justify-between gap-2 font-semibold text-[var(--text-primary)]">
               <span className="truncate">{hovered.title}</span>
               {hovered.scoreLabel && (
-                <span className="shrink-0 font-mono text-cyan-300">{hovered.scoreLabel}</span>
+                <span className="shrink-0 font-mono tabular-nums text-[var(--side-a)]">
+                  {hovered.scoreLabel}
+                </span>
               )}
             </div>
-            <p className="truncate text-slate-400">{hovered.subtitle}</p>
+            <p className="truncate text-[var(--text-muted)]">{hovered.subtitle}</p>
           </div>
         )}
       </div>
@@ -654,33 +662,33 @@ export function VectorScatterPlot({
       {!hideFooter && (
         <>
           {data.query_warning && (
-            <div className="mt-2 flex items-start gap-1.5 rounded-lg border border-amber-500/30 bg-amber-950/25 px-2 py-1.5 text-[11px] text-amber-200">
-              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+            <div className="mt-2 flex items-start gap-1.5 rounded-lg bg-[var(--status-warning-soft)] px-2 py-1.5 text-[11px] text-[var(--status-warning)]">
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
               <span>{data.query_warning}</span>
             </div>
           )}
 
-          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-slate-400">
+          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-[var(--text-muted)]">
             <span className="inline-flex items-center gap-1">
-              <span className="inline-block h-2 w-2 rotate-45 bg-rose-500" />
+              <span className="inline-block h-2 w-2 rotate-45 bg-[var(--status-danger)]" />
               Query
             </span>
             <span className="inline-flex items-center gap-1">
-              <span className="inline-block h-2.5 w-2.5 rounded-full bg-cyan-500" />
-              Top-K ({topKPoints.length})
+              <span className="inline-block h-2.5 w-2.5 rounded-full bg-[var(--side-a)]" />
+              Top-K (<span className="font-mono tabular-nums">{topKPoints.length}</span>)
             </span>
             <span className="inline-flex items-center gap-1">
-              <span className="inline-block h-2 w-2 rounded-full bg-amber-500" />
-              Near-Miss ({nearMissPoints.length})
+              <span className="inline-block h-2 w-2 rounded-full bg-[var(--status-warning)]" />
+              Near-Miss (<span className="font-mono tabular-nums">{nearMissPoints.length}</span>)
             </span>
             <span className="inline-flex items-center gap-1">
-              <span className="inline-block h-1.5 w-1.5 rounded-full bg-slate-400" />
-              Other ({otherPoints.length})
+              <span className="inline-block h-1.5 w-1.5 rounded-full bg-[var(--chart-point-muted)]" />
+              Other (<span className="font-mono tabular-nums">{otherPoints.length}</span>)
             </span>
           </div>
 
-          <div className="mt-1.5 flex items-center justify-between text-[10px] text-slate-500">
-            <span className="font-mono">
+          <div className="mt-1.5 flex items-center justify-between text-[10px] text-[var(--text-muted)]">
+            <span className="font-mono tabular-nums">
               {data.projected_chunks}/{data.total_embedded_chunks} chunks
               {data.truncated ? " (capped)" : ""}
             </span>
@@ -689,8 +697,8 @@ export function VectorScatterPlot({
               position="top"
               content="Combined share of embedding variance captured by the first two PCA axes (PC1 + PC2)."
             >
-              <span className="cursor-help font-mono underline decoration-slate-700 decoration-dotted underline-offset-2">
-                PCA var: {totalVar}%
+              <span className="cursor-help underline decoration-[var(--border-strong)] decoration-dotted underline-offset-2">
+                PCA var: <span className="font-mono tabular-nums">{totalVar}%</span>
               </span>
             </Tooltip>
           </div>

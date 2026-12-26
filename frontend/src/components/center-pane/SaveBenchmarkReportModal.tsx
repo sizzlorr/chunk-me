@@ -123,18 +123,21 @@ export function SaveBenchmarkReportModal({
           onClose();
         }
       }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--bg-scrim)] p-4 backdrop-blur-[2px]"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="max-h-[calc(100vh-2rem)] w-full max-w-lg overflow-y-auto rounded-2xl border border-slate-800 bg-slate-900 p-5 shadow-2xl"
+        className="max-h-[calc(100vh-2rem)] w-full max-w-lg overflow-y-auto rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-pane)] p-5 shadow-[var(--shadow-floating)]"
       >
         <div className="mb-4 flex items-center justify-between gap-2">
           <div>
-            <h2 id="save-report-modal-title" className="text-sm font-bold text-slate-100">
+            <h2
+              id="save-report-modal-title"
+              className="text-sm font-bold text-[var(--text-primary)]"
+            >
               Save / Publish Benchmark Report
             </h2>
-            <p className="text-xs text-slate-400">
+            <p className="text-xs text-[var(--text-secondary)]">
               Persist {completedItems.length} completed batch{" "}
               {completedItems.length === 1 ? "run" : "runs"} as a self-contained snapshot
             </p>
@@ -143,7 +146,7 @@ export function SaveBenchmarkReportModal({
             type="button"
             disabled={submitting}
             onClick={onClose}
-            className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100 disabled:opacity-50"
+            className="cursor-pointer rounded-lg p-1 text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-50"
             aria-label="Close save report modal"
           >
             <X className="h-4 w-4" />
@@ -152,9 +155,9 @@ export function SaveBenchmarkReportModal({
 
         {savedReport ? (
           <div className="space-y-4">
-            <div className="rounded-xl border border-emerald-500/35 bg-emerald-950/25 p-3.5 text-xs text-emerald-100">
+            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--status-success-soft)] p-3.5 text-xs text-[var(--status-success)]">
               <div className="font-semibold">Report saved successfully</div>
-              <p className="mt-1 font-mono text-[11px] text-emerald-200/90">
+              <p className="mt-1 font-mono text-[11px] opacity-90">
                 /results/{savedReport.slug ?? savedReport.id}
               </p>
             </div>
@@ -162,7 +165,7 @@ export function SaveBenchmarkReportModal({
               <button
                 type="button"
                 onClick={onClose}
-                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-300 hover:text-white"
+                className="cursor-pointer rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
               >
                 Close
               </button>
@@ -174,7 +177,7 @@ export function SaveBenchmarkReportModal({
                     onClose();
                     onOpenResultReport(target);
                   }}
-                  className="rounded-lg bg-cyan-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-cyan-400"
+                  className="cursor-pointer rounded-lg bg-[var(--accent-primary)] px-3.5 py-1.5 text-xs font-semibold text-[var(--accent-on-primary)] transition hover:opacity-90"
                 >
                   Open Report →
                 </button>
@@ -184,26 +187,27 @@ export function SaveBenchmarkReportModal({
         ) : (
           <form onSubmit={(e) => void handleSubmit(e)} className="space-y-3">
             {error && (
-              <div className="rounded-lg border border-rose-500/40 bg-rose-950/35 px-3 py-2 text-xs text-rose-200">
+              <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--status-danger-soft)] px-3 py-2 text-xs text-[var(--status-danger)]">
                 {error}
               </div>
             )}
 
             <label className="block space-y-1 text-xs">
-              <span className="font-medium text-slate-300">Report Title</span>
+              <span className="font-medium text-[var(--text-primary)]">Report Title</span>
               <input
                 type="text"
                 required
                 maxLength={200}
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                className="w-full rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-slate-100 focus:border-cyan-500 focus:outline-none"
+                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--border-strong)] focus:outline-none"
               />
             </label>
 
             <label className="block space-y-1 text-xs">
-              <span className="font-medium text-slate-300">
-                Custom URL Slug <span className="text-slate-500">(optional)</span>
+              <span className="font-medium text-[var(--text-primary)]">
+                Custom URL Slug{" "}
+                <span className="font-normal text-[var(--text-muted)]">(optional)</span>
               </span>
               <input
                 type="text"
@@ -211,12 +215,12 @@ export function SaveBenchmarkReportModal({
                 placeholder="auto-generated-from-title"
                 value={slug}
                 onChange={(e) => setSlug(e.target.value)}
-                className="w-full rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 placeholder:text-slate-600 focus:border-cyan-500 focus:outline-none"
+                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 font-mono text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--border-strong)] focus:outline-none"
               />
             </label>
 
             <label className="block space-y-1 text-xs">
-              <span className="font-medium text-slate-300">
+              <span className="font-medium text-[var(--text-primary)]">
                 Conclusions (Markdown, optional)
               </span>
               <textarea
@@ -224,22 +228,22 @@ export function SaveBenchmarkReportModal({
                 value={conclusions}
                 onChange={(e) => setConclusions(e.target.value)}
                 placeholder="Summarize key findings, tradeoffs, and failure modes..."
-                className="w-full rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 placeholder:text-slate-600 focus:border-cyan-500 focus:outline-none"
+                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 font-mono text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--border-strong)] focus:outline-none"
               />
             </label>
 
             {authRole === "admin" ? (
-              <label className="inline-flex items-center gap-2 text-xs text-slate-300">
+              <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-[var(--text-secondary)]">
                 <input
                   type="checkbox"
                   checked={isPublic}
                   onChange={(e) => setIsPublic(e.target.checked)}
-                  className="rounded border-slate-700 bg-slate-950 text-cyan-500"
+                  className="rounded border-[var(--border-strong)] bg-[var(--bg-surface)] accent-[var(--accent-primary)]"
                 />
                 <span>Publish publicly (visible on /results without login)</span>
               </label>
             ) : (
-              <p className="text-[11px] text-slate-400">
+              <p className="text-[11px] text-[var(--text-muted)]">
                 Demo sessions save reports privately to the active session.
               </p>
             )}
@@ -249,14 +253,14 @@ export function SaveBenchmarkReportModal({
                 type="button"
                 disabled={submitting}
                 onClick={onClose}
-                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-300 hover:text-white disabled:opacity-50"
+                className="cursor-pointer rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-50"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={submitting || !title.trim()}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-50"
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--accent-primary)] px-3.5 py-1.5 text-xs font-semibold text-[var(--accent-on-primary)] transition hover:opacity-90 disabled:opacity-50"
               >
                 {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                 <span>Save Report</span>

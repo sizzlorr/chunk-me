@@ -1,4 +1,3 @@
-import { X } from "lucide-react";
 import { useEffect, useState } from "react";
 import type {
   ChunkingConfig,
@@ -69,11 +68,12 @@ export function HitlApprovalCard({
   }, [document.id]);
 
   return (
-    <div className="space-y-2.5 rounded-xl border border-amber-500/40 bg-amber-950/20 p-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="text-sm font-semibold text-amber-200">
-          Human-in-the-Loop Approval
-        </div>
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[var(--status-warning-soft)] px-3 py-2.5">
+        <p className="min-w-0 flex-1 text-xs leading-relaxed text-[var(--text-secondary)]">
+          Review or customize the Profiler Agent&apos;s chunking and embedding settings before
+          starting background indexing.
+        </p>
         <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
@@ -85,10 +85,10 @@ export function HitlApprovalCard({
                 setUseAlternativeConfig(false);
               }
             }}
-            className={`rounded-lg border px-2 py-1 text-[11px] font-medium transition disabled:opacity-50 ${
+            className={`cursor-pointer rounded-full px-2.5 py-1 text-[11px] font-medium transition disabled:opacity-50 ${
               useCleanBaseline
-                ? "border-emerald-400/50 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30"
-                : "border-slate-700 bg-slate-900/80 text-slate-300 hover:border-slate-500 hover:text-white"
+                ? "bg-[var(--status-success-soft)] text-[var(--status-success)]"
+                : "bg-[var(--bg-pane)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
             }`}
           >
             {useCleanBaseline ? "Profiler Config" : "Clean Baseline"}
@@ -101,10 +101,10 @@ export function HitlApprovalCard({
                 setUseCleanBaseline(false);
                 setUseAlternativeConfig((prev) => !prev);
               }}
-              className={`rounded-lg border px-2 py-1 text-[11px] font-medium transition disabled:opacity-50 ${
+              className={`cursor-pointer rounded-full px-2.5 py-1 text-[11px] font-medium transition disabled:opacity-50 ${
                 useAlternativeConfig
-                  ? "border-cyan-400/50 bg-cyan-500/20 text-cyan-200 hover:bg-cyan-500/30"
-                  : "border-amber-400/40 bg-amber-500/15 text-amber-100 hover:border-amber-300/60 hover:bg-amber-500/25"
+                  ? "bg-[var(--accent-soft)] text-[var(--accent-primary)]"
+                  : "bg-[var(--bg-pane)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
               }`}
             >
               {useAlternativeConfig
@@ -112,24 +112,9 @@ export function HitlApprovalCard({
                 : `Switch to ${formatStrategyLabel(recommendation.alternative_config.strategy)}`}
             </button>
           )}
-          {onCancel && (
-            <button
-              type="button"
-              disabled={approving || dismissing}
-              onClick={onCancel}
-              aria-label="Cancel Profiler approval"
-              title="Cancel Profiler approval"
-              className="inline-flex h-6 w-6 items-center justify-center rounded-lg border border-slate-700 bg-slate-900/80 text-slate-400 transition hover:border-slate-500 hover:text-white disabled:opacity-50"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          )}
         </div>
       </div>
-      <p className="text-xs leading-relaxed text-amber-100/80">
-        Review or customize the Profiler Agent&apos;s chunking and embedding settings before
-        starting background indexing.
-      </p>
+
       <StrategyForm
         key={`${document.id}-${recommendation ? "hydrated" : "fallback"}-${useCleanBaseline ? "baseline" : "rec"}`}
         initialConfig={

@@ -100,32 +100,32 @@ function SectionTable({
 }) {
   return (
     <div className="space-y-1.5">
-      <h4 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+      <h4 className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
         {title}
       </h4>
-      <div className="overflow-hidden rounded-xl border border-slate-800/90 bg-slate-950/60">
-        <div className="divide-y divide-slate-800/80">
+      <div className="overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+        <div className="divide-y divide-[var(--border-subtle)]">
           {rows.map((row) => {
             const differs = row.valueA !== row.valueB;
             return (
               <div
                 key={row.label}
                 className={`grid grid-cols-[minmax(120px,1.1fr)_minmax(0,1.4fr)_minmax(0,1.4fr)] items-start gap-3 px-3 py-1.5 text-xs ${
-                  differs ? "bg-amber-500/8" : ""
+                  differs ? "bg-[var(--status-warning-soft)]" : ""
                 }`}
               >
-                <span className="flex items-center gap-1.5 text-slate-400">
+                <span className="flex items-center gap-1.5 text-[var(--text-secondary)]">
                   <span>{row.label}</span>
                   {differs && (
-                    <span className="rounded bg-amber-500/20 px-1 py-0.5 font-mono text-[9px] font-semibold uppercase text-amber-300">
+                    <span className="rounded-full bg-[var(--bg-pane)] px-1.5 py-0.5 font-sans text-[9px] font-semibold uppercase text-[var(--status-warning)]">
                       diff
                     </span>
                   )}
                 </span>
-                <span className="break-words font-mono text-[11px] text-cyan-200">
+                <span className="break-words font-mono text-[11px] text-[var(--side-a)]">
                   {row.valueA}
                 </span>
-                <span className="break-words font-mono text-[11px] text-indigo-200">
+                <span className="break-words font-mono text-[11px] text-[var(--side-b)]">
                   {row.valueB}
                 </span>
               </div>
@@ -176,17 +176,22 @@ export function RunConfigModal({
   const missingIndexB =
     run.mode === "strategy_comparison" &&
     Boolean(run.index_b_id && !readyIndexes.some((idx) => idx.id === run.index_b_id));
-  const unavailableModelA = models.length > 0 && !models.some((m) => m.id === run.model_a && m.available);
+  const unavailableModelA =
+    models.length > 0 && !models.some((m) => m.id === run.model_a && m.available);
   const unavailableModelB =
     run.mode === "model_comparison" &&
     models.length > 0 &&
     !models.some((m) => m.id === run.model_b && m.available);
   const warnings: string[] = [];
   if (missingIndexA || missingIndexB) {
-    warnings.push("One or more indexed strategies from this run are missing or not ready; applying will fall back to an available ready strategy.");
+    warnings.push(
+      "One or more indexed strategies from this run are missing or not ready; applying will fall back to an available ready strategy."
+    );
   }
   if (unavailableModelA || unavailableModelB) {
-    warnings.push("One or more models from this run are currently unavailable; applying will fall back to the first available model.");
+    warnings.push(
+      "One or more models from this run are currently unavailable; applying will fall back to the first available model."
+    );
   }
 
   const modeLabel =
@@ -216,7 +221,18 @@ export function RunConfigModal({
         null,
         2
       ),
-    [effectiveA, effectiveB, indexA, indexB, judgeModel, run.index_a_id, run.index_b_id, run.mode, run.model_a, run.model_b]
+    [
+      effectiveA,
+      effectiveB,
+      indexA,
+      indexB,
+      judgeModel,
+      run.index_a_id,
+      run.index_b_id,
+      run.mode,
+      run.model_a,
+      run.model_b,
+    ]
   );
 
   const modelRows: ConfigRow[] = [
@@ -228,10 +244,7 @@ export function RunConfigModal({
     {
       label: "Indexed strategy",
       valueA: formatIndexSummary(indexA, run.retrieval_a.telemetry.strategy),
-      valueB: formatIndexSummary(
-        indexB,
-        (run.retrieval_b ?? run.retrieval_a).telemetry.strategy
-      ),
+      valueB: formatIndexSummary(indexB, (run.retrieval_b ?? run.retrieval_a).telemetry.strategy),
     },
     {
       label: "Chunking params",
@@ -364,23 +377,25 @@ export function RunConfigModal({
       role="dialog"
       aria-modal="true"
       aria-label="Arena run configuration"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--bg-scrim)] p-4 backdrop-blur-[2px]"
       onClick={onClose}
     >
       <div
-        className="flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-slate-700/90 bg-slate-900 shadow-2xl"
+        className="flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-pane)] shadow-[var(--shadow-floating)]"
         onClick={(event) => event.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-3 border-b border-slate-800 px-5 py-3.5">
+        <div className="flex items-start justify-between gap-3 border-b border-[var(--border-subtle)] px-5 py-3.5">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <SlidersHorizontal className="h-4 w-4 shrink-0 text-cyan-400" />
-              <h3 className="text-sm font-semibold text-slate-100">Run Configuration</h3>
-              <span className="rounded bg-slate-800 px-2 py-0.5 font-mono text-[10px] font-medium text-slate-300">
+              <SlidersHorizontal className="h-4 w-4 shrink-0 text-[var(--accent-primary)]" />
+              <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+                Run Configuration
+              </h3>
+              <span className="rounded-full bg-[var(--bg-surface-elevated)] px-2 py-0.5 font-sans text-[11px] font-medium text-[var(--text-secondary)]">
                 {modeLabel}
               </span>
             </div>
-            <p className="mt-1 truncate text-xs text-slate-400" title={run.query}>
+            <p className="mt-1 truncate text-xs text-[var(--text-muted)]" title={run.query}>
               {run.query}
             </p>
           </div>
@@ -390,7 +405,7 @@ export function RunConfigModal({
               type="button"
               onClick={onClose}
               aria-label="Close run configuration"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-700 text-slate-300 transition hover:bg-slate-800 hover:text-white"
+              className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-[var(--border-subtle)] text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
             >
               <X className="h-4 w-4" />
             </button>
@@ -399,8 +414,8 @@ export function RunConfigModal({
 
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
           {warnings.length > 0 && (
-            <div className="flex items-start gap-2 rounded-xl border border-amber-500/35 bg-amber-950/30 px-3 py-2.5 text-xs text-amber-200">
-              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+            <div className="flex items-start gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--status-warning-soft)] px-3 py-2.5 text-xs text-[var(--status-warning)]">
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
               <div className="space-y-1">
                 {warnings.map((msg) => (
                   <p key={msg}>{msg}</p>
@@ -410,9 +425,15 @@ export function RunConfigModal({
           )}
 
           <div className="grid grid-cols-[minmax(120px,1.1fr)_minmax(0,1.4fr)_minmax(0,1.4fr)] gap-3 px-3 text-[11px] font-semibold uppercase tracking-wider">
-            <span className="text-slate-500">Setting</span>
-            <span className="text-cyan-300">Side A</span>
-            <span className="text-indigo-300">Side B</span>
+            <span className="text-[var(--text-muted)]">Setting</span>
+            <span className="inline-flex items-center gap-1.5 text-[var(--side-a)]">
+              <span aria-hidden="true" className="h-2 w-2 rounded-full bg-[var(--side-a)]" />
+              Side A
+            </span>
+            <span className="inline-flex items-center gap-1.5 text-[var(--side-b)]">
+              <span aria-hidden="true" className="h-2 w-2 rounded-full bg-[var(--side-b)]" />
+              Side B
+            </span>
           </div>
 
           <SectionTable title="Model & Indexed Strategy" rows={modelRows} />
@@ -420,11 +441,11 @@ export function RunConfigModal({
           <SectionTable title="Generation & Evaluation" rows={generationRows} />
         </div>
 
-        <div className="flex items-center justify-end gap-2 border-t border-slate-800 bg-slate-950/60 px-5 py-3">
+        <div className="flex items-center justify-end gap-2 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] px-5 py-3">
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg border border-slate-700 px-3.5 py-1.5 text-xs font-medium text-slate-300 transition hover:bg-slate-800 hover:text-white"
+            className="cursor-pointer rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-pane)] px-3.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
           >
             Close
           </button>
@@ -432,7 +453,7 @@ export function RunConfigModal({
             type="button"
             disabled={applyDisabled}
             onClick={() => onApplyConfig(run)}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-cyan-400 disabled:cursor-not-allowed disabled:opacity-45"
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--accent-primary)] px-3.5 py-1.5 text-xs font-semibold text-[var(--accent-on-primary)] transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
           >
             <Check className="h-3.5 w-3.5" />
             <span>Set this config</span>

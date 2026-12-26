@@ -1161,3 +1161,66 @@ git check-ignore -v .agent-metrics/events.jsonl
 - **Trend-Window SPC Rules:** Once `N >= 10` shipped features accumulate in `.agent-metrics/runs.jsonl`, add rolling-window comparisons (last 5 vs. prior 5 features) to `scripts/agent_metrics_core.py` to measure protocol tuning ROI empirically.
 - **Optional Pre-Commit Mirror:** Mirror key `pre_edit_guard.py` anti-cheat checks in a lightweight local git pre-commit hook for human-edited commits.
 - **Cross-Protocol Comparison Table:** Extend `agent_metrics.py summary` with a side-by-side table comparing `v0-baseline` vs. `v1-hybrid` (and future `v2-*` revisions).
+
+---
+
+## Milestone 23: NotebookLM / Gemini-Inspired Compact UI Redesign
+
+### 1. Architectural Decisions & Trade-offs
+- **Charcoal Dark Single Theme (Paper Light Removed):** Initially scaffolded dual-theme (`Charcoal Dark` + `Paper Light` + `ThemeToggle` + `utils/theme.ts`), then removed `Paper Light` at the user's explicit request (`bdf6eb1`) to consolidate `frontend/src/index.css` into one grouped `:root` block with `color-scheme: dark` (`--bg-canvas: #131314`, `--bg-pane: #1E1F20`, `--bg-elevated: #28292A`, `--bg-pill: #2F3134`). This eliminates theme-drift bugs, reduces CSS bundle weight (`60.07 kB` / `10.83 kB` gzipped), and keeps every surface calibrated for long technical reading sessions.
+- **Open Floating Center Arena vs. Boxed Shell:** Removed visual outer borders around the Center Arena (`5943edc`) so runs float directly on `--bg-canvas`, while keeping interactive controls (`Config`, `Batch`, `Clear`, `Suggest Questions`) crisp and bordered, and the prompt composer elevated (`rounded-3xl`, `--bg-pane`).
+- **Distinct 3-Tier Visual Hierarchy in Arena Feed:** Separated run elements (`660bb1c`) into three unmistakable visual tiers: pure hairline `ArenaFeedDivider` separators (no pill/box/border), hollow outlined action pills (`ArenaControls`, `SuggestedQuestionsBar`), and filled borderless `rounded-[20px]` cards (`ArenaBatchGroupCard`, `ArenaRunCard`).
+- **Popup-Button Sidepanels vs. Inline Spoilers:** Transformed heavy sidepanel workflows (`Documents`, `Indexed Strategies`, etc.) into compact arrowless tactile buttons opening `SectionModal` popups (`1a69b1d`, `900b13a`), while keeping quick-glance diagnostics (`Document structure` in `ProfilerCard` and `Latency Waterfall` in `LatencyBreakdown`) as inline spoilers for one-click access.
+- **2-Column Citation Grid & Non-Clickable Telemetry Readout:** Expanded `Retrieved Chunks` (`ChunksInspector.tsx`) into a 2-column grid for denser side-by-side verification, and converted the header admin usage telemetry readout (`$0.00 / $5.00 · N docs`) from a misleading interactive element to a static non-clickable readout (`85f8a8a`).
+- **Architectural Isometric Monochrome Logo:** Redesigned `ChunkMeLogo` (`frontend/src/components/ui/ChunkMeLogo.tsx`) and `frontend/public/favicon.svg` (`75fbedc`) as a 30° isometric cube mark with restrained CSS-only hover separation and vector core reveal.
+- **Zero Backend / API / SSE / CSP Churn:** Scoped strictly to `frontend/` plus docs and the UI/UX review rubric (72 frontend files + 4 doc/rubric files). Zero backend Python, Alembic, `frontend/src/api/types.ts`, or SSE changes; `frontend/index.html` keeps zero inline executable scripts to preserve `script-src 'self'` CSP compliance.
+
+### 2. File Structure & Data Flow Walkthrough
+- **Design Tokens & Brand Assets:**
+  - `frontend/src/index.css`: single grouped `:root` Charcoal Dark palette, typography scale, scrollbar styling, and logo hover animation rules (`color-scheme: dark`).
+  - `frontend/index.html` & `frontend/public/favicon.svg`: updated monochrome isometric SVG favicon with zero inline scripts.
+  - `frontend/src/components/ui/ChunkMeLogo.tsx`: animated isometric `ChunkMeLogo` mark used in `Header.tsx` and `LoginGate.tsx`.
+  - `.agents/skills/review/references/ui-ux-rubric.md`: updated rubric matching Charcoal Dark single-theme, visual calm, and open-canvas hierarchy.
+- **Shell, Modals & Navigation Primitives:**
+  - `frontend/src/App.tsx`, `frontend/src/components/Header.tsx`, `frontend/src/components/LoginGate.tsx`, `frontend/src/components/WorkbenchShell.tsx` (adds `inert={!leftOpen}` / `inert={!rightOpen}` focus isolation on collapsed panes).
+  - `frontend/src/components/ui/SectionModal.tsx` (portal-mounted modal with `event.defaultPrevented` Escape guard), `ConfirmModal.tsx` (WCAG AA contrast on `#fb7185` destructive button), `CopyButton.tsx`, `Tooltip.tsx`.
+- **Left Pane & Custom Hooks:**
+  - `frontend/src/components/left-pane/LeftPane.tsx`, `DocumentSelector.tsx`, `IndexList.tsx` (`Escape` `stopPropagation` inside inline editors/controls), `ProfilerCard.tsx` (inline `Document structure` spoiler), `DocumentInstructionsCard.tsx`, `HitlApprovalCard.tsx`, `StrategyForm.tsx`, `strategy-form/PreprocessingFields.tsx`, `strategy-form/StrategySpecificFields.tsx`.
+  - `frontend/src/components/left-pane/useLeftPaneDocuments.ts`: extracted active-index polling logic out of `LeftPane.tsx`.
+- **Center Arena & Drawers:**
+  - `frontend/src/components/center-pane/CenterArenaPane.tsx`, `ArenaHistoryList.tsx` (`px-7 sm:px-6` mobile edge-handle clearance), `ArenaFeedDivider.tsx`, `ArenaBatchGroupCard.tsx`, `ArenaRunCard.tsx`, `StreamColumn.tsx`, `SuggestedQuestionsBar.tsx`, `useSuggestedQuestions.ts`, `ModelSelect.tsx`.
+  - `frontend/src/components/center-pane/ArenaControls.tsx`: prioritizes `isCleanBaseline && !strategyDiffPill` ahead of `activePills.length` so `Clean Baseline` / `Defaults` badges remain truthful (`a5b3164`).
+  - `frontend/src/components/center-pane/PipelineConfigDrawer.tsx`, `BatchRunnerPanel.tsx` (`Escape` handler + `role="dialog"`), `BatchScorecard.tsx`, `RunConfigModal.tsx`, `ExportEvalModal.tsx` (`createPortal`), `SaveBenchmarkReportModal.tsx`, plus `batch-runner/*` and `pipeline-config/*` sub-components.
+- **Right Telemetry Pane & Results / Presets:**
+  - `frontend/src/components/right-pane/RightTelemetryPane.tsx`, `ChunksInspector.tsx` (2-col citation grid), `EvalVerdictCard.tsx`, `FigurePreview.tsx`, `LatencyBreakdown.tsx` (inline spoiler), `SessionBenchmarks.tsx`, `VectorMap.tsx`, `VectorMapFullscreenModal.tsx`, `VectorPointDetailCard.tsx`, `VectorScatterPlot.tsx`.
+  - `frontend/src/components/presets/ManagePresetsModal.tsx`, `PresetBar.tsx`.
+  - `frontend/src/components/results/ResultsReportPage.tsx`, `SavedReportsDirectory.tsx`, `ReportHeaderActions.tsx`, `ReportKpiStrip.tsx`, `ReportConclusionsCard.tsx`, `TrialInspectorTable.tsx`, `PublishBenchmarkReportModal.tsx`, and `charts/*` (`chartHelpers.ts` + 7 chart components).
+  - `frontend/src/utils/safeMarkdown.tsx`.
+
+### 3. Applied Frontend / UI Engineering Concepts
+- **Single-Source Semantic CSS Variables:** Every surface, border, text tier, and accent token resolves from one `:root` Charcoal Dark table, preventing ad-hoc hex drift across Workbench, Login, and Results routes.
+- **Accessible Focus & Escape Layering:** Collapsed sidepanels use `inert` so keyboard focus never enters hidden panes; nested `Escape` handlers call `stopPropagation()` and `SectionModal` respects `event.defaultPrevented`; `ExportEvalModal` mounts via `createPortal(..., document.body)` to avoid `< lg` `z-10` stacking-context traps.
+- **Baseline-First Status Honesty:** `ArenaControls` checks `isCleanBaseline && !strategyDiffPill` before counting default parameter pills so users always see an unambiguous green `Clean Baseline` / `Defaults` indicator when testing baseline RAG configs.
+- **WCAG AA Tinted Contrast & GPU-Composited Micro-Motion:** Switched `ConfirmModal` destructive button text to `text-[var(--bg-canvas)]` on `#fb7185` for AA contrast, and limited `ChunkMeLogo` hover animation to transform/opacity transitions.
+- **Responsive Edge Clearance:** Applied `px-7 sm:px-6` across `CenterArenaPane` and `ArenaHistoryList` so mobile (`390×844`) sidepanel edge handles never overlap run cards.
+
+### 4. Exact CLI Commands to Verify
+```bash
+uv run pytest tests/unit/test_static_serving.py tests/unit/test_health.py -v
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy .
+uv run pytest -v
+cd frontend && npm run build
+```
+
+### 5. Agent's Critical Reflection & Trade-offs
+- **Iterative Scope Pivot (Dual Theme -> Charcoal Dark):** Building `Paper Light` first clarified that maintaining two calibrated themes across charts, vector scatter plots, and translucent modals added complexity without clear payoff for a dark-first technical workbench; removing it (`bdf6eb1`) simplified CSS and eliminated theme-flash concerns.
+- **3-Round Adversarial `/review` Payoff:** Round 1 (`cc97a3f`) caught real accessibility and layering bugs (`IndexList` Escape bubbling, collapsed pane focusability, `ConfirmModal` AA contrast, `ExportEvalModal` stacking trap, mobile edge-handle overlap, `BatchRunnerPanel` Escape/`role="dialog"`, and inline polling inside `LeftPane.tsx`). Round 2 (`a5b3164`) caught a dead `Clean Baseline` branch masked by default `describeActiveCustomizations` pills in `ArenaControls.tsx` and synced M23 docs. Round 3 returned **0 blocking findings** across `spec-code-reviewer`, `architecture-critic`, and `ui-ux-reviewer` with live Playwright verification.
+- **Ship E2E Verification Note:** Local `SERVE_STATIC=true` FastAPI + HTTP/API pre-flight (`/api/v1/health`, `/results`, `/data/results.json`, `/`, `POST /api/v1/auth/login` -> `200`, `GET /api/v1/documents` -> `200`) and Playwright MCP Chromium checks on `/results` (`1440×900`, `1024×768`, `390×844`) and `/` login gate (`1440×900`, `390×844`) passed with zero console/page/5xx errors, `rgb(19, 19, 20)` canvas, `color-scheme: dark`, zero theme-toggle buttons, and zero horizontal overflow. Playwright MCP's sandboxed VM omits `require`/`import()`, so interactive authenticated Workbench verification relied on Round 3 `ui-ux-reviewer`'s live Playwright pass on the identical app code (`a5b3164`).
+
+### 6. Future Improvements
+- **Portal-Mount `SaveBenchmarkReportModal`:** Mirror `ExportEvalModal`'s `createPortal(..., document.body)` pattern for consistent stacking on `< lg` viewports.
+- **Regenerate Raster Brand Assets:** Update `favicon-*.png`, `apple-touch-icon.png`, and `og-image.png` to match the new architectural isometric `frontend/public/favicon.svg`.
+- **Shared Custom-Instructions Pill Clarity:** Distinguish active shared custom instructions from `Clean Baseline` inside `ArenaControls` when no other retrieval/generation knobs differ from defaults.
+- **Automate M23 Checks Under Milestone 21:** Fold Charcoal Dark single-theme, modal `Escape` layering, `Clean Baseline` pill state, and responsive overflow checks into the planned Vitest + Playwright CI suite.

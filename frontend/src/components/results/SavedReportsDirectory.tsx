@@ -25,13 +25,13 @@ export function SavedReportsDirectory({
   }
 
   return (
-    <section className="rounded-2xl border border-slate-800/90 bg-slate-900/50 p-4">
+    <section className="rounded-[20px] border border-[var(--border-subtle)] bg-[var(--bg-pane)] p-4 [box-shadow:var(--shadow-pane)]">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-200">
-            Saved Benchmark Reports ({reports.length})
+          <h2 className="text-[13px] font-medium text-[var(--text-secondary)]">
+            Saved benchmark reports ({reports.length})
           </h2>
-          <p className="text-[11px] text-slate-400">
+          <p className="text-[11px] text-[var(--text-muted)]">
             Persisted self-contained reports stored in PostgreSQL
           </p>
         </div>
@@ -41,7 +41,7 @@ export function SavedReportsDirectory({
             type="button"
             disabled={!canPublish}
             onClick={onPublishClick}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-500/25 disabled:opacity-45"
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[var(--status-success-soft)] px-3 py-1.5 text-xs font-medium text-[var(--status-success)] transition hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-45"
           >
             <Upload className="h-3.5 w-3.5" />
             <span>Publish Report</span>
@@ -52,17 +52,17 @@ export function SavedReportsDirectory({
       {isAdmin && loadError ? (
         <div
           role="alert"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-500/40 bg-rose-950/35 px-4 py-3 text-xs text-rose-200"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--status-danger-soft)] px-4 py-3 text-xs text-[var(--status-danger)]"
         >
           <div className="flex items-start gap-2">
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
             <span>Could not load saved reports: {loadError}</span>
           </div>
           {onRetry && (
             <button
               type="button"
               onClick={onRetry}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-rose-400/40 bg-rose-900/40 px-2.5 py-1 text-xs font-medium text-rose-100 hover:bg-rose-900/60"
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--bg-pane)] px-2.5 py-1 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
             >
               <RefreshCw className="h-3 w-3" />
               <span>Retry</span>
@@ -70,8 +70,8 @@ export function SavedReportsDirectory({
           )}
         </div>
       ) : reports.length === 0 ? (
-        <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-slate-700/90 bg-slate-950/50 px-4 py-8 text-center">
-          <p className="text-xs text-slate-400">
+        <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)] px-4 py-8 text-center">
+          <p className="text-xs text-[var(--text-muted)]">
             No benchmark reports are persisted in PostgreSQL yet.
           </p>
           {onPublishClick && (
@@ -79,7 +79,7 @@ export function SavedReportsDirectory({
               type="button"
               disabled={!canPublish}
               onClick={onPublishClick}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:opacity-45"
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[var(--accent-primary)] px-3.5 py-1.5 text-xs font-semibold text-[var(--accent-on-primary)] transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
             >
               <Globe className="h-3.5 w-3.5" />
               <span>Publish Current Results</span>
@@ -94,27 +94,27 @@ export function SavedReportsDirectory({
             const failB = item.failure_taxonomy.side_b.total_failures;
             const missToneClass =
               (failA === 0 && failB === 0) || failB < failA
-                ? "text-emerald-300"
+                ? "text-[var(--status-success)]"
                 : failB === failA
-                  ? "text-amber-300"
-                  : "text-rose-300";
+                  ? "text-[var(--status-warning)]"
+                  : "text-[var(--status-danger)]";
             return (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => onSelectReport(target)}
-                className="flex flex-col justify-between rounded-xl border border-slate-800/90 bg-slate-950/65 p-3.5 text-left transition hover:border-cyan-500/45 hover:bg-slate-900/80"
+                className="flex cursor-pointer flex-col justify-between rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5 text-left transition hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]"
               >
                 <div className="space-y-1.5">
                   <div className="flex items-start justify-between gap-2">
-                    <span className="line-clamp-2 text-sm font-semibold text-slate-100">
+                    <span className="line-clamp-2 text-sm font-semibold text-[var(--text-primary)]">
                       {item.title}
                     </span>
                     <span
-                      className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] font-medium ${
+                      className={`inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-medium ${
                         item.is_public
-                          ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-200"
-                          : "border-slate-700 bg-slate-900 text-slate-300"
+                          ? "bg-[var(--status-success-soft)] text-[var(--status-success)]"
+                          : "bg-[var(--bg-surface-elevated)] text-[var(--text-secondary)]"
                       }`}
                     >
                       {item.is_public ? (
@@ -125,11 +125,11 @@ export function SavedReportsDirectory({
                       <span>{item.is_public ? "Public" : "Private"}</span>
                     </span>
                   </div>
-                  <p className="truncate font-mono text-[11px] text-slate-400">
+                  <p className="truncate font-mono text-[11px] text-[var(--text-muted)]">
                     {item.document_filename}
                   </p>
                 </div>
-                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80 pt-2 font-mono text-[11px] text-slate-400">
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-2 font-mono text-[11px] text-[var(--text-muted)]">
                   <span>
                     {item.run_count} runs · ${item.total_cost_usd.toFixed(4)}
                   </span>

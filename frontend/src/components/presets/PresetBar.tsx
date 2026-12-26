@@ -185,16 +185,16 @@ export function PresetBar(props: PresetBarProps) {
   const accessibleLabel = label.toLowerCase();
 
   return (
-    <div className="space-y-1.5 rounded-lg border border-slate-800/90 bg-slate-950/60 p-2">
+    <div className="space-y-1.5 rounded-xl bg-[var(--bg-surface-elevated)] p-2">
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-1.5">
-          <span className="truncate text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+          <span className="truncate px-0.5 text-xs font-medium text-[var(--text-secondary)]">
             {label}
           </span>
           {appliedName && (
             <span
               role="status"
-              className="inline-flex min-w-0 items-center gap-1 truncate rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300"
+              className="inline-flex min-w-0 items-center gap-1 truncate rounded-full bg-[var(--status-success-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--status-success)]"
             >
               <Check className="h-2.5 w-2.5 shrink-0" />
               <span className="truncate">Applied</span>
@@ -202,12 +202,12 @@ export function PresetBar(props: PresetBarProps) {
           )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1">
           <button
             type="button"
             disabled={disabled}
             onClick={openSaveDialog}
-            className="inline-flex shrink-0 items-center gap-1 rounded-md border border-cyan-500/35 bg-cyan-500/10 px-2 py-1 text-[11px] font-medium text-cyan-200 transition hover:bg-cyan-500/20 disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent-primary)] transition hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-50"
             title={`Save current ${kindLabel.toLowerCase()} config as preset`}
             aria-label={`Save ${accessibleLabel}`}
           >
@@ -218,7 +218,7 @@ export function PresetBar(props: PresetBarProps) {
           <button
             type="button"
             onClick={() => setManageOpen(true)}
-            className="inline-flex shrink-0 items-center gap-1 rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-medium text-slate-300 transition hover:border-slate-600 hover:text-white"
+            className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
             title={`Manage ${kindLabel.toLowerCase()} presets`}
             aria-label={`Manage ${accessibleLabel}`}
           >
@@ -234,7 +234,7 @@ export function PresetBar(props: PresetBarProps) {
           disabled={disabled}
           aria-label={`Apply ${accessibleLabel}`}
           onChange={(e) => handleSelectPreset(e.target.value)}
-          className="h-8 w-full appearance-none rounded-lg border border-slate-800 bg-slate-900 pl-2.5 pr-7 text-xs text-slate-200 focus:border-cyan-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+          className="h-8 w-full appearance-none rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-pane)] pl-2.5 pr-7 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
         >
           <option value="">
             {scopedPresets.length === 0 ? "No presets saved" : "Apply preset..."}
@@ -258,7 +258,7 @@ export function PresetBar(props: PresetBarProps) {
             </optgroup>
           )}
         </select>
-        <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+        <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
       </div>
 
       {saveOpen &&
@@ -273,18 +273,18 @@ export function PresetBar(props: PresetBarProps) {
                 setSaveOpen(false);
               }
             }}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--bg-scrim)] p-4 backdrop-blur-sm"
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-900 p-5 shadow-2xl"
+              className="w-full max-w-md rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-pane)] p-5 [box-shadow:var(--shadow-floating)]"
             >
               <div className="mb-3 flex items-center justify-between gap-2">
                 <div>
-                  <h2 id={saveTitleId} className="text-sm font-bold text-slate-100">
+                  <h2 id={saveTitleId} className="text-sm font-semibold text-[var(--text-primary)]">
                     Save {kindLabel} Preset
                   </h2>
-                  <p className="text-xs text-slate-400">
+                  <p className="text-xs text-[var(--text-muted)]">
                     Reusable across any document (does not bind to a specific index)
                   </p>
                 </div>
@@ -292,7 +292,7 @@ export function PresetBar(props: PresetBarProps) {
                   type="button"
                   disabled={saving}
                   onClick={() => setSaveOpen(false)}
-                  className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100 disabled:opacity-50"
+                  className="cursor-pointer rounded-full p-1 text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-50"
                   aria-label="Close save preset modal"
                 >
                   <X className="h-4 w-4" />
@@ -303,7 +303,7 @@ export function PresetBar(props: PresetBarProps) {
                 {saveError && (
                   <div
                     role="alert"
-                    className="rounded-lg border border-rose-500/40 bg-rose-950/35 px-3 py-2 text-xs text-rose-200"
+                    className="rounded-xl bg-[var(--status-danger-soft)] px-3 py-2 text-xs text-[var(--status-danger)]"
                   >
                     {saveError}
                   </div>
@@ -311,11 +311,11 @@ export function PresetBar(props: PresetBarProps) {
 
                 {ownedPresets.length > 0 && (
                   <label className="block space-y-1 text-xs">
-                    <span className="font-medium text-slate-300">Action</span>
+                    <span className="font-medium text-[var(--text-secondary)]">Action</span>
                     <select
                       value={overwriteId}
                       onChange={(e) => handleOverwriteChange(e.target.value)}
-                      className="w-full rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-2 text-xs text-slate-100 focus:border-cyan-500 focus:outline-none"
+                      className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
                     >
                       <option value="">Create new preset</option>
                       {ownedPresets.map((p) => (
@@ -328,7 +328,7 @@ export function PresetBar(props: PresetBarProps) {
                 )}
 
                 <label className="block space-y-1 text-xs">
-                  <span className="font-medium text-slate-300">Preset Name</span>
+                  <span className="font-medium text-[var(--text-secondary)]">Preset name</span>
                   <input
                     type="text"
                     required
@@ -340,13 +340,13 @@ export function PresetBar(props: PresetBarProps) {
                         ? "e.g., Technical PDF 800/100"
                         : "e.g., Hybrid + FlashRank"
                     }
-                    className="w-full rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-600 focus:border-cyan-500 focus:outline-none"
+                    className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-primary)] focus:outline-none"
                   />
                 </label>
 
                 <label className="block space-y-1 text-xs">
-                  <span className="font-medium text-slate-300">
-                    Description <span className="text-slate-500">(optional)</span>
+                  <span className="font-medium text-[var(--text-secondary)]">
+                    Description <span className="font-normal text-[var(--text-muted)]">(optional)</span>
                   </span>
                   <input
                     type="text"
@@ -354,17 +354,17 @@ export function PresetBar(props: PresetBarProps) {
                     value={description}
                     onChange={(e) => setDescription(e.target.value)}
                     placeholder="Short note on when to use this config"
-                    className="w-full rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-600 focus:border-cyan-500 focus:outline-none"
+                    className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-primary)] focus:outline-none"
                   />
                 </label>
 
                 {authRole === "admin" && (
-                  <label className="inline-flex items-center gap-2 text-xs text-slate-300">
+                  <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-[var(--text-secondary)]">
                     <input
                       type="checkbox"
                       checked={isPublic}
                       onChange={(e) => setIsPublic(e.target.checked)}
-                      className="rounded border-slate-700 bg-slate-950 text-cyan-500"
+                      className="rounded accent-[var(--accent-primary)]"
                     />
                     <span>Public / Global (visible to all sessions)</span>
                   </label>
@@ -375,14 +375,14 @@ export function PresetBar(props: PresetBarProps) {
                     type="button"
                     disabled={saving}
                     onClick={() => setSaveOpen(false)}
-                    className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-300 hover:text-white disabled:opacity-50"
+                    className="cursor-pointer rounded-full bg-[var(--bg-surface-elevated)] px-3.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-50"
                   >
                     Cancel
                   </button>
                   <button
                     type="submit"
                     disabled={saving || !name.trim()}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-50"
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[var(--accent-primary)] px-4 py-1.5 text-xs font-semibold text-[var(--accent-on-primary)] transition hover:opacity-90 disabled:opacity-50"
                   >
                     {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                     <span>{overwriteId ? "Update Preset" : "Save Preset"}</span>

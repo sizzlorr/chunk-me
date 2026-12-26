@@ -1,6 +1,18 @@
 import { useState } from "react";
 import type { SuiteSummary } from "../parser/types";
-import { pct, SVG_MONO_FONT, SVG_SANS_FONT, wrapAxisLabel } from "./chartHelpers";
+import {
+  CHART_AXIS,
+  CHART_GRID,
+  CHART_HOVER_BG,
+  CHART_LABEL,
+  CHART_SERIES_A,
+  CHART_SERIES_B,
+  CHART_TEXT_PRIMARY,
+  pct,
+  SVG_MONO_FONT,
+  SVG_SANS_FONT,
+  wrapAxisLabel,
+} from "./chartHelpers";
 
 type QualityMetricKey = "relevancy" | "faithfulness" | "citation" | "composite";
 
@@ -54,27 +66,27 @@ export function SuiteQualityChart({
   const hoveredPair = hoveredSuite ? getQualityPair(hoveredSuite, metric) : null;
 
   return (
-    <div className="flex flex-col rounded-2xl border border-slate-800/90 bg-slate-900/55 p-4">
+    <div className="flex flex-col rounded-[20px] border border-[var(--border-subtle)] bg-[var(--bg-pane)] p-4 [box-shadow:var(--shadow-pane)]">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-200">
-            Judge Score by Retrieval Suite
+          <h3 className="text-[13px] font-medium text-[var(--text-secondary)]">
+            Judge score by retrieval suite
           </h3>
-          <p className="text-[11px] text-slate-400">
+          <p className="text-[11px] text-[var(--text-muted)]">
             Mean percentage across queries per suite (0–100%)
           </p>
         </div>
 
-        <div className="inline-flex rounded-lg border border-slate-800 bg-slate-950 p-0.5 text-[11px]">
+        <div className="inline-flex rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-0.5 text-[11px]">
           {metricTabs.map((tab) => (
             <button
               key={tab.id}
               type="button"
               onClick={() => setMetric(tab.id)}
-              className={`rounded-md px-2 py-1 font-medium transition ${
+              className={`cursor-pointer rounded-full px-2.5 py-1 font-medium transition ${
                 metric === tab.id
-                  ? "bg-cyan-500/20 text-cyan-200"
-                  : "text-slate-400 hover:text-slate-200"
+                  ? "bg-[var(--side-a-soft)] text-[var(--side-a)]"
+                  : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
               }`}
             >
               {tab.label}
@@ -99,14 +111,14 @@ export function SuiteQualityChart({
                   y1={y}
                   x2={chartW - padRight}
                   y2={y}
-                  stroke="rgba(51,65,85,0.55)"
+                  stroke={tick === 0 ? CHART_AXIS : CHART_GRID}
                   strokeDasharray={tick === 0 ? undefined : "3 3"}
                 />
                 <text
                   x={padLeft - 6}
                   y={y + 3}
                   textAnchor="end"
-                  fill="#94a3b8"
+                  fill={CHART_LABEL}
                   fontSize="11"
                   fontFamily={SVG_MONO_FONT}
                 >
@@ -144,7 +156,7 @@ export function SuiteQualityChart({
                   width={groupW - 12}
                   height={plotH + 14}
                   rx="8"
-                  fill={isHovered ? "rgba(30,41,59,0.55)" : "transparent"}
+                  fill={isHovered ? CHART_HOVER_BG : "transparent"}
                 />
                 <rect
                   x={xA}
@@ -152,14 +164,14 @@ export function SuiteQualityChart({
                   width={barW}
                   height={Math.max(2, hA)}
                   rx="4"
-                  fill="#22d3ee"
+                  fill={CHART_SERIES_A}
                   fillOpacity={isHovered ? 1 : 0.88}
                 />
                 <text
                   x={xA + barW / 2}
                   y={yA - 5}
                   textAnchor="middle"
-                  fill="#67e8f9"
+                  fill={CHART_SERIES_A}
                   fontSize="10.5"
                   fontWeight="600"
                   fontFamily={SVG_MONO_FONT}
@@ -173,14 +185,14 @@ export function SuiteQualityChart({
                   width={barW}
                   height={Math.max(2, hB)}
                   rx="4"
-                  fill="#818cf8"
+                  fill={CHART_SERIES_B}
                   fillOpacity={isHovered ? 1 : 0.88}
                 />
                 <text
                   x={xB + barW / 2}
                   y={yB - 5}
                   textAnchor="middle"
-                  fill="#a5b4fc"
+                  fill={CHART_SERIES_B}
                   fontSize="10.5"
                   fontWeight="600"
                   fontFamily={SVG_MONO_FONT}
@@ -192,7 +204,7 @@ export function SuiteQualityChart({
                   x={cx}
                   y={padTop + plotH + 18}
                   textAnchor="middle"
-                  fill="#e2e8f0"
+                  fill={CHART_TEXT_PRIMARY}
                   fontSize="11"
                   fontWeight="500"
                   fontFamily={SVG_SANS_FONT}
@@ -210,28 +222,34 @@ export function SuiteQualityChart({
         </svg>
       </div>
 
-      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80 pt-2.5 text-[11px]">
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-2.5 text-[11px]">
         <div className="flex items-center gap-4">
-          <span className="inline-flex items-center gap-1.5 text-cyan-200">
-            <span className="h-2.5 w-2.5 rounded-sm bg-cyan-400" />
+          <span className="inline-flex items-center gap-1.5 text-[var(--side-a)]">
+            <span
+              className="h-2.5 w-2.5 rounded-sm"
+              style={{ backgroundColor: CHART_SERIES_A }}
+            />
             <span>A: {sideALabel}</span>
           </span>
-          <span className="inline-flex items-center gap-1.5 text-indigo-200">
-            <span className="h-2.5 w-2.5 rounded-sm bg-indigo-400" />
+          <span className="inline-flex items-center gap-1.5 text-[var(--side-b)]">
+            <span
+              className="h-2.5 w-2.5 rounded-sm"
+              style={{ backgroundColor: CHART_SERIES_B }}
+            />
             <span>B: {sideBLabel}</span>
           </span>
         </div>
 
         {hoveredSuite && hoveredPair && hoveredPair.a !== null && hoveredPair.b !== null ? (
-          <span className="font-mono text-slate-300" title={hoveredSuite.suiteLabel}>
+          <span className="font-mono text-[var(--text-secondary)]" title={hoveredSuite.suiteLabel}>
             {hoveredSuite.suiteLabel}: Δ ={" "}
             <strong
               className={
                 hoveredPair.b > hoveredPair.a
-                  ? "text-indigo-300"
+                  ? "text-[var(--side-b)]"
                   : hoveredPair.a > hoveredPair.b
-                    ? "text-cyan-300"
-                    : "text-slate-300"
+                    ? "text-[var(--side-a)]"
+                    : "text-[var(--text-secondary)]"
               }
             >
               {hoveredPair.b === hoveredPair.a
@@ -242,7 +260,7 @@ export function SuiteQualityChart({
             </strong>
           </span>
         ) : (
-          <span className="text-slate-500">Hover a suite group for delta</span>
+          <span className="text-[var(--text-muted)]">Hover a suite group for delta</span>
         )}
       </div>
     </div>

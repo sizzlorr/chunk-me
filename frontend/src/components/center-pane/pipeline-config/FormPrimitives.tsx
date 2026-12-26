@@ -44,16 +44,16 @@ export function StyledSelect({
   children,
   ...props
 }: SelectHTMLAttributes<HTMLSelectElement> & { focusCls: string; diffCls?: string }) {
-  const borderCls = diffCls || "border-slate-800";
+  const borderCls = diffCls || "border-[var(--border-subtle)]";
   return (
     <div className="relative">
       <select
         {...props}
-        className={`h-8 w-full appearance-none rounded-lg border bg-slate-900 pl-2.5 pr-7 text-xs text-slate-100 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 ${borderCls} ${focusCls} ${className}`}
+        className={`h-8 w-full appearance-none rounded-lg border bg-[var(--bg-pane)] pl-2.5 pr-7 text-xs text-[var(--text-primary)] focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 ${borderCls} ${focusCls} ${className}`}
       >
         {children}
       </select>
-      <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+      <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
     </div>
   );
 }
@@ -81,27 +81,27 @@ export function CheckboxRow({
 }) {
   const checkboxId = useId();
   const checkedCls = disabled
-    ? "border-slate-600 bg-slate-700 text-slate-300"
+    ? "border-[var(--border-strong)] bg-[var(--bg-hover)] text-[var(--text-muted)]"
     : accent === "cyan"
-      ? "border-cyan-400 bg-cyan-500 text-slate-950"
-      : "border-indigo-400 bg-indigo-500 text-white";
+      ? "border-[var(--side-a)] bg-[var(--side-a)] text-[var(--bg-pane)]"
+      : "border-[var(--side-b)] bg-[var(--side-b)] text-[var(--bg-pane)]";
   const uncheckedCls = disabled
-    ? "border-slate-800 bg-slate-900"
-    : "border-slate-700 bg-slate-900 group-hover:border-slate-500";
+    ? "border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+    : "border-[var(--border-strong)] bg-[var(--bg-pane)] group-hover:border-[var(--text-muted)]";
   const ringCls =
     accent === "cyan"
-      ? "peer-focus-visible:ring-cyan-500/60"
-      : "peer-focus-visible:ring-indigo-500/60";
+      ? "peer-focus-visible:ring-[var(--side-a)]"
+      : "peer-focus-visible:ring-[var(--side-b)]";
   const highlightCls = highlighted
     ? accent === "cyan"
-      ? "rounded-lg bg-cyan-500/10 px-1.5 -mx-1.5 ring-1 ring-cyan-500/45"
-      : "rounded-lg bg-indigo-500/10 px-1.5 -mx-1.5 ring-1 ring-indigo-500/45"
+      ? "rounded-lg bg-[var(--side-a-soft)] px-1.5 -mx-1.5 ring-1 ring-[var(--side-a)]"
+      : "rounded-lg bg-[var(--side-b-soft)] px-1.5 -mx-1.5 ring-1 ring-[var(--side-b)]"
     : "";
 
   return (
     <label
       htmlFor={checkboxId}
-      className={`group inline-flex h-8 w-fit cursor-pointer select-none items-center justify-self-start gap-2 ${highlightCls} ${
+      className={`group inline-flex h-8 w-fit select-none items-center justify-self-start gap-2 ${highlightCls} ${
         disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer"
       }`}
     >
@@ -123,7 +123,7 @@ export function CheckboxRow({
         {value && <Check className="h-3 w-3" strokeWidth={3} />}
       </span>
       <Tooltip align={tooltipAlign} position="top" focusable={false} content={tooltip}>
-        <span className="text-xs text-slate-300 transition-colors group-hover:text-slate-100">
+        <span className="text-xs text-[var(--text-secondary)] transition-colors group-hover:text-[var(--text-primary)]">
           {label}
         </span>
       </Tooltip>
@@ -136,8 +136,8 @@ export function diffRingClass(changed: boolean, accent: "cyan" | "indigo"): stri
     return "";
   }
   return accent === "cyan"
-    ? "border-cyan-500/55 ring-1 ring-cyan-500/35"
-    : "border-indigo-500/55 ring-1 ring-indigo-500/35";
+    ? "border-[var(--side-a)] ring-1 ring-[var(--side-a-soft)]"
+    : "border-[var(--side-b)] ring-1 ring-[var(--side-b-soft)]";
 }
 
 export function countAdvancedOverrides(cfg: SidePipelineConfig, isParentChild: boolean): number {
@@ -158,15 +158,15 @@ export function getSidePanelClasses(accent: "cyan" | "indigo", hasSideLabel: boo
   const isSideB = accent === "indigo";
   const borderCls = hasSideLabel
     ? isSideB
-      ? "border-indigo-500/25"
-      : "border-cyan-500/25"
-    : "border-slate-800/80";
-  const focusCls = isSideB ? "focus:border-indigo-500" : "focus:border-cyan-500";
+      ? "border-[var(--border-subtle)]"
+      : "border-[var(--border-subtle)]"
+    : "border-[var(--border-subtle)]";
+  const focusCls = isSideB ? "focus:border-[var(--side-b)]" : "focus:border-[var(--side-a)]";
   const badgeCls = isSideB
-    ? "border-indigo-500/35 bg-indigo-500/15 text-indigo-200"
-    : "border-cyan-500/35 bg-cyan-500/15 text-cyan-200";
-  const headerRuleCls = isSideB ? "bg-indigo-500/25" : "bg-cyan-500/25";
-  const inputCls = `h-8 w-full rounded-lg border bg-slate-900 px-2.5 text-xs text-slate-100 placeholder:text-slate-600 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 ${focusCls}`;
-  const sectionCardCls = `rounded-xl border bg-slate-950/70 p-2.5 ${borderCls}`;
+    ? "bg-[var(--side-b-soft)] text-[var(--side-b)]"
+    : "bg-[var(--side-a-soft)] text-[var(--side-a)]";
+  const headerRuleCls = "bg-[var(--border-subtle)]";
+  const inputCls = `h-8 w-full rounded-lg border bg-[var(--bg-pane)] px-2.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 ${focusCls}`;
+  const sectionCardCls = `rounded-xl border bg-[var(--bg-surface)] p-2.5 ${borderCls}`;
   return { focusCls, badgeCls, headerRuleCls, inputCls, sectionCardCls };
 }

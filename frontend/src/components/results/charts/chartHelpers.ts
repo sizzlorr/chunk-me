@@ -3,6 +3,22 @@ export const SVG_SANS_FONT =
 export const SVG_MONO_FONT =
   "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
 
+export const CHART_GRID = "var(--chart-grid)";
+export const CHART_AXIS = "var(--chart-axis)";
+export const CHART_LABEL = "var(--chart-label)";
+export const CHART_TEXT_PRIMARY = "var(--text-primary)";
+export const CHART_POINT_MUTED = "var(--chart-point-muted)";
+export const CHART_HOVER_BG = "var(--bg-hover)";
+export const CHART_POINT_STROKE = "var(--bg-pane)";
+export const CHART_SERIES_A = "var(--side-a)";
+export const CHART_SERIES_B = "var(--side-b)";
+export const CHART_SERIES_1 = "var(--chart-series-1)";
+export const CHART_SERIES_2 = "var(--chart-series-2)";
+export const CHART_SERIES_3 = "var(--chart-series-3)";
+export const CHART_SERIES_4 = "var(--chart-series-4)";
+export const CHART_SERIES_5 = "var(--chart-series-5)";
+export const CHART_SERIES_6 = "var(--chart-series-6)";
+
 export function wrapAxisLabel(
   label: string,
   maxCharsPerLine: number,

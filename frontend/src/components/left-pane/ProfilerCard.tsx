@@ -22,12 +22,19 @@ function formatCodePercentage(ratio: number): string {
   return pct === 0 ? "<1%" : `${pct}%`;
 }
 
-interface ProfilerCardProps {
-  features: DocumentFeatures;
-  recommendation?: ProfilerRecommendation | null;
+export function formatProfilerCompactSummary(features: DocumentFeatures): string {
+  const figureCount = features.figure_count ?? 0;
+  return [
+    features.detected_format.toUpperCase(),
+    `${features.page_count}p`,
+    `${formatCompactTokens(features.token_count)} tok`,
+    `${features.header_count} hdr`,
+    `${features.table_line_count} tbl`,
+    ...(figureCount > 0 ? [`${figureCount} fig`] : []),
+  ].join(" · ");
 }
 
-function resolveConfidenceTier(recommendation: ProfilerRecommendation): ConfidenceTier {
+export function resolveConfidenceTier(recommendation: ProfilerRecommendation): ConfidenceTier {
   if (recommendation.confidence_tier) {
     return recommendation.confidence_tier;
   }
@@ -40,18 +47,18 @@ function resolveConfidenceTier(recommendation: ProfilerRecommendation): Confiden
   return "low";
 }
 
-function tierBadgeClasses(tier: ConfidenceTier): string {
+export function tierBadgeClasses(tier: ConfidenceTier): string {
   switch (tier) {
     case "high":
-      return "border-emerald-400/35 bg-emerald-500/15 text-emerald-200 hover:border-emerald-400/60";
+      return "bg-[var(--status-success-soft)] text-[var(--status-success)]";
     case "medium":
-      return "border-amber-400/35 bg-amber-500/15 text-amber-200 hover:border-amber-400/60";
+      return "bg-[var(--status-warning-soft)] text-[var(--status-warning)]";
     case "low":
-      return "border-rose-400/35 bg-rose-500/15 text-rose-200 hover:border-rose-400/60";
+      return "bg-[var(--status-danger-soft)] text-[var(--status-danger)]";
   }
 }
 
-function formatTierLabel(tier: ConfidenceTier): string {
+export function formatTierLabel(tier: ConfidenceTier): string {
   switch (tier) {
     case "high":
       return "High";
@@ -62,6 +69,11 @@ function formatTierLabel(tier: ConfidenceTier): string {
   }
 }
 
+interface ProfilerCardProps {
+  features: DocumentFeatures;
+  recommendation?: ProfilerRecommendation | null;
+}
+
 export function ProfilerCard({ features, recommendation }: ProfilerCardProps) {
   const [expanded, setExpanded] = useState<boolean>(() => Boolean(recommendation));
 
@@ -70,7 +82,6 @@ export function ProfilerCard({ features, recommendation }: ProfilerCardProps) {
       setExpanded(true);
     }
   }, [recommendation]);
-
   const p95Tokens = features.paragraph_token_p95 ?? 0;
   const maxCodeTokens = features.max_code_block_tokens ?? 0;
   const lateCodeRatio = features.late_code_ratio ?? 0;
@@ -123,45 +134,51 @@ export function ProfilerCard({ features, recommendation }: ProfilerCardProps) {
     label: string;
     value: string;
     align: "left" | "center" | "right";
+    numeric?: boolean;
     tooltip?: string;
   }> = [
     {
       label: "Format",
       value: features.detected_format.toUpperCase(),
       align: "left",
+      numeric: false,
     },
     {
       label: "Tokens",
       value: features.token_count.toLocaleString(),
       align: "center",
+      numeric: true,
       tooltip: tokensExtras.length > 0 ? tokensExtras.join(" ") : undefined,
     },
     {
       label: "Pages",
       value: String(features.page_count),
       align: "right",
+      numeric: true,
       tooltip: pagesExtras.length > 0 ? pagesExtras.join(" ") : undefined,
     },
     {
       label: "Headers",
       value: String(features.header_count),
       align: "left",
+      numeric: true,
     },
     {
       label: "Code",
       value: formatCodePercentage(features.code_ratio),
       align: "center",
+      numeric: true,
       tooltip: codeExtras.length > 0 ? codeExtras.join(" ") : undefined,
     },
     {
       label: "Tables",
       value: `${features.table_line_count} lines`,
       align: "right",
+      numeric: true,
       tooltip: tablesExtras.length > 0 ? tablesExtras.join(" ") : undefined,
     },
   ];
 
-  const heading = recommendation ? "Document Structure & Profiler" : "Document Structure";
   const tier = recommendation ? resolveConfidenceTier(recommendation) : null;
   const confidencePct = recommendation ? Math.round(recommendation.confidence * 100) : 0;
   const calibrationFactors = recommendation?.calibration_factors ?? [];
@@ -180,68 +197,59 @@ export function ProfilerCard({ features, recommendation }: ProfilerCardProps) {
         .join(" ")
     : "";
 
-  const compactSummaryParts = [
-    features.detected_format.toUpperCase(),
-    `${features.page_count}p`,
-    `${formatCompactTokens(features.token_count)} tok`,
-    `${features.header_count} hdr`,
-    `${features.table_line_count} tbl`,
-    ...(figureCount > 0 ? [`${figureCount} fig`] : []),
-  ];
+  const heading = recommendation ? "Document structure & profiler" : "Document structure";
+  const compactSummary = formatProfilerCompactSummary(features);
 
   return (
-    <div className="space-y-2.5 rounded-xl border border-indigo-500/30 bg-indigo-950/20 p-2.5">
+    <div className="space-y-2.5 rounded-2xl bg-[var(--bg-surface)] p-3">
       <div className="flex items-center justify-between gap-2">
         <button
           type="button"
           onClick={() => setExpanded((prev) => !prev)}
           aria-expanded={expanded}
-          className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-sm font-semibold text-indigo-200 transition hover:text-indigo-100"
+          className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left text-[13px] font-medium text-[var(--text-secondary)] transition hover:text-[var(--text-primary)]"
         >
-          <Bot className="h-4 w-4 shrink-0 text-indigo-400" />
+          <Bot className="h-4 w-4 shrink-0 text-[var(--side-b)]" />
           <span className="truncate" title={heading}>
             {heading}
           </span>
           <ChevronDown
-            className={`h-3.5 w-3.5 shrink-0 text-indigo-400 transition-transform ${
+            className={`h-3.5 w-3.5 shrink-0 text-[var(--text-muted)] transition-transform ${
               expanded ? "rotate-180" : ""
             }`}
           />
         </button>
         {recommendation && tier && (
-          <Tooltip
-            align="right"
-            position="bottom"
-            className="shrink-0"
-            content={badgeTooltip}
-          >
+          <Tooltip align="right" position="bottom" className="shrink-0" content={badgeTooltip}>
             <span
-              className={`inline-flex shrink-0 cursor-help items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-medium transition ${tierBadgeClasses(tier)}`}
+              className={`inline-flex shrink-0 cursor-help items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium ${tierBadgeClasses(tier)}`}
             >
               <Sparkles className="h-3 w-3 shrink-0" />
-              {recommendation.used_fallback ? "Heuristic" : "AI"} · {formatTierLabel(tier)} (
-              {confidencePct}%)
+              <span>
+                {recommendation.used_fallback ? "Heuristic" : "AI"} · {formatTierLabel(tier)} (
+                <span className="font-mono tabular-nums">{confidencePct}%</span>)
+              </span>
             </span>
           </Tooltip>
         )}
       </div>
 
       {!expanded ? (
-        <div className="truncate font-mono text-[11px] text-slate-400">
-          {compactSummaryParts.join(" · ")}
+        <div className="truncate font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
+          {compactSummary}
         </div>
       ) : (
         <>
-          <div className="grid grid-cols-3 gap-1.5">
+          <div className="grid grid-cols-3 gap-x-3 gap-y-2.5 border-t border-[var(--border-subtle)] pt-2.5">
             {stats.map((stat) => {
               const tile = (
-                <div
-                  className={`w-full min-w-0 rounded-lg border border-slate-800/80 bg-slate-950/60 px-2 py-1 transition-colors hover:border-slate-700 ${
-                    stat.tooltip ? "cursor-help" : ""
-                  }`}
-                >
-                  <div className="text-[11px] text-slate-400">{stat.label}</div>
-                  <div className="truncate font-mono text-xs font-medium text-slate-200">
+                <div className={`w-full min-w-0 ${stat.tooltip ? "cursor-help" : ""}`}>
+                  <div className="text-[11px] text-[var(--text-muted)]">{stat.label}</div>
+                  <div
+                    className={`mt-0.5 truncate text-xs font-medium text-[var(--text-primary)] ${
+                      stat.numeric ? "font-mono tabular-nums" : ""
+                    }`}
+                  >
                     {stat.value}
                   </div>
                 </div>
@@ -266,19 +274,19 @@ export function ProfilerCard({ features, recommendation }: ProfilerCardProps) {
           </div>
 
           {recommendation && (
-            <div className="space-y-2 rounded-lg border border-indigo-500/20 bg-slate-950/60 p-2.5 text-sm leading-relaxed text-slate-300">
-              <div className="text-xs font-semibold uppercase tracking-wider text-indigo-300">
+            <div className="space-y-2 border-t border-[var(--border-subtle)] pt-2.5 text-xs leading-relaxed text-[var(--text-secondary)]">
+              <div className="text-[12px] font-medium text-[var(--side-b)]">
                 Recommended: {recommendation.recommended_config.strategy.replace("_", "-")}
               </div>
               <p>{recommendation.reasoning}</p>
 
               {riskWarnings.length > 0 && (
-                <div className="rounded-lg border border-amber-500/30 bg-amber-950/25 p-2 text-xs text-amber-100/90">
-                  <div className="mb-1 flex items-center gap-1.5 font-semibold text-amber-200">
-                    <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" />
-                    <span>Risk &amp; Trade-offs</span>
+                <div className="rounded-xl bg-[var(--status-warning-soft)] p-2.5 text-xs text-[var(--text-primary)]">
+                  <div className="mb-1 flex items-center gap-1.5 font-medium text-[var(--status-warning)]">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                    <span>Risk &amp; trade-offs</span>
                   </div>
-                  <ul className="list-disc space-y-1 pl-4 leading-snug text-amber-100/85">
+                  <ul className="list-disc space-y-1 pl-4 leading-snug text-[var(--text-secondary)]">
                     {riskWarnings.map((warning) => (
                       <li key={warning}>{warning}</li>
                     ))}

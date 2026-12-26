@@ -12,12 +12,14 @@ const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 const ALLOWED_EXTENSIONS = [".pdf", ".md", ".txt"];
 
 interface UseLeftPaneDocumentsOptions {
+  isVisible?: boolean;
   selectedDocumentId: string | null;
   onSelectDocument: (documentId: string | null) => void;
   onDocumentChange?: (document: DocumentSummary | null) => void;
 }
 
 export function useLeftPaneDocuments({
+  isVisible = true,
   selectedDocumentId,
   onSelectDocument,
   onDocumentChange,
@@ -319,6 +321,52 @@ export function useLeftPaneDocuments({
       cancelled = true;
     };
   }, [selectedDocId, selectedThreadId, hasSelectedRecommendation]);
+
+  const activeJobIdsKey = (selectedDocument?.indexes ?? [])
+    .filter((idx) => idx.status === "pending" || idx.status === "running")
+    .map((idx) => idx.id)
+    .sort()
+    .join(",");
+
+  useEffect(() => {
+    if (!activeJobIdsKey || !isVisible) {
+      return;
+    }
+    const activeIds = activeJobIdsKey.split(",");
+    let cancelled = false;
+    let timerId: number | undefined;
+
+    const pollOnce = async () => {
+      await Promise.all(
+        activeIds.map(async (id) => {
+          try {
+            const latest = await apiClient.getIndexStatus(id);
+            if (!cancelled) {
+              upsertIndexOnDocument(latest);
+            }
+          } catch {
+            // Keep polling silently on transient blips.
+          }
+        })
+      );
+      if (!cancelled) {
+        timerId = window.setTimeout(() => {
+          void pollOnce();
+        }, 2000);
+      }
+    };
+
+    timerId = window.setTimeout(() => {
+      void pollOnce();
+    }, 2000);
+
+    return () => {
+      cancelled = true;
+      if (timerId !== undefined) {
+        window.clearTimeout(timerId);
+      }
+    };
+  }, [activeJobIdsKey, isVisible, upsertIndexOnDocument]);
 
   return {
     documents,

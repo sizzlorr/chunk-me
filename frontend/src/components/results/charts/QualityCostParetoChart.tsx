@@ -1,6 +1,14 @@
 import { useState } from "react";
 import type { SuiteSummary } from "../parser/types";
-import { SVG_MONO_FONT } from "./chartHelpers";
+import {
+  CHART_AXIS,
+  CHART_GRID,
+  CHART_LABEL,
+  CHART_POINT_STROKE,
+  CHART_SERIES_A,
+  CHART_SERIES_B,
+  SVG_MONO_FONT,
+} from "./chartHelpers";
 
 interface ParetoPoint {
   id: string;
@@ -58,30 +66,36 @@ export function QualityCostParetoChart({
   const hovered = points.find((p) => p.id === hoveredId) ?? null;
 
   return (
-    <div className="flex flex-col rounded-2xl border border-slate-800/90 bg-slate-900/55 p-4">
+    <div className="flex flex-col rounded-[20px] border border-[var(--border-subtle)] bg-[var(--bg-pane)] p-4 [box-shadow:var(--shadow-pane)]">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-200">
-            Quality vs Cost Pareto
+          <h3 className="text-[13px] font-medium text-[var(--text-secondary)]">
+            Quality vs cost Pareto
           </h3>
-          <p className="text-[11px] text-slate-400">
+          <p className="text-[11px] text-[var(--text-muted)]">
             Answerable composite score vs total side USD spend (generation + LLM reranking)
           </p>
         </div>
         <div className="flex items-center gap-3 text-[11px]">
-          <span className="inline-flex items-center gap-1.5 text-cyan-200">
-            <span className="h-2.5 w-2.5 rounded-full bg-cyan-400" />
+          <span className="inline-flex items-center gap-1.5 text-[var(--side-a)]">
+            <span
+              className="h-2.5 w-2.5 rounded-full"
+              style={{ backgroundColor: CHART_SERIES_A }}
+            />
             <span>A: {sideALabel}</span>
           </span>
-          <span className="inline-flex items-center gap-1.5 text-indigo-200">
-            <span className="h-2.5 w-2.5 rotate-45 rounded-xs bg-indigo-400" />
+          <span className="inline-flex items-center gap-1.5 text-[var(--side-b)]">
+            <span
+              className="h-2.5 w-2.5 rotate-45 rounded-xs"
+              style={{ backgroundColor: CHART_SERIES_B }}
+            />
             <span>B: {sideBLabel}</span>
           </span>
         </div>
       </div>
 
       {points.length === 0 ? (
-        <div className="flex flex-1 items-center justify-center py-10 text-xs text-slate-500">
+        <div className="flex flex-1 items-center justify-center py-10 text-xs text-[var(--text-muted)]">
           No judged answerable runs available to plot Pareto frontier.
         </div>
       ) : (
@@ -101,14 +115,14 @@ export function QualityCostParetoChart({
                     y1={y}
                     x2={chartW - padRight}
                     y2={y}
-                    stroke="rgba(51,65,85,0.55)"
+                    stroke={tick === 0 ? CHART_AXIS : CHART_GRID}
                     strokeDasharray={tick === 0 ? undefined : "3 3"}
                   />
                   <text
                     x={padLeft - 6}
                     y={y + 3}
                     textAnchor="end"
-                    fill="#94a3b8"
+                    fill={CHART_LABEL}
                     fontSize="11"
                     fontFamily={SVG_MONO_FONT}
                   >
@@ -127,7 +141,7 @@ export function QualityCostParetoChart({
                   x={x}
                   y={chartH - 10}
                   textAnchor={frac === 0 ? "start" : frac === 1 ? "end" : "middle"}
-                  fill="#94a3b8"
+                  fill={CHART_LABEL}
                   fontSize="11"
                   fontFamily={SVG_MONO_FONT}
                 >
@@ -152,15 +166,15 @@ export function QualityCostParetoChart({
                       cx={x}
                       cy={y}
                       r={active ? 7 : 5.5}
-                      fill="#22d3ee"
-                      stroke="#0f172a"
+                      fill={CHART_SERIES_A}
+                      stroke={CHART_POINT_STROKE}
                       strokeWidth="1.5"
                     />
                   ) : (
                     <polygon
                       points={`${x},${y - (active ? 7.5 : 6)} ${x + (active ? 7.5 : 6)},${y} ${x},${y + (active ? 7.5 : 6)} ${x - (active ? 7.5 : 6)},${y}`}
-                      fill="#818cf8"
-                      stroke="#0f172a"
+                      fill={CHART_SERIES_B}
+                      stroke={CHART_POINT_STROKE}
                       strokeWidth="1.5"
                     />
                   )}
@@ -171,12 +185,14 @@ export function QualityCostParetoChart({
         </div>
       )}
 
-      <div className="mt-2 border-t border-slate-800/80 pt-2 text-[11px] text-slate-400">
+      <div className="mt-2 border-t border-[var(--border-subtle)] pt-2 text-[11px] text-[var(--text-muted)]">
         {hovered ? (
-          <span className="font-mono text-slate-200">
+          <span className="font-mono text-[var(--text-primary)]">
             {hovered.side.toUpperCase()} · {hovered.label} ({hovered.suiteLabel}):{" "}
-            <strong className="text-cyan-300">{hovered.scorePct.toFixed(1)}%</strong> @{" "}
-            <strong className="text-emerald-300">${hovered.costUsd.toFixed(5)}</strong>
+            <strong className="text-[var(--side-a)]">{hovered.scorePct.toFixed(1)}%</strong> @{" "}
+            <strong className="text-[var(--status-success)]">
+              ${hovered.costUsd.toFixed(5)}
+            </strong>
           </span>
         ) : (
           <span>Top-left represents higher answer quality at lower USD spend</span>

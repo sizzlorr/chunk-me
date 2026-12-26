@@ -12,19 +12,22 @@ interface StrategySpecificFieldsProps {
   onChange: (next: ChunkingConfig) => void;
 }
 
+const INPUT_CLASS =
+  "w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-pane)] px-2.5 py-1.5 font-mono text-sm tabular-nums text-[var(--text-primary)] placeholder:font-sans placeholder:text-[var(--text-muted)] focus:border-[var(--accent-primary)] focus:outline-none disabled:cursor-not-allowed disabled:opacity-50";
+
 export function StrategySpecificFields({ config, onChange }: StrategySpecificFieldsProps) {
   if (config.strategy === "recursive") {
     return (
       <div className="grid grid-cols-2 gap-2">
-        <label className="space-y-1 text-xs text-slate-400">
+        <label className="space-y-1 text-xs text-[var(--text-secondary)]">
           <Tooltip
             align="left"
             position="top"
             focusable={false}
             content="Max size of each passage. Larger passages keep more context; smaller ones zero in on specific details."
           >
-            <span className="cursor-help transition-colors hover:text-slate-200">
-              Chunk Size (tokens)
+            <span className="cursor-help transition-colors hover:text-[var(--text-primary)]">
+              Chunk size (tokens)
             </span>
           </Tooltip>
           <input
@@ -35,17 +38,17 @@ export function StrategySpecificFields({ config, onChange }: StrategySpecificFie
             onChange={(event) =>
               onChange({ ...config, chunk_size: Number(event.target.value) || 0 })
             }
-            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm text-slate-100"
+            className={INPUT_CLASS}
           />
         </label>
-        <label className="space-y-1 text-xs text-slate-400">
+        <label className="space-y-1 text-xs text-[var(--text-secondary)]">
           <Tooltip
             align="right"
             position="top"
             focusable={false}
             content="Text repeated between neighboring passages so ideas aren't cut in half at a split."
           >
-            <span className="cursor-help transition-colors hover:text-slate-200">
+            <span className="cursor-help transition-colors hover:text-[var(--text-primary)]">
               Overlap (tokens)
             </span>
           </Tooltip>
@@ -57,7 +60,7 @@ export function StrategySpecificFields({ config, onChange }: StrategySpecificFie
             onChange={(event) =>
               onChange({ ...config, chunk_overlap: Number(event.target.value) || 0 })
             }
-            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm text-slate-100"
+            className={INPUT_CLASS}
           />
         </label>
       </div>
@@ -67,15 +70,15 @@ export function StrategySpecificFields({ config, onChange }: StrategySpecificFie
   if (config.strategy === "parent_child") {
     return (
       <div className="grid grid-cols-2 gap-2">
-        <label className="space-y-1 text-xs text-slate-400">
+        <label className="space-y-1 text-xs text-[var(--text-secondary)]">
           <Tooltip
             align="left"
             position="top"
             focusable={false}
             content="The larger surrounding passage sent to the AI once a smaller snippet inside it matches."
           >
-            <span className="cursor-help transition-colors hover:text-slate-200">
-              Parent Size
+            <span className="cursor-help transition-colors hover:text-[var(--text-primary)]">
+              Parent size
             </span>
           </Tooltip>
           <input
@@ -86,18 +89,18 @@ export function StrategySpecificFields({ config, onChange }: StrategySpecificFie
             onChange={(event) =>
               onChange({ ...config, parent_chunk_size: Number(event.target.value) || 0 })
             }
-            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm text-slate-100"
+            className={INPUT_CLASS}
           />
         </label>
-        <label className="space-y-1 text-xs text-slate-400">
+        <label className="space-y-1 text-xs text-[var(--text-secondary)]">
           <Tooltip
             align="right"
             position="top"
             focusable={false}
             content="Text repeated between neighboring parent passages so ideas near a parent split aren't lost."
           >
-            <span className="cursor-help transition-colors hover:text-slate-200">
-              Parent Overlap
+            <span className="cursor-help transition-colors hover:text-[var(--text-primary)]">
+              Parent overlap
             </span>
           </Tooltip>
           <input
@@ -108,18 +111,18 @@ export function StrategySpecificFields({ config, onChange }: StrategySpecificFie
             onChange={(event) =>
               onChange({ ...config, parent_overlap: Number(event.target.value) || 0 })
             }
-            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm text-slate-100"
+            className={INPUT_CLASS}
           />
         </label>
-        <label className="space-y-1 text-xs text-slate-400">
+        <label className="space-y-1 text-xs text-[var(--text-secondary)]">
           <Tooltip
             align="left"
             position="top"
             focusable={false}
             content="The smaller snippet size searched to pinpoint exact matches in your document."
           >
-            <span className="cursor-help transition-colors hover:text-slate-200">
-              Child Size
+            <span className="cursor-help transition-colors hover:text-[var(--text-primary)]">
+              Child size
             </span>
           </Tooltip>
           <input
@@ -130,18 +133,18 @@ export function StrategySpecificFields({ config, onChange }: StrategySpecificFie
             onChange={(event) =>
               onChange({ ...config, child_chunk_size: Number(event.target.value) || 0 })
             }
-            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm text-slate-100"
+            className={INPUT_CLASS}
           />
         </label>
-        <label className="space-y-1 text-xs text-slate-400">
+        <label className="space-y-1 text-xs text-[var(--text-secondary)]">
           <Tooltip
             align="right"
             position="top"
             focusable={false}
             content="Text shared between neighboring search snippets inside the same larger passage."
           >
-            <span className="cursor-help transition-colors hover:text-slate-200">
-              Child Overlap
+            <span className="cursor-help transition-colors hover:text-[var(--text-primary)]">
+              Child overlap
             </span>
           </Tooltip>
           <input
@@ -152,7 +155,7 @@ export function StrategySpecificFields({ config, onChange }: StrategySpecificFie
             onChange={(event) =>
               onChange({ ...config, child_overlap: Number(event.target.value) || 0 })
             }
-            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm text-slate-100"
+            className={INPUT_CLASS}
           />
         </label>
       </div>
@@ -162,14 +165,14 @@ export function StrategySpecificFields({ config, onChange }: StrategySpecificFie
   if (config.strategy === "semantic") {
     return (
       <div className="grid grid-cols-1 gap-2">
-        <label className="space-y-1 text-xs text-slate-400">
+        <label className="space-y-1 text-xs text-[var(--text-secondary)]">
           <Tooltip
             align="left"
             position="top"
             focusable={false}
             content="How big a topic shift is needed to start a new passage (0.10–0.99). Higher values create fewer, larger passages."
           >
-            <span className="cursor-help transition-colors hover:text-slate-200">
+            <span className="cursor-help transition-colors hover:text-[var(--text-primary)]">
               Breakpoint
             </span>
           </Tooltip>
@@ -182,17 +185,19 @@ export function StrategySpecificFields({ config, onChange }: StrategySpecificFie
             onChange={(event) =>
               onChange({ ...config, breakpoint_threshold: Number(event.target.value) || 0 })
             }
-            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm text-slate-100"
+            className={INPUT_CLASS}
           />
         </label>
-        <label className="space-y-1 text-xs text-slate-400">
+        <label className="space-y-1 text-xs text-[var(--text-secondary)]">
           <Tooltip
             align="left"
             position="top"
             focusable={false}
             content="Smallest allowed passage size. Shorter pieces are automatically merged with a neighbor."
           >
-            <span className="cursor-help transition-colors hover:text-slate-200">Min Size</span>
+            <span className="cursor-help transition-colors hover:text-[var(--text-primary)]">
+              Min size
+            </span>
           </Tooltip>
           <input
             type="number"
@@ -202,17 +207,19 @@ export function StrategySpecificFields({ config, onChange }: StrategySpecificFie
             onChange={(event) =>
               onChange({ ...config, min_chunk_size: Number(event.target.value) || 0 })
             }
-            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm text-slate-100"
+            className={INPUT_CLASS}
           />
         </label>
-        <label className="space-y-1 text-xs text-slate-400">
+        <label className="space-y-1 text-xs text-[var(--text-secondary)]">
           <Tooltip
             align="left"
             position="top"
             focusable={false}
             content="Optional upper size limit per passage. Leave blank for no limit."
           >
-            <span className="cursor-help transition-colors hover:text-slate-200">Max Size</span>
+            <span className="cursor-help transition-colors hover:text-[var(--text-primary)]">
+              Max size
+            </span>
           </Tooltip>
           <input
             type="number"
@@ -229,7 +236,7 @@ export function StrategySpecificFields({ config, onChange }: StrategySpecificFie
                 ...(nextMax === null ? { chunk_overlap: null } : {}),
               });
             }}
-            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm text-slate-100 placeholder:text-slate-600"
+            className={INPUT_CLASS}
           />
         </label>
       </div>
@@ -246,8 +253,8 @@ export function StrategySpecificFields({ config, onChange }: StrategySpecificFie
           className="mb-1"
           content="Heading levels (# to ######) that start a new passage while keeping track of its section path."
         >
-          <span className="cursor-help text-xs text-slate-400 transition-colors hover:text-slate-200">
-            Split on Headers
+          <span className="cursor-help text-xs text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]">
+            Split on headers
           </span>
         </Tooltip>
         <div className="flex flex-wrap gap-1.5">
@@ -263,10 +270,10 @@ export function StrategySpecificFields({ config, onChange }: StrategySpecificFie
                     : [...config.headers_to_split_on, hdr];
                   onChange({ ...config, headers_to_split_on: next });
                 }}
-                className={`rounded-md border px-2.5 py-1 font-mono text-xs transition ${
+                className={`cursor-pointer rounded-lg border px-2.5 py-1 font-mono text-xs transition ${
                   active
-                    ? "border-cyan-500/60 bg-cyan-500/20 text-cyan-200"
-                    : "border-slate-700 bg-slate-950 text-slate-400 hover:border-slate-600"
+                    ? "border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--accent-primary)]"
+                    : "border-[var(--border-subtle)] bg-[var(--bg-pane)] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
                 }`}
               >
                 {hdr}
@@ -277,15 +284,15 @@ export function StrategySpecificFields({ config, onChange }: StrategySpecificFie
       </div>
 
       <div className="grid grid-cols-2 items-end gap-2">
-        <label className="space-y-1 text-xs text-slate-400">
+        <label className="space-y-1 text-xs text-[var(--text-secondary)]">
           <Tooltip
             align="left"
             position="top"
             focusable={false}
             content="Maximum size for a section. Longer sections are automatically split into smaller overlapping parts."
           >
-            <span className="cursor-help transition-colors hover:text-slate-200">
-              Max Chunk Size
+            <span className="cursor-help transition-colors hover:text-[var(--text-primary)]">
+              Max chunk size
             </span>
           </Tooltip>
           <input
@@ -296,10 +303,10 @@ export function StrategySpecificFields({ config, onChange }: StrategySpecificFie
             onChange={(event) =>
               onChange({ ...config, max_chunk_size: Number(event.target.value) || 0 })
             }
-            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm text-slate-100"
+            className={INPUT_CLASS}
           />
         </label>
-        <label className="inline-flex w-fit cursor-pointer select-none items-center gap-2 justify-self-start py-1.5 text-sm text-slate-300">
+        <label className="inline-flex w-fit cursor-pointer select-none items-center gap-2 justify-self-start py-1.5 text-xs text-[var(--text-secondary)]">
           <input
             type="checkbox"
             checked={config.strip_headers}
@@ -311,7 +318,7 @@ export function StrategySpecificFields({ config, onChange }: StrategySpecificFie
                 ...(checked ? { repeat_section_header: false } : {}),
               });
             }}
-            className="rounded border-slate-600 bg-slate-900 text-cyan-500"
+            className="rounded accent-[var(--accent-primary)]"
           />
           <Tooltip
             align="right"
@@ -319,7 +326,9 @@ export function StrategySpecificFields({ config, onChange }: StrategySpecificFie
             focusable={false}
             content="Hide heading lines from the passage text itself, while still showing which section it came from."
           >
-            <span className="cursor-help transition-colors hover:text-white">Strip headers</span>
+            <span className="cursor-help transition-colors hover:text-[var(--text-primary)]">
+              Strip headers
+            </span>
           </Tooltip>
         </label>
       </div>
@@ -353,21 +362,23 @@ export function StrategyAdvancedFields({
   }
 
   return (
-    <div className="space-y-2 rounded-lg border border-slate-800/80 bg-slate-950/50 px-2.5 py-2">
+    <div className="space-y-2 rounded-xl bg-[var(--bg-surface-elevated)] px-2.5 py-2">
       <button
         type="button"
         aria-expanded={showAdvanced}
         onClick={onToggleAdvanced}
-        className="flex w-full items-center justify-between text-left text-xs font-medium text-slate-400 transition hover:text-slate-200"
+        className="flex w-full cursor-pointer items-center justify-between text-left text-xs font-medium text-[var(--text-secondary)] transition hover:text-[var(--text-primary)]"
       >
-        <span>Advanced Options</span>
+        <span>Advanced options</span>
         <ChevronDown
-          className={`h-3.5 w-3.5 transition-transform ${showAdvanced ? "rotate-180" : ""}`}
+          className={`h-3.5 w-3.5 text-[var(--text-muted)] transition-transform ${
+            showAdvanced ? "rotate-180" : ""
+          }`}
         />
       </button>
 
       {showAdvanced && config.strategy === "recursive" && (
-        <div className="space-y-1.5 pt-1">
+        <div className="space-y-1.5 border-t border-[var(--border-subtle)] pt-2">
           <div className="flex items-center justify-between gap-2">
             <Tooltip
               align="left"
@@ -375,7 +386,7 @@ export function StrategyAdvancedFields({
               focusable={false}
               content="Ordered JSON array of separator strings used to split text hierarchically."
             >
-              <span className="cursor-help text-[11px] text-slate-400 transition-colors hover:text-slate-200">
+              <span className="cursor-help text-[11px] text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]">
                 Separators (JSON array)
               </span>
             </Tooltip>
@@ -387,7 +398,7 @@ export function StrategyAdvancedFields({
                 onSeparatorsErrorChange(null);
                 onChange({ ...config, separators: reset });
               }}
-              className="text-[11px] text-cyan-300 transition hover:text-cyan-200"
+              className="cursor-pointer text-[11px] font-medium text-[var(--accent-primary)] transition hover:opacity-80"
             >
               Reset
             </button>
@@ -409,16 +420,18 @@ export function StrategyAdvancedFields({
               onSeparatorsErrorChange(null);
               onChange({ ...config, separators: parsed });
             }}
-            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-slate-100 focus:border-cyan-500 focus:outline-none"
+            className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-pane)] px-2.5 py-1.5 font-mono text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
           />
-          {separatorsError && <p className="text-[11px] text-rose-300">{separatorsError}</p>}
+          {separatorsError && (
+            <p className="text-[11px] text-[var(--status-danger)]">{separatorsError}</p>
+          )}
         </div>
       )}
 
       {showAdvanced && config.strategy === "markdown" && (
-        <div className="space-y-2 pt-1">
+        <div className="space-y-2 border-t border-[var(--border-subtle)] pt-2">
           <label
-            className={`flex w-fit select-none items-center gap-2 text-xs text-slate-300 ${
+            className={`flex w-fit select-none items-center gap-2 text-xs text-[var(--text-secondary)] ${
               config.strip_headers ? "cursor-not-allowed opacity-50" : "cursor-pointer"
             }`}
           >
@@ -429,7 +442,7 @@ export function StrategyAdvancedFields({
               onChange={(event) =>
                 onChange({ ...config, repeat_section_header: event.target.checked })
               }
-              className="rounded border-slate-600 bg-slate-900 text-cyan-500 disabled:opacity-50"
+              className="rounded accent-[var(--accent-primary)] disabled:opacity-50"
             />
             <Tooltip
               align="left"
@@ -437,21 +450,21 @@ export function StrategyAdvancedFields({
               focusable={false}
               content="Prepend [section_path] to continuation sub-chunks when an oversized section is split (requires Strip headers OFF)."
             >
-              <span className="cursor-help transition-colors hover:text-white">
-                Repeat Section Header
+              <span className="cursor-help transition-colors hover:text-[var(--text-primary)]">
+                Repeat section header
               </span>
             </Tooltip>
           </label>
 
-          <label className="block space-y-1 text-xs text-slate-400">
+          <label className="block space-y-1 text-xs text-[var(--text-secondary)]">
             <Tooltip
               align="left"
               position="top"
               focusable={false}
               content="Sub-split token overlap when a section exceeds Max Chunk Size. Leave blank for auto (min(64, max/8)); enter 0 for zero overlap."
             >
-              <span className="cursor-help transition-colors hover:text-slate-200">
-                Sub-split Overlap (tokens)
+              <span className="cursor-help transition-colors hover:text-[var(--text-primary)]">
+                Sub-split overlap (tokens)
               </span>
             </Tooltip>
             <input
@@ -467,23 +480,23 @@ export function StrategyAdvancedFields({
                   chunk_overlap: raw === "" ? null : Number(raw),
                 });
               }}
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm text-slate-100 placeholder:text-slate-600"
+              className={INPUT_CLASS}
             />
           </label>
         </div>
       )}
 
       {showAdvanced && config.strategy === "semantic" && (
-        <div className="grid grid-cols-1 gap-2 pt-1">
-          <label className="space-y-1 text-xs text-slate-400">
+        <div className="grid grid-cols-1 gap-2 border-t border-[var(--border-subtle)] pt-2">
+          <label className="space-y-1 text-xs text-[var(--text-secondary)]">
             <Tooltip
               align="left"
               position="top"
               focusable={false}
               content="Sentence count above which probe windows coalesce sentences. Blank = default (80); 0 = embed every sentence."
             >
-              <span className="cursor-help transition-colors hover:text-slate-200">
-                Probe Threshold
+              <span className="cursor-help transition-colors hover:text-[var(--text-primary)]">
+                Probe threshold
               </span>
             </Tooltip>
             <input
@@ -499,19 +512,19 @@ export function StrategyAdvancedFields({
                   probe_window_threshold: raw === "" ? null : Number(raw),
                 });
               }}
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm text-slate-100 placeholder:text-slate-600"
+              className={INPUT_CLASS}
             />
           </label>
 
-          <label className="space-y-1 text-xs text-slate-400">
+          <label className="space-y-1 text-xs text-[var(--text-secondary)]">
             <Tooltip
               align="left"
               position="top"
               focusable={false}
               content="Target token size per coalesced probe window (16–512). Blank = auto."
             >
-              <span className="cursor-help transition-colors hover:text-slate-200">
-                Probe Tokens
+              <span className="cursor-help transition-colors hover:text-[var(--text-primary)]">
+                Probe tokens
               </span>
             </Tooltip>
             <input
@@ -527,19 +540,19 @@ export function StrategyAdvancedFields({
                   probe_window_tokens: raw === "" ? null : Number(raw),
                 });
               }}
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm text-slate-100 placeholder:text-slate-600"
+              className={INPUT_CLASS}
             />
           </label>
 
-          <label className="space-y-1 text-xs text-slate-400">
+          <label className="space-y-1 text-xs text-[var(--text-secondary)]">
             <Tooltip
               align="left"
               position="top"
               focusable={false}
               content="Token overlap when an oversized semantic chunk is split by Max Size. Blank = auto; 0 = none."
             >
-              <span className="cursor-help transition-colors hover:text-slate-200">
-                Split Overlap
+              <span className="cursor-help transition-colors hover:text-[var(--text-primary)]">
+                Split overlap
               </span>
             </Tooltip>
             <input
@@ -556,7 +569,7 @@ export function StrategyAdvancedFields({
                   chunk_overlap: raw === "" ? null : Number(raw),
                 });
               }}
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm text-slate-100 placeholder:text-slate-600 disabled:cursor-not-allowed disabled:opacity-50"
+              className={INPUT_CLASS}
             />
           </label>
         </div>

@@ -1,5 +1,6 @@
 import { Check, Copy, Download, FileJson2, Plus, Sparkles, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { ArenaRunRead, ArenaSide, RetrievedChunk } from "../../api/types";
 import { copyText } from "../ui/CopyButton";
 
@@ -209,7 +210,9 @@ export function ExportEvalModal({
     expectedOutput,
     filename,
     run.config_a?.custom_instructions,
+    run.config_a?.use_custom_instructions,
     run.config_b?.custom_instructions,
+    run.config_b?.use_custom_instructions,
     run.query,
   ]);
 
@@ -243,7 +246,11 @@ export function ExportEvalModal({
     URL.revokeObjectURL(url);
   }
 
-  return (
+  if (typeof document === "undefined") {
+    return null;
+  }
+
+  return createPortal(
     <div
       role="dialog"
       aria-modal="true"
@@ -254,16 +261,16 @@ export function ExportEvalModal({
           onClose();
         }
       }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--bg-scrim)] p-4 backdrop-blur-[2px]"
     >
-      <div className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-slate-700/80 bg-slate-900 shadow-2xl">
-        <div className="flex items-center justify-between border-b border-slate-800 px-5 py-3.5">
-          <div className="flex items-center gap-2">
-            <FileJson2 className="h-4 w-4 text-cyan-400" />
-            <h2 className="text-sm font-semibold text-slate-100">
+      <div className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-pane)] shadow-[var(--shadow-floating)]">
+        <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-5 py-3.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <FileJson2 className="h-4 w-4 text-[var(--accent-primary)]" />
+            <h2 className="text-sm font-semibold text-[var(--text-primary)]">
               Export Golden Evaluation Case
             </h2>
-            <span className="rounded-full border border-slate-700 bg-slate-950 px-2 py-0.5 font-mono text-[11px] text-slate-400">
+            <span className="rounded-full bg-[var(--bg-surface-elevated)] px-2 py-0.5 font-mono text-[11px] text-[var(--text-muted)]">
               tests/evals/golden_dataset.json
             </span>
           </div>
@@ -271,7 +278,7 @@ export function ExportEvalModal({
             type="button"
             onClick={onClose}
             aria-label="Close export modal"
-            className="rounded-lg p-1 text-slate-400 transition hover:bg-slate-800 hover:text-slate-100"
+            className="cursor-pointer rounded-lg p-1 text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
           >
             <X className="h-4 w-4" />
           </button>
@@ -279,50 +286,50 @@ export function ExportEvalModal({
 
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5 text-xs">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <label className="space-y-1 text-slate-400">
-              <span className="font-medium text-slate-300">Case ID</span>
+            <label className="space-y-1 text-[var(--text-secondary)]">
+              <span className="font-medium text-[var(--text-primary)]">Case ID</span>
               <input
                 type="text"
                 value={evalId}
                 onChange={(event) => setEvalId(event.target.value)}
-                className="h-8 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 font-mono text-xs text-slate-100 focus:border-cyan-500 focus:outline-none"
+                className="h-8 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 font-mono text-xs text-[var(--text-primary)] focus:border-[var(--border-strong)] focus:outline-none"
               />
             </label>
-            <label className="space-y-1 text-slate-400">
-              <span className="font-medium text-slate-300">Document Filename</span>
+            <label className="space-y-1 text-[var(--text-secondary)]">
+              <span className="font-medium text-[var(--text-primary)]">Document Filename</span>
               <input
                 type="text"
                 value={filename}
                 onChange={(event) => setFilename(event.target.value)}
-                className="h-8 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 font-mono text-xs text-slate-100 focus:border-cyan-500 focus:outline-none"
+                className="h-8 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 font-mono text-xs text-[var(--text-primary)] focus:border-[var(--border-strong)] focus:outline-none"
               />
             </label>
           </div>
 
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="font-medium text-slate-300">
+              <span className="font-medium text-[var(--text-primary)]">
                 Expected Output (seed from Arena side)
               </span>
               <div className="flex flex-wrap items-center gap-3">
-                <label className="inline-flex w-fit cursor-pointer select-none items-center gap-1.5 text-slate-300">
+                <label className="inline-flex w-fit cursor-pointer select-none items-center gap-1.5 text-[var(--text-secondary)]">
                   <input
                     type="checkbox"
                     checked={stripCitations}
                     onChange={(event) => handleStripToggle(event.target.checked)}
-                    className="rounded border-slate-700 bg-slate-950 text-cyan-500 focus:ring-cyan-500"
+                    className="rounded border-[var(--border-strong)] bg-[var(--bg-surface)] accent-[var(--accent-primary)]"
                   />
                   <span>Strip [n] citations</span>
                 </label>
 
-                <div className="inline-flex rounded-lg border border-slate-800 bg-slate-950 p-0.5">
+                <div className="inline-flex rounded-lg bg-[var(--bg-surface-elevated)] p-0.5">
                   <button
                     type="button"
                     onClick={() => handleSideChange("a")}
-                    className={`rounded-md px-2.5 py-0.5 font-medium transition ${
+                    className={`cursor-pointer rounded-md px-2.5 py-0.5 font-medium transition ${
                       selectedSide === "a"
-                        ? "bg-cyan-500/20 text-cyan-200"
-                        : "text-slate-400 hover:text-slate-200"
+                        ? "bg-[var(--side-a-soft)] text-[var(--side-a)]"
+                        : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                     }`}
                   >
                     Side A{run.eval_result?.winner === "a" ? " (Winner)" : ""}
@@ -330,10 +337,10 @@ export function ExportEvalModal({
                   <button
                     type="button"
                     onClick={() => handleSideChange("b")}
-                    className={`rounded-md px-2.5 py-0.5 font-medium transition ${
+                    className={`cursor-pointer rounded-md px-2.5 py-0.5 font-medium transition ${
                       selectedSide === "b"
-                        ? "bg-indigo-500/20 text-indigo-200"
-                        : "text-slate-400 hover:text-slate-200"
+                        ? "bg-[var(--side-b-soft)] text-[var(--side-b)]"
+                        : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                     }`}
                   >
                     Side B{run.eval_result?.winner === "b" ? " (Winner)" : ""}
@@ -346,13 +353,13 @@ export function ExportEvalModal({
               rows={4}
               value={expectedOutput}
               onChange={(event) => setExpectedOutput(event.target.value)}
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 p-2.5 text-xs leading-relaxed text-slate-100 focus:border-cyan-500 focus:outline-none"
+              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2.5 text-xs leading-relaxed text-[var(--text-primary)] focus:border-[var(--border-strong)] focus:outline-none"
             />
           </div>
 
           <div className="space-y-2">
             <div className="flex items-center justify-between">
-              <span className="font-medium text-slate-300">
+              <span className="font-medium text-[var(--text-primary)]">
                 Expected Facts ({expectedFacts.length})
               </span>
             </div>
@@ -370,7 +377,7 @@ export function ExportEvalModal({
                   }
                 }}
                 placeholder="Add an atomic required fact (Enter to add)..."
-                className="h-8 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-cyan-500 focus:outline-none"
+                className="h-8 flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--border-strong)] focus:outline-none"
               />
               <button
                 type="button"
@@ -378,7 +385,7 @@ export function ExportEvalModal({
                   addFact(factDraft);
                   setFactDraft("");
                 }}
-                className="inline-flex h-8 items-center gap-1 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-3 font-medium text-cyan-200 transition hover:bg-cyan-500/25"
+                className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg bg-[var(--accent-soft)] px-3 font-medium text-[var(--accent-primary)] transition hover:opacity-85"
               >
                 <Plus className="h-3.5 w-3.5" />
                 <span>Add</span>
@@ -390,7 +397,7 @@ export function ExportEvalModal({
                 {expectedFacts.map((fact) => (
                   <span
                     key={fact}
-                    className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-emerald-500/35 bg-emerald-950/35 px-2.5 py-1 text-[11px] text-emerald-200"
+                    className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-[var(--status-success-soft)] px-2.5 py-1 text-[11px] text-[var(--status-success)]"
                   >
                     <span className="truncate">{fact}</span>
                     <button
@@ -399,7 +406,7 @@ export function ExportEvalModal({
                       onClick={() =>
                         setExpectedFacts((prev) => prev.filter((item) => item !== fact))
                       }
-                      className="shrink-0 text-emerald-300/80 hover:text-white"
+                      className="shrink-0 cursor-pointer opacity-80 hover:opacity-100"
                     >
                       <X className="h-3 w-3" />
                     </button>
@@ -409,9 +416,9 @@ export function ExportEvalModal({
             )}
 
             {factSuggestions.length > 0 && (
-              <div className="space-y-1.5 rounded-lg border border-slate-800 bg-slate-950/60 p-2.5">
-                <div className="flex items-center gap-1 text-[11px] font-medium text-slate-400">
-                  <Sparkles className="h-3 w-3 text-amber-400" />
+              <div className="space-y-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2.5">
+                <div className="flex items-center gap-1 text-[11px] font-medium text-[var(--text-secondary)]">
+                  <Sparkles className="h-3 w-3 text-[var(--status-warning)]" />
                   <span>Suggested from cited chunks (click to insert):</span>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
@@ -425,7 +432,7 @@ export function ExportEvalModal({
                         type="button"
                         disabled={alreadyAdded}
                         onClick={() => addFact(chip)}
-                        className="max-w-full truncate rounded-full border border-slate-700 bg-slate-900 px-2.5 py-0.5 text-left text-[11px] text-slate-300 transition hover:border-cyan-500/45 hover:text-cyan-200 disabled:cursor-default disabled:opacity-40"
+                        className="max-w-full cursor-pointer truncate rounded-full border border-[var(--border-subtle)] bg-[var(--bg-pane)] px-2.5 py-0.5 text-left text-[11px] text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] disabled:cursor-default disabled:opacity-40"
                       >
                         + {chip}
                       </button>
@@ -437,23 +444,23 @@ export function ExportEvalModal({
           </div>
 
           <div className="space-y-1.5">
-            <span className="font-medium text-slate-300">JSON Preview</span>
-            <pre className="max-h-52 overflow-auto rounded-lg border border-slate-800 bg-slate-950 p-3 font-mono text-[11px] leading-relaxed text-cyan-100">
+            <span className="font-medium text-[var(--text-primary)]">JSON Preview</span>
+            <pre className="max-h-52 overflow-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--code-bg)] p-3 font-mono text-[11px] leading-relaxed text-[var(--text-primary)]">
               {formattedJson}
             </pre>
           </div>
         </div>
 
-        <div className="flex items-center justify-end gap-2 border-t border-slate-800 bg-slate-950/60 px-5 py-3">
+        <div className="flex items-center justify-end gap-2 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] px-5 py-3">
           <button
             type="button"
             onClick={() => void handleCopyJson()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-cyan-500/45 hover:text-cyan-200"
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-pane)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
           >
             {copied ? (
               <>
-                <Check className="h-3.5 w-3.5 text-emerald-400" />
-                <span className="text-emerald-300">Copied!</span>
+                <Check className="h-3.5 w-3.5 text-[var(--status-success)]" />
+                <span className="text-[var(--status-success)]">Copied!</span>
               </>
             ) : (
               <>
@@ -465,13 +472,14 @@ export function ExportEvalModal({
           <button
             type="button"
             onClick={handleDownloadJson}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-transparent bg-cyan-500 px-3 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-cyan-400"
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--accent-primary)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-on-primary)] transition hover:opacity-90"
           >
             <Download className="h-3.5 w-3.5" />
             <span>Download .json</span>
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

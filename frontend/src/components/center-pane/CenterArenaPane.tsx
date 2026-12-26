@@ -1,4 +1,4 @@
-import { Columns2, Send, Square } from "lucide-react";
+import { ArrowUp, Columns2, Loader2, Square } from "lucide-react";
 import {
   useEffect,
   useMemo,
@@ -38,6 +38,8 @@ type PendingArenaConfirm =
   | { kind: "delete_run"; runId: string; queryPreview: string };
 
 interface CenterArenaPaneProps {
+  isVisible?: boolean;
+  documentsLoading?: boolean;
   selectedDocument: DocumentSummary | null;
   selectedRunId?: string | null;
   demoInstructionsVersion?: number;
@@ -59,6 +61,8 @@ interface CenterArenaPaneProps {
 }
 
 export function CenterArenaPane({
+  isVisible = true,
+  documentsLoading = false,
   selectedDocument,
   selectedRunId = null,
   demoInstructionsVersion = 0,
@@ -85,6 +89,24 @@ export function CenterArenaPane({
   useEffect(() => {
     setInspectedConfigRun(null);
   }, [selectedDocumentId]);
+
+  useEffect(() => {
+    if (!isVisible) {
+      setPendingConfirm(null);
+      setSaveReportOpen(false);
+      setInspectedConfigRun(null);
+    }
+  }, [isVisible]);
+
+  useEffect(() => {
+    const el = composerInputRef.current;
+    if (!el) {
+      return;
+    }
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 144)}px`;
+  }, [query]);
+
   const indexIdsKey = (selectedDocument?.indexes ?? [])
     .map((idx) => idx.id)
     .sort()
@@ -112,6 +134,7 @@ export function CenterArenaPane({
   const cfg = useArenaConfig(selectedDocument, activeDocInstructions);
   const suggestions = useSuggestedQuestions(selectedDocumentId);
   const history = useArenaHistory({
+    isVisible,
     selectedDocumentId,
     selectedRunId,
     indexIdsKey,
@@ -197,12 +220,28 @@ export function CenterArenaPane({
     cfg.isConfigValid;
 
   if (!selectedDocument) {
+    if (documentsLoading) {
+      return (
+        <section className="flex h-full flex-col items-center justify-center bg-transparent px-7 py-6 sm:px-6">
+          <div
+            role="status"
+            aria-live="polite"
+            className="inline-flex items-center gap-2.5 text-sm text-[var(--text-secondary)]"
+          >
+            <Loader2 className="h-4 w-4 animate-spin text-[var(--accent-primary)]" />
+            <span>Loading Arena...</span>
+          </div>
+        </section>
+      );
+    }
     return (
-      <section className="flex h-full flex-col items-center justify-center border-b border-slate-800/80 bg-slate-950 px-8 py-6 text-center lg:border-b-0">
-        <div className="max-w-md space-y-2 rounded-2xl border border-dashed border-slate-800 bg-slate-900/30 p-6">
-          <Columns2 className="mx-auto h-7 w-7 text-cyan-400/80" />
-          <h2 className="text-base font-semibold text-slate-200">Select or Upload a Document</h2>
-          <p className="text-sm leading-relaxed text-slate-400">
+      <section className="flex h-full flex-col items-center justify-center bg-transparent px-7 py-6 text-center sm:px-6">
+        <div className="max-w-md space-y-2.5 rounded-2xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)] p-6">
+          <Columns2 className="mx-auto h-7 w-7 text-[var(--accent-primary)]" />
+          <h2 className="text-base font-semibold text-[var(--text-primary)]">
+            Select or Upload a Document
+          </h2>
+          <p className="text-sm leading-relaxed text-[var(--text-secondary)]">
             Choose one of the pre-indexed demo documents or upload your own file in the Left Pane to
             run side-by-side RAG evaluations.
           </p>
@@ -219,7 +258,7 @@ export function CenterArenaPane({
   }
 
   return (
-    <section className="flex h-full min-h-0 flex-col border-b border-slate-800/80 bg-slate-950 lg:border-b-0">
+    <section className="flex h-full min-h-0 flex-col bg-transparent">
       <ArenaControls
         models={cfg.models}
         readyIndexes={cfg.readyIndexes}
@@ -267,7 +306,7 @@ export function CenterArenaPane({
             <div
               aria-hidden="true"
               onClick={() => setOpenDrawer("none")}
-              className="absolute inset-0 z-20 bg-slate-950/60 backdrop-blur-[2px]"
+              className="absolute inset-0 z-20 bg-[var(--bg-scrim)] backdrop-blur-[2px]"
             />
             <div className="pointer-events-none absolute inset-0 z-[25] flex flex-col px-4 py-2.5 lg:px-6">
               <div className="pointer-events-auto mx-auto flex min-h-0 w-full max-w-7xl flex-1 flex-col">
@@ -380,6 +419,7 @@ export function CenterArenaPane({
           feedEntries={history.feedEntries}
           batchIdsInFeed={history.batchIdsInFeed}
           loadingRuns={history.loadingRuns}
+          initialHydrating={history.initialHydrating}
           loadingMoreRuns={history.loadingMoreRuns}
           hasMoreRuns={history.hasMoreRuns}
           historyError={history.historyError}
@@ -427,9 +467,9 @@ export function CenterArenaPane({
 
         <form
           onSubmit={handleSubmit}
-          className="shrink-0 border-t border-slate-800/90 bg-slate-950/95 px-8 py-3"
+          className="shrink-0 bg-transparent px-4 pb-3.5 pt-2 lg:px-6"
         >
-          <div className="mx-auto w-full max-w-7xl space-y-2">
+          <div className="mx-auto w-full max-w-4xl space-y-2">
             <SuggestedQuestionsBar
               hasReadyIndex={cfg.readyIndexes.length > 0}
               isBatchBusy={batch.isBatchBusy}
@@ -454,10 +494,10 @@ export function CenterArenaPane({
               }}
             />
 
-            <div className="flex items-stretch gap-2">
+            <div className="flex items-end gap-2 rounded-3xl border border-[var(--border-strong)] bg-[var(--bg-pane)] py-2 pl-4 pr-2 shadow-[var(--shadow-pane)] transition focus-within:border-[var(--accent-primary)]">
               <textarea
                 ref={composerInputRef}
-                rows={2}
+                rows={1}
                 value={query}
                 disabled={streaming || batch.isBatchBusy || cfg.readyIndexes.length === 0}
                 onChange={(event) => setQuery(event.target.value)}
@@ -469,26 +509,34 @@ export function CenterArenaPane({
                       ? `Ask ${selectedDocument.filename} (Enter to compare)...`
                       : "Index a strategy first to enable Arena queries..."
                 }
-                className="min-h-[54px] max-h-36 flex-1 resize-none rounded-xl border border-slate-800 bg-slate-900 px-3.5 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 focus:border-cyan-500 focus:outline-none disabled:opacity-50"
+                className="max-h-36 min-h-[24px] flex-1 resize-none bg-transparent py-1.5 text-sm leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none disabled:opacity-50"
               />
+
+              {!cfg.runEval && (
+                <span className="mb-1.5 hidden shrink-0 whitespace-nowrap rounded-full bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-muted)] sm:inline-flex">
+                  Judge: Off
+                </span>
+              )}
 
               {streaming ? (
                 <button
                   type="button"
                   onClick={abortStream}
-                  className="inline-flex shrink-0 self-stretch items-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/15 px-4 text-sm font-semibold text-rose-200 transition hover:bg-rose-500/25"
+                  aria-label="Stop"
+                  title="Stop generation"
+                  className="inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[var(--status-danger-soft)] text-[var(--status-danger)] transition hover:opacity-85"
                 >
                   <Square className="h-3.5 w-3.5 fill-current" />
-                  <span>Stop</span>
                 </button>
               ) : (
                 <button
                   type="submit"
                   disabled={!canSend || batch.isBatchBusy}
-                  className="inline-flex shrink-0 self-stretch items-center gap-1.5 rounded-xl border border-transparent bg-cyan-500 px-4 text-sm font-semibold text-slate-950 transition hover:bg-cyan-400 disabled:cursor-not-allowed disabled:border-slate-800 disabled:bg-slate-800/90 disabled:text-slate-500 disabled:hover:bg-slate-800/90"
+                  aria-label="Compare"
+                  title="Compare (Enter)"
+                  className="inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[var(--accent-primary)] text-[var(--accent-on-primary)] transition hover:opacity-90 disabled:cursor-not-allowed disabled:bg-[var(--bg-hover)] disabled:text-[var(--text-muted)]"
                 >
-                  <Send className="h-3.5 w-3.5" />
-                  <span>Compare</span>
+                  <ArrowUp className="h-4 w-4" strokeWidth={2.25} />
                 </button>
               )}
             </div>

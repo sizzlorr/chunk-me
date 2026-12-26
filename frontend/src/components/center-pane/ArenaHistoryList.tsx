@@ -61,6 +61,7 @@ interface ArenaHistoryListProps {
   feedEntries: ArenaFeedEntry[];
   batchIdsInFeed: string[];
   loadingRuns: boolean;
+  initialHydrating: boolean;
   loadingMoreRuns: boolean;
   hasMoreRuns: boolean;
   historyError: string | null;
@@ -115,6 +116,7 @@ export function ArenaHistoryList({
   feedEntries,
   batchIdsInFeed,
   loadingRuns,
+  initialHydrating,
   loadingMoreRuns,
   hasMoreRuns,
   historyError,
@@ -158,27 +160,42 @@ export function ArenaHistoryList({
   onSelectCitation,
 }: ArenaHistoryListProps) {
   return (
-    <div
-      ref={feedContainerRef}
-      onScroll={onFeedScroll}
-      className="min-h-0 flex-1 overflow-y-auto px-5 py-3.5 lg:px-6"
-    >
-      <div className="mx-auto flex min-h-full w-full max-w-7xl flex-col space-y-4">
+    <div className="relative flex min-h-0 flex-1 flex-col">
+      {initialHydrating && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="absolute inset-0 z-10 flex items-center justify-center bg-[var(--bg-canvas)]"
+        >
+          <div className="inline-flex items-center gap-2.5 text-sm text-[var(--text-secondary)]">
+            <Loader2 className="h-4 w-4 animate-spin text-[var(--accent-primary)]" />
+            <span>Loading Arena run history...</span>
+          </div>
+        </div>
+      )}
+      <div
+        ref={feedContainerRef}
+        onScroll={onFeedScroll}
+        className={`min-h-0 flex-1 overflow-y-auto px-7 py-3.5 transition-opacity duration-150 sm:px-6 ${
+          initialHydrating ? "pointer-events-none opacity-0" : "opacity-100"
+        }`}
+      >
+      <div className="mx-auto flex min-h-full w-full max-w-7xl flex-col space-y-3.5">
         {!hasReadyIndex && (
-          <div className="rounded-xl border border-amber-500/30 bg-amber-950/20 px-4 py-3 text-sm text-amber-200">
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--status-warning-soft)] px-4 py-3 text-sm text-[var(--status-warning)]">
             This document has no <span className="font-semibold">ready</span> index yet. Approve
             the Profiler configuration or wait for indexing to finish in the Left Pane.
           </div>
         )}
 
         {historyError && (
-          <div className="rounded-xl border border-rose-500/40 bg-rose-950/40 px-4 py-3 text-sm text-rose-200">
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--status-danger-soft)] px-4 py-3 text-sm text-[var(--status-danger)]">
             {historyError}
           </div>
         )}
 
         {streamError && (
-          <div className="rounded-xl border border-rose-500/40 bg-rose-950/40 px-4 py-3 text-sm text-rose-200">
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--status-danger-soft)] px-4 py-3 text-sm text-[var(--status-danger)]">
             {streamError}
           </div>
         )}
@@ -199,20 +216,21 @@ export function ArenaHistoryList({
         )}
 
         {loadingRuns && runs.length === 0 ? (
-          <div className="flex items-center gap-2 py-6 text-sm text-slate-400">
-            <Loader2 className="h-4 w-4 animate-spin text-cyan-400" />
+          <div className="flex items-center gap-2 py-6 text-sm text-[var(--text-secondary)]">
+            <Loader2 className="h-4 w-4 animate-spin text-[var(--accent-primary)]" />
             <span>Loading Arena run history...</span>
           </div>
         ) : runs.length === 0 && !activeRun ? (
           <div className="flex min-h-[220px] flex-1 flex-col items-center justify-center text-center">
-            <div className="max-w-md space-y-3 rounded-2xl border border-dashed border-slate-800/90 bg-slate-900/25 p-6">
-              <Columns2 className="mx-auto h-6 w-6 text-cyan-400/80" />
-              <h3 className="text-sm font-semibold uppercase tracking-wider text-slate-200">
+            <div className="max-w-md space-y-3 rounded-2xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)] p-6">
+              <Columns2 className="mx-auto h-6 w-6 text-[var(--accent-primary)]" />
+              <h3 className="text-sm font-semibold text-[var(--text-primary)]">
                 RAG Experiment &amp; Comparison Arena
               </h3>
-              <p className="text-sm leading-relaxed text-slate-400">
+              <p className="text-sm leading-relaxed text-[var(--text-secondary)]">
                 Ask a grounded question about{" "}
-                <span className="text-slate-200">{documentFilename}</span> to compare{" "}
+                <span className="font-medium text-[var(--text-primary)]">{documentFilename}</span>{" "}
+                to compare{" "}
                 {mode === "model_comparison"
                   ? "two models over shared retrieval"
                   : mode === "strategy_comparison"
@@ -226,7 +244,7 @@ export function ArenaHistoryList({
                     type="button"
                     disabled={suggestLoading}
                     onClick={onSuggestQuestions}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-500/40 bg-cyan-500/15 px-3.5 py-2 text-xs font-semibold text-cyan-200 transition hover:bg-cyan-500/25 disabled:opacity-50"
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[var(--accent-soft)] px-4 py-2 text-xs font-semibold text-[var(--accent-primary)] transition hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     {suggestLoading ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -243,20 +261,20 @@ export function ArenaHistoryList({
           <>
             <div ref={topSentinelRef} className="flex flex-wrap items-center justify-center gap-2">
               {loadingMoreRuns ? (
-                <div className="inline-flex items-center gap-2 rounded-full border border-slate-800 bg-slate-900/70 px-3 py-1 text-xs text-slate-400">
-                  <Loader2 className="h-3.5 w-3.5 animate-spin text-cyan-400" />
+                <div className="inline-flex items-center gap-2 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1 text-xs text-[var(--text-secondary)]">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent-primary)]" />
                   <span>Loading older runs...</span>
                 </div>
               ) : hasMoreRuns ? (
                 <button
                   type="button"
                   onClick={onLoadOlderRuns}
-                  className="rounded-full border border-slate-800 bg-slate-900/60 px-3 py-1 text-xs text-slate-400 transition hover:border-slate-700 hover:text-slate-200"
+                  className="cursor-pointer rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1 text-xs text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
                 >
                   Load older runs
                 </button>
               ) : runs.length > ARENA_PAGE_SIZE ? (
-                <span className="text-xs text-slate-600">Beginning of Arena history</span>
+                <span className="text-xs text-[var(--text-muted)]">Beginning of Arena history</span>
               ) : null}
               {runs.length > 1 &&
                 (() => {
@@ -275,7 +293,7 @@ export function ArenaHistoryList({
                           setExpandedBatchIds(new Set(batchIdsInFeed));
                         }
                       }}
-                      className="rounded-full border border-slate-800 bg-slate-900/60 px-3 py-1 text-xs text-slate-400 transition hover:border-cyan-500/40 hover:text-cyan-200"
+                      className="cursor-pointer rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1 text-xs text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
                     >
                       {allRunsExpanded ? "Collapse all" : `Expand all (${runs.length})`}
                     </button>
@@ -402,6 +420,7 @@ export function ArenaHistoryList({
         )}
         <div ref={feedBottomRef} />
       </div>
+    </div>
     </div>
   );
 }

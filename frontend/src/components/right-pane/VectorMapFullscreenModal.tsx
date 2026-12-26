@@ -159,25 +159,25 @@ export function VectorMapFullscreenModal({
           onClose();
         }
       }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 p-3 backdrop-blur-sm sm:p-5"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--bg-scrim)] p-3 backdrop-blur-sm sm:p-5"
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="flex h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-slate-700/80 bg-slate-900 shadow-2xl"
+        className="flex h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-pane)] shadow-[var(--shadow-floating)]"
       >
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/90 bg-slate-950/70 px-4 py-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-pane)] px-4 py-2.5">
           <div className="flex min-w-0 items-center gap-2">
-            <Compass className="h-4 w-4 shrink-0 text-cyan-400" />
+            <Compass className="h-4 w-4 shrink-0 text-[var(--side-a)]" />
             <h2
               id={titleId}
-              className="truncate text-xs font-semibold uppercase tracking-wider text-slate-100"
+              className="truncate text-[13px] font-medium text-[var(--text-primary)]"
             >
               2D PCA Vector Space
             </h2>
             {headerStrategy && (
-              <span className="hidden rounded border border-slate-700 bg-slate-800/80 px-1.5 py-0.5 font-mono text-[10px] text-slate-300 sm:inline">
+              <span className="hidden rounded bg-[var(--bg-surface-elevated)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-secondary)] sm:inline">
                 {headerStrategy}
               </span>
             )}
@@ -191,7 +191,7 @@ export function VectorMapFullscreenModal({
                 position="bottom"
                 content="Served from the 24h Redis PCA projection cache with zero embedding recomputation."
               >
-                <span className="cursor-help rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">
+                <span className="cursor-help rounded bg-[var(--status-success-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--status-success)]">
                   Cached
                 </span>
               </Tooltip>
@@ -207,7 +207,7 @@ export function VectorMapFullscreenModal({
                 onClick={onRefresh}
                 disabled={busy}
                 aria-label="Refresh vector projection"
-                className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-800 text-slate-400 transition hover:bg-slate-800 hover:text-slate-100 disabled:opacity-50"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-50"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${busy ? "animate-spin" : ""}`} />
               </button>
@@ -217,7 +217,7 @@ export function VectorMapFullscreenModal({
                 type="button"
                 onClick={onClose}
                 aria-label="Exit fullscreen map"
-                className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-800 text-slate-400 transition hover:bg-slate-800 hover:text-slate-100"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -228,18 +228,18 @@ export function VectorMapFullscreenModal({
         <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-y-auto p-3 lg:grid-cols-[minmax(0,1fr)_310px] lg:overflow-hidden">
           <div className="relative flex min-h-[340px] flex-col">
             {loading && !data ? (
-              <div className="flex h-full min-h-[340px] flex-col items-center justify-center gap-2 rounded-lg border border-slate-800/80 bg-slate-950 text-xs text-slate-400">
-                <Loader2 className="h-6 w-6 animate-spin text-cyan-400" />
+              <div className="flex h-full min-h-[340px] flex-col items-center justify-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs text-[var(--text-muted)]">
+                <Loader2 className="h-6 w-6 animate-spin text-[var(--accent-primary)]" />
                 <span>Projecting 768-dim embeddings…</span>
               </div>
             ) : error && !data ? (
-              <div className="flex h-full min-h-[340px] flex-col items-center justify-center gap-3 rounded-lg border border-rose-500/30 bg-rose-950/20 p-6 text-center">
-                <AlertTriangle className="h-6 w-6 text-rose-400" />
-                <p className="max-w-md text-xs text-rose-200">{error}</p>
+              <div className="flex h-full min-h-[340px] flex-col items-center justify-center gap-3 rounded-lg bg-[var(--status-danger-soft)] p-6 text-center">
+                <AlertTriangle className="h-6 w-6 text-[var(--status-danger)]" />
+                <p className="max-w-md text-xs text-[var(--status-danger)]">{error}</p>
                 <button
                   type="button"
                   onClick={onRefresh}
-                  className="rounded-md border border-rose-500/40 bg-rose-500/15 px-3 py-1.5 text-xs font-medium text-rose-100 transition hover:bg-rose-500/25"
+                  className="rounded-md bg-[var(--bg-pane)] px-3 py-1.5 text-xs font-medium text-[var(--status-danger)] transition hover:bg-[var(--bg-hover)]"
                 >
                   Retry
                 </button>
@@ -259,14 +259,14 @@ export function VectorMapFullscreenModal({
                   hideFooter
                 />
 
-                <div className="pointer-events-none absolute bottom-3 left-3 hidden rounded-md border border-slate-800/80 bg-slate-900/80 px-2 py-1 text-[10px] text-slate-400 backdrop-blur-sm sm:block">
+                <div className="pointer-events-none absolute bottom-3 left-3 hidden rounded-md border border-[var(--border-subtle)] bg-[var(--bg-pane)]/85 px-2 py-1 text-[10px] text-[var(--text-muted)] backdrop-blur-sm sm:block">
                   Scroll to zoom · Drag to pan · Click marker to inspect
                 </div>
 
                 <div
                   role="group"
                   aria-label="Map zoom controls"
-                  className="absolute bottom-3 right-3 flex items-center gap-1 rounded-xl border border-slate-700/80 bg-slate-900/95 p-1 shadow-xl backdrop-blur-sm"
+                  className="absolute bottom-3 right-3 flex items-center gap-1 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-pane)]/95 p-1 shadow-[var(--shadow-floating)] backdrop-blur-sm"
                 >
                   <Tooltip align="right" position="top" focusable={false} content="Zoom out (-)">
                     <button
@@ -274,12 +274,12 @@ export function VectorMapFullscreenModal({
                       onClick={zoomOut}
                       disabled={viewport.zoom <= VECTOR_MAP_MIN_ZOOM}
                       aria-label="Zoom out"
-                      className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-300 transition hover:bg-slate-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-40"
                     >
                       <ZoomOut className="h-3.5 w-3.5" />
                     </button>
                   </Tooltip>
-                  <span className="min-w-[44px] text-center font-mono text-[11px] font-medium text-slate-200">
+                  <span className="min-w-[44px] text-center font-mono text-[11px] font-medium tabular-nums text-[var(--text-primary)]">
                     {zoomPct}%
                   </span>
                   <Tooltip align="right" position="top" focusable={false} content="Zoom in (+)">
@@ -288,12 +288,12 @@ export function VectorMapFullscreenModal({
                       onClick={zoomIn}
                       disabled={viewport.zoom >= VECTOR_MAP_MAX_ZOOM}
                       aria-label="Zoom in"
-                      className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-300 transition hover:bg-slate-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-40"
                     >
                       <ZoomIn className="h-3.5 w-3.5" />
                     </button>
                   </Tooltip>
-                  <span className="mx-0.5 h-4 w-px bg-slate-700/80" aria-hidden="true" />
+                  <span className="mx-0.5 h-4 w-px bg-[var(--border-subtle)]" aria-hidden="true" />
                   <Tooltip
                     align="right"
                     position="top"
@@ -305,7 +305,7 @@ export function VectorMapFullscreenModal({
                       onClick={resetView}
                       disabled={isDefaultView}
                       aria-label="Reset map view to default size"
-                      className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] font-medium text-slate-300 transition hover:bg-slate-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+                      className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-40"
                     >
                       <RotateCcw className="h-3 w-3" />
                       <span>Reset</span>
@@ -318,64 +318,70 @@ export function VectorMapFullscreenModal({
 
           <aside className="flex min-h-0 flex-col gap-3 lg:overflow-y-auto lg:pr-0.5">
             {data?.query_warning && (
-              <div className="flex items-start gap-1.5 rounded-lg border border-amber-500/30 bg-amber-950/25 px-2.5 py-2 text-[11px] text-amber-200">
-                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+              <div className="flex items-start gap-1.5 rounded-lg bg-[var(--status-warning-soft)] px-2.5 py-2 text-[11px] text-[var(--status-warning)]">
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                 <span>{data.query_warning}</span>
               </div>
             )}
 
-            <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-[11px]">
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-slate-300">
+            <div className="space-y-2 rounded-xl bg-[var(--bg-surface)] p-3 text-[11px]">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[var(--text-secondary)]">
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="inline-block h-2 w-2 rotate-45 bg-rose-500" />
+                  <span className="inline-block h-2 w-2 rotate-45 bg-[var(--status-danger)]" />
                   Query
                 </span>
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="inline-block h-2.5 w-2.5 rounded-full bg-cyan-500" />
-                  Top-K ({topKCount})
+                  <span className="inline-block h-2.5 w-2.5 rounded-full bg-[var(--side-a)]" />
+                  Top-K (<span className="font-mono tabular-nums">{topKCount}</span>)
                 </span>
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="inline-block h-2 w-2 rounded-full bg-amber-500" />
-                  Near-Miss ({nearMissCount})
+                  <span className="inline-block h-2 w-2 rounded-full bg-[var(--status-warning)]" />
+                  Near-Miss (<span className="font-mono tabular-nums">{nearMissCount}</span>)
                 </span>
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="inline-block h-1.5 w-1.5 rounded-full bg-slate-400" />
-                  Other ({otherCount})
+                  <span className="inline-block h-1.5 w-1.5 rounded-full bg-[var(--chart-point-muted)]" />
+                  Other (<span className="font-mono tabular-nums">{otherCount}</span>)
                 </span>
               </div>
-              <div className="flex items-center justify-between border-t border-slate-800/80 pt-2 font-mono text-[10px] text-slate-400">
-                <span>
+              <div className="flex items-center justify-between border-t border-[var(--border-subtle)] pt-2 text-[10px] text-[var(--text-muted)]">
+                <span className="font-mono tabular-nums">
                   {data
                     ? `${data.projected_chunks}/${data.total_embedded_chunks} chunks${
                         data.truncated ? " (capped)" : ""
                       }`
                     : "Loading…"}
                 </span>
-                <span>PCA var: {totalVar}{data ? "%" : ""}</span>
+                <span>
+                  PCA var:{" "}
+                  <span className="font-mono tabular-nums">
+                    {totalVar}
+                    {data ? "%" : ""}
+                  </span>
+                </span>
               </div>
             </div>
 
             {selected ? (
               <VectorPointDetailCard selected={selected} />
             ) : (
-              <div className="rounded-xl border border-dashed border-slate-800 bg-slate-950/40 p-4 text-center text-xs leading-relaxed text-slate-400">
+              <div className="rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)] p-4 text-center text-xs leading-relaxed text-[var(--text-muted)]">
                 Click any point or query diamond on the map to inspect its chunk text, coordinates,
                 and retrieval scores.
               </div>
             )}
 
-            <div className="mt-auto hidden rounded-lg border border-slate-800/70 bg-slate-950/40 px-2.5 py-2 text-[10px] text-slate-500 lg:block">
+            <div className="mt-auto hidden border-t border-[var(--border-subtle)] pt-2 text-[10px] text-[var(--text-muted)] lg:block">
               <div className="flex items-center justify-between">
                 <span>Zoom in / out</span>
-                <span className="font-mono text-slate-400">+ / -</span>
+                <span className="font-mono text-[var(--text-secondary)]">+ / -</span>
               </div>
               <div className="mt-1 flex items-center justify-between">
                 <span>Default size</span>
-                <span className="font-mono text-slate-400">0</span>
+                <span className="font-mono text-[var(--text-secondary)]">0</span>
               </div>
               <div className="mt-1 flex items-center justify-between">
                 <span>Exit fullscreen</span>
-                <span className="font-mono text-slate-400">Esc</span>
+                <span className="font-mono text-[var(--text-secondary)]">Esc</span>
               </div>
             </div>
           </aside>

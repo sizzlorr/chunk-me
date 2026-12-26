@@ -2,7 +2,6 @@ import {
   AlertCircle,
   Check,
   CheckCircle2,
-  Layers,
   Loader2,
   Pencil,
   Plus,
@@ -10,14 +9,12 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
-import { apiClient } from "../../api/client";
+import { useEffect, useState } from "react";
 import type {
   ChunkingConfig,
   ConfigPreset,
   DocumentSummary,
   EmbeddingProvider,
-  IndexJobStatus,
   SessionRole,
 } from "../../api/types";
 import { formatStrategyType, getIndexDisplayName } from "../../utils/format";
@@ -28,7 +25,6 @@ import { StrategyForm, type EmbeddingProviderAvailability } from "./StrategyForm
 
 interface IndexListProps {
   document: DocumentSummary;
-  onIndexUpdated: (updated: IndexJobStatus) => void;
   onAddStrategy: (config: ChunkingConfig, name: string | null) => Promise<void>;
   onRenameIndex?: (indexId: string, name: string | null) => Promise<boolean>;
   addingStrategy: boolean;
@@ -122,7 +118,6 @@ function formatIndexError(
 
 export function IndexList({
   document,
-  onIndexUpdated,
   onAddStrategy,
   onRenameIndex,
   addingStrategy,
@@ -139,54 +134,6 @@ export function IndexList({
   const [editingIndexId, setEditingIndexId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState("");
   const [savingRenameId, setSavingRenameId] = useState<string | null>(null);
-  const onIndexUpdatedRef = useRef(onIndexUpdated);
-  onIndexUpdatedRef.current = onIndexUpdated;
-
-  const activeJobIdsKey = document.indexes
-    .filter((idx) => idx.status === "pending" || idx.status === "running")
-    .map((idx) => idx.id)
-    .sort()
-    .join(",");
-
-  useEffect(() => {
-    if (!activeJobIdsKey) {
-      return;
-    }
-    const activeIds = activeJobIdsKey.split(",");
-    let cancelled = false;
-    let timerId: number | undefined;
-
-    const pollOnce = async () => {
-      await Promise.all(
-        activeIds.map(async (id) => {
-          try {
-            const latest = await apiClient.getIndexStatus(id);
-            if (!cancelled) {
-              onIndexUpdatedRef.current(latest);
-            }
-          } catch {
-            // keep polling silently on transient blips
-          }
-        })
-      );
-      if (!cancelled) {
-        timerId = window.setTimeout(() => {
-          void pollOnce();
-        }, 2000);
-      }
-    };
-
-    timerId = window.setTimeout(() => {
-      void pollOnce();
-    }, 2000);
-
-    return () => {
-      cancelled = true;
-      if (timerId !== undefined) {
-        window.clearTimeout(timerId);
-      }
-    };
-  }, [activeJobIdsKey]);
 
   useEffect(() => {
     setShowAddForm(false);
@@ -210,43 +157,32 @@ export function IndexList({
   }
 
   return (
-    <div className="space-y-2.5">
-      <div className="flex items-center justify-between">
-        <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-400">
-          <Layers className="h-3.5 w-3.5 text-cyan-400" />
-          <span>Indexed Strategies</span>
-          <span className="rounded bg-slate-800/90 px-1.5 py-0.5 font-mono text-[11px] font-medium text-slate-400">
-            {document.indexes.length}
-          </span>
-        </h3>
-        {!document.is_demo && !document.profiler_thread_id && (
-          <Tooltip
-            align="right"
-            position="bottom"
-            focusable={false}
-            content={showAddForm ? "Close add strategy form" : "Add chunking strategy"}
+    <div className="space-y-3">
+      {!document.is_demo && !document.profiler_thread_id && (
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-xs text-[var(--text-muted)]">
+            Compare multiple chunking configs on this document.
+          </p>
+          <button
+            type="button"
+            onClick={() => setShowAddForm((prev) => !prev)}
+            aria-expanded={showAddForm}
+            className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-[var(--accent-soft)] px-3 py-1.5 text-xs font-medium text-[var(--accent-primary)] transition hover:opacity-85"
           >
-            <button
-              type="button"
-              onClick={() => setShowAddForm((prev) => !prev)}
-              aria-label={showAddForm ? "Close add strategy form" : "Add chunking strategy"}
-              aria-expanded={showAddForm}
-              className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-cyan-500/35 bg-cyan-500/10 text-cyan-300 transition hover:border-cyan-400/60 hover:bg-cyan-500/20"
-            >
-              <Plus
-                className={`h-3.5 w-3.5 transition-transform duration-200 ${
-                  showAddForm ? "rotate-45" : ""
-                }`}
-              />
-            </button>
-          </Tooltip>
-        )}
-      </div>
+            <Plus
+              className={`h-3.5 w-3.5 transition-transform duration-200 ${
+                showAddForm ? "rotate-45" : ""
+              }`}
+            />
+            <span>{showAddForm ? "Close form" : "Add strategy"}</span>
+          </button>
+        </div>
+      )}
 
       {showAddForm && (
-        <div className="rounded-xl border border-cyan-500/30 bg-slate-900/90 p-3">
-          <div className="mb-2 text-sm font-semibold text-cyan-200">
-            Add Another Chunking Strategy
+        <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3">
+          <div className="mb-2.5 text-[13px] font-medium text-[var(--text-primary)]">
+            Add another chunking strategy
           </div>
           <StrategyForm
             initialConfig={DEFAULT_SECOND_STRATEGY}
@@ -268,13 +204,13 @@ export function IndexList({
       )}
 
       {document.indexes.length === 0 ? (
-        <p className="rounded-lg border border-dashed border-slate-800 px-3 py-2 text-sm text-slate-400">
+        <p className="rounded-xl border border-dashed border-[var(--border-subtle)] px-3 py-2.5 text-xs text-[var(--text-muted)]">
           {document.profiler_thread_id
             ? "No indexes created yet. Approve the Profiler recommendation to start indexing."
             : "No indexes yet. Click + above to index this document."}
         </p>
       ) : (
-        <ul className="space-y-2">
+        <ul className="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]">
           {document.indexes.map((idx) => {
             const pct =
               idx.total_chunks > 0
@@ -291,10 +227,7 @@ export function IndexList({
             const hasCustomName = Boolean(idx.name?.trim());
             const isRenaming = editingIndexId === idx.id;
             return (
-              <li
-                key={idx.id}
-                className="rounded-xl border border-slate-800 bg-slate-900/60 p-3 text-sm"
-              >
+              <li key={idx.id} className="px-1 py-2.5 text-sm">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex min-w-0 flex-1 items-center gap-2">
                     <Tooltip align="left" position="top" content={embTooltip}>
@@ -319,19 +252,22 @@ export function IndexList({
                               e.preventDefault();
                               void handleSaveRename(idx.id);
                             } else if (e.key === "Escape") {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              e.nativeEvent.stopPropagation();
                               setEditingIndexId(null);
                             }
                           }}
                           placeholder={strategyType}
                           aria-label={`Rename ${strategyType} strategy`}
-                          className="min-w-0 flex-1 rounded border border-cyan-500/60 bg-slate-950 px-1.5 py-0.5 text-xs text-slate-100 focus:outline-none"
+                          className="min-w-0 flex-1 rounded-lg border border-[var(--accent-primary)] bg-[var(--bg-pane)] px-1.5 py-0.5 text-xs text-[var(--text-primary)] focus:outline-none"
                         />
                         <button
                           type="button"
                           disabled={savingRenameId === idx.id}
                           onClick={() => void handleSaveRename(idx.id)}
                           aria-label="Save strategy name"
-                          className="rounded p-0.5 text-emerald-300 hover:bg-emerald-950/60 disabled:opacity-50"
+                          className="cursor-pointer rounded-full p-1 text-[var(--status-success)] hover:bg-[var(--status-success-soft)] disabled:opacity-50"
                         >
                           {savingRenameId === idx.id ? (
                             <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -344,14 +280,14 @@ export function IndexList({
                           disabled={savingRenameId === idx.id}
                           onClick={() => setEditingIndexId(null)}
                           aria-label="Cancel rename"
-                          className="rounded p-0.5 text-slate-400 hover:bg-slate-800 hover:text-slate-200 disabled:opacity-50"
+                          className="cursor-pointer rounded-full p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-50"
                         >
                           <X className="h-3.5 w-3.5" />
                         </button>
                       </div>
                     ) : (
                       <span
-                        className="truncate font-semibold text-slate-100"
+                        className="truncate text-[13px] font-medium text-[var(--text-primary)]"
                         title={displayName}
                       >
                         {displayName}
@@ -359,7 +295,7 @@ export function IndexList({
                     )}
                   </div>
 
-                  <div className="flex shrink-0 items-center gap-1">
+                  <div className="flex shrink-0 items-center gap-0.5">
                     {!document.is_demo && onRenameIndex && !isRenaming && (
                       <button
                         type="button"
@@ -369,7 +305,7 @@ export function IndexList({
                         }}
                         aria-label={`Rename ${displayName} strategy`}
                         title="Rename strategy"
-                        className="rounded-lg p-1 text-slate-500 transition hover:bg-slate-800 hover:text-cyan-300"
+                        className="cursor-pointer rounded-full p-1 text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
                       >
                         <Pencil className="h-3.5 w-3.5" />
                       </button>
@@ -386,7 +322,7 @@ export function IndexList({
                             ? "Wait for indexing to finish before deleting"
                             : "Delete strategy"
                         }
-                        className="rounded-lg p-1 text-slate-500 transition hover:bg-rose-950/60 hover:text-rose-300 disabled:opacity-40"
+                        className="cursor-pointer rounded-full p-1 text-[var(--text-muted)] transition hover:bg-[var(--status-danger-soft)] hover:text-[var(--status-danger)] disabled:opacity-40"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -396,31 +332,37 @@ export function IndexList({
 
                 <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                   {idx.status === "ready" && (
-                    <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-300">
+                    <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-[var(--status-success-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--status-success)]">
                       <CheckCircle2 className="h-3 w-3 shrink-0" />
-                      Ready ({idx.total_chunks})
+                      <span>
+                        Ready (<span className="font-mono tabular-nums">{idx.total_chunks}</span>)
+                      </span>
                     </span>
                   )}
                   {isActiveJob && (
-                    <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-cyan-500/15 px-2 py-0.5 text-[11px] font-medium text-cyan-300">
+                    <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent-primary)]">
                       <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
-                      {idx.status === "pending"
-                        ? "Queued"
-                        : idx.total_chunks > 0
-                          ? `${idx.embedded_chunks}/${idx.total_chunks}`
-                          : idx.strategy === "semantic"
-                            ? "Analyzing..."
-                            : "Chunking..."}
+                      {idx.status === "pending" ? (
+                        "Queued"
+                      ) : idx.total_chunks > 0 ? (
+                        <span className="font-mono tabular-nums">
+                          {idx.embedded_chunks}/{idx.total_chunks}
+                        </span>
+                      ) : idx.strategy === "semantic" ? (
+                        "Analyzing..."
+                      ) : (
+                        "Chunking..."
+                      )}
                     </span>
                   )}
                   {idx.status === "failed" && (
-                    <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-rose-500/15 px-2 py-0.5 text-[11px] font-medium text-rose-300">
+                    <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-[var(--status-danger-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--status-danger)]">
                       <AlertCircle className="h-3 w-3 shrink-0" />
                       Failed
                     </span>
                   )}
                   {hasCustomName && (
-                    <span className="rounded bg-slate-800/90 px-1.5 py-0.5 font-mono text-[10px] font-medium text-slate-400">
+                    <span className="rounded-full bg-[var(--bg-surface-elevated)] px-2 py-0.5 text-[10px] font-medium text-[var(--text-muted)]">
                       {strategyType}
                     </span>
                   )}
@@ -431,7 +373,7 @@ export function IndexList({
                       disabled={retryingIndexId === idx.id || deletingIndexId === idx.id}
                       aria-label={`Retry ${displayName} strategy`}
                       title="Retry failed indexing"
-                      className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-950/40 px-2 py-0.5 text-[11px] font-medium text-amber-200 transition hover:border-amber-400 hover:bg-amber-900/50 disabled:opacity-50"
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-full bg-[var(--status-warning-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--status-warning)] transition hover:opacity-85 disabled:opacity-50"
                     >
                       <RefreshCw
                         className={`h-3 w-3 ${retryingIndexId === idx.id ? "animate-spin" : ""}`}
@@ -442,40 +384,44 @@ export function IndexList({
                 </div>
 
                 <div
-                  className="mt-1 font-mono text-[11px] text-slate-400"
+                  className="mt-1 font-mono text-[11px] tabular-nums text-[var(--text-muted)]"
                   title={`Config ID: ${idx.config_hash.slice(0, 8)}`}
                 >
                   {describeConfig(idx.config)}
                 </div>
 
                 {(idx.status === "pending" || idx.status === "running") && (
-                  <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                  <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-surface-elevated)]">
                     <div
-                      className="h-full bg-cyan-400 transition-all duration-300"
+                      className="h-full bg-[var(--accent-primary)] transition-all duration-300"
                       style={{ width: `${pct}%` }}
                     />
                   </div>
                 )}
 
-                {idx.status === "failed" && idx.error_message && (() => {
-                  const formatted = formatIndexError(idx.error_message, embProvider);
-                  return (
-                    <div className="mt-2 overflow-hidden rounded-lg border border-rose-500/30 bg-rose-950/30 p-2.5 text-xs text-rose-200">
-                      <p className="font-medium break-words">{formatted.summary}</p>
-                      <p className="mt-0.5 text-xs leading-relaxed text-rose-200/80 break-words">
-                        {formatted.hint}
-                      </p>
-                      <details className="mt-1.5">
-                        <summary className="cursor-pointer text-xs text-rose-300/75 hover:text-rose-200">
-                          Technical details
-                        </summary>
-                        <pre className="mt-1 max-h-28 overflow-auto whitespace-pre-wrap break-all rounded bg-slate-950/70 p-2 font-mono text-xs text-rose-200/85">
-                          {formatted.raw}
-                        </pre>
-                      </details>
-                    </div>
-                  );
-                })()}
+                {idx.status === "failed" &&
+                  idx.error_message &&
+                  (() => {
+                    const formatted = formatIndexError(idx.error_message, embProvider);
+                    return (
+                      <div className="mt-2 overflow-hidden rounded-xl bg-[var(--status-danger-soft)] p-2.5 text-xs text-[var(--text-primary)]">
+                        <p className="break-words font-medium text-[var(--status-danger)]">
+                          {formatted.summary}
+                        </p>
+                        <p className="mt-0.5 break-words text-xs leading-relaxed text-[var(--text-secondary)]">
+                          {formatted.hint}
+                        </p>
+                        <details className="mt-1.5">
+                          <summary className="cursor-pointer text-xs text-[var(--status-danger)] hover:opacity-85">
+                            Technical details
+                          </summary>
+                          <pre className="mt-1 max-h-28 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-[var(--code-bg)] p-2 font-mono text-xs text-[var(--text-secondary)]">
+                            {formatted.raw}
+                          </pre>
+                        </details>
+                      </div>
+                    );
+                  })()}
               </li>
             );
           })}

@@ -20,13 +20,13 @@ export function QuerySuiteHeatmap({
   }
 
   return (
-    <div className="flex flex-col rounded-2xl border border-slate-800/90 bg-slate-900/55 p-4">
+    <div className="flex flex-col rounded-[20px] border border-[var(--border-subtle)] bg-[var(--bg-pane)] p-4 [box-shadow:var(--shadow-pane)]">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-200">
-            Query × Suite Verdict Matrix
+          <h3 className="text-[13px] font-medium text-[var(--text-secondary)]">
+            Query × suite verdict matrix
           </h3>
-          <p className="text-[11px] text-slate-400">
+          <p className="text-[11px] text-[var(--text-muted)]">
             Click any cell to inspect full Side A vs Side B answers, scores, and Judge reasoning
           </p>
         </div>
@@ -35,7 +35,7 @@ export function QuerySuiteHeatmap({
       <div className="overflow-x-auto">
         <table className="w-full border-collapse text-left text-xs">
           <thead>
-            <tr className="border-b border-slate-800 text-[11px] text-slate-400">
+            <tr className="border-b border-[var(--border-subtle)] text-[11px] text-[var(--text-muted)]">
               <th className="py-2 pr-3 font-medium">Question ({queries.length})</th>
               {suites.map((suite) => (
                 <th
@@ -49,12 +49,12 @@ export function QuerySuiteHeatmap({
               ))}
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-800/70">
+          <tbody className="divide-y divide-[var(--border-subtle)]">
             {queries.map((query, idx) => (
-              <tr key={query} className="hover:bg-slate-800/30">
-                <td className="max-w-xs py-2 pr-3 text-slate-200">
+              <tr key={query} className="hover:bg-[var(--bg-hover)]/60">
+                <td className="max-w-xs py-2 pr-3 text-[var(--text-primary)]">
                   <div className="flex items-start gap-1.5">
-                    <span className="shrink-0 font-mono text-[10px] text-slate-500">
+                    <span className="shrink-0 font-mono text-[10px] text-[var(--text-muted)]">
                       Q{idx + 1}
                     </span>
                     <span className="line-clamp-2 leading-snug" title={query}>
@@ -66,7 +66,10 @@ export function QuerySuiteHeatmap({
                   const run = cellLookup.get(`${query}::${suite.suiteKey}`);
                   if (!run) {
                     return (
-                      <td key={suite.suiteKey} className="px-2 py-1.5 text-center text-slate-600">
+                      <td
+                        key={suite.suiteKey}
+                        className="px-2 py-1.5 text-center text-[var(--text-muted)]"
+                      >
                         —
                       </td>
                     );
@@ -79,10 +82,10 @@ export function QuerySuiteHeatmap({
 
                   const cellTone =
                     run.winner === "a"
-                      ? "border-cyan-500/45 bg-cyan-500/15 text-cyan-200 hover:bg-cyan-500/25"
+                      ? "border-[var(--side-a)]/40 bg-[var(--side-a-soft)] text-[var(--side-a)] hover:opacity-85"
                       : run.winner === "b"
-                        ? "border-indigo-500/45 bg-indigo-500/15 text-indigo-200 hover:bg-indigo-500/25"
-                        : "border-slate-700/80 bg-slate-950/70 text-slate-300 hover:border-slate-500";
+                        ? "border-[var(--side-b)]/40 bg-[var(--side-b-soft)] text-[var(--side-b)] hover:opacity-85"
+                        : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]";
 
                   return (
                     <td key={suite.suiteKey} className="px-1.5 py-1.5 text-center">
@@ -92,8 +95,8 @@ export function QuerySuiteHeatmap({
                         title={`Rel: A ${relA ?? "—"}% vs B ${relB ?? "—"}% | Composite: A ${
                           compA !== null ? Math.round(compA * 100) : "—"
                         }% vs B ${compB !== null ? Math.round(compB * 100) : "—"}%`}
-                        className={`inline-flex w-full min-w-[92px] flex-col items-center rounded-lg border px-2 py-1 transition ${cellTone} ${
-                          isSelected ? "ring-2 ring-cyan-400/70" : ""
+                        className={`inline-flex w-full min-w-[92px] cursor-pointer flex-col items-center rounded-xl border px-2 py-1 transition ${cellTone} ${
+                          isSelected ? "ring-2 ring-[var(--accent-primary)]" : ""
                         }`}
                       >
                         <span className="font-mono text-[10px] font-bold uppercase">
