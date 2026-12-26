@@ -210,28 +210,51 @@ async def delete_checkpoint_threads(
 
 async def purge_orphaned_checkpoints(
     session_factory: async_sessionmaker[AsyncSession],
+    *,
+    min_age_seconds: int = 900,
+    now: datetime | None = None,
 ) -> int:
-    """Delete LangGraph checkpoint rows not referenced by any active ``profiler_thread_id``."""
+    """Delete stale LangGraph checkpoint rows not referenced by any ``profiler_thread_id``.
+
+    Enforces a ``min_age_seconds`` grace window so in-flight uploads executing
+    ``ProfilerAgent.start_profile`` on the separate autocommit ``psycopg`` pool
+    before committing ``documents.profiler_thread_id`` are never pruned.
+    """
+    cutoff = (now or datetime.now(tz=UTC)) - timedelta(seconds=max(0, min_age_seconds))
     async with session_factory() as session:
         has_table = bool(await session.scalar(text("SELECT to_regclass('public.checkpoints')")))
         if not has_table:
             return 0
-        for table in ("checkpoint_writes", "checkpoint_blobs"):
-            await session.execute(
-                text(
-                    f"DELETE FROM {table} c "
-                    "WHERE NOT EXISTS ("
-                    "    SELECT 1 FROM documents d WHERE d.profiler_thread_id = c.thread_id"
-                    ")"
-                )
-            )
+        stale_stmt = text(
+            "SELECT c.thread_id "
+            "FROM checkpoints c "
+            "WHERE NOT EXISTS ("
+            "    SELECT 1 FROM documents d WHERE d.profiler_thread_id = c.thread_id"
+            ") "
+            "GROUP BY c.thread_id "
+            "HAVING MAX("
+            "    CASE "
+            "        WHEN c.checkpoint ? 'ts' AND NULLIF(c.checkpoint->>'ts', '') IS NOT NULL "
+            "        THEN (c.checkpoint->>'ts')::timestamptz "
+            "        ELSE '-infinity'::timestamptz "
+            "    END"
+            ") < :cutoff"
+        )
+        stale_tids = list((await session.scalars(stale_stmt, {"cutoff": cutoff})).all())
+        if not stale_tids:
+            _LOGGER.debug("orphaned_checkpoints_cleanup_completed", deleted_count=0)
+            return 0
+        await session.execute(
+            text("DELETE FROM checkpoint_writes WHERE thread_id = ANY(:tids)"),
+            {"tids": stale_tids},
+        )
+        await session.execute(
+            text("DELETE FROM checkpoint_blobs WHERE thread_id = ANY(:tids)"),
+            {"tids": stale_tids},
+        )
         res = await session.execute(
-            text(
-                "DELETE FROM checkpoints c "
-                "WHERE NOT EXISTS ("
-                "    SELECT 1 FROM documents d WHERE d.profiler_thread_id = c.thread_id"
-                ")"
-            )
+            text("DELETE FROM checkpoints WHERE thread_id = ANY(:tids)"),
+            {"tids": stale_tids},
         )
         await session.commit()
 

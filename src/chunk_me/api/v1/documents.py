@@ -490,6 +490,7 @@ async def approve_document_index(
 async def create_document_index(
     document_id: UUID,
     payload: CreateIndexRequest,
+    request: Request,
     session: SessionClaims = Depends(get_current_session),
     _rate_limit: None = Depends(require_session_rate_limit("index", fail_closed=True)),
     _ip_rate_limit: None = Depends(
@@ -517,9 +518,11 @@ async def create_document_index(
         config=payload.config,
         name=payload.name,
     )
-    if doc.profiler_thread_id is not None:
+    thread_id = doc.profiler_thread_id
+    if thread_id is not None:
         doc.profiler_thread_id = None
     await db.commit()
+    await _cleanup_checkpoint_thread_best_effort(request, thread_id)
     if should_process:
         indexing_service.start_background_indexing_for_index(index_id=index_row.id)
 
