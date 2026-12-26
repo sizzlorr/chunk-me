@@ -477,32 +477,24 @@ async def test_arena_benchmarks_endpoint_auth_and_response(
         test_app.dependency_overrides.clear()
 
 
-def test_build_leaderboard_sql_includes_rerank_cost_only_when_requested() -> None:
-    from chunk_me.services.arena.benchmarks import _build_leaderboard_sql
+def test_single_pass_benchmarks_sql_includes_rerank_cost_for_strategies_only() -> None:
+    from chunk_me.services.arena.benchmarks import _SINGLE_PASS_BENCHMARKS_SQL
 
-    model_sql = _build_leaderboard_sql(
-        label_a_expr="ar.model_a",
-        label_b_expr="ar.model_b",
-        include_rerank_cost=False,
-    )
-    assert "rerank_cost_usd" not in model_sql
-
-    strategy_sql = _build_leaderboard_sql(
-        label_a_expr="ar.retrieval_a->'telemetry'->>'strategy'",
-        label_b_expr="ar.retrieval_b->'telemetry'->>'strategy'",
-        include_rerank_cost=True,
-    )
-    assert "ar.retrieval_a->'telemetry'->>'rerank_cost_usd'" in strategy_sql
-    assert "ar.retrieval_b->'telemetry'->>'rerank_cost_usd'" in strategy_sql
+    assert "ar.retrieval_a->'telemetry'->>'rerank_cost_usd'" in _SINGLE_PASS_BENCHMARKS_SQL
+    assert "ar.retrieval_b->'telemetry'->>'rerank_cost_usd'" in _SINGLE_PASS_BENCHMARKS_SQL
+    assert "WHEN fr.mode = 'model_comparison' THEN fr.cost_a" in _SINGLE_PASS_BENCHMARKS_SQL
+    assert "ELSE fr.cost_a + fr.rerank_cost_a" in _SINGLE_PASS_BENCHMARKS_SQL
+    assert "WHEN fr.mode = 'model_comparison' THEN fr.cost_b" in _SINGLE_PASS_BENCHMARKS_SQL
+    assert "ELSE fr.cost_b + fr.rerank_cost_b" in _SINGLE_PASS_BENCHMARKS_SQL
+    assert "WITH base_runs AS MATERIALIZED" in _SINGLE_PASS_BENCHMARKS_SQL
+    assert "CROSS JOIN LATERAL" in _SINGLE_PASS_BENCHMARKS_SQL
 
 
-def test_build_leaderboard_sql_uses_mode_bind_parameter() -> None:
-    from chunk_me.services.arena.benchmarks import _build_leaderboard_sql
+def test_single_pass_benchmarks_sql_uses_bound_parameters() -> None:
+    from chunk_me.services.arena.benchmarks import _SINGLE_PASS_BENCHMARKS_SQL
 
-    sql = _build_leaderboard_sql(
-        label_a_expr="ar.model_a",
-        label_b_expr="ar.model_b",
-        include_rerank_cost=True,
-    )
-    assert sql.count("AND ar.mode = :mode") == 2
-    assert "'{mode}'" not in sql
+    assert ":document_id" in _SINGLE_PASS_BENCHMARKS_SQL
+    assert ":session_id" in _SINGLE_PASS_BENCHMARKS_SQL
+    assert ":instructions_filter" in _SINGLE_PASS_BENCHMARKS_SQL
+    assert "'{mode}'" not in _SINGLE_PASS_BENCHMARKS_SQL
+    assert "'{instructions_filter}'" not in _SINGLE_PASS_BENCHMARKS_SQL

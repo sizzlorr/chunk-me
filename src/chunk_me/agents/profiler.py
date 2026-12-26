@@ -239,6 +239,9 @@ class ProfilerAgent:
             metadata={"document_id": state["document_id"], "filename": state["filename"]},
         )
         try:
+            if state.get("features"):
+                trace.update(output=state["features"])
+                return {}
             features = self._analyzer.analyze(
                 raw_text=state["raw_text"],
                 filename=state["filename"],
@@ -401,16 +404,27 @@ class ProfilerAgent:
         if self._ensure_ready is not None:
             await self._ensure_ready()
         resolved_thread_id = thread_id or str(uuid4())
+        # Analyze before entering LangGraph so full raw_text is never persisted in checkpoints.
+        precomputed_features = self._analyzer.analyze(
+            raw_text=raw_text,
+            filename=filename,
+            content_type=content_type,
+            page_count=page_count,
+            header_footer_blocks_stripped=header_footer_blocks_stripped,
+            header_footer_samples=list(header_footer_samples or []),
+            figure_count=max(0, figure_count),
+            figure_samples=list(figure_samples or []),
+        )
         initial_state: ProfilerState = {
             "document_id": str(document_id),
             "filename": filename,
             "content_type": content_type,
             "page_count": page_count,
-            "raw_text": raw_text,
             "header_footer_blocks_stripped": header_footer_blocks_stripped,
             "header_footer_samples": list(header_footer_samples or []),
             "figure_count": max(0, figure_count),
             "figure_samples": list(figure_samples or []),
+            "features": precomputed_features.model_dump(mode="json"),
         }
         result = cast(
             dict[str, Any],

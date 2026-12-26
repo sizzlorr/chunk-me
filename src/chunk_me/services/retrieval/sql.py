@@ -25,18 +25,22 @@ def build_relaxed_or_query(query_text: str) -> str:
 
 
 _DENSE_ONLY_SQL = """
-WITH dense_candidates AS (
+WITH dense_top AS (
     SELECT
         id AS chunk_id,
-        (1.0 - (embedding <=> CAST(:query_vec AS vector))) AS dense_score,
-        ROW_NUMBER() OVER (
-            ORDER BY (embedding <=> CAST(:query_vec AS vector)) ASC, id ASC
-        ) AS dense_rank
+        (1.0 - (embedding <=> CAST(:query_vec AS vector))) AS dense_score
     FROM chunks
     WHERE index_id = :index_id
       AND embedding IS NOT NULL
-    ORDER BY (embedding <=> CAST(:query_vec AS vector)) ASC, id ASC
+    ORDER BY embedding <=> CAST(:query_vec AS vector)
     LIMIT :candidate_k
+),
+dense_candidates AS (
+    SELECT
+        chunk_id,
+        dense_score,
+        ROW_NUMBER() OVER (ORDER BY dense_score DESC, chunk_id ASC) AS dense_rank
+    FROM dense_top
 )
 SELECT
     c.id AS chunk_id,
@@ -57,66 +61,58 @@ ORDER BY d.dense_score DESC, c.chunk_index ASC
 """
 
 _SPARSE_ONLY_SQL = """
-WITH strict_sparse AS (
+WITH strict_query AS (
+    SELECT websearch_to_tsquery('english', :query_text) AS q
+),
+strict_top AS (
     SELECT
-        id AS chunk_id,
-        ts_rank_cd(
-            tsv,
-            websearch_to_tsquery('english', :query_text),
-            CAST(:ts_norm AS integer)
-        ) AS sparse_score,
-        ROW_NUMBER() OVER (
-            ORDER BY ts_rank_cd(
-                tsv,
-                websearch_to_tsquery('english', :query_text),
-                CAST(:ts_norm AS integer)
-            ) DESC, id ASC
-        ) AS sparse_rank
-    FROM chunks
-    WHERE index_id = :index_id
-      AND embedding IS NOT NULL
+        c.id AS chunk_id,
+        ts_rank_cd(c.tsv, sq.q, CAST(:ts_norm AS integer)) AS sparse_score
+    FROM chunks c
+    CROSS JOIN strict_query sq
+    WHERE c.index_id = :index_id
+      AND c.embedding IS NOT NULL
       AND NOT CAST(:always_or AS boolean)
-      AND tsv @@ websearch_to_tsquery('english', :query_text)
-    ORDER BY ts_rank_cd(
-        tsv,
-        websearch_to_tsquery('english', :query_text),
-        CAST(:ts_norm AS integer)
-    ) DESC, id ASC
+      AND c.tsv @@ sq.q
+    ORDER BY sparse_score DESC, c.id ASC
     LIMIT :candidate_k
 ),
-relaxed_sparse AS (
+strict_sparse AS (
     SELECT
-        id AS chunk_id,
-        ts_rank_cd(
-            tsv,
-            websearch_to_tsquery('english', :relaxed_query_text),
-            CAST(:ts_norm AS integer)
-        ) AS sparse_score,
-        ROW_NUMBER() OVER (
-            ORDER BY ts_rank_cd(
-                tsv,
-                websearch_to_tsquery('english', :relaxed_query_text),
-                CAST(:ts_norm AS integer)
-            ) DESC, id ASC
-        ) AS sparse_rank
-    FROM chunks
-    WHERE index_id = :index_id
-      AND embedding IS NOT NULL
+        chunk_id,
+        sparse_score,
+        ROW_NUMBER() OVER (ORDER BY sparse_score DESC, chunk_id ASC) AS sparse_rank
+    FROM strict_top
+),
+relaxed_query AS (
+    SELECT websearch_to_tsquery('english', :relaxed_query_text) AS q
+),
+relaxed_top AS (
+    SELECT
+        c.id AS chunk_id,
+        ts_rank_cd(c.tsv, rq.q, CAST(:ts_norm AS integer)) AS sparse_score
+    FROM chunks c
+    CROSS JOIN relaxed_query rq
+    WHERE c.index_id = :index_id
+      AND c.embedding IS NOT NULL
       AND (
           CAST(:always_or AS boolean)
           OR (
               CAST(:allow_or_fallback AS boolean)
-              AND NOT EXISTS (SELECT 1 FROM strict_sparse)
+              AND NOT EXISTS (SELECT 1 FROM strict_top)
           )
       )
       AND CAST(:relaxed_query_text AS text) <> ''
-      AND tsv @@ websearch_to_tsquery('english', :relaxed_query_text)
-    ORDER BY ts_rank_cd(
-        tsv,
-        websearch_to_tsquery('english', :relaxed_query_text),
-        CAST(:ts_norm AS integer)
-    ) DESC, id ASC
+      AND c.tsv @@ rq.q
+    ORDER BY sparse_score DESC, c.id ASC
     LIMIT :candidate_k
+),
+relaxed_sparse AS (
+    SELECT
+        chunk_id,
+        sparse_score,
+        ROW_NUMBER() OVER (ORDER BY sparse_score DESC, chunk_id ASC) AS sparse_rank
+    FROM relaxed_top
 ),
 sparse_candidates AS (
     SELECT chunk_id, sparse_score, sparse_rank FROM strict_sparse
@@ -142,79 +138,75 @@ ORDER BY s.sparse_score DESC, c.chunk_index ASC
 """
 
 _HYBRID_RRF_SQL = """
-WITH dense_candidates AS (
+WITH dense_top AS (
     SELECT
         id AS chunk_id,
-        (1.0 - (embedding <=> CAST(:query_vec AS vector))) AS dense_score,
-        ROW_NUMBER() OVER (
-            ORDER BY (embedding <=> CAST(:query_vec AS vector)) ASC, id ASC
-        ) AS dense_rank
+        (1.0 - (embedding <=> CAST(:query_vec AS vector))) AS dense_score
     FROM chunks
     WHERE index_id = :index_id
       AND embedding IS NOT NULL
-    ORDER BY (embedding <=> CAST(:query_vec AS vector)) ASC, id ASC
+    ORDER BY embedding <=> CAST(:query_vec AS vector)
+    LIMIT :candidate_k
+),
+dense_candidates AS (
+    SELECT
+        chunk_id,
+        dense_score,
+        ROW_NUMBER() OVER (ORDER BY dense_score DESC, chunk_id ASC) AS dense_rank
+    FROM dense_top
+),
+strict_query AS (
+    SELECT websearch_to_tsquery('english', :query_text) AS q
+),
+strict_top AS (
+    SELECT
+        c.id AS chunk_id,
+        ts_rank_cd(c.tsv, sq.q, CAST(:ts_norm AS integer)) AS sparse_score
+    FROM chunks c
+    CROSS JOIN strict_query sq
+    WHERE c.index_id = :index_id
+      AND c.embedding IS NOT NULL
+      AND NOT CAST(:always_or AS boolean)
+      AND c.tsv @@ sq.q
+    ORDER BY sparse_score DESC, c.id ASC
     LIMIT :candidate_k
 ),
 strict_sparse AS (
     SELECT
-        id AS chunk_id,
-        ts_rank_cd(
-            tsv,
-            websearch_to_tsquery('english', :query_text),
-            CAST(:ts_norm AS integer)
-        ) AS sparse_score,
-        ROW_NUMBER() OVER (
-            ORDER BY ts_rank_cd(
-                tsv,
-                websearch_to_tsquery('english', :query_text),
-                CAST(:ts_norm AS integer)
-            ) DESC, id ASC
-        ) AS sparse_rank
-    FROM chunks
-    WHERE index_id = :index_id
-      AND embedding IS NOT NULL
-      AND NOT CAST(:always_or AS boolean)
-      AND tsv @@ websearch_to_tsquery('english', :query_text)
-    ORDER BY ts_rank_cd(
-        tsv,
-        websearch_to_tsquery('english', :query_text),
-        CAST(:ts_norm AS integer)
-    ) DESC, id ASC
-    LIMIT :candidate_k
+        chunk_id,
+        sparse_score,
+        ROW_NUMBER() OVER (ORDER BY sparse_score DESC, chunk_id ASC) AS sparse_rank
+    FROM strict_top
 ),
-relaxed_sparse AS (
+relaxed_query AS (
+    SELECT websearch_to_tsquery('english', :relaxed_query_text) AS q
+),
+relaxed_top AS (
     SELECT
-        id AS chunk_id,
-        ts_rank_cd(
-            tsv,
-            websearch_to_tsquery('english', :relaxed_query_text),
-            CAST(:ts_norm AS integer)
-        ) AS sparse_score,
-        ROW_NUMBER() OVER (
-            ORDER BY ts_rank_cd(
-                tsv,
-                websearch_to_tsquery('english', :relaxed_query_text),
-                CAST(:ts_norm AS integer)
-            ) DESC, id ASC
-        ) AS sparse_rank
-    FROM chunks
-    WHERE index_id = :index_id
-      AND embedding IS NOT NULL
+        c.id AS chunk_id,
+        ts_rank_cd(c.tsv, rq.q, CAST(:ts_norm AS integer)) AS sparse_score
+    FROM chunks c
+    CROSS JOIN relaxed_query rq
+    WHERE c.index_id = :index_id
+      AND c.embedding IS NOT NULL
       AND (
           CAST(:always_or AS boolean)
           OR (
               CAST(:allow_or_fallback AS boolean)
-              AND NOT EXISTS (SELECT 1 FROM strict_sparse)
+              AND NOT EXISTS (SELECT 1 FROM strict_top)
           )
       )
       AND CAST(:relaxed_query_text AS text) <> ''
-      AND tsv @@ websearch_to_tsquery('english', :relaxed_query_text)
-    ORDER BY ts_rank_cd(
-        tsv,
-        websearch_to_tsquery('english', :relaxed_query_text),
-        CAST(:ts_norm AS integer)
-    ) DESC, id ASC
+      AND c.tsv @@ rq.q
+    ORDER BY sparse_score DESC, c.id ASC
     LIMIT :candidate_k
+),
+relaxed_sparse AS (
+    SELECT
+        chunk_id,
+        sparse_score,
+        ROW_NUMBER() OVER (ORDER BY sparse_score DESC, chunk_id ASC) AS sparse_rank
+    FROM relaxed_top
 ),
 sparse_candidates AS (
     SELECT chunk_id, sparse_score, sparse_rank FROM strict_sparse
