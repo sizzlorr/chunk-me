@@ -48,11 +48,11 @@ Significantly reduce test suite runtime (~69s -> ~30–36s total; ~13s -> ~5–6
 - `results` repository tests -> if real SQL behavior reveals any bug in `src/chunk_me/services/results/repository.py`, pause and report instead of silently patching production logic.
 
 ## 7. Acceptance Criteria
-- [ ] `src/chunk_me/api/v1/sse_demo.py` and `tests/unit/test_sse_demo.py` removed with zero broken references.
-- [ ] `tests/integration/conftest.py` provides shared session-scoped engine/Redis/checkpoint setup/cleanup and prod safety guard.
-- [ ] `test_agent_hooks.py` runs in-process (<0.5s) with CLI smoke coverage intact.
-- [ ] `deepeval` is lazy-imported in `test_rag_golden.py`.
-- [ ] Real sleeps removed (except halved Redis TTL window) and tautological hash tests fixed.
-- [ ] Redundant tests removed/merged and shared fixtures consolidated across `tests/`.
-- [ ] `test_results_api.py` tests real `results` repository logic instead of `_InMemoryReportStore`.
-- [ ] All quality gates pass: `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy .`, `uv run pytest`, `cd frontend && npm run build`.
+- [x] `src/chunk_me/api/v1/sse_demo.py` and `tests/unit/test_sse_demo.py` removed with zero broken references.
+- [x] `tests/integration/conftest.py` provides shared session-scoped engine/Redis/checkpoint setup/cleanup and prod safety guard.
+- [x] `test_agent_hooks.py` runs in-process (<0.5s) with CLI smoke coverage intact.
+- [x] `deepeval` is lazy-imported in `test_rag_golden.py`.
+- [x] Real sleeps removed (except halved Redis TTL window) and tautological hash tests fixed.
+- [x] Redundant tests removed/merged and shared fixtures consolidated across `tests/`.
+- [x] `test_results_api.py` tests real `results` repository logic instead of `_InMemoryReportStore`.
+- [x] All quality gates pass: `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy .`, `uv run pytest`, `cd frontend && npm run build`.
