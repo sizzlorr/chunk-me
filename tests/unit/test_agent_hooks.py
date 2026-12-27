@@ -430,8 +430,13 @@ def test_stop_ruff_check_emits_stop_lint_fail(
     assert events[0]["passed"] is False
 
 
-def test_post_edit_format_skips_on_error_or_non_python() -> None:
+def test_post_edit_format_skips_on_error_or_non_python(monkeypatch: pytest.MonkeyPatch) -> None:
     post_fmt = _load_hook_module("chunkme_post_edit_format", "post_edit_format.py")
+    calls: list[Any] = []
+    monkeypatch.setattr(
+        post_fmt.subprocess, "run", lambda *args, **kwargs: calls.append((args, kwargs))
+    )
+
     post_fmt._run_format(
         {
             "error": "exit status 1",
@@ -443,6 +448,7 @@ def test_post_edit_format_skips_on_error_or_non_python() -> None:
             "toolCall": {"name": "edit_file", "args": {"Path": "README.md"}},
         }
     )
+    assert calls == []
 
 
 @pytest.mark.parametrize(

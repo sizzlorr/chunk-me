@@ -15,12 +15,8 @@ from chunk_me.services.reranker import (
     LLMRerankerBudgetError,
     RerankCandidate,
 )
-from tests.conftest import FakeRedis
-from tests.unit.reranker_fixtures import (
-    FakeLLMProvider,
-    RecordingTrace,
-    SpyObservability,
-)
+from tests.conftest import FakeRedis, SpyObservability, SpyTrace
+from tests.unit.reranker_fixtures import FakeLLMProvider
 
 
 async def test_llm_reranker_orders_scores_dedups_and_appends_omitted_ids() -> None:
@@ -78,7 +74,7 @@ async def test_llm_reranker_budget_reserve_reconcile_and_langfuse_span(
 ) -> None:
     tracker = DailyBudgetTracker(cast(Redis, fake_redis), daily_cap_usd=1.0)
     provider = FakeLLMProvider(ranked_ids=["c2", "c1"], input_tokens=500, output_tokens=50)
-    trace = RecordingTrace()
+    trace = SpyTrace()
     reranker = LLMListwiseReranker(
         providers={"gemini": provider},
         model_id="gemini-3.5-flash-lite",

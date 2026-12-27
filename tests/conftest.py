@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chunk_me.core.config import Settings, get_settings
 from chunk_me.core.security import create_access_token
-from chunk_me.db.models import Document, DocumentIndex
+from chunk_me.observability import ObservabilityClient, SpanHandle, TraceHandle
 from chunk_me.schemas.chunking import ChunkingConfig, RecursiveConfig
 from chunk_me.schemas.profiler import DocumentFeatures, ProfilerRecommendation
 
@@ -233,7 +233,7 @@ class FakeAsyncEngine:
 
 
 class FakeScalarResult:
-    """Minimal SQLAlchemy Result wrapper exposing ``all()``, ``first()``, and ``scalar()``."""
+    """Minimal SQLAlchemy Result wrapper exposing ``all()``, ``first()``, and iteration."""
 
     def __init__(self, items: list[Any]) -> None:
         self._items = items
@@ -315,77 +315,6 @@ class FakeAsyncSession:
         return FakeScalarResult(self.next_scalars)
 
 
-def make_document(
-    *,
-    doc_id: UUID | None = None,
-    session_id: str | None = "sess-1",
-    is_demo: bool = False,
-    filename: str = "report.pdf",
-    content_type: str = "application/pdf",
-    raw_text: str = "Sample document body.",
-    cleaned_raw_text: str | None = None,
-    custom_instructions: str | None = None,
-    profiler_thread_id: str | None = None,
-    features: dict[str, Any] | None = None,
-    indexes: list[DocumentIndex] | None = None,
-) -> Document:
-    """Build a detached Document ORM object with sensible defaults for unit tests."""
-    doc = Document(
-        id=doc_id or uuid4(),
-        session_id=None if is_demo else session_id,
-        is_demo=is_demo,
-        filename=filename,
-        content_type=content_type,
-        byte_size=len(raw_text.encode("utf-8")),
-        sha256="a" * 64,
-        raw_text=raw_text,
-        cleaned_raw_text=cleaned_raw_text,
-        page_map=[{"page_number": 1, "start_char": 0, "end_char": len(raw_text)}],
-        cleaned_page_map=(
-            [{"page_number": 1, "start_char": 0, "end_char": len(cleaned_raw_text)}]
-            if cleaned_raw_text is not None
-            else None
-        ),
-        features=features or {"page_count": 1, "word_count": 3},
-        profiler_thread_id=profiler_thread_id,
-        custom_instructions=custom_instructions,
-        created_at=datetime.now(tz=UTC),
-    )
-    doc.has_cleaned_text_flag = cleaned_raw_text is not None
-    doc.indexes = list(indexes or [])
-    return doc
-
-
-def make_index(
-    doc: Document | UUID,
-    *,
-    index_id: UUID | None = None,
-    strategy: str = "recursive",
-    config: dict[str, Any] | None = None,
-    config_hash: str | None = None,
-    name: str | None = None,
-    status: Literal["pending", "running", "ready", "failed"] = "ready",
-    total_chunks: int = 10,
-    embedded_chunks: int | None = None,
-    error_message: str | None = None,
-) -> DocumentIndex:
-    """Build a detached DocumentIndex ORM object with sensible defaults for unit tests."""
-    document_id = doc.id if isinstance(doc, Document) else doc
-    return DocumentIndex(
-        id=index_id or uuid4(),
-        document_id=document_id,
-        config_hash=config_hash or (uuid4().hex * 2),
-        name=name,
-        strategy=strategy,
-        config=config or {"strategy": strategy, "chunk_size": 512, "chunk_overlap": 64},
-        status=status,
-        total_chunks=total_chunks,
-        embedded_chunks=total_chunks if embedded_chunks is None else embedded_chunks,
-        error_message=error_message,
-        created_at=datetime.now(tz=UTC),
-    )
-
-
 def make_document_features(**overrides: Any) -> DocumentFeatures:
     """Build a valid DocumentFeatures instance with sensible defaults for unit tests."""
     base: dict[str, Any] = {
@@ -410,17 +339,15 @@ def make_document_features(**overrides: Any) -> DocumentFeatures:
 
 
 class StubProfilerAgent:
-    """Shared offline ProfilerAgent stub for document upload/approve/dismiss API tests."""
+    """Shared offline ProfilerAgent stub matching the production ProfilerAgent contract."""
 
     def __init__(
         self,
-        db: FakeAsyncSession | None = None,
         *,
         pending_rec: ProfilerRecommendation | None = None,
         pending_features: DocumentFeatures | None = None,
         approved_index_id: UUID | None = None,
     ) -> None:
-        self._db = db
         self.pending_rec = pending_rec or ProfilerRecommendation(
             recommended_config=RecursiveConfig(chunk_size=512, chunk_overlap=64),
             reasoning="Stub recommendation.",
@@ -430,7 +357,6 @@ class StubProfilerAgent:
         self.approved_index_id = approved_index_id or uuid4()
         self.start_kwargs: list[dict[str, Any]] = []
         self.approved_calls: list[tuple[str, ChunkingConfig, str | None]] = []
-        self.dismissed_threads: list[str] = []
 
     async def start_profile(
         self,
@@ -440,7 +366,6 @@ class StubProfilerAgent:
         content_type: str,
         page_count: int,
         raw_text: str,
-        cleaned_raw_text: str | None = None,
         header_footer_blocks_stripped: int = 0,
         header_footer_samples: list[str] | None = None,
         figure_count: int = 0,
@@ -454,7 +379,6 @@ class StubProfilerAgent:
                 "content_type": content_type,
                 "page_count": page_count,
                 "raw_text": raw_text,
-                "cleaned_raw_text": cleaned_raw_text,
                 "header_footer_blocks_stripped": header_footer_blocks_stripped,
                 "header_footer_samples": header_footer_samples,
                 "figure_count": figure_count,
@@ -463,15 +387,11 @@ class StubProfilerAgent:
             }
         )
         tid = thread_id or f"thread-{document_id}"
-        if self._db is not None:
-            for obj in self._db.added:
-                if isinstance(obj, Document) and obj.id == document_id:
-                    obj.profiler_thread_id = tid
-                    obj.features = self.pending_features.model_dump(mode="json")
         return tid, self.pending_features, self.pending_rec
 
     async def get_pending_profile(
         self,
+        *,
         thread_id: str,
     ) -> tuple[DocumentFeatures, ProfilerRecommendation] | None:
         _ = thread_id
@@ -487,8 +407,211 @@ class StubProfilerAgent:
         self.approved_calls.append((thread_id, approved_config, name))
         return self.approved_index_id
 
-    async def dismiss_thread(self, thread_id: str) -> None:
-        self.dismissed_threads.append(thread_id)
+
+class SpySpan(SpanHandle):
+    """Unified observability span spy recording metadata, usage, cost, level, and timing."""
+
+    def __init__(
+        self,
+        *,
+        obs_type: str = "span",
+        name: str = "",
+        model: str | None = None,
+        input_data: Any = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(None)
+        self.obs_type = obs_type
+        self.name = name
+        self.start_model = model
+        self.model = model
+        self.input_data = input_data
+        self.metadata: dict[str, Any] = dict(metadata or {})
+        self.output: Any = None
+        self.level: str | None = None
+        self.status_message: str | None = None
+        self.completion_start_time: datetime | None = None
+        self.usage_details: dict[str, int] | None = None
+        self.cost_details: dict[str, float] | None = None
+        self.ended = False
+        self.updates: list[dict[str, Any]] = []
+
+    def update(
+        self,
+        *,
+        output: Any = None,
+        metadata: dict[str, Any] | None = None,
+        model: str | None = None,
+        completion_start_time: datetime | None = None,
+        usage_details: dict[str, int] | None = None,
+        cost_details: dict[str, float] | None = None,
+        level: Literal["DEBUG", "DEFAULT", "WARNING", "ERROR"] | None = None,
+        status_message: str | None = None,
+    ) -> None:
+        kwargs: dict[str, Any] = {}
+        if output is not None:
+            kwargs["output"] = output
+            self.output = output
+        if metadata is not None:
+            kwargs["metadata"] = metadata
+            self.metadata.update(metadata)
+        if model is not None:
+            kwargs["model"] = model
+            self.model = model
+        if completion_start_time is not None:
+            kwargs["completion_start_time"] = completion_start_time
+            self.completion_start_time = completion_start_time
+        if usage_details is not None:
+            kwargs["usage_details"] = usage_details
+            self.usage_details = usage_details
+        if cost_details is not None:
+            kwargs["cost_details"] = cost_details
+            self.cost_details = cost_details
+        if level is not None:
+            kwargs["level"] = level
+            self.level = level
+        if status_message is not None:
+            kwargs["status_message"] = status_message
+            self.status_message = status_message
+        self.updates.append(kwargs)
+
+    def end(self) -> None:
+        self.ended = True
+
+
+class SpyTrace(TraceHandle):
+    """Unified observability trace spy capturing spans, generations, tags, and scores."""
+
+    def __init__(
+        self,
+        *,
+        trace_id: str | None = None,
+        name: str = "",
+        session_id: str | None = None,
+        user_id: str | None = None,
+        input_data: Any = None,
+        metadata: dict[str, Any] | None = None,
+        tags: list[str] | None = None,
+    ) -> None:
+        super().__init__(None, None, trace_id=trace_id or f"trace-{uuid4().hex[:12]}")
+        self.name = name
+        self.session_id = session_id
+        self.user_id = user_id
+        self.input_data = input_data
+        self.output: Any = None
+        self.metadata: dict[str, Any] = dict(metadata or {})
+        self.tags: list[str] = list(tags or [])
+        self.level: str | None = None
+        self.status_message: str | None = None
+        self.spans: list[SpySpan] = []
+        self.generations: list[SpySpan] = []
+        self.scores: list[dict[str, Any]] = []
+        self.updates: list[dict[str, Any]] = []
+        self.ended = False
+
+    def update(
+        self,
+        *,
+        output: Any = None,
+        metadata: dict[str, Any] | None = None,
+        level: Literal["DEBUG", "DEFAULT", "WARNING", "ERROR"] | None = None,
+        status_message: str | None = None,
+    ) -> None:
+        kwargs: dict[str, Any] = {}
+        if output is not None:
+            kwargs["output"] = output
+            self.output = output
+        if metadata is not None:
+            kwargs["metadata"] = metadata
+            self.metadata.update(metadata)
+        if level is not None:
+            kwargs["level"] = level
+            self.level = level
+        if status_message is not None:
+            kwargs["status_message"] = status_message
+            self.status_message = status_message
+        self.updates.append(kwargs)
+
+    def start_span(
+        self,
+        name: str,
+        *,
+        input_data: Any = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> SpanHandle:
+        span = SpySpan(obs_type="span", name=name, input_data=input_data, metadata=metadata)
+        self.spans.append(span)
+        return span
+
+    def start_generation(
+        self,
+        name: str,
+        *,
+        model: str,
+        input_data: Any = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> SpanHandle:
+        gen = SpySpan(
+            obs_type="generation",
+            name=name,
+            model=model,
+            input_data=input_data,
+            metadata=metadata,
+        )
+        self.generations.append(gen)
+        return gen
+
+    def score(
+        self,
+        *,
+        name: str,
+        value: float | str,
+        data_type: Literal["NUMERIC", "CATEGORICAL"] = "NUMERIC",
+        comment: str | None = None,
+    ) -> None:
+        self.scores.append(
+            {"name": name, "value": value, "data_type": data_type, "comment": comment}
+        )
+
+    def end(self) -> None:
+        self.ended = True
+
+
+class SpyObservability(ObservabilityClient):
+    """Unified observability client spy recording all created traces."""
+
+    def __init__(self, *, enabled: bool = True) -> None:
+        super().__init__(None)
+        self._spy_enabled = enabled
+        self.traces: list[SpyTrace] = []
+
+    @property
+    def enabled(self) -> bool:
+        return self._spy_enabled
+
+    async def resolve_trace_url(self, trace_id: str | None) -> str | None:
+        return f"https://langfuse.test/traces/{trace_id}" if trace_id else None
+
+    def start_trace(
+        self,
+        *,
+        name: str,
+        session_id: str | None = None,
+        user_id: str | None = None,
+        tags: list[str] | None = None,
+        metadata: dict[str, Any] | None = None,
+        input_data: Any = None,
+    ) -> TraceHandle:
+        trace = SpyTrace(
+            name=name,
+            session_id=session_id,
+            user_id=user_id,
+            input_data=input_data,
+            metadata=metadata,
+            tags=tags,
+        )
+        self.traces.append(trace)
+        return trace
 
 
 def build_auth_headers(

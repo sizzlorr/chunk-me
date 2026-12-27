@@ -104,11 +104,12 @@ async def test_embedding_semaphore_bounds_concurrency() -> None:
         _ = task_type
         active += 1
         max_active = max(max_active, active)
-        if active == 2:
+        if not two_in_flight.is_set() and active == 2:
             two_in_flight.set()
             await release.wait()
-        else:
+        elif not two_in_flight.is_set():
             await asyncio.wait_for(two_in_flight.wait(), timeout=2.0)
+            await asyncio.sleep(0)
             release.set()
         active -= 1
         return [_make_vec(1.0) for _ in batch]
@@ -117,10 +118,10 @@ async def test_embedding_semaphore_bounds_concurrency() -> None:
         _make_settings(batch_size=2, concurrency=2),
         batch_embed_fn=slow_batch,
     )
-    texts = [f"item-{i}" for i in range(4)]
+    texts = [f"item-{i}" for i in range(6)]
     vectors = await service.embed_texts(texts)
 
-    assert len(vectors) == 4
+    assert len(vectors) == 6
     assert max_active == 2
 
 

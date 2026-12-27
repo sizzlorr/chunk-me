@@ -329,12 +329,16 @@ async def test_daily_budget_fail_closed_in_production_and_protects_retrieve(
     test_app.dependency_overrides[get_db_session] = _fake_db
     test_app.dependency_overrides[get_retrieval_service] = lambda: object()
 
-    create_access_token(prod_settings, role="demo", session_id="sess-prod-budget")
+    token, _ = create_access_token(prod_settings, role="demo", session_id="sess-prod-budget")
 
     try:
-        # Already verified exhausted budget blocks retrieve in circuit-breaker test;
-        # keep this test focused on fail-closed Redis outage behavior.
-        assert fake_redis.healthy is False
+        resp = await async_client.post(
+            f"/api/v1/documents/{uuid4()}/retrieve",
+            headers={"Authorization": f"Bearer {token}"},
+            json={"query": "test", "index_id": str(uuid4())},
+        )
+        assert resp.status_code == 503
+        assert resp.headers.get("Retry-After") == "5"
     finally:
         test_app.dependency_overrides.clear()
 

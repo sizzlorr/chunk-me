@@ -23,6 +23,7 @@ from chunk_me.schemas.chunking import (
 )
 from chunk_me.schemas.profiler import DocumentFeatures, ProfilerRecommendation
 from chunk_me.services.llm.base import LLMResult, MissingLLMApiKeyError
+from tests.conftest import SpyObservability
 
 
 class _StubLLMProvider:
@@ -268,43 +269,6 @@ def test_llm_output_forwards_parameters_and_caps_uncapped_semantic_on_code_pdf()
 async def test_profiler_agent_logs_actual_langfuse_model_usage_and_cost() -> None:
     """profiler_llm generation span records resolved model, total tokens, and USD cost."""
 
-    class _SpyGenSpan:
-        def __init__(self, *, name: str, model: str) -> None:
-            self.name = name
-            self.start_model = model
-            self.updates: list[dict[str, Any]] = []
-            self.ended = False
-
-        def update(self, **kwargs: Any) -> None:
-            self.updates.append(kwargs)
-
-        def end(self) -> None:
-            self.ended = True
-
-    class _SpyTrace:
-        def __init__(self) -> None:
-            self.generations: list[_SpyGenSpan] = []
-
-        def start_generation(self, name: str, *, model: str, **_kwargs: Any) -> _SpyGenSpan:
-            span = _SpyGenSpan(name=name, model=model)
-            self.generations.append(span)
-            return span
-
-        def update(self, **_kwargs: Any) -> None:
-            return None
-
-        def end(self) -> None:
-            return None
-
-    class _SpyObs:
-        def __init__(self) -> None:
-            self.traces: list[tuple[str, _SpyTrace]] = []
-
-        def start_trace(self, *, name: str, **_kwargs: Any) -> _SpyTrace:
-            tr = _SpyTrace()
-            self.traces.append((name, tr))
-            return tr
-
     class _CountingLLM(_StubLLMProvider):
         async def generate_structured[T: BaseModel](
             self,
@@ -330,13 +294,13 @@ async def test_profiler_agent_logs_actual_langfuse_model_usage_and_cost() -> Non
                 output_tokens=110,
             )
 
-    obs = _SpyObs()
+    obs = SpyObservability()
     agent = ProfilerAgent(
         session_factory=_fake_session_factory(),
         indexing_service=_StubIndexingService(),  # type: ignore[arg-type]
         llm_provider=_CountingLLM(),
         checkpointer=MemorySaver(),
-        observability=obs,  # type: ignore[arg-type]
+        observability=obs,
     )
     await agent.start_profile(
         document_id=uuid4(),
@@ -346,7 +310,7 @@ async def test_profiler_agent_logs_actual_langfuse_model_usage_and_cost() -> Non
         raw_text="# Manual\nClean technical specification text.\n\nDetails follow.",
     )
 
-    rec_trace = next(tr for name, tr in obs.traces if name == "profiler_recommend_config")
+    rec_trace = next(tr for tr in obs.traces if tr.name == "profiler_recommend_config")
     assert len(rec_trace.generations) == 1
     gen = rec_trace.generations[0]
     assert gen.name == "profiler_llm"

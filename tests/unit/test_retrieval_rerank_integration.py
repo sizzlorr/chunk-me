@@ -21,11 +21,10 @@ from chunk_me.services.retrieval import (
     HybridRetrievalService,
     ParentChunkData,
 )
-from tests.conftest import FakeRedis
+from tests.conftest import FakeRedis, SpyTrace
 from tests.unit.reranker_fixtures import (
     DummyEmbeddingProvider,
     FakeLLMProvider,
-    RecordingTrace,
     make_fused_candidate,
 )
 
@@ -113,7 +112,7 @@ async def test_retrieval_falls_back_to_rrf_on_llm_reranker_timeout_and_error(
     )
 
     tracker = DailyBudgetTracker(cast(Redis, fake_redis), daily_cap_usd=1.0)
-    trace = RecordingTrace()
+    trace = SpyTrace()
     if mode == "timeout":
         llm_reranker = LLMListwiseReranker(
             providers={
@@ -206,7 +205,7 @@ async def test_parent_child_llm_rerank_and_onnx_load_error_fallback() -> None:
         ),
     }
 
-    pc_trace = RecordingTrace()
+    pc_trace = SpyTrace()
     pc_llm = LLMListwiseReranker(
         providers={"gemini": FakeLLMProvider(ranked_ids=[str(c2.chunk_id), str(c1.chunk_id)])}
     )
@@ -303,7 +302,7 @@ async def test_llm_reranker_routes_openrouter_model_and_reports_cost_and_trace()
         llm_reranker=base_llm,
         factory=lambda name: FlashRankReranker(model_name=name, ranker=_FakeFlashRank()),
     )
-    trace = RecordingTrace()
+    trace = SpyTrace()
     service = _StubRetrievalService(
         [c1, c2],
         embedding_provider=DummyEmbeddingProvider(),

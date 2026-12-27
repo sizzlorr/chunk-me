@@ -156,6 +156,14 @@ async def test_seo_meta_injection_robots_and_sitemap(
         )
         assert "/data/results.json" not in detail_resp.text
 
+        xss_resp = await client.get(
+            "/results/%3Cscript%3Ealert(1)%3C%2Fscript%3E",
+            headers=headers,
+        )
+        assert xss_resp.status_code == 200
+        assert "<title>Benchmark Report — ChunkMe</title>" in xss_resp.text
+        assert "<script>alert(1)</script>" not in xss_resp.text
+
 
 async def test_gzip_compresses_static_assets_but_skips_sse(
     tmp_path: Path,

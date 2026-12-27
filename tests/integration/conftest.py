@@ -29,12 +29,13 @@ from chunk_me.db.models import Document
 from chunk_me.services.embeddings import EmbeddingTaskType
 from chunk_me.services.llm.base import LLMProviderError, VisionResult
 
+_REPO_ROOT = Path(__file__).resolve().parents[2]
 _DEFAULT_LOCAL_DB_URL = "postgresql+asyncpg://chunkme:chunkme@localhost:5432/chunkme"
 _DEFAULT_LOCAL_REDIS_URL = "redis://localhost:6379/0"
 
 
 def _read_dotenv_values() -> dict[str, str]:
-    dotenv_path = Path(".env")
+    dotenv_path = _REPO_ROOT / ".env"
     if not dotenv_path.is_file():
         return {}
     values: dict[str, str] = {}
@@ -61,14 +62,14 @@ def _guard_against_production(*, has_explicit_test_url: bool, target: str) -> No
 
 def resolve_integration_db_url() -> str:
     """Resolve Postgres asyncpg URL for integration tests with production safety guard."""
-    explicit_test = os.environ.get("TEST_DATABASE_URL")
+    explicit_test = (os.environ.get("TEST_DATABASE_URL") or "").strip()
     if explicit_test:
         return explicit_test
     _guard_against_production(has_explicit_test_url=False, target="Postgres")
-    env_url = os.environ.get("DATABASE_URL")
+    env_url = (os.environ.get("DATABASE_URL") or "").strip()
     if env_url:
         return env_url
-    raw = _read_dotenv_values().get("DATABASE_URL", "")
+    raw = _read_dotenv_values().get("DATABASE_URL", "").strip()
     if raw.startswith("postgresql+asyncpg://"):
         return raw
     return _DEFAULT_LOCAL_DB_URL
@@ -76,14 +77,14 @@ def resolve_integration_db_url() -> str:
 
 def resolve_integration_redis_url() -> str:
     """Resolve Redis URL for integration tests with production safety guard."""
-    explicit_test = os.environ.get("TEST_REDIS_URL")
+    explicit_test = (os.environ.get("TEST_REDIS_URL") or "").strip()
     if explicit_test:
         return explicit_test
     _guard_against_production(has_explicit_test_url=False, target="Redis")
-    env_url = os.environ.get("REDIS_URL")
+    env_url = (os.environ.get("REDIS_URL") or "").strip()
     if env_url:
         return env_url
-    raw = _read_dotenv_values().get("REDIS_URL", "")
+    raw = _read_dotenv_values().get("REDIS_URL", "").strip()
     if raw.startswith(("redis://", "rediss://")):
         return raw
     return _DEFAULT_LOCAL_REDIS_URL

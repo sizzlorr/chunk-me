@@ -18,6 +18,7 @@ from chunk_me.services.reranker import (
     RerankScore,
 )
 from chunk_me.services.retrieval import FusedCandidate, HybridRetrievalService
+from tests.unit.reranker_fixtures import DummyEmbeddingProvider
 
 
 class _SpyRanker:
@@ -193,20 +194,6 @@ def test_settings_validates_flashrank_max_loaded_models_and_llm_reranker_model()
 
 
 async def test_retrieval_resolution_failure_falls_back_to_rrf_without_substituting() -> None:
-    class _DummyEmbedder:
-        model_name = "dummy"
-        dimensions = 768
-
-        async def embed_texts(
-            self, texts: Any, *, task_type: str = "RETRIEVAL_DOCUMENT"
-        ) -> list[list[float]]:
-            _ = (texts, task_type)
-            return []
-
-        async def embed_query(self, query: str) -> list[float]:
-            _ = query
-            return [0.1] * 768
-
     class _StubService(HybridRetrievalService):
         async def _load_authorized_index(
             self,
@@ -271,7 +258,7 @@ async def test_retrieval_resolution_failure_falls_back_to_rrf_without_substituti
         factory=lambda name: FlashRankReranker(model_name=name, ranker=_SpyRanker(name)),
     )
     service = _StubService(
-        embedding_provider=_DummyEmbedder(),
+        embedding_provider=DummyEmbeddingProvider(),
         reranker=fallback_reranker,
         reranker_registry=registry_no_llm,
     )

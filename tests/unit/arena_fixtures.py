@@ -4,17 +4,30 @@ import asyncio
 import json
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
-from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID, uuid4
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from chunk_me.db.models import ArenaRun
-from chunk_me.observability import ObservabilityClient, SpanHandle, TraceHandle
 from chunk_me.schemas.retrieval import RetrievalTelemetry, RetrievedChunk, RetrieveResponse
 from chunk_me.services.llm.base import LLMStreamEvent
 from chunk_me.services.retrieval import IndexNotFoundError
+from tests.conftest import SpyObservability, SpySpan, SpyTrace
+
+__all__ = [
+    "FakeRetrievalService",
+    "FakeStreamingProvider",
+    "RecordingSession",
+    "SpyObservability",
+    "SpySpan",
+    "SpyTrace",
+    "make_arena_run",
+    "make_recording_session_factory",
+    "parse_sse_frames",
+    "sample_chunk",
+    "sample_retrieval_response",
+]
 
 
 def parse_sse_frames(raw_sse: str) -> list[tuple[str, dict[str, Any]]]:
@@ -209,211 +222,6 @@ class FakeStreamingProvider:
             output_tokens=self._output_tokens,
             finish_reason=self._finish_reason,
         )
-
-
-class SpySpan(SpanHandle):
-    """Unified observability span spy recording metadata, usage, cost, level, and timing."""
-
-    def __init__(
-        self,
-        *,
-        obs_type: str = "span",
-        name: str = "",
-        model: str | None = None,
-        input_data: Any = None,
-        metadata: dict[str, Any] | None = None,
-    ) -> None:
-        super().__init__(None)
-        self.obs_type = obs_type
-        self.name = name
-        self.model = model
-        self.input_data = input_data
-        self.metadata: dict[str, Any] = dict(metadata or {})
-        self.output: Any = None
-        self.level: str | None = None
-        self.status_message: str | None = None
-        self.completion_start_time: datetime | None = None
-        self.usage_details: dict[str, int] | None = None
-        self.cost_details: dict[str, float] | None = None
-        self.ended = False
-        self.updates: list[dict[str, Any]] = []
-
-    def update(
-        self,
-        *,
-        output: Any = None,
-        metadata: dict[str, Any] | None = None,
-        model: str | None = None,
-        completion_start_time: datetime | None = None,
-        usage_details: dict[str, int] | None = None,
-        cost_details: dict[str, float] | None = None,
-        level: Literal["DEBUG", "DEFAULT", "WARNING", "ERROR"] | None = None,
-        status_message: str | None = None,
-    ) -> None:
-        kwargs: dict[str, Any] = {}
-        if output is not None:
-            kwargs["output"] = output
-            self.output = output
-        if metadata is not None:
-            kwargs["metadata"] = metadata
-            self.metadata.update(metadata)
-        if model is not None:
-            kwargs["model"] = model
-            self.model = model
-        if completion_start_time is not None:
-            kwargs["completion_start_time"] = completion_start_time
-            self.completion_start_time = completion_start_time
-        if usage_details is not None:
-            kwargs["usage_details"] = usage_details
-            self.usage_details = usage_details
-        if cost_details is not None:
-            kwargs["cost_details"] = cost_details
-            self.cost_details = cost_details
-        if level is not None:
-            kwargs["level"] = level
-            self.level = level
-        if status_message is not None:
-            kwargs["status_message"] = status_message
-            self.status_message = status_message
-        self.updates.append(kwargs)
-
-    def end(self) -> None:
-        self.ended = True
-
-
-class SpyTrace(TraceHandle):
-    """Unified observability trace spy capturing spans, generations, tags, and scores."""
-
-    def __init__(
-        self,
-        *,
-        trace_id: str | None = None,
-        name: str = "",
-        session_id: str | None = None,
-        user_id: str | None = None,
-        input_data: Any = None,
-        metadata: dict[str, Any] | None = None,
-        tags: list[str] | None = None,
-    ) -> None:
-        super().__init__(None, None, trace_id=trace_id or f"trace-{uuid4().hex[:12]}")
-        self.name = name
-        self.session_id = session_id
-        self.user_id = user_id
-        self.input_data = input_data
-        self.output: Any = None
-        self.metadata: dict[str, Any] = dict(metadata or {})
-        self.tags: list[str] = list(tags or [])
-        self.level: str | None = None
-        self.status_message: str | None = None
-        self.spans: list[SpySpan] = []
-        self.generations: list[SpySpan] = []
-        self.scores: list[dict[str, Any]] = []
-        self.updates: list[dict[str, Any]] = []
-        self.ended = False
-
-    def update(
-        self,
-        *,
-        output: Any = None,
-        metadata: dict[str, Any] | None = None,
-        level: Literal["DEBUG", "DEFAULT", "WARNING", "ERROR"] | None = None,
-        status_message: str | None = None,
-    ) -> None:
-        kwargs: dict[str, Any] = {}
-        if output is not None:
-            kwargs["output"] = output
-            self.output = output
-        if metadata is not None:
-            kwargs["metadata"] = metadata
-            self.metadata.update(metadata)
-        if level is not None:
-            kwargs["level"] = level
-            self.level = level
-        if status_message is not None:
-            kwargs["status_message"] = status_message
-            self.status_message = status_message
-        self.updates.append(kwargs)
-
-    def start_span(
-        self,
-        name: str,
-        *,
-        input_data: Any = None,
-        metadata: dict[str, Any] | None = None,
-    ) -> SpanHandle:
-        span = SpySpan(obs_type="span", name=name, input_data=input_data, metadata=metadata)
-        self.spans.append(span)
-        return span
-
-    def start_generation(
-        self,
-        name: str,
-        *,
-        model: str,
-        input_data: Any = None,
-        metadata: dict[str, Any] | None = None,
-    ) -> SpanHandle:
-        gen = SpySpan(
-            obs_type="generation",
-            name=name,
-            model=model,
-            input_data=input_data,
-            metadata=metadata,
-        )
-        self.generations.append(gen)
-        return gen
-
-    def score(
-        self,
-        *,
-        name: str,
-        value: float | str,
-        data_type: Literal["NUMERIC", "CATEGORICAL"] = "NUMERIC",
-        comment: str | None = None,
-    ) -> None:
-        self.scores.append(
-            {"name": name, "value": value, "data_type": data_type, "comment": comment}
-        )
-
-    def end(self) -> None:
-        self.ended = True
-
-
-class SpyObservability(ObservabilityClient):
-    """Unified observability client spy recording all created traces."""
-
-    def __init__(self, *, enabled: bool = True) -> None:
-        super().__init__(None)
-        self._spy_enabled = enabled
-        self.traces: list[SpyTrace] = []
-
-    @property
-    def enabled(self) -> bool:
-        return self._spy_enabled
-
-    async def resolve_trace_url(self, trace_id: str | None) -> str | None:
-        return f"https://langfuse.test/traces/{trace_id}" if trace_id else None
-
-    def start_trace(
-        self,
-        *,
-        name: str,
-        session_id: str | None = None,
-        user_id: str | None = None,
-        tags: list[str] | None = None,
-        metadata: dict[str, Any] | None = None,
-        input_data: Any = None,
-    ) -> TraceHandle:
-        trace = SpyTrace(
-            name=name,
-            session_id=session_id,
-            user_id=user_id,
-            input_data=input_data,
-            metadata=metadata,
-            tags=tags,
-        )
-        self.traces.append(trace)
-        return trace
 
 
 def make_arena_run(

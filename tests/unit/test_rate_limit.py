@@ -189,7 +189,7 @@ async def test_secondary_ip_rate_limit_blocks_fresh_session_rotation_on_upload(
         yield fake_db
 
     test_app.dependency_overrides[get_db_session] = _override_db
-    test_app.dependency_overrides[get_profiler_agent] = lambda: StubProfilerAgent(fake_db)
+    test_app.dependency_overrides[get_profiler_agent] = lambda: StubProfilerAgent()
 
     try:
         async with make_client(app=test_app, client_addr=("203.0.113.88", 9001)) as (_, client):

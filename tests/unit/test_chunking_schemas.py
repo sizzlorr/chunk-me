@@ -1,7 +1,5 @@
 """Unit tests for ChunkingConfig discriminated union and canonical hashing."""
 
-import hashlib
-import json
 from typing import Any
 
 import pytest
@@ -16,12 +14,6 @@ from chunk_me.schemas.chunking import (
     SemanticConfig,
     compute_config_hash,
 )
-
-
-def _legacy_sha256(payload: dict[str, Any]) -> str:
-    return hashlib.sha256(
-        json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    ).hexdigest()
 
 
 @pytest.mark.parametrize(
@@ -72,59 +64,42 @@ def test_markdown_normalization_and_header_deduplication() -> None:
 
 
 @pytest.mark.parametrize(
-    ("config", "legacy_payload"),
+    ("config", "expected_sha256"),
     [
+        # Pre-M14 canonical fields: strategy, chunk_size, chunk_overlap, separators,
+        # contextual_prefix=False.
         (
             RecursiveConfig(chunk_size=512, chunk_overlap=64),
-            {
-                "strategy": "recursive",
-                "chunk_size": 512,
-                "chunk_overlap": 64,
-                "separators": ["\n\n", "\n", ". ", " ", ""],
-                "contextual_prefix": False,
-            },
+            "0faae49a9f9fa84fbce6745fa7182ec6b26d705269fc3bb5c455f133cb9eabe5",
         ),
+        # Pre-M14 canonical fields: strategy, parent_chunk_size, parent_overlap,
+        # child_chunk_size, child_overlap, contextual_prefix=False.
         (
             ParentChildConfig(),
-            {
-                "strategy": "parent_child",
-                "parent_chunk_size": 1200,
-                "parent_overlap": 0,
-                "child_chunk_size": 256,
-                "child_overlap": 32,
-                "contextual_prefix": False,
-            },
+            "65b77ba5d5e349dfc1dd71849e21553333c0fa74880bc211c32f153346e2cdd1",
         ),
+        # Pre-M14 canonical fields: strategy, headers_to_split_on, max_chunk_size,
+        # strip_headers, contextual_prefix=False.
         (
             MarkdownConfig(),
-            {
-                "strategy": "markdown",
-                "headers_to_split_on": ["#", "##", "###"],
-                "max_chunk_size": 800,
-                "strip_headers": False,
-                "contextual_prefix": False,
-            },
+            "32702510d0b20d6a8a30b3a4d9cf2d8266fd9490181d13fa4b366790907b0a07",
         ),
+        # Pre-M14 canonical fields: strategy, breakpoint_threshold, min_chunk_size,
+        # max_chunk_size=None, contextual_prefix=False.
         (
             SemanticConfig(),
-            {
-                "strategy": "semantic",
-                "breakpoint_threshold": 0.75,
-                "min_chunk_size": 128,
-                "max_chunk_size": None,
-                "contextual_prefix": False,
-            },
+            "1a1e98f4d4b2b68062cd0e3b4087c0d0402a5d278240d11edbccde13c0194be8",
         ),
     ],
 )
 def test_default_configs_match_legacy_canonical_sha256_digests(
     config: ChunkingConfig,
-    legacy_payload: dict[str, Any],
+    expected_sha256: str,
 ) -> None:
     """Default opt-in M14/M15/provider fields must preserve exact pre-M14 canonical hashes."""
     digest = compute_config_hash(config)
     assert len(digest) == 64
-    assert digest == _legacy_sha256(legacy_payload)
+    assert digest == expected_sha256
 
 
 def test_compute_config_hash_is_order_independent() -> None:

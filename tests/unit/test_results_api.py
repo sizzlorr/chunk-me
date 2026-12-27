@@ -1,4 +1,4 @@
-"""Unit tests for benchmark report schemas, failure taxonomy, permissions, and SEO."""
+"""Unit tests for benchmark report schemas, failure taxonomy, permissions, and CRUD."""
 
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
@@ -37,6 +37,7 @@ from chunk_me.services.results import (
     slugify_title,
     update_report,
 )
+from tests.conftest import FakeScalarResult
 
 
 def _make_chunk(
@@ -422,11 +423,9 @@ class _FakeResultsSession:
             slug = params.get("slug_1")
             return next((r for r in self.reports.values() if r.slug == slug), None)
 
-        return None
+        raise NotImplementedError(f"Unhandled scalar SQL in _FakeResultsSession: {sql}")
 
     async def scalars(self, stmt: Any) -> Any:
-        from tests.conftest import FakeScalarResult
-
         compiled = stmt.compile()
         sql = str(compiled)
         params = compiled.params
@@ -444,13 +443,21 @@ class _FakeResultsSession:
             ]
             return FakeScalarResult(matched)
 
+        if "FROM benchmark_reports" not in sql:
+            raise NotImplementedError(f"Unhandled scalars SQL in _FakeResultsSession: {sql}")
+
         rows = list(self.reports.values())
         if "benchmark_reports.session_id =" in sql:
+            assert " OR " in sql, f"Expected OR visibility filter in SQL, got: {sql}"
             sess_id = params.get("session_id_1")
             rows = [r for r in rows if r.is_public or r.session_id == sess_id]
         elif "benchmark_reports.is_public IS true" in sql:
             rows = [r for r in rows if r.is_public]
         rows.sort(key=lambda r: (r.created_at, str(r.id)), reverse=True)
+        limit_clause = getattr(stmt, "_limit_clause", None)
+        limit_value = getattr(limit_clause, "value", None)
+        if isinstance(limit_value, int):
+            rows = rows[:limit_value]
         return FakeScalarResult(rows)
 
 
@@ -542,6 +549,14 @@ async def test_results_api_permissions_visibility_and_crud(
         anon_list = await client.get("/api/v1/results")
         assert anon_list.status_code == 200
         assert [r["slug"] for r in anon_list.json()] == ["public-bench-2026"]
+
+        owner_list = await client.get("/api/v1/results", headers=demo_headers_a)
+        assert owner_list.status_code == 200
+        assert {r["slug"] for r in owner_list.json()} == {"public-bench-2026", priv_slug}
+
+        admin_list = await client.get("/api/v1/results", headers=admin_headers)
+        assert admin_list.status_code == 200
+        assert {r["slug"] for r in admin_list.json()} == {"public-bench-2026", priv_slug}
 
         anon_get_pub = await client.get("/api/v1/results/public-bench-2026")
         assert anon_get_pub.status_code == 200
