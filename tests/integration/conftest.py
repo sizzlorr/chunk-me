@@ -95,6 +95,13 @@ def to_psycopg_url(asyncpg_url: str) -> str:
     return make_url(asyncpg_url).set(drivername="postgresql").render_as_string(hide_password=False)
 
 
+def _redact_url_password(url: str) -> str:
+    try:
+        return make_url(url).render_as_string(hide_password=True)
+    except Exception:
+        return "<redacted-url>"
+
+
 class Deterministic768Provider:
     """Offline 768-dim embedding provider shared across DB integration tests."""
 
@@ -287,9 +294,10 @@ async def pg_engine() -> AsyncIterator[AsyncEngine]:
             await conn.execute(text("SELECT 1"))
     except Exception as exc:
         await engine.dispose()
+        redacted_url = _redact_url_password(clean_url)
         if os.environ.get("CI") == "true":
-            pytest.fail(f"Live Postgres required in CI ({clean_url}): {exc}")
-        pytest.skip(f"Live Postgres unavailable ({clean_url}): {exc}")
+            pytest.fail(f"Live Postgres required in CI ({redacted_url}): {exc}")
+        pytest.skip(f"Live Postgres unavailable ({redacted_url}): {exc}")
 
     try:
         yield engine
@@ -350,9 +358,10 @@ async def live_redis() -> AsyncIterator[Redis]:
         await client.ping()
     except Exception as exc:
         await client.aclose()
+        redacted_url = _redact_url_password(redis_url)
         if os.environ.get("CI") == "true":
-            pytest.fail(f"Live Redis required in CI ({redis_url}): {exc}")
-        pytest.skip(f"Live Redis unavailable at {redis_url}: {exc}")
+            pytest.fail(f"Live Redis required in CI ({redacted_url}): {exc}")
+        pytest.skip(f"Live Redis unavailable at {redacted_url}: {exc}")
 
     try:
         yield client

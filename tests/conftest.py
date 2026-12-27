@@ -589,8 +589,13 @@ class SpyObservability(ObservabilityClient):
     def enabled(self) -> bool:
         return self._spy_enabled
 
+    def get_trace_url(self, trace_id: str | None) -> str | None:
+        return (
+            f"https://langfuse.test/traces/{trace_id}" if (self._spy_enabled and trace_id) else None
+        )
+
     async def resolve_trace_url(self, trace_id: str | None) -> str | None:
-        return f"https://langfuse.test/traces/{trace_id}" if trace_id else None
+        return self.get_trace_url(trace_id)
 
     def start_trace(
         self,

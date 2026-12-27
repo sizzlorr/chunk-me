@@ -121,7 +121,6 @@ async def test_retrieval_falls_back_to_rrf_on_llm_reranker_timeout_and_error(
             budget_tracker=tracker,
             timeout_seconds=0.1,
         )
-        llm_reranker._timeout_seconds = 0.02
     else:
         llm_reranker = LLMListwiseReranker(
             providers={"gemini": FakeLLMProvider(error=LLMProviderError("provider 503"))},

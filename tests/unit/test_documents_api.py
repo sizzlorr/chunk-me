@@ -23,6 +23,7 @@ from chunk_me.schemas.chunking import ChunkingConfig, RecursiveConfig, compute_c
 from chunk_me.schemas.profiler import DocumentFeatures, ProfilerRecommendation
 from chunk_me.services.analyzer import DocumentStructureAnalyzer
 from chunk_me.services.query_generator import QueryGenerationError
+from tests.conftest import FakeScalarResult
 
 
 class _FakeAsyncSession:
@@ -78,8 +79,8 @@ class _FakeAsyncSession:
             return self.next_scalar_queue.pop(0)
         return None
 
-    async def scalars(self, _stmt: Any) -> list[Any]:
-        return list(self.next_scalars_list)
+    async def scalars(self, _stmt: Any) -> FakeScalarResult:
+        return FakeScalarResult(list(self.next_scalars_list))
 
 
 class _StubProfilerAgent:
@@ -99,6 +100,7 @@ class _StubProfilerAgent:
         header_footer_samples: list[str] | None = None,
         figure_count: int = 0,
         figure_samples: list[str] | None = None,
+        thread_id: str | None = None,
     ) -> tuple[str, DocumentFeatures, ProfilerRecommendation]:
         _ = document_id
         features = self.analyzer.analyze(
@@ -112,7 +114,7 @@ class _StubProfilerAgent:
             figure_samples=figure_samples,
         )
         rec = self.analyzer.recommend_heuristic(features)
-        return "thread-hitl-1", features, rec
+        return thread_id or "thread-hitl-1", features, rec
 
     async def get_pending_profile(
         self,
@@ -303,8 +305,11 @@ async def test_demo_document_is_immutable_and_index_status_is_session_scoped(
     test_app: FastAPI,
     async_client: AsyncClient,
     test_settings: Settings,
+    fake_redis: Any,
 ) -> None:
     """Demo documents return 403 on delete/approve/add-index; missing indexes return 404."""
+    from chunk_me.services.projection import build_projection_cache_key
+
     fake_db = _FakeAsyncSession()
     demo_doc = _make_doc(session_id=None, is_demo=True)
     user_doc = _make_doc(session_id="sess-owner", is_demo=False)
@@ -319,6 +324,7 @@ async def test_demo_document_is_immutable_and_index_status_is_session_scoped(
         embedded_chunks=4,
         created_at=datetime.now(tz=UTC),
     )
+    user_doc.indexes = [idx]
 
     async def _override_db() -> AsyncIterator[AsyncSession]:
         yield fake_db  # type: ignore[misc]
@@ -358,6 +364,18 @@ async def test_demo_document_is_immutable_and_index_status_is_session_scoped(
         fake_db.next_scalar_queue.append(None)
         poll_404 = await async_client.get(f"/api/v1/indexes/{idx.id}", headers=headers)
         assert poll_404.status_code == 404
+
+        # Happy-path user document delete evicts projection cache for child indexes
+        cache_key = build_projection_cache_key(idx.id)
+        fake_redis.kv[cache_key] = '{"cached": true}'
+        fake_db.next_scalar_queue.append(user_doc)
+        del_user = await async_client.delete(
+            f"/api/v1/documents/{user_doc.id}",
+            headers=headers,
+        )
+        assert del_user.status_code == 204
+        assert user_doc in fake_db.deleted
+        assert cache_key not in fake_redis.kv
     finally:
         test_app.dependency_overrides.clear()
 
