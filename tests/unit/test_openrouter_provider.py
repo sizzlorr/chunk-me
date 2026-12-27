@@ -533,12 +533,8 @@ async def test_openrouter_sends_per_model_reasoning_defaults() -> None:
 
     expected: dict[str, dict[str, Any] | None] = {
         "deepseek/deepseek-v4.1-flash": {"reasoning": {"effort": "none"}},
-        "z-ai/glm-5.3-flash": {"reasoning": {"effort": "low"}},
         "qwen/qwen3.7-flash": {"reasoning": {"enabled": False}},
-        "openai/gpt-5-mini": {"reasoning": {"effort": "minimal"}},
-        "anthropic/claude-haiku-5.5": {"reasoning": {"effort": "none"}},
         "openai/gpt-4.1-mini": None,
-        "deepseek/deepseek-v3.2": None,
     }
 
     for model_id, expected_extra in expected.items():

@@ -1,4 +1,4 @@
-# IMPLEMENTATION PLAN: ChunkMe — Master Index & Architecture (Milestones 1–23)
+# IMPLEMENTATION PLAN: ChunkMe — Master Index & Architecture (Milestones 1–25)
 
 This document is the master index and cross-cutting architecture reference for **ChunkMe**, aligned with [SPEC.md](SPEC.md) and [AGENTS.md](../AGENTS.md). Detailed per-milestone blueprints live under [docs/plan/](plan/).
 
@@ -65,7 +65,7 @@ chunk_me/
 ```
 
 ### 0.2 Core PostgreSQL Schema Summary
-Introduced cleanly via Alembic across 9 migrations (`0001` initial schema, `0002` ablation configs, `0003` M14 cleaned text, `0004` M18 benchmark reports, `0005` custom index names & config presets, `0006` arena batch metadata, `0007` M15 document figures, `0008` M9 custom instructions, and `0009` M24 DB optimization indexes & `documents.has_cleaned_text` generated flag; Milestones 8, 10, 11, 12, 13, 16, 19, 20, 21, 22, and 23 require zero new database tables):
+Introduced cleanly via Alembic across 9 migrations (`0001` initial schema, `0002` ablation configs, `0003` M14 cleaned text, `0004` M18 benchmark reports, `0005` custom index names & config presets, `0006` arena batch metadata, `0007` M15 document figures, `0008` M9 custom instructions, and `0009` M24 DB optimization indexes & `documents.has_cleaned_text` generated flag; Milestones 8, 10, 11, 12, 13, 16, 19, 20, 21, 22, 23, and 25 require zero new database tables):
 
 | Table | Purpose | Key Columns & Indexes |
 | :--- | :--- | :--- |
@@ -130,6 +130,7 @@ Introduced cleanly via Alembic across 9 migrations (`0001` initial schema, `0002
 | **Milestone 22** | Done | Hybrid Agent Governance Rebuild (Hardened Hooks, Overseer Review) & Empirical Process Metrics | [milestone-22-agent-governance-metrics.md](plan/milestone-22-agent-governance-metrics.md) |
 | **Milestone 23** | Done | NotebookLM / Gemini-Inspired Compact UI Redesign (Charcoal Dark Single Theme, Floating Panes & Open Arena Canvas, Popup-Button Sidepanels, Architectural Isometric Logo & Full-App Visual Calm) | [milestone-23-notebooklm-ui-redesign.md](plan/milestone-23-notebooklm-ui-redesign.md) |
 | **Milestone 24** | Done | PostgreSQL Query, Index & Storage Optimization (HNSW `iterative_scan`, Single-Pass Benchmarks SQL, TOAST Deferral, Alembic `0009` Index Hygiene & Checkpoint Cleanup) | [milestone-24-db-performance-optimization.md](plan/milestone-24-db-performance-optimization.md) |
+| **Milestone 25** | Done | Test Suite Optimization (Shared Integration Engine, In-Process Hooks, Dedup/Parametrize, Real Results Repo Coverage) & Dead `sse_demo` Removal | [milestone-25-test-suite-optimization.md](plan/milestone-25-test-suite-optimization.md) |
 
 ---
 

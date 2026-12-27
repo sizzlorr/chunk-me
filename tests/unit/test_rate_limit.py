@@ -1,62 +1,61 @@
 """Unit tests for the Redis sliding-window rate limiter."""
 
-from typing import cast
+from collections.abc import Callable
+from typing import Any
 from uuid import uuid4
 
 import pytest
-from httpx import ASGITransport, AsyncClient
-from redis.asyncio import Redis
+from fastapi import Depends, FastAPI
+from httpx import AsyncClient
 from starlette.requests import Request
 
-from chunk_me.core.config import Settings
-from chunk_me.core.rate_limit import InMemorySlidingWindowRateLimiter, _client_ip_from_request
-from chunk_me.core.security import create_access_token
-from chunk_me.main import create_app
-from tests.conftest import FakeAsyncEngine, FakeRedis
+from chunk_me.core.rate_limit import (
+    InMemorySlidingWindowRateLimiter,
+    _client_ip_from_request,
+    require_session_rate_limit,
+)
+from tests.conftest import FakeAsyncSession, FakeRedis
+
+
+def _mount_test_rl_route(app: FastAPI) -> None:
+    @app.get(
+        "/api/v1/_test/rl",
+        dependencies=[Depends(require_session_rate_limit("test_rl"))],
+    )
+    async def _test_rl() -> dict[str, bool]:
+        return {"ok": True}
 
 
 async def test_session_rate_limit_enforces_429_and_recovers_after_window(
     monkeypatch: pytest.MonkeyPatch,
-    test_settings: Settings,
-    fake_redis: FakeRedis,
-    fake_db_engine: FakeAsyncEngine,
+    make_client: Callable[..., Any],
+    auth_headers: Callable[..., dict[str, str]],
 ) -> None:
-    strict_settings = test_settings.model_copy(
-        update={
-            "rate_limit_requests_per_minute": 2,
-            "rate_limit_window_seconds": 60,
-        }
-    )
-    app = create_app(strict_settings)
-    app.state.redis_client = fake_redis
-    app.state.db_engine = fake_db_engine
-
     current_time = 1_700_000_000.0
     monkeypatch.setattr("chunk_me.core.rate_limit.time.time", lambda: current_time)
+    headers = auth_headers(role="demo", session_id="rl-test-session")
 
-    token, _ = create_access_token(strict_settings, role="demo", session_id="rl-test-session")
-    headers = {"Authorization": f"Bearer {token}"}
+    async with make_client(
+        settings_overrides={"rate_limit_requests_per_minute": 2, "rate_limit_window_seconds": 60}
+    ) as (app, client):
+        _mount_test_rl_route(app)
 
-    async with AsyncClient(
-        transport=ASGITransport(app=app),
-        base_url="http://testserver",
-    ) as client:
-        first = await client.get("/api/v1/sse/demo?chunks=1&delay_ms=0", headers=headers)
+        first = await client.get("/api/v1/_test/rl", headers=headers)
         assert first.status_code == 200
         assert first.headers["X-RateLimit-Limit"] == "2"
         assert first.headers["X-RateLimit-Remaining"] == "1"
 
-        second = await client.get("/api/v1/sse/demo?chunks=1&delay_ms=0", headers=headers)
+        second = await client.get("/api/v1/_test/rl", headers=headers)
         assert second.status_code == 200
         assert second.headers["X-RateLimit-Remaining"] == "0"
 
-        blocked = await client.get("/api/v1/sse/demo?chunks=1&delay_ms=0", headers=headers)
+        blocked = await client.get("/api/v1/_test/rl", headers=headers)
         assert blocked.status_code == 429
         assert int(blocked.headers["Retry-After"]) >= 1
 
         # Advance fake clock past the 60s sliding window -> quota resets.
         current_time += 61.0
-        recovered = await client.get("/api/v1/sse/demo?chunks=1&delay_ms=0", headers=headers)
+        recovered = await client.get("/api/v1/_test/rl", headers=headers)
         assert recovered.status_code == 200
 
 
@@ -93,17 +92,11 @@ def test_client_ip_from_request_validates_trusted_proxy_cidrs() -> None:
 
 
 async def test_ip_rate_limit_ignores_spoofed_xff_from_untrusted_peer(
-    test_settings: Settings,
-    fake_redis: FakeRedis,
-    fake_db_engine: FakeAsyncEngine,
+    test_app: FastAPI,
+    make_client: Callable[..., Any],
 ) -> None:
-    app = create_app(test_settings)
-    app.state.redis_client = cast(Redis, fake_redis)
-    app.state.db_engine = fake_db_engine
-
     # Route /api/v1/auth/login enforces limit=6 per 60s per client IP.
-    transport = ASGITransport(app=app, client=("203.0.113.50", 4321))
-    async with AsyncClient(transport=transport, base_url="http://testserver") as client:
+    async with make_client(app=test_app, client_addr=("203.0.113.50", 4321)) as (_, client):
         for idx in range(6):
             resp = await client.post(
                 "/api/v1/auth/login",
@@ -122,45 +115,34 @@ async def test_ip_rate_limit_ignores_spoofed_xff_from_untrusted_peer(
 
 async def test_rate_limit_redis_outage_degrades_lightweight_and_fails_closed_on_expensive(
     monkeypatch: pytest.MonkeyPatch,
-    test_settings: Settings,
+    make_client: Callable[..., Any],
+    auth_headers: Callable[..., dict[str, str]],
     fake_redis: FakeRedis,
-    fake_db_engine: FakeAsyncEngine,
 ) -> None:
-    strict_settings = test_settings.model_copy(
-        update={
-            "rate_limit_requests_per_minute": 2,
-            "rate_limit_window_seconds": 60,
-        }
-    )
-    app = create_app(strict_settings)
-    app.state.redis_client = cast(Redis, fake_redis)
-    app.state.db_engine = fake_db_engine
     fake_redis.healthy = False
-
     current_time = 1_700_000_000.0
     monkeypatch.setattr("chunk_me.core.rate_limit.time.time", lambda: current_time)
+    headers = auth_headers(role="demo", session_id="rl-degraded")
 
-    token, _ = create_access_token(strict_settings, role="demo", session_id="rl-degraded")
-    headers = {"Authorization": f"Bearer {token}"}
+    async with make_client(
+        settings_overrides={"rate_limit_requests_per_minute": 2, "rate_limit_window_seconds": 60}
+    ) as (app, client):
+        _mount_test_rl_route(app)
 
-    async with AsyncClient(
-        transport=ASGITransport(app=app),
-        base_url="http://testserver",
-    ) as client:
-        first = await client.get("/api/v1/sse/demo?chunks=1&delay_ms=0", headers=headers)
+        first = await client.get("/api/v1/_test/rl", headers=headers)
         assert first.status_code == 200
         assert first.headers["X-RateLimit-Degraded"] == "memory"
         assert first.headers["X-RateLimit-Remaining"] == "1"
 
-        second = await client.get("/api/v1/sse/demo?chunks=1&delay_ms=0", headers=headers)
+        second = await client.get("/api/v1/_test/rl", headers=headers)
         assert second.status_code == 200
         assert second.headers["X-RateLimit-Remaining"] == "0"
 
-        blocked = await client.get("/api/v1/sse/demo?chunks=1&delay_ms=0", headers=headers)
+        blocked = await client.get("/api/v1/_test/rl", headers=headers)
         assert blocked.status_code == 429
         assert blocked.headers["X-RateLimit-Degraded"] == "memory"
 
-        # Expensive LLM/embedding route fails closed with 503 when Redis is down.
+        # Expensive LLM/embedding route and /auth/login fail closed with 503 when Redis is down.
         arena_resp = await client.post(
             "/api/v1/arena/stream",
             headers=headers,
@@ -176,6 +158,13 @@ async def test_rate_limit_redis_outage_degrades_lightweight_and_fails_closed_on_
         assert arena_resp.status_code == 503
         assert arena_resp.headers["Retry-After"] == "5"
 
+        login_resp = await client.post(
+            "/api/v1/auth/login",
+            json={"passcode": "test-demo-passcode"},
+        )
+        assert login_resp.status_code == 503
+        assert login_resp.headers["Retry-After"] == "5"
+
 
 def test_in_memory_rate_limiter_evicts_oldest_key_at_max_keys() -> None:
     limiter = InMemorySlidingWindowRateLimiter(max_keys=2)
@@ -185,76 +174,39 @@ def test_in_memory_rate_limiter_evicts_oldest_key_at_max_keys() -> None:
     assert list(limiter._windows.keys()) == ["k2", "k3"]
 
 
-async def test_auth_login_fails_closed_on_redis_outage(
-    test_settings: Settings,
-    fake_redis: FakeRedis,
-    fake_db_engine: FakeAsyncEngine,
-) -> None:
-    app = create_app(test_settings)
-    app.state.redis_client = cast(Redis, fake_redis)
-    app.state.db_engine = fake_db_engine
-    fake_redis.healthy = False
-
-    async with AsyncClient(
-        transport=ASGITransport(app=app),
-        base_url="http://testserver",
-    ) as client:
-        resp = await client.post(
-            "/api/v1/auth/login",
-            json={"passcode": "test-demo-passcode"},
-        )
-        assert resp.status_code == 503
-        assert resp.headers["Retry-After"] == "5"
-
-
 async def test_secondary_ip_rate_limit_blocks_fresh_session_rotation_on_upload(
-    test_settings: Settings,
-    fake_redis: FakeRedis,
-    fake_db_engine: FakeAsyncEngine,
+    test_app: FastAPI,
+    make_client: Callable[..., Any],
+    auth_headers: Callable[..., dict[str, str]],
 ) -> None:
-    app = create_app(test_settings)
-    app.state.redis_client = cast(Redis, fake_redis)
-    app.state.db_engine = fake_db_engine
-
     from chunk_me.api.v1.documents import get_profiler_agent
     from chunk_me.core.database import get_db_session
-    from tests.unit.test_documents_api import _FakeAsyncSession, _StubProfilerAgent
+    from tests.conftest import StubProfilerAgent
 
-    fake_db = _FakeAsyncSession()
-    profiler = _StubProfilerAgent(fake_db)
+    fake_db = FakeAsyncSession()
 
-    async def _override_db() -> object:
+    async def _override_db() -> Any:
         yield fake_db
 
-    app.dependency_overrides[get_db_session] = _override_db
-    app.dependency_overrides[get_profiler_agent] = lambda: profiler
+    test_app.dependency_overrides[get_db_session] = _override_db
+    test_app.dependency_overrides[get_profiler_agent] = lambda: StubProfilerAgent(fake_db)
 
-    transport = ASGITransport(app=app, client=("203.0.113.88", 9001))
     try:
-        async with AsyncClient(transport=transport, base_url="http://testserver") as client:
+        async with make_client(app=test_app, client_addr=("203.0.113.88", 9001)) as (_, client):
+            client_typed: AsyncClient = client
             for idx in range(10):
-                token, _ = create_access_token(
-                    test_settings,
-                    role="demo",
-                    session_id=f"rotated-sess-{idx}",
-                )
-                resp = await client.post(
+                resp = await client_typed.post(
                     "/api/v1/documents/upload",
-                    headers={"Authorization": f"Bearer {token}"},
+                    headers=auth_headers(role="demo", session_id=f"rotated-sess-{idx}"),
                     files={"file": (f"note-{idx}.md", b"# Note\nBody", "text/markdown")},
                 )
                 assert resp.status_code == 201
 
-            fresh_token, _ = create_access_token(
-                test_settings,
-                role="demo",
-                session_id="rotated-sess-11",
-            )
-            blocked = await client.post(
+            blocked = await client_typed.post(
                 "/api/v1/documents/upload",
-                headers={"Authorization": f"Bearer {fresh_token}"},
+                headers=auth_headers(role="demo", session_id="rotated-sess-11"),
                 files={"file": ("note-11.md", b"# Note\nBody", "text/markdown")},
             )
             assert blocked.status_code == 429
     finally:
-        app.dependency_overrides.clear()
+        test_app.dependency_overrides.clear()

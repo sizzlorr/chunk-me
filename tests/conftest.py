@@ -1,10 +1,12 @@
-"""Shared pytest fixtures and offline fakes for Milestone 1 tests."""
+"""Shared pytest fixtures and offline fakes for ChunkMe tests."""
 
 import math
 from collections import defaultdict
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager
-from typing import Any, cast
+from datetime import UTC, datetime
+from typing import Any, Literal, cast
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi import FastAPI
@@ -14,6 +16,10 @@ from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chunk_me.core.config import Settings, get_settings
+from chunk_me.core.security import create_access_token
+from chunk_me.db.models import Document, DocumentIndex
+from chunk_me.schemas.chunking import ChunkingConfig, RecursiveConfig
+from chunk_me.schemas.profiler import DocumentFeatures, ProfilerRecommendation
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -226,6 +232,276 @@ class FakeAsyncEngine:
         return None
 
 
+class FakeScalarResult:
+    """Minimal SQLAlchemy Result wrapper exposing ``all()``, ``first()``, and ``scalar()``."""
+
+    def __init__(self, items: list[Any]) -> None:
+        self._items = items
+
+    def scalars(self) -> "FakeScalarResult":
+        return self
+
+    def all(self) -> list[Any]:
+        return list(self._items)
+
+    def first(self) -> Any:
+        return self._items[0] if self._items else None
+
+    def scalar_one_or_none(self) -> Any:
+        return self._items[0] if self._items else None
+
+    def __iter__(self) -> Any:
+        return iter(self._items)
+
+
+class FakeAsyncSession:
+    """Lightweight async SQLAlchemy session fake shared across offline unit tests."""
+
+    def __init__(
+        self,
+        *,
+        scalar_value: Any = None,
+        scalars_values: list[Any] | None = None,
+    ) -> None:
+        self.added: list[Any] = []
+        self.deleted: list[Any] = []
+        self.committed = 0
+        self.flushed = 0
+        self.rolled_back = 0
+        self.executed_statements: list[Any] = []
+        self.scalar_statements: list[Any] = []
+        self.next_scalar: Any = scalar_value
+        self.next_scalar_queue: list[Any] = []
+        self.next_scalars: list[Any] = list(scalars_values or [])
+
+    def add(self, obj: Any) -> None:
+        if getattr(obj, "id", None) is None:
+            obj.id = uuid4()
+        if getattr(obj, "created_at", None) is None and hasattr(obj, "created_at"):
+            obj.created_at = datetime.now(tz=UTC)
+        self.added.append(obj)
+
+    def add_all(self, objs: list[Any]) -> None:
+        for obj in objs:
+            self.add(obj)
+
+    async def flush(self) -> None:
+        self.flushed += 1
+
+    async def commit(self) -> None:
+        self.committed += 1
+
+    async def rollback(self) -> None:
+        self.rolled_back += 1
+
+    async def refresh(self, _obj: Any) -> None:
+        return None
+
+    async def delete(self, obj: Any) -> None:
+        self.deleted.append(obj)
+
+    async def scalar(self, stmt: Any) -> Any:
+        self.scalar_statements.append(stmt)
+        if self.next_scalar_queue:
+            return self.next_scalar_queue.pop(0)
+        return self.next_scalar
+
+    async def scalars(self, stmt: Any) -> FakeScalarResult:
+        self.executed_statements.append(stmt)
+        return FakeScalarResult(self.next_scalars)
+
+    async def execute(self, stmt: Any, _params: Any = None) -> FakeScalarResult:
+        self.executed_statements.append(stmt)
+        return FakeScalarResult(self.next_scalars)
+
+
+def make_document(
+    *,
+    doc_id: UUID | None = None,
+    session_id: str | None = "sess-1",
+    is_demo: bool = False,
+    filename: str = "report.pdf",
+    content_type: str = "application/pdf",
+    raw_text: str = "Sample document body.",
+    cleaned_raw_text: str | None = None,
+    custom_instructions: str | None = None,
+    profiler_thread_id: str | None = None,
+    features: dict[str, Any] | None = None,
+    indexes: list[DocumentIndex] | None = None,
+) -> Document:
+    """Build a detached Document ORM object with sensible defaults for unit tests."""
+    doc = Document(
+        id=doc_id or uuid4(),
+        session_id=None if is_demo else session_id,
+        is_demo=is_demo,
+        filename=filename,
+        content_type=content_type,
+        byte_size=len(raw_text.encode("utf-8")),
+        sha256="a" * 64,
+        raw_text=raw_text,
+        cleaned_raw_text=cleaned_raw_text,
+        page_map=[{"page_number": 1, "start_char": 0, "end_char": len(raw_text)}],
+        cleaned_page_map=(
+            [{"page_number": 1, "start_char": 0, "end_char": len(cleaned_raw_text)}]
+            if cleaned_raw_text is not None
+            else None
+        ),
+        features=features or {"page_count": 1, "word_count": 3},
+        profiler_thread_id=profiler_thread_id,
+        custom_instructions=custom_instructions,
+        created_at=datetime.now(tz=UTC),
+    )
+    doc.has_cleaned_text_flag = cleaned_raw_text is not None
+    doc.indexes = list(indexes or [])
+    return doc
+
+
+def make_index(
+    doc: Document | UUID,
+    *,
+    index_id: UUID | None = None,
+    strategy: str = "recursive",
+    config: dict[str, Any] | None = None,
+    config_hash: str | None = None,
+    name: str | None = None,
+    status: Literal["pending", "running", "ready", "failed"] = "ready",
+    total_chunks: int = 10,
+    embedded_chunks: int | None = None,
+    error_message: str | None = None,
+) -> DocumentIndex:
+    """Build a detached DocumentIndex ORM object with sensible defaults for unit tests."""
+    document_id = doc.id if isinstance(doc, Document) else doc
+    return DocumentIndex(
+        id=index_id or uuid4(),
+        document_id=document_id,
+        config_hash=config_hash or (uuid4().hex * 2),
+        name=name,
+        strategy=strategy,
+        config=config or {"strategy": strategy, "chunk_size": 512, "chunk_overlap": 64},
+        status=status,
+        total_chunks=total_chunks,
+        embedded_chunks=total_chunks if embedded_chunks is None else embedded_chunks,
+        error_message=error_message,
+        created_at=datetime.now(tz=UTC),
+    )
+
+
+def make_document_features(**overrides: Any) -> DocumentFeatures:
+    """Build a valid DocumentFeatures instance with sensible defaults for unit tests."""
+    base: dict[str, Any] = {
+        "char_count": 120,
+        "word_count": 20,
+        "token_count": 25,
+        "page_count": 1,
+        "paragraph_count": 2,
+        "avg_paragraph_tokens": 12.5,
+        "header_count": 1,
+        "header_density_per_1k_tokens": 40.0,
+        "max_header_depth": 1,
+        "code_block_count": 0,
+        "code_ratio": 0.0,
+        "table_line_count": 0,
+        "table_ratio": 0.0,
+        "list_item_count": 0,
+        "detected_format": "markdown",
+    }
+    base.update(overrides)
+    return DocumentFeatures.model_validate(base)
+
+
+class StubProfilerAgent:
+    """Shared offline ProfilerAgent stub for document upload/approve/dismiss API tests."""
+
+    def __init__(
+        self,
+        db: FakeAsyncSession | None = None,
+        *,
+        pending_rec: ProfilerRecommendation | None = None,
+        pending_features: DocumentFeatures | None = None,
+        approved_index_id: UUID | None = None,
+    ) -> None:
+        self._db = db
+        self.pending_rec = pending_rec or ProfilerRecommendation(
+            recommended_config=RecursiveConfig(chunk_size=512, chunk_overlap=64),
+            reasoning="Stub recommendation.",
+            confidence=0.8,
+        )
+        self.pending_features = pending_features or make_document_features()
+        self.approved_index_id = approved_index_id or uuid4()
+        self.start_kwargs: list[dict[str, Any]] = []
+        self.approved_calls: list[tuple[str, ChunkingConfig, str | None]] = []
+        self.dismissed_threads: list[str] = []
+
+    async def start_profile(
+        self,
+        *,
+        document_id: UUID,
+        filename: str,
+        content_type: str,
+        page_count: int,
+        raw_text: str,
+        cleaned_raw_text: str | None = None,
+        header_footer_blocks_stripped: int = 0,
+        header_footer_samples: list[str] | None = None,
+        figure_count: int = 0,
+        figure_samples: list[str] | None = None,
+        thread_id: str | None = None,
+    ) -> tuple[str, DocumentFeatures, ProfilerRecommendation]:
+        self.start_kwargs.append(
+            {
+                "document_id": document_id,
+                "filename": filename,
+                "content_type": content_type,
+                "page_count": page_count,
+                "raw_text": raw_text,
+                "cleaned_raw_text": cleaned_raw_text,
+                "header_footer_blocks_stripped": header_footer_blocks_stripped,
+                "header_footer_samples": header_footer_samples,
+                "figure_count": figure_count,
+                "figure_samples": figure_samples,
+                "thread_id": thread_id,
+            }
+        )
+        tid = thread_id or f"thread-{document_id}"
+        if self._db is not None:
+            for obj in self._db.added:
+                if isinstance(obj, Document) and obj.id == document_id:
+                    obj.profiler_thread_id = tid
+                    obj.features = self.pending_features.model_dump(mode="json")
+        return tid, self.pending_features, self.pending_rec
+
+    async def get_pending_profile(
+        self,
+        thread_id: str,
+    ) -> tuple[DocumentFeatures, ProfilerRecommendation] | None:
+        _ = thread_id
+        return self.pending_features, self.pending_rec
+
+    async def approve_and_enqueue(
+        self,
+        *,
+        thread_id: str,
+        approved_config: ChunkingConfig,
+        name: str | None = None,
+    ) -> UUID:
+        self.approved_calls.append((thread_id, approved_config, name))
+        return self.approved_index_id
+
+    async def dismiss_thread(self, thread_id: str) -> None:
+        self.dismissed_threads.append(thread_id)
+
+
+def build_auth_headers(
+    settings: Settings,
+    *,
+    role: Literal["demo", "admin"] = "demo",
+    session_id: str | None = "sess-1",
+) -> dict[str, str]:
+    """Return Bearer JWT Authorization headers for offline HTTP tests."""
+    token, _ = create_access_token(settings, role=role, session_id=session_id)
+    return {"Authorization": f"Bearer {token}"}
+
+
 @pytest.fixture(autouse=True)
 def isolate_settings_from_dotenv(monkeypatch: pytest.MonkeyPatch) -> None:
     """Prevent local .env files on disk from leaking into offline unit tests."""
@@ -255,6 +531,22 @@ def test_settings() -> Settings:
 
 
 @pytest.fixture
+def auth_headers(
+    test_settings: Settings,
+) -> Callable[..., dict[str, str]]:
+    """Return a factory creating Bearer JWT Authorization headers for test_settings."""
+
+    def _factory(
+        *,
+        role: Literal["demo", "admin"] = "demo",
+        session_id: str | None = "sess-1",
+    ) -> dict[str, str]:
+        return build_auth_headers(test_settings, role=role, session_id=session_id)
+
+    return _factory
+
+
+@pytest.fixture
 def fake_redis() -> FakeRedis:
     """Return a healthy FakeRedis instance."""
     return FakeRedis(healthy=True)
@@ -279,6 +571,45 @@ def test_app(
     application.state.redis_client = cast(Redis, fake_redis)
     application.state.db_engine = cast(AsyncEngine, fake_db_engine)
     return application
+
+
+@pytest.fixture
+def make_client(
+    test_settings: Settings,
+    fake_redis: FakeRedis,
+    fake_db_engine: FakeAsyncEngine,
+) -> Callable[..., Any]:
+    """Return an async context-manager factory building an AsyncClient with overridden settings."""
+
+    @asynccontextmanager
+    async def _factory(
+        *,
+        settings_overrides: Mapping[str, Any] | None = None,
+        client_addr: tuple[str, int] | None = None,
+        app: FastAPI | None = None,
+    ) -> AsyncIterator[tuple[FastAPI, AsyncClient]]:
+        from chunk_me.main import create_app
+
+        target_app = app
+        if target_app is None:
+            resolved = (
+                test_settings.model_copy(update=dict(settings_overrides))
+                if settings_overrides
+                else test_settings
+            )
+            target_app = create_app(resolved)
+            target_app.state.redis_client = cast(Redis, fake_redis)
+            target_app.state.db_engine = cast(AsyncEngine, fake_db_engine)
+
+        transport = (
+            ASGITransport(app=target_app, client=client_addr)
+            if client_addr is not None
+            else ASGITransport(app=target_app)
+        )
+        async with AsyncClient(transport=transport, base_url="http://testserver") as client:
+            yield target_app, client
+
+    return _factory
 
 
 @pytest.fixture

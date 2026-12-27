@@ -1,5 +1,7 @@
 """Unit tests for dot-leader normalization, page-split table stitching, and KV chunking."""
 
+import pytest
+
 from chunk_me.schemas.chunking import (
     MarkdownConfig,
     ParentChildConfig,
@@ -25,7 +27,7 @@ class _DummySemanticEmbeddingProvider:
 
     @property
     def dimensions(self) -> int:
-        return 768
+        return 4
 
     async def embed_texts(
         self,
@@ -34,11 +36,11 @@ class _DummySemanticEmbeddingProvider:
         task_type: EmbeddingTaskType = "RETRIEVAL_DOCUMENT",
     ) -> list[list[float]]:
         _ = task_type
-        return [[1.0 if i % 2 == 0 else 0.0] + [0.0] * 767 for i, _ in enumerate(texts)]
+        return [[1.0 if i % 2 == 0 else 0.0] + [0.0] * 3 for i, _ in enumerate(texts)]
 
     async def embed_query(self, query: str) -> list[float]:
         _ = query
-        return [1.0] + [0.0] * 767
+        return [1.0] + [0.0] * 3
 
 
 def test_normalize_dot_leaders_collapses_leaders_and_preserves_ellipses_decimals_code() -> None:
@@ -472,56 +474,53 @@ def test_compress_tables_keeps_valid_non_temporal_and_row_indexed_year_tables() 
     assert len(compressed_rows.table_segments) == 1
 
 
-def test_compress_tables_rejects_synthetic_and_duplicate_numeric_headers() -> None:
-    """Missing ColN or duplicate keys on numeric columns fall back to raw Markdown."""
-    synthetic_doc = (
-        "**Table 5. Broken Header**\n\n|Metric|Total||\n|---|---|---|\n|Revenue|100|120|\n"
-    )
-    compressed_syn = compress_markdown_tables(synthetic_doc)
-    assert compressed_syn.table_segments == []
-    assert len(compressed_syn.rejected_tables) == 1
-    assert compressed_syn.rejected_tables[0].reason == "synthetic_column_header"
-    assert "|Revenue|100|120|" in compressed_syn.text
-
-    duplicate_doc = (
-        "**Table 6. Duplicate Header**\n\n|Metric|Total|Total|\n|---|---|---|\n|Revenue|100|120|\n"
-    )
-    compressed_dup = compress_markdown_tables(duplicate_doc)
-    assert compressed_dup.table_segments == []
-    assert len(compressed_dup.rejected_tables) == 1
-    assert compressed_dup.rejected_tables[0].reason == "duplicate_numeric_column_keys"
-    assert "|Metric|Total|Total|" in compressed_dup.text
-
-
-def test_compress_tables_rejects_unconsumed_three_row_period_headers() -> None:
-    """Three-row headers leaving a period row in data_rows trigger raw Markdown fallback."""
-    month_year_doc = (
-        "**Table 7. Three-Row Month Header**\n\n"
-        "||Seasonally adjusted||\n"
-        "|---|---|---|\n"
-        "|Series|Rate|Rate|\n"
-        "|Category|Nov. 2025|Nov. 2026|\n"
-        "|All workers|4.1|4.2|\n"
-    )
-    compressed_my = compress_markdown_tables(month_year_doc)
-    assert compressed_my.table_segments == []
-    assert len(compressed_my.rejected_tables) == 1
-    assert compressed_my.rejected_tables[0].reason == "unconsumed_period_row"
-    assert "|Category|Nov. 2025|Nov. 2026|" in compressed_my.text
-
-    bare_year_doc = (
-        "**Table 8. Three-Row Year Header**\n\n"
-        "||Total||Men||\n"
-        "|---|---|---|---|---|\n"
-        "|Group|Level A|Level B|Level C|Level D|\n"
-        "|Category|2024|2025|2024|2025|\n"
-        "|Employed|100.5|105.2|60.1|62.4|\n"
-    )
-    compressed_yr = compress_markdown_tables(bare_year_doc)
-    assert compressed_yr.table_segments == []
-    assert len(compressed_yr.rejected_tables) == 1
-    assert compressed_yr.rejected_tables[0].reason == "unconsumed_period_row"
-    assert "|Category|2024|2025|2024|2025|" in compressed_yr.text
+@pytest.mark.parametrize(
+    ("doc", "expected_reason", "expected_raw"),
+    [
+        (
+            "**Table 5. Broken Header**\n\n|Metric|Total||\n|---|---|---|\n|Revenue|100|120|\n",
+            "synthetic_column_header",
+            "|Revenue|100|120|",
+        ),
+        (
+            "**Table 6. Duplicate Header**\n\n"
+            "|Metric|Total|Total|\n|---|---|---|\n|Revenue|100|120|\n",
+            "duplicate_numeric_column_keys",
+            "|Metric|Total|Total|",
+        ),
+        (
+            "**Table 7. Three-Row Month Header**\n\n"
+            "||Seasonally adjusted||\n"
+            "|---|---|---|\n"
+            "|Series|Rate|Rate|\n"
+            "|Category|Nov. 2025|Nov. 2026|\n"
+            "|All workers|4.1|4.2|\n",
+            "unconsumed_period_row",
+            "|Category|Nov. 2025|Nov. 2026|",
+        ),
+        (
+            "**Table 8. Three-Row Year Header**\n\n"
+            "||Total||Men||\n"
+            "|---|---|---|---|---|\n"
+            "|Group|Level A|Level B|Level C|Level D|\n"
+            "|Category|2024|2025|2024|2025|\n"
+            "|Employed|100.5|105.2|60.1|62.4|\n",
+            "unconsumed_period_row",
+            "|Category|2024|2025|2024|2025|",
+        ),
+    ],
+)
+def test_compress_tables_rejects_malformed_or_unconsumed_headers(
+    doc: str,
+    expected_reason: str,
+    expected_raw: str,
+) -> None:
+    """Malformed headers or unconsumed period rows fall back to raw Markdown."""
+    compressed = compress_markdown_tables(doc)
+    assert compressed.table_segments == []
+    assert len(compressed.rejected_tables) == 1
+    assert compressed.rejected_tables[0].reason == expected_reason
+    assert expected_raw in compressed.text
 
 
 def test_validate_kv_table_enforces_conditional_period_preservation() -> None:

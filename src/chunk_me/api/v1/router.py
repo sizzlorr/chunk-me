@@ -12,12 +12,11 @@ from chunk_me.api.v1 import (
     presets,
     results,
     retrieval,
-    sse_demo,
 )
 
 
-def build_api_v1_router(*, include_demo_routes: bool = True) -> APIRouter:
-    """Build the versioned ``/api/v1`` router, optionally omitting dev/demo routes."""
+def build_api_v1_router() -> APIRouter:
+    """Build the versioned ``/api/v1`` router."""
     router = APIRouter(prefix="/api/v1")
     router.include_router(health.router)
     router.include_router(auth.router)
@@ -29,9 +28,7 @@ def build_api_v1_router(*, include_demo_routes: bool = True) -> APIRouter:
     router.include_router(retrieval.router)
     router.include_router(arena.router)
     router.include_router(results.router)
-    if include_demo_routes:
-        router.include_router(sse_demo.router)
     return router
 
 
-api_v1_router = build_api_v1_router(include_demo_routes=True)
+api_v1_router = build_api_v1_router()

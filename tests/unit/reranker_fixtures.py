@@ -1,12 +1,14 @@
 """Shared strictly typed fakes and tracing spies for reranker unit/integration tests."""
 
 import asyncio
-from typing import Any
+from typing import Any, Literal
+from uuid import UUID, uuid4
 
 from pydantic import BaseModel
 
 from chunk_me.observability import ObservabilityClient, SpanHandle, TraceHandle
 from chunk_me.services.llm.base import LLMResult
+from chunk_me.services.retrieval.hydration import FusedCandidate
 
 
 class FakeLLMProvider:
@@ -155,3 +157,34 @@ class DummyEmbeddingProvider:
     async def embed_query(self, query: str) -> list[float]:
         _ = query
         return [0.1] * 768
+
+
+def make_fused_candidate(
+    content: str = "Sample passage",
+    *,
+    chunk_id: UUID | None = None,
+    parent_chunk_id: UUID | None = None,
+    chunk_level: Literal["standard", "parent", "child"] = "standard",
+    chunk_index: int = 0,
+    token_count: int = 10,
+    page_number: int | None = 1,
+    section_path: str | None = "Section",
+    dense_score: float | None = 0.85,
+    sparse_score: float | None = 0.5,
+    rrf_score: float = 0.032,
+) -> FusedCandidate:
+    """Build a FusedCandidate with sensible defaults for hydration/rerank unit tests."""
+    return FusedCandidate(
+        chunk_id=chunk_id or uuid4(),
+        parent_chunk_id=parent_chunk_id,
+        chunk_level=chunk_level,
+        chunk_index=chunk_index,
+        content=content,
+        token_count=token_count,
+        page_number=page_number,
+        section_path=section_path,
+        metadata_json={},
+        dense_score=dense_score,
+        sparse_score=sparse_score,
+        rrf_score=rrf_score,
+    )

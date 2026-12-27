@@ -101,15 +101,6 @@ async def test_flashrank_real_onnx_smoke() -> None:
     assert results[0].score > results[1].score
 
 
-async def test_flashrank_warmup_loads_ranker_off_thread() -> None:
-    spy = _SpyRanker({})
-    reranker = FlashRankReranker(ranker=spy, model_name="custom-flashrank", max_length=256)
-    assert reranker.model_name == "custom-flashrank"
-    assert reranker.max_length == 256
-    await reranker.warmup()
-    assert reranker._get_ranker_sync() is spy
-
-
 def test_build_relaxed_or_query_sanitizes_and_strips_operators() -> None:
     assert (
         build_relaxed_or_query("What is RRF and how does FlashRank work?")

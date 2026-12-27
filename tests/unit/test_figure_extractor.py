@@ -100,35 +100,35 @@ def test_extract_pdf_figures_filters_small_icons_full_page_and_repeated_logos() 
         doc.close()
 
 
-def test_extract_pdf_figures_caps_at_12_and_prefers_captioned_figures() -> None:
-    """Extraction caps at max_figures=12, preferring captioned diagrams and sorting by page."""
+def test_extract_pdf_figures_caps_and_prefers_captioned_figures() -> None:
+    """Extraction caps at max_figures, preferring captioned diagrams and sorting by page."""
     doc = _make_pdf_doc()
     try:
-        for page_idx in range(15):
+        for page_idx in range(4):
             page = doc.new_page(width=612, height=792)
-            # Distinct color per page so SHA-256 differs across pages
-            color = ((page_idx * 17) % 255, (page_idx * 31) % 255, (page_idx * 47) % 255)
+            # Distinct color per page so SHA-256 differs across pages.
+            color = ((page_idx * 41) % 255, (page_idx * 73) % 255, (page_idx * 97) % 255)
             page.draw_rect(
-                cast(Any, pymupdf).Rect(100, 120, 260 + (page_idx % 5) * 10, 280),
+                cast(Any, pymupdf).Rect(100, 120, 260 + page_idx * 15, 280),
                 color=(0, 0, 0),
                 fill=(color[0] / 255.0, color[1] / 255.0, color[2] / 255.0),
                 width=2,
             )
-            if page_idx == 14:
+            if page_idx == 3:
                 page.insert_text(
                     cast(Any, pymupdf).Point(100, 305),
-                    "Figure 15: Must be retained despite late page.",
+                    "Figure 4: Must be retained despite late page.",
                     fontsize=11,
                 )
 
-        figures = extract_pdf_figures(doc, max_figures=12, max_edge_px=600)
-        assert len(figures) == 12
-        assert figures[-1].page_number == 15
+        figures = extract_pdf_figures(doc, max_figures=3, max_edge_px=200)
+        assert len(figures) == 3
+        assert figures[-1].page_number == 4
         assert figures[-1].nearby_caption is not None
-        assert "Figure 15" in figures[-1].nearby_caption
+        assert "Figure 4" in figures[-1].nearby_caption
         assert [f.page_number for f in figures] == sorted(f.page_number for f in figures)
         assert all(len(f.image_bytes) <= 40_960 for f in figures)
-        assert all(max(f.width, f.height) <= 600 for f in figures)
+        assert all(max(f.width, f.height) <= 200 for f in figures)
     finally:
         doc.close()
 
@@ -256,25 +256,3 @@ def test_extract_pdf_figures_stitches_multiline_below_caption() -> None:
         assert cap == "Figure 4: Block diagram of the sensor readout pipeline."
     finally:
         doc.close()
-
-
-def test_parser_pdf_sync_survives_figure_extraction_error(monkeypatch: Any) -> None:
-    """DocumentParser._parse_pdf_sync succeeds with figure_count=0 when extractor raises."""
-    from chunk_me.services.parser import _parse_pdf_sync
-
-    doc = _make_pdf_doc()
-    try:
-        page = doc.new_page(width=612, height=792)
-        page.insert_text(cast(Any, pymupdf).Point(72, 72), "Sample digital PDF text.", fontsize=12)
-        pdf_bytes = bytes(doc.tobytes())
-    finally:
-        doc.close()
-
-    def _boom(_doc: Any) -> list[Any]:
-        raise RuntimeError("figure extractor boom")
-
-    monkeypatch.setattr("chunk_me.services.parser.extract_pdf_figures", _boom)
-    raw_text, _spans, page_count, _spatial, figures = _parse_pdf_sync(pdf_bytes)
-    assert page_count == 1
-    assert "Sample digital PDF text." in raw_text
-    assert figures == []

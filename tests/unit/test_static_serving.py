@@ -1,53 +1,57 @@
 """Unit tests for production static React SPA serving and API route priority."""
 
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import cast
+from typing import Any
 
-from httpx import ASGITransport, AsyncClient
-from redis.asyncio import Redis
-from sqlalchemy.ext.asyncio import AsyncEngine
-
-from chunk_me.core.config import Settings
-from chunk_me.core.security import create_access_token
-from chunk_me.main import create_app
-from tests.conftest import FakeAsyncEngine, FakeRedis
+from fastapi import FastAPI
+from fastapi.responses import StreamingResponse
+from httpx import AsyncClient
 
 
-def _build_static_dist(root: Path) -> Path:
+def _build_static_dist(root: Path, *, with_seo_markers: bool = False) -> Path:
     dist_dir = root / "dist"
     assets_dir = dist_dir / "assets"
     assets_dir.mkdir(parents=True)
-    (dist_dir / "index.html").write_text("<html><body>ChunkMe SPA</body></html>", encoding="utf-8")
+    html = (
+        "<!doctype html><html><head>"
+        "<!-- SEO_META_START --><title>Default</title><!-- SEO_META_END -->"
+        "</head><body><div id='root'></div></body></html>"
+        if with_seo_markers
+        else "<html><body>ChunkMe SPA</body></html>"
+    )
+    (dist_dir / "index.html").write_text(html, encoding="utf-8")
     (dist_dir / "favicon.svg").write_text("<svg></svg>", encoding="utf-8")
     (assets_dir / "app-123.js").write_text("console.log('chunkme');", encoding="utf-8")
     return dist_dir
 
 
+@asynccontextmanager
+async def _spa_client(
+    make_client: Callable[..., Any],
+    dist_dir: Path,
+    *,
+    client_addr: tuple[str, int] | None = None,
+    **settings_overrides: Any,
+) -> AsyncIterator[tuple[FastAPI, AsyncClient]]:
+    overrides = {
+        "serve_static": True,
+        "static_dir": str(dist_dir),
+        **settings_overrides,
+    }
+    async with make_client(settings_overrides=overrides, client_addr=client_addr) as pair:
+        yield pair
+
+
 async def test_static_spa_serving_and_api_priority(
     tmp_path: Path,
-    test_settings: Settings,
-    fake_redis: FakeRedis,
-    fake_db_engine: FakeAsyncEngine,
+    make_client: Callable[..., Any],
 ) -> None:
     dist_dir = _build_static_dist(tmp_path)
-    secret_outside = tmp_path / "secret.txt"
-    secret_outside.write_text("do-not-expose", encoding="utf-8")
+    (tmp_path / "secret.txt").write_text("do-not-expose", encoding="utf-8")
 
-    spa_settings = test_settings.model_copy(
-        update={
-            "serve_static": True,
-            "static_dir": str(dist_dir),
-            "allow_iframe_embedding": True,
-        }
-    )
-    app = create_app(spa_settings)
-    app.state.redis_client = cast(Redis, fake_redis)
-    app.state.db_engine = cast(AsyncEngine, fake_db_engine)
-
-    async with AsyncClient(
-        transport=ASGITransport(app=app),
-        base_url="http://testserver",
-    ) as client:
+    async with _spa_client(make_client, dist_dir, allow_iframe_embedding=True) as (_, client):
         root_resp = await client.get("/")
         assert root_resp.status_code == 200
         assert "ChunkMe SPA" in root_resp.text
@@ -88,41 +92,12 @@ async def test_root_returns_404_when_serve_static_disabled(async_client: AsyncCl
 
 async def test_seo_meta_injection_robots_and_sitemap(
     tmp_path: Path,
-    test_settings: Settings,
-    fake_redis: FakeRedis,
-    fake_db_engine: FakeAsyncEngine,
+    make_client: Callable[..., Any],
 ) -> None:
-    dist_dir = tmp_path / "dist"
-    (dist_dir / "assets").mkdir(parents=True)
-    (dist_dir / "index.html").write_text(
-        (
-            "<!doctype html><html><head>"
-            "<!-- SEO_META_START --><title>Default</title><!-- SEO_META_END -->"
-            "</head><body><div id='root'></div></body></html>"
-        ),
-        encoding="utf-8",
-    )
+    dist_dir = _build_static_dist(tmp_path, with_seo_markers=True)
+    headers = {"Host": "chunkme.example.com", "X-Forwarded-Proto": "https"}
 
-    spa_settings = test_settings.model_copy(
-        update={
-            "serve_static": True,
-            "static_dir": str(dist_dir),
-            "allow_iframe_embedding": False,
-        }
-    )
-    app = create_app(spa_settings)
-    app.state.redis_client = cast(Redis, fake_redis)
-    app.state.db_engine = cast(AsyncEngine, fake_db_engine)
-
-    headers = {
-        "Host": "chunkme.example.com",
-        "X-Forwarded-Proto": "https",
-    }
-
-    async with AsyncClient(
-        transport=ASGITransport(app=app),
-        base_url="http://testserver",
-    ) as client:
+    async with _spa_client(make_client, dist_dir, allow_iframe_embedding=False) as (_, client):
         robots_resp = await client.get("/robots.txt", headers=headers)
         assert robots_resp.status_code == 200
         assert "text/plain" in robots_resp.headers["content-type"]
@@ -139,11 +114,10 @@ async def test_seo_meta_injection_robots_and_sitemap(
         assert home_resp.status_code == 200
         assert home_resp.headers.get("Cache-Control") == "no-cache"
         assert "text/html" in home_resp.headers["content-type"]
-        expected_home_og = (
+        assert (
             '<meta property="og:title" '
             'content="ChunkMe — Adaptive RAG &amp; Model Arena Workbench" />'
-        )
-        assert expected_home_og in home_resp.text
+        ) in home_resp.text
         assert (
             '<meta property="og:image" content="https://chunkme.example.com/og-image.png" />'
             in home_resp.text
@@ -155,11 +129,10 @@ async def test_seo_meta_injection_robots_and_sitemap(
         assert results_resp.status_code == 200
         assert results_resp.headers.get("Cache-Control") == "no-cache"
         assert "text/html" in results_resp.headers["content-type"]
-        expected_results_og = (
+        assert (
             '<meta property="og:title" '
             'content="RAG Chunking Strategy Benchmark Results — ChunkMe" />'
-        )
-        assert expected_results_og in results_resp.text
+        ) in results_resp.text
         assert '<meta property="og:type" content="article" />' in results_resp.text
         assert (
             '<meta property="og:image" content="https://chunkme.example.com/og-results.png" />'
@@ -174,12 +147,19 @@ async def test_seo_meta_injection_robots_and_sitemap(
             in results_resp.text
         )
 
+        detail_resp = await client.get("/results/my-benchmark-slug", headers=headers)
+        assert detail_resp.status_code == 200
+        assert detail_resp.headers.get("Cache-Control") == "no-cache"
+        assert (
+            '<link rel="canonical" href="https://chunkme.example.com/results/my-benchmark-slug" />'
+            in detail_resp.text
+        )
+        assert "/data/results.json" not in detail_resp.text
+
 
 async def test_gzip_compresses_static_assets_but_skips_sse(
     tmp_path: Path,
-    test_settings: Settings,
-    fake_redis: FakeRedis,
-    fake_db_engine: FakeAsyncEngine,
+    make_client: Callable[..., Any],
 ) -> None:
     dist_dir = _build_static_dist(tmp_path)
     (dist_dir / "assets" / "large-bundle.js").write_text(
@@ -193,22 +173,19 @@ async def test_gzip_compresses_static_assets_but_skips_sse(
         encoding="utf-8",
     )
 
-    spa_settings = test_settings.model_copy(
-        update={
-            "serve_static": True,
-            "static_dir": str(dist_dir),
-            "allow_iframe_embedding": True,
-        }
-    )
-    app = create_app(spa_settings)
-    app.state.redis_client = cast(Redis, fake_redis)
-    app.state.db_engine = cast(AsyncEngine, fake_db_engine)
-    token, _ = create_access_token(spa_settings, role="demo")
+    async with _spa_client(make_client, dist_dir, allow_iframe_embedding=True) as (app, client):
 
-    async with AsyncClient(
-        transport=ASGITransport(app=app),
-        base_url="http://testserver",
-    ) as client:
+        @app.get("/api/v1/_test/sse")
+        async def _test_sse() -> StreamingResponse:
+            async def _gen() -> AsyncIterator[str]:
+                for idx in range(2):
+                    yield f"event: chunk\ndata: {idx}\n\n"
+
+            return StreamingResponse(_gen(), media_type="text/event-stream")
+
+        # Insert before the SPA catch-all route mounted during create_app().
+        app.router.routes.insert(0, app.router.routes.pop())
+
         js_resp = await client.get(
             "/assets/large-bundle.js",
             headers={"Accept-Encoding": "gzip"},
@@ -226,11 +203,8 @@ async def test_gzip_compresses_static_assets_but_skips_sse(
         assert json_resp.headers.get("Cache-Control") == "public, max-age=300"
 
         sse_resp = await client.get(
-            "/api/v1/sse/demo?chunks=2&delay_ms=0",
-            headers={
-                "Authorization": f"Bearer {token}",
-                "Accept-Encoding": "gzip",
-            },
+            "/api/v1/_test/sse",
+            headers={"Accept-Encoding": "gzip"},
         )
         assert sse_resp.status_code == 200
         assert sse_resp.headers["content-type"].startswith("text/event-stream")
@@ -239,57 +213,28 @@ async def test_gzip_compresses_static_assets_but_skips_sse(
 
 async def test_public_origin_pins_public_base_url_and_host_allowlist(
     tmp_path: Path,
-    test_settings: Settings,
-    fake_redis: FakeRedis,
-    fake_db_engine: FakeAsyncEngine,
+    make_client: Callable[..., Any],
 ) -> None:
-    dist_dir = tmp_path / "dist"
-    (dist_dir / "assets").mkdir(parents=True)
-    (dist_dir / "index.html").write_text(
-        "<!doctype html><html><head><!-- SEO_META_START --><!-- SEO_META_END --></head></html>",
-        encoding="utf-8",
-    )
-
-    pinned_settings = test_settings.model_copy(
-        update={
-            "serve_static": True,
-            "static_dir": str(dist_dir),
-            "public_base_url": "https://pinned.chunkme.dev",
-        }
-    )
-    pinned_app = create_app(pinned_settings)
-    pinned_app.state.redis_client = cast(Redis, fake_redis)
-    pinned_app.state.db_engine = cast(AsyncEngine, fake_db_engine)
+    dist_dir = _build_static_dist(tmp_path, with_seo_markers=True)
 
     spoof_headers = {
         "Host": "evil.attacker.test",
         "X-Forwarded-Host": "evil.attacker.test",
         "X-Forwarded-Proto": "http",
     }
-    async with AsyncClient(
-        transport=ASGITransport(app=pinned_app),
-        base_url="http://testserver",
-    ) as client:
+    async with _spa_client(make_client, dist_dir, public_base_url="https://pinned.chunkme.dev") as (
+        _,
+        client,
+    ):
         robots_resp = await client.get("/robots.txt", headers=spoof_headers)
         assert "Sitemap: https://pinned.chunkme.dev/sitemap.xml" in robots_resp.text
         home_resp = await client.get("/", headers=spoof_headers)
         assert '<link rel="canonical" href="https://pinned.chunkme.dev/" />' in home_resp.text
 
-    allowlist_settings = test_settings.model_copy(
-        update={
-            "serve_static": True,
-            "static_dir": str(dist_dir),
-            "allowed_public_hosts": ["chunkme.example.com"],
-        }
-    )
-    allowlist_app = create_app(allowlist_settings)
-    allowlist_app.state.redis_client = cast(Redis, fake_redis)
-    allowlist_app.state.db_engine = cast(AsyncEngine, fake_db_engine)
-
-    async with AsyncClient(
-        transport=ASGITransport(app=allowlist_app),
-        base_url="http://testserver",
-    ) as client:
+    async with _spa_client(make_client, dist_dir, allowed_public_hosts=["chunkme.example.com"]) as (
+        _,
+        client,
+    ):
         spoofed = await client.get(
             "/robots.txt",
             headers={"Host": "evil.attacker.test", "X-Forwarded-Proto": "https"},
@@ -305,29 +250,16 @@ async def test_public_origin_pins_public_base_url_and_host_allowlist(
 
 async def test_untrusted_proxy_peer_ignores_forwarded_headers(
     tmp_path: Path,
-    test_settings: Settings,
-    fake_redis: FakeRedis,
-    fake_db_engine: FakeAsyncEngine,
+    make_client: Callable[..., Any],
 ) -> None:
-    dist_dir = tmp_path / "dist"
-    (dist_dir / "assets").mkdir(parents=True)
-    (dist_dir / "index.html").write_text("<html><body>ChunkMe</body></html>", encoding="utf-8")
+    dist_dir = _build_static_dist(tmp_path)
 
-    strict_settings = test_settings.model_copy(
-        update={
-            "serve_static": True,
-            "static_dir": str(dist_dir),
-            "trusted_proxy_cidrs": [],
-        }
-    )
-    app = create_app(strict_settings)
-    app.state.redis_client = cast(Redis, fake_redis)
-    app.state.db_engine = cast(AsyncEngine, fake_db_engine)
-
-    async with AsyncClient(
-        transport=ASGITransport(app=app, client=("198.51.100.10", 12345)),
-        base_url="http://testserver",
-    ) as client:
+    async with _spa_client(
+        make_client,
+        dist_dir,
+        client_addr=("198.51.100.10", 12345),
+        trusted_proxy_cidrs=[],
+    ) as (_, client):
         resp = await client.get(
             "/robots.txt",
             headers={

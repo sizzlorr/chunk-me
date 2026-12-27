@@ -9,7 +9,6 @@ from pydantic import BaseModel
 from chunk_me.agents.profiler import ProfilerAgent
 from chunk_me.core.config import Settings
 from chunk_me.core.prompt_safety import wrap_untrusted_context
-from chunk_me.schemas.chunking import RecursiveConfig
 from chunk_me.schemas.evals import CitationCheckResult
 from chunk_me.schemas.retrieval import RetrievedChunk
 from chunk_me.services.arena import build_grounded_rag_prompt
@@ -163,4 +162,3 @@ async def test_profiler_and_query_generator_wrap_untrusted_data(test_settings: S
         assert usr_p.count("<untrusted_context>") == 1
         assert usr_p.count("</untrusted_context>") == 1
         assert r"<\/untrusted_context>" in usr_p
-    assert isinstance(RecursiveConfig(), RecursiveConfig)

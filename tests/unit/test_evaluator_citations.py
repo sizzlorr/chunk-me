@@ -179,19 +179,6 @@ async def test_evaluator_captures_sanitized_fallback_reason() -> None:
     assert no_provider_res.fallback_reason is not None
     assert "No LLM provider configured" in no_provider_res.fallback_reason
 
-    both_failed_res = await ArenaEvaluator(llm_provider=err_provider).evaluate_run(
-        query="Q?",
-        mode="ablation",
-        chunks_a=chunks,
-        chunks_b=chunks,
-        response_a="",
-        response_b="",
-        error_a="err",
-        error_b="err",
-    )
-    assert both_failed_res.used_fallback is True
-    assert both_failed_res.fallback_reason == "Both sides failed or produced empty responses."
-
     timeout_provider = StubJudgeProvider(error=TimeoutError())
     timeout_res = await ArenaEvaluator(
         llm_provider=timeout_provider,

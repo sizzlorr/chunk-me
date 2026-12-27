@@ -16,13 +16,6 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
-from deepeval.metrics import (
-    AnswerRelevancyMetric,
-    ContextualPrecisionMetric,
-    FaithfulnessMetric,
-)
-from deepeval.models import DeepEvalBaseLLM
-from deepeval.test_case import LLMTestCase, RetrievedContextData
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
@@ -195,69 +188,74 @@ def _select_cases(dataset: list[dict[str, Any]], limit: int) -> list[dict[str, A
     return selected
 
 
-class _GeminiDeepEvalJudge(DeepEvalBaseLLM):  # type: ignore[no-untyped-call]
-    """DeepEval LLM wrapper delegating evaluation calls to ChunkMe's GeminiProvider."""
+def _build_gemini_deepeval_judge(
+    provider: GeminiProvider,
+    model_name: str,
+    gate: _RateLimitGate,
+) -> Any:
+    """Lazily instantiate a DeepEvalBaseLLM wrapper so collection skips deepeval import."""
+    from deepeval.models import DeepEvalBaseLLM
 
-    def __init__(
-        self,
-        provider: GeminiProvider,
-        model_name: str,
-        gate: _RateLimitGate,
-    ) -> None:
-        self._provider = provider
-        self._model_name = model_name
-        self._gate = gate
-        super().__init__(model=model_name)
+    class _GeminiDeepEvalJudge(DeepEvalBaseLLM):  # type: ignore[no-untyped-call]
+        """DeepEval LLM wrapper delegating evaluation calls to ChunkMe's GeminiProvider."""
 
-    def load_model(self, *_args: Any, **_kwargs: Any) -> "_GeminiDeepEvalJudge":
-        return self
+        def __init__(self) -> None:
+            self._provider = provider
+            self._model_name = model_name
+            self._gate = gate
+            super().__init__(model=model_name)
 
-    def get_model_name(self, *_args: Any, **_kwargs: Any) -> str:
-        return self._model_name
+        def load_model(self, *_args: Any, **_kwargs: Any) -> "_GeminiDeepEvalJudge":
+            return self
 
-    def generate(
-        self,
-        prompt: str,
-        schema: type[BaseModel] | None = None,
-        *_args: Any,
-        **_kwargs: Any,
-    ) -> Any:
-        return asyncio.run(self.a_generate(prompt, schema=schema))
+        def get_model_name(self, *_args: Any, **_kwargs: Any) -> str:
+            return self._model_name
 
-    async def a_generate(
-        self,
-        prompt: str,
-        schema: type[BaseModel] | None = None,
-        *_args: Any,
-        **_kwargs: Any,
-    ) -> Any:
-        if schema is not None:
+        def generate(
+            self,
+            prompt: str,
+            schema: type[BaseModel] | None = None,
+            *_args: Any,
+            **_kwargs: Any,
+        ) -> Any:
+            return asyncio.run(self.a_generate(prompt, schema=schema))
 
-            async def _structured_call() -> BaseModel:
-                result = await self._provider.generate_structured(
-                    prompt=prompt,
-                    system_prompt=(
-                        "You are an objective RAG evaluation judge. "
-                        "Return valid JSON strictly conforming to the provided schema."
-                    ),
-                    response_model=schema,
+        async def a_generate(
+            self,
+            prompt: str,
+            schema: type[BaseModel] | None = None,
+            *_args: Any,
+            **_kwargs: Any,
+        ) -> Any:
+            if schema is not None:
+
+                async def _structured_call() -> BaseModel:
+                    result = await self._provider.generate_structured(
+                        prompt=prompt,
+                        system_prompt=(
+                            "You are an objective RAG evaluation judge. "
+                            "Return valid JSON strictly conforming to the provided schema."
+                        ),
+                        response_model=schema,
+                        model=self._model_name,
+                        temperature=0.0,
+                    )
+                    return result.parsed
+
+                return await _call_with_quota_retry(self._gate, _structured_call)
+
+            client = self._provider._get_client()
+
+            async def _text_call() -> str:
+                response = await client.aio.models.generate_content(
                     model=self._model_name,
-                    temperature=0.0,
+                    contents=prompt,
                 )
-                return result.parsed
+                return response.text or ""
 
-            return await _call_with_quota_retry(self._gate, _structured_call)
+            return await _call_with_quota_retry(self._gate, _text_call)
 
-        client = self._provider._get_client()
-
-        async def _text_call() -> str:
-            response = await client.aio.models.generate_content(
-                model=self._model_name,
-                contents=prompt,
-            )
-            return response.text or ""
-
-        return await _call_with_quota_retry(self._gate, _text_call)
+    return _GeminiDeepEvalJudge()
 
 
 @pytest.mark.eval
@@ -265,6 +263,13 @@ async def test_golden_rag_pipeline_meets_deepeval_thresholds(
     pytestconfig: pytest.Config,
 ) -> None:
     """Evaluate HybridRetrievalService + Gemini grounded generation across demo docs."""
+    from deepeval.metrics import (
+        AnswerRelevancyMetric,
+        ContextualPrecisionMetric,
+        FaithfulnessMetric,
+    )
+    from deepeval.test_case import LLMTestCase, RetrievedContextData
+
     settings = get_settings()
     if settings.gemini_api_key is None or not settings.gemini_api_key.get_secret_value().strip():
         pytest.skip("GEMINI_API_KEY is required for --run-evals golden evaluation.")
@@ -302,7 +307,7 @@ async def test_golden_rag_pipeline_meets_deepeval_thresholds(
         min_candidates=settings.retrieval_min_candidates,
     )
     gemini_provider = GeminiProvider(settings)
-    judge = _GeminiDeepEvalJudge(gemini_provider, settings.judge_model, gate)
+    judge = _build_gemini_deepeval_judge(gemini_provider, settings.judge_model, gate)
 
     faithfulness = FaithfulnessMetric(
         threshold=_MIN_METRIC_SCORE, model=judge, include_reason=False

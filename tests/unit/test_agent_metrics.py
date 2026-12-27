@@ -13,7 +13,13 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT_PATH = REPO_ROOT / "scripts" / "agent_metrics.py"
 
 
+_CACHED_AM: Any = None
+
+
 def _load_module() -> Any:
+    global _CACHED_AM
+    if _CACHED_AM is not None:
+        return _CACHED_AM
     scripts_dir = str(SCRIPT_PATH.parent)
     if scripts_dir not in sys.path:
         sys.path.insert(0, scripts_dir)
@@ -22,6 +28,7 @@ def _load_module() -> Any:
     module = importlib.util.module_from_spec(spec)
     sys.modules["agent_metrics"] = module
     spec.loader.exec_module(module)
+    _CACHED_AM = module
     return module
 
 
@@ -350,30 +357,23 @@ def test_drift_deduplicates_per_feature_and_respects_protocol_filter() -> None:
     assert summary.scope_drift_pct == 16.7
     # Only 2 unique features in v1-hybrid -> scope_drift_pct gap (< 3 features) must NOT fire!
     assert all(g.metric != "scope_drift_pct" for g in am.detect_gaps(summary))
-
-
-def test_detect_gaps_empty_when_healthy() -> None:
-    am = _load_module()
-    summary = am.compute_summary([], [])
-    assert am.detect_gaps(summary) == []
-
-
-def test_auto_scope_drift_missing_plan_returns_error(tmp_path: Path) -> None:
-    am = _load_module()
-    exit_code = am.main(
-        [
-            "record-ship",
-            "--metrics-dir",
-            str(tmp_path / "metrics"),
-            "--feature-id",
-            "m22",
-            "--branch",
-            "feat/m22",
-            "--auto-scope-drift-from-plan",
-            str(tmp_path / "missing-plan.md"),
-        ]
+    assert am.detect_gaps(am.compute_summary([], [])) == []
+    assert (
+        am.main(
+            [
+                "record-ship",
+                "--metrics-dir",
+                str(Path("/tmp/unused-missing-plan-metrics")),
+                "--feature-id",
+                "m22",
+                "--branch",
+                "feat/m22",
+                "--auto-scope-drift-from-plan",
+                "/tmp/does-not-exist-plan-xyz.md",
+            ]
+        )
+        == 2
     )
-    assert exit_code == 2
 
 
 def test_mine_git_baseline_detects_escaped_defect_on_pr_merge(tmp_path: Path) -> None:

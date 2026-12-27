@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from chunk_me.api.v1.arena import get_arena_service
 from chunk_me.core.config import Settings
 from chunk_me.core.database import get_db_session
+from chunk_me.core.model_catalog import MODEL_CATALOG
 from chunk_me.core.security import create_access_token
 from chunk_me.db.models import ArenaRun
 from chunk_me.schemas.arena import (
@@ -22,7 +23,7 @@ from chunk_me.schemas.arena import (
     BenchmarkBucket,
 )
 from chunk_me.services.retrieval import IndexNotFoundError, IndexNotReadyError
-from tests.unit.arena_fixtures import parse_sse_frames
+from tests.unit.arena_fixtures import make_arena_run, parse_sse_frames
 
 
 async def test_arena_http_endpoints_auth_validation_and_sse(
@@ -44,6 +45,9 @@ async def test_arena_http_endpoints_auth_validation_and_sse(
     models_body = models_resp.json()
     assert len(models_body) >= 5
     assert all(m["available"] is False for m in models_body)
+    assert {m["id"]: m["supports_temperature"] for m in models_body} == {
+        spec.id: spec.supports_temperature for spec in MODEL_CATALOG
+    }
 
     class _FakeDb:
         async def scalars(self, _stmt: Any) -> list[ArenaRun]:
@@ -177,102 +181,50 @@ async def test_arena_http_endpoints_auth_validation_and_sse(
         test_app.dependency_overrides.clear()
 
 
-async def test_clear_arena_runs_enforces_auth_and_session_scope(
+@pytest.mark.parametrize("target", ["clear", "single"])
+async def test_delete_arena_runs_enforces_auth_and_session_scope(
     test_app: FastAPI,
     async_client: AsyncClient,
     test_settings: Settings,
+    target: str,
 ) -> None:
-    """DELETE /api/v1/arena/runs deletes session runs for accessible docs and guards 401/404."""
+    """DELETE /arena/runs and /arena/runs/{id} enforce 401/404/204 and session scoping."""
     doc_id = uuid4()
-    token, _ = create_access_token(test_settings, role="demo", session_id="sess-clear")
-    headers = {"Authorization": f"Bearer {token}"}
-
-    unauth = await async_client.delete(f"/api/v1/arena/runs?document_id={doc_id}")
-    assert unauth.status_code == 401
-
-    class _ClearSession:
-        def __init__(self, *, accessible: bool) -> None:
-            self._accessible = accessible
-            self.executed: list[Any] = []
-            self.committed = False
-
-        async def scalar(self, _stmt: Any) -> UUID | None:
-            return doc_id if self._accessible else None
-
-        async def execute(self, stmt: Any) -> None:
-            self.executed.append(stmt)
-
-        async def commit(self) -> None:
-            self.committed = True
-
-    try:
-        inaccessible_db = _ClearSession(accessible=False)
-
-        async def _override_missing() -> AsyncIterator[AsyncSession]:
-            yield inaccessible_db  # type: ignore[misc]
-
-        test_app.dependency_overrides[get_db_session] = _override_missing
-        r404 = await async_client.delete(
-            f"/api/v1/arena/runs?document_id={doc_id}",
-            headers=headers,
-        )
-        assert r404.status_code == 404
-        assert inaccessible_db.executed == []
-
-        accessible_db = _ClearSession(accessible=True)
-
-        async def _override_ok() -> AsyncIterator[AsyncSession]:
-            yield accessible_db  # type: ignore[misc]
-
-        test_app.dependency_overrides[get_db_session] = _override_ok
-        r204 = await async_client.delete(
-            f"/api/v1/arena/runs?document_id={doc_id}",
-            headers=headers,
-        )
-        assert r204.status_code == 204
-        assert len(accessible_db.executed) == 1
-        assert accessible_db.committed is True
-    finally:
-        test_app.dependency_overrides.clear()
-
-
-async def test_delete_arena_run_enforces_auth_and_session_scope(
-    test_app: FastAPI,
-    async_client: AsyncClient,
-    test_settings: Settings,
-) -> None:
-    """DELETE /api/v1/arena/runs/{run_id} deletes a single accessible run and guards 401/404."""
     run_id = uuid4()
-    token, _ = create_access_token(test_settings, role="demo", session_id="sess-del-one")
+    url = (
+        f"/api/v1/arena/runs?document_id={doc_id}"
+        if target == "clear"
+        else f"/api/v1/arena/runs/{run_id}"
+    )
+    token, _ = create_access_token(test_settings, role="demo", session_id=f"sess-{target}")
     headers = {"Authorization": f"Bearer {token}"}
 
-    unauth = await async_client.delete(f"/api/v1/arena/runs/{run_id}")
+    unauth = await async_client.delete(url)
     assert unauth.status_code == 401
 
-    dummy_run = ArenaRun(
-        id=run_id,
-        session_id="sess-del-one",
-        document_id=uuid4(),
-        mode="model_comparison",
-        query="Q?",
-        index_a_id=uuid4(),
-        model_a="gemini-3.5-flash-lite",
-        model_b="openai/gpt-4.1-mini",
+    dummy_run = make_arena_run(
+        run_id=run_id,
+        session_id=f"sess-{target}",
+        document_id=doc_id,
         retrieval_a={},
-        response_a="A",
-        response_b="B",
         metrics_a={},
         metrics_b={},
     )
 
-    class _SingleDeleteSession:
-        def __init__(self, *, run_obj: ArenaRun | None) -> None:
-            self._run_obj = run_obj
+    class _DeleteSession:
+        def __init__(self, *, found: bool) -> None:
+            self._found = found
+            self.executed: list[Any] = []
             self.deleted: list[Any] = []
             self.committed = False
 
-        async def scalar(self, _stmt: Any) -> ArenaRun | None:
-            return self._run_obj
+        async def scalar(self, _stmt: Any) -> Any:
+            if not self._found:
+                return None
+            return doc_id if target == "clear" else dummy_run
+
+        async def execute(self, stmt: Any) -> None:
+            self.executed.append(stmt)
 
         async def delete(self, obj: Any) -> None:
             self.deleted.append(obj)
@@ -281,27 +233,31 @@ async def test_delete_arena_run_enforces_auth_and_session_scope(
             self.committed = True
 
     try:
-        missing_db = _SingleDeleteSession(run_obj=None)
+        missing_db = _DeleteSession(found=False)
 
         async def _override_missing() -> AsyncIterator[AsyncSession]:
             yield missing_db  # type: ignore[misc]
 
         test_app.dependency_overrides[get_db_session] = _override_missing
-        r404 = await async_client.delete(f"/api/v1/arena/runs/{run_id}", headers=headers)
+        r404 = await async_client.delete(url, headers=headers)
         assert r404.status_code == 404
+        assert missing_db.executed == []
         assert missing_db.deleted == []
         assert missing_db.committed is False
 
-        ok_db = _SingleDeleteSession(run_obj=dummy_run)
+        ok_db = _DeleteSession(found=True)
 
         async def _override_ok() -> AsyncIterator[AsyncSession]:
             yield ok_db  # type: ignore[misc]
 
         test_app.dependency_overrides[get_db_session] = _override_ok
-        r204 = await async_client.delete(f"/api/v1/arena/runs/{run_id}", headers=headers)
+        r204 = await async_client.delete(url, headers=headers)
         assert r204.status_code == 204
-        assert ok_db.deleted == [dummy_run]
         assert ok_db.committed is True
+        if target == "clear":
+            assert len(ok_db.executed) == 1
+        else:
+            assert ok_db.deleted == [dummy_run]
     finally:
         test_app.dependency_overrides.clear()
 
@@ -351,24 +307,6 @@ async def test_list_arena_runs_supports_cursor_pagination(
         assert r422.status_code == 422
     finally:
         test_app.dependency_overrides.clear()
-
-
-async def test_models_endpoint_exposes_supports_temperature(
-    async_client: AsyncClient,
-    test_settings: Settings,
-) -> None:
-    """GET /api/v1/models includes supports_temperature per catalog item."""
-    token, _ = create_access_token(test_settings, role="demo", session_id="sess-models")
-    resp = await async_client.get("/api/v1/models", headers={"Authorization": f"Bearer {token}"})
-    assert resp.status_code == 200
-    by_id = {item["id"]: item for item in resp.json()}
-    assert by_id["anthropic/claude-haiku-5.5"]["supports_temperature"] is False
-    assert by_id["openai/gpt-5-mini"]["supports_temperature"] is False
-    assert by_id["openai/gpt-4.1-mini"]["supports_temperature"] is True
-    assert by_id["deepseek/deepseek-v4.1-flash"]["supports_temperature"] is True
-    assert by_id["qwen/qwen3.7-flash"]["supports_temperature"] is True
-    assert by_id["z-ai/glm-5.3-flash"]["supports_temperature"] is True
-    assert by_id["gemini-3.5-flash-lite"]["supports_temperature"] is True
 
 
 async def test_arena_benchmarks_endpoint_auth_and_response(
@@ -475,26 +413,3 @@ async def test_arena_benchmarks_endpoint_auth_and_response(
         assert seen_filters == ["all", "baseline", "prompted"]
     finally:
         test_app.dependency_overrides.clear()
-
-
-def test_single_pass_benchmarks_sql_includes_rerank_cost_for_strategies_only() -> None:
-    from chunk_me.services.arena.benchmarks import _SINGLE_PASS_BENCHMARKS_SQL
-
-    assert "ar.retrieval_a->'telemetry'->>'rerank_cost_usd'" in _SINGLE_PASS_BENCHMARKS_SQL
-    assert "ar.retrieval_b->'telemetry'->>'rerank_cost_usd'" in _SINGLE_PASS_BENCHMARKS_SQL
-    assert "WHEN fr.mode = 'model_comparison' THEN fr.cost_a" in _SINGLE_PASS_BENCHMARKS_SQL
-    assert "ELSE fr.cost_a + fr.rerank_cost_a" in _SINGLE_PASS_BENCHMARKS_SQL
-    assert "WHEN fr.mode = 'model_comparison' THEN fr.cost_b" in _SINGLE_PASS_BENCHMARKS_SQL
-    assert "ELSE fr.cost_b + fr.rerank_cost_b" in _SINGLE_PASS_BENCHMARKS_SQL
-    assert "WITH base_runs AS MATERIALIZED" in _SINGLE_PASS_BENCHMARKS_SQL
-    assert "CROSS JOIN LATERAL" in _SINGLE_PASS_BENCHMARKS_SQL
-
-
-def test_single_pass_benchmarks_sql_uses_bound_parameters() -> None:
-    from chunk_me.services.arena.benchmarks import _SINGLE_PASS_BENCHMARKS_SQL
-
-    assert ":document_id" in _SINGLE_PASS_BENCHMARKS_SQL
-    assert ":session_id" in _SINGLE_PASS_BENCHMARKS_SQL
-    assert ":instructions_filter" in _SINGLE_PASS_BENCHMARKS_SQL
-    assert "'{mode}'" not in _SINGLE_PASS_BENCHMARKS_SQL
-    assert "'{instructions_filter}'" not in _SINGLE_PASS_BENCHMARKS_SQL

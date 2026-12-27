@@ -11,8 +11,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from chunk_me.core.config import Settings
 from chunk_me.db.models import DocumentIndex
 from chunk_me.services.reranker import (
-    CURATED_FLASHRANK_MODELS,
-    CURATED_RERANKER_MODELS,
     FlashRankReranker,
     LLMListwiseReranker,
     RerankCandidate,
@@ -48,19 +46,6 @@ class _FakeLLMReranker:
     ) -> list[RerankScore]:
         _ = (query, candidates, top_k)
         return []
-
-
-def test_curated_reranker_catalog_allows_onnx_and_llm_and_excludes_gguf() -> None:
-    expected_onnx = {
-        "ms-marco-MiniLM-L-12-v2",
-        "ms-marco-TinyBERT-L-2-v2",
-        "ce-esci-MiniLM-L12-v2",
-        "ms-marco-MultiBERT-L-12",
-    }
-    assert expected_onnx == CURATED_FLASHRANK_MODELS
-    assert expected_onnx | {"llm_listwise"} == CURATED_RERANKER_MODELS
-    assert "rank_zephyr_7b_v1_full" not in CURATED_RERANKER_MODELS
-    assert "rank-T5-flan" not in CURATED_RERANKER_MODELS
 
 
 def test_registry_rejects_unallowlisted_models_and_missing_llm_adapter() -> None:

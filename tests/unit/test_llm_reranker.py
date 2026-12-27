@@ -4,10 +4,12 @@ import asyncio
 from typing import cast
 
 import pytest
+from pydantic import BaseModel
 from redis.asyncio import Redis
 
 from chunk_me.core.budget import DailyBudgetTracker
 from chunk_me.observability import ObservabilityClient
+from chunk_me.services.llm.base import LLMResult
 from chunk_me.services.reranker import (
     LLMListwiseReranker,
     LLMRerankerBudgetError,
@@ -145,10 +147,45 @@ async def test_llm_reranker_creates_standalone_trace_when_trace_is_none() -> Non
 
 
 async def test_llm_reranker_enforces_semaphore_concurrency() -> None:
-    provider = FakeLLMProvider(ranked_ids=["c1"], delay_seconds=0.03)
+    active = 0
+    max_active = 0
+    entered_two = asyncio.Event()
+    release = asyncio.Event()
+
+    class _BarrierProvider(FakeLLMProvider):
+        async def generate_structured[T: BaseModel](
+            self,
+            *,
+            prompt: str,
+            system_prompt: str,
+            response_model: type[T],
+            model: str | None = None,
+            temperature: float = 0.0,
+        ) -> LLMResult[T]:
+            nonlocal active, max_active
+            active += 1
+            max_active = max(max_active, active)
+            if active == 2:
+                entered_two.set()
+                await release.wait()
+            elif not entered_two.is_set():
+                await asyncio.wait_for(entered_two.wait(), timeout=2.0)
+                release.set()
+            try:
+                return await super().generate_structured(
+                    prompt=prompt,
+                    system_prompt=system_prompt,
+                    response_model=response_model,
+                    model=model,
+                    temperature=temperature,
+                )
+            finally:
+                active -= 1
+
+    provider = _BarrierProvider(ranked_ids=["c1"])
     reranker = LLMListwiseReranker(providers={"gemini": provider}, concurrency=2)
     candidates = [RerankCandidate(id="c1", text="row 1")]
 
     await asyncio.gather(*(reranker.rerank(f"q{i}", candidates, top_k=1) for i in range(6)))
 
-    assert provider.max_seen_concurrency <= 2
+    assert max_active == 2

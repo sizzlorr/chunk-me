@@ -96,13 +96,20 @@ async def test_embedding_semaphore_bounds_concurrency() -> None:
     """In-flight batch calls never exceed configured embedding_concurrency."""
     active = 0
     max_active = 0
+    two_in_flight = asyncio.Event()
+    release = asyncio.Event()
 
     async def slow_batch(batch: Sequence[str], task_type: EmbeddingTaskType) -> list[list[float]]:
         nonlocal active, max_active
         _ = task_type
         active += 1
         max_active = max(max_active, active)
-        await asyncio.sleep(0.02)
+        if active == 2:
+            two_in_flight.set()
+            await release.wait()
+        else:
+            await asyncio.wait_for(two_in_flight.wait(), timeout=2.0)
+            release.set()
         active -= 1
         return [_make_vec(1.0) for _ in batch]
 
@@ -110,17 +117,24 @@ async def test_embedding_semaphore_bounds_concurrency() -> None:
         _make_settings(batch_size=2, concurrency=2),
         batch_embed_fn=slow_batch,
     )
-    texts = [f"item-{i}" for i in range(10)]
+    texts = [f"item-{i}" for i in range(4)]
     vectors = await service.embed_texts(texts)
 
-    assert len(vectors) == 10
+    assert len(vectors) == 4
     assert max_active == 2
 
 
-async def test_embedding_retries_transient_errors_and_embed_query() -> None:
+async def test_embedding_retries_transient_errors_and_embed_query(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Transient TimeoutErrors are retried and embed_query passes RETRIEVAL_QUERY."""
     attempts = 0
     seen_task_types: list[EmbeddingTaskType] = []
+
+    async def _noop_sleep(_seconds: float) -> None:
+        return None
+
+    monkeypatch.setattr("chunk_me.services.embeddings.asyncio.sleep", _noop_sleep)
 
     async def flaky_batch(batch: Sequence[str], task_type: EmbeddingTaskType) -> list[list[float]]:
         nonlocal attempts
@@ -250,7 +264,7 @@ async def test_embedding_respects_quota_429_retry_delay() -> None:
         _make_settings(batch_size=2, concurrency=1),
         batch_embed_fn=quota_then_ok,
         max_retries=2,
-        max_quota_retry_wait_seconds=0.01,
+        max_quota_retry_wait_seconds=0.0,
     )
     vectors = await service.embed_texts(["one", "two"])
     assert attempts == 2
@@ -297,7 +311,7 @@ async def test_openrouter_embedding_service_batching_sorting_cache_and_retry(
         redis_client=cast(Redis, fake_redis),
         openai_client=cast(openai.AsyncOpenAI, fake_openai),
         max_retries=2,
-        max_quota_retry_wait_seconds=0.01,
+        max_quota_retry_wait_seconds=0.0,
     )
 
     vectors = await service.embed_texts(["first", "second"])

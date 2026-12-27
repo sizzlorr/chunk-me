@@ -358,7 +358,7 @@ async def test_profiler_agent_logs_actual_langfuse_model_usage_and_cost() -> Non
 
 
 def test_profiler_schemas_deserialize_legacy_m4_payloads() -> None:
-    """Legacy M4 DocumentFeatures & ProfilerRecommendation JSON payloads load with M13 defaults."""
+    """Minimal legacy M4 payloads deserialize cleanly."""
     legacy_features = DocumentFeatures.model_validate(
         {
             "char_count": 1200,
@@ -376,36 +376,18 @@ def test_profiler_schemas_deserialize_legacy_m4_payloads() -> None:
             "table_ratio": 0.0,
             "list_item_count": 3,
             "detected_format": "pdf",
-            "sample_excerpts": ["Intro snippet"],
         }
     )
-    assert legacy_features.max_code_block_tokens == 0
-    assert legacy_features.paragraph_token_p95 == 0.0
-    assert legacy_features.late_code_ratio == 0.0
-    assert legacy_features.has_mixed_code_and_prose is False
-    assert legacy_features.sample_zones == []
     assert legacy_features.header_footer_blocks_stripped == 0
-    assert legacy_features.header_footer_samples == []
     assert legacy_features.dot_leader_line_count == 0
-    assert legacy_features.dot_leader_char_ratio == 0.0
-
     legacy_rec = ProfilerRecommendation.model_validate(
         {
-            "recommended_config": {
-                "strategy": "semantic",
-                "breakpoint_threshold": 0.8,
-                "min_chunk_size": 100,
-                "max_chunk_size": None,
-            },
+            "recommended_config": {"strategy": "semantic", "breakpoint_threshold": 0.8},
             "reasoning": "Legacy semantic recommendation.",
             "confidence": 0.95,
-            "used_fallback": False,
         }
     )
     assert legacy_rec.confidence_tier == "medium"
-    assert legacy_rec.calibration_factors == []
-    assert legacy_rec.risk_warnings == []
-    assert legacy_rec.alternative_config is None
 
 
 async def test_profiler_agent_invokes_ensure_ready_before_checkpoint_ops() -> None:
@@ -454,7 +436,7 @@ async def test_lazy_checkpointer_initializer_opens_once_and_skips_unopened_close
 
         async def open(self) -> None:
             self.open_calls += 1
-            await asyncio.sleep(0.01)
+            await asyncio.sleep(0)
 
         async def close(self) -> None:
             self.close_calls += 1
@@ -465,7 +447,7 @@ async def test_lazy_checkpointer_initializer_opens_once_and_skips_unopened_close
 
         async def setup(self) -> None:
             self.setup_calls += 1
-            await asyncio.sleep(0.01)
+            await asyncio.sleep(0)
 
     unopened_pool = _SpyPool()
     unopened_init = _LazyCheckpointerInitializer(

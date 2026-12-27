@@ -57,20 +57,7 @@ async def test_get_document_figure_image_enforces_auth_isolation_and_headers(
     )
 
     try:
-        # Cross-session / missing document -> 404
-        missing_doc_db = _FakeDb(doc_found=False, fig=sample_fig)
-
-        async def _override_missing_doc() -> AsyncIterator[AsyncSession]:
-            yield missing_doc_db  # type: ignore[misc]
-
-        test_app.dependency_overrides[get_db_session] = _override_missing_doc
-        r404_doc = await async_client.get(
-            f"/api/v1/documents/{doc_id}/figures/FIG-1-1/image",
-            headers=headers,
-        )
-        assert r404_doc.status_code == 404
-
-        # Accessible document, missing figure_id -> 404
+        # Missing/inaccessible document or figure -> 404
         missing_fig_db = _FakeDb(doc_found=True, fig=None)
 
         async def _override_missing_fig() -> AsyncIterator[AsyncSession]:

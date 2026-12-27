@@ -7,21 +7,17 @@ from uuid import UUID, uuid4
 
 import pytest
 from fastapi import FastAPI
-from httpx import ASGITransport, AsyncClient
+from httpx import AsyncClient
 from pydantic import ValidationError
-from redis.asyncio import Redis
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from chunk_me.core.config import Settings
 from chunk_me.core.database import get_db_session
-from chunk_me.core.security import create_access_token
 from chunk_me.db.models import BenchmarkReport
-from chunk_me.main import create_app
 from chunk_me.schemas.arena import RetrievalSnapshot, SideMetrics
 from chunk_me.schemas.auth import SessionClaims
 from chunk_me.schemas.evals import ArenaEvalResult, CitationCheckResult, SideEvalScore
 from chunk_me.schemas.results import (
-    MAX_REPORT_PAYLOAD_BYTES,
     BenchmarkReportCreate,
     BenchmarkReportPayload,
     BenchmarkReportRunEntry,
@@ -32,19 +28,15 @@ from chunk_me.schemas.retrieval import RetrievalTelemetry, RetrievedChunk
 from chunk_me.services import results as results_service
 from chunk_me.services.results import (
     ReportLimitExceededError,
-    ReportNotFoundError,
     ReportPermissionError,
-    ReportSlugConflictError,
     classify_side_failure,
     compute_failure_taxonomy,
     compute_report_total_cost,
     create_report,
-    serialize_report_detail,
     serialize_report_summary,
     slugify_title,
     update_report,
 )
-from tests.conftest import FakeAsyncEngine, FakeRedis
 
 
 def _make_chunk(
@@ -194,7 +186,10 @@ def test_slug_validation_and_slugify_title() -> None:
             validate_report_slug(bad_slug)
 
 
-def test_benchmark_report_create_validation_and_bounds() -> None:
+def test_benchmark_report_create_validation_and_bounds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("chunk_me.schemas.results.MAX_REPORT_PAYLOAD_BYTES", 1024)
     sample_entry = _make_run_entry()
     payload = BenchmarkReportPayload(runs=[sample_entry])
 
@@ -213,7 +208,7 @@ def test_benchmark_report_create_validation_and_bounds() -> None:
         BenchmarkReportCreate(title="Missing filename", payload=payload)
 
     oversized_entry = _make_run_entry()
-    oversized_entry.response_a = "x" * (MAX_REPORT_PAYLOAD_BYTES + 100)
+    oversized_entry.response_a = "x" * 1200
     with pytest.raises(ValidationError, match="10 MiB"):
         BenchmarkReportCreate(
             title="Too large",
@@ -373,152 +368,107 @@ def test_failure_taxonomy_classifies_all_five_buckets() -> None:
     assert serialized.total_cost_usd == pytest.approx(5 * (0.001 + 0.002) + 0.0005)
 
 
-class _InMemoryReportStore:
-    def __init__(self) -> None:
-        self.reports: dict[UUID, BenchmarkReport] = {}
+class _FakeResultsSession:
+    """Thin AsyncSession fake executing real results repository.py SQL logic in memory."""
 
-    def _find(self, id_or_slug: str) -> BenchmarkReport | None:
-        try:
-            uid = UUID(id_or_slug)
-            return self.reports.get(uid)
-        except ValueError:
-            return next((r for r in self.reports.values() if r.slug == id_or_slug), None)
+    def __init__(self, reports: dict[UUID, BenchmarkReport] | None = None) -> None:
+        self.reports: dict[UUID, BenchmarkReport] = dict(reports or {})
 
-    def _visible(self, report: BenchmarkReport, session: SessionClaims | None) -> bool:
-        if report.is_public:
-            return True
-        if session is None:
-            return False
-        return session.role == "admin" or report.session_id == session.session_id
-
-    async def list_reports(
-        self,
-        _db: AsyncSession,
-        *,
-        session: SessionClaims | None,
-        limit: int = 50,
-    ) -> list[Any]:
-        items = [r for r in self.reports.values() if self._visible(r, session)]
-        items.sort(key=lambda r: r.created_at, reverse=True)
-        return [serialize_report_summary(r, session) for r in items[:limit]]
-
-    async def get_report_for_session(
-        self,
-        _db: AsyncSession,
-        *,
-        id_or_slug: str,
-        session: SessionClaims | None,
-    ) -> Any:
-        report = self._find(id_or_slug)
-        if report is None or not self._visible(report, session):
-            raise ReportNotFoundError("not found")
-        return serialize_report_detail(report, session)
-
-    async def create_report(
-        self,
-        _db: AsyncSession,
-        *,
-        body: BenchmarkReportCreate,
-        session: SessionClaims,
-        settings: Settings,
-        observability: Any = None,
-    ) -> Any:
-        _ = (settings, observability)
-        if body.is_public and session.role != "admin":
-            raise ReportPermissionError("Only admin sessions can publish public benchmark reports.")
-        assert body.payload is not None
-        slug = body.slug or slugify_title(body.title)
-        if any(r.slug == slug for r in self.reports.values()):
-            raise ReportSlugConflictError("slug conflict")
+    def add(self, obj: Any) -> None:
+        if getattr(obj, "id", None) is None:
+            obj.id = uuid4()
         now = datetime.now(tz=UTC)
-        report = BenchmarkReport(
-            id=uuid4(),
-            slug=slug,
-            session_id=session.session_id,
-            is_public=body.is_public,
-            title=body.title,
-            document_filename=body.document_filename or "doc.pdf",
-            experiment_meta=dict(body.experiment_meta),
-            payload_json=body.payload.model_dump(mode="json"),
-            conclusions_md=body.conclusions_md,
-            created_at=now,
-            updated_at=now,
-        )
-        self.reports[report.id] = report
-        return serialize_report_detail(report, session)
+        if getattr(obj, "created_at", None) is None:
+            obj.created_at = now
+        if getattr(obj, "updated_at", None) is None:
+            obj.updated_at = now
+        if isinstance(obj, BenchmarkReport):
+            self.reports[obj.id] = obj
 
-    async def update_report(
-        self,
-        _db: AsyncSession,
-        *,
-        id_or_slug: str,
-        body: Any,
-        session: SessionClaims,
-    ) -> Any:
-        report = self._find(id_or_slug)
-        if report is None:
-            raise ReportNotFoundError("not found")
-        is_owner = session.role == "admin" or report.session_id == session.session_id
-        if not is_owner:
-            if not report.is_public:
-                raise ReportNotFoundError("not found")
-            raise ReportPermissionError("forbidden")
-        if body.is_public is True and session.role != "admin":
-            raise ReportPermissionError("Only admin sessions can publish public benchmark reports.")
-        if body.title is not None:
-            report.title = body.title
-        if body.slug is not None:
-            if any(r.slug == body.slug and r.id != report.id for r in self.reports.values()):
-                raise ReportSlugConflictError("slug conflict")
-            report.slug = body.slug
-        if body.is_public is not None:
-            report.is_public = body.is_public
-        if body.conclusions_md is not None:
-            report.conclusions_md = body.conclusions_md
-        report.updated_at = datetime.now(tz=UTC)
-        return serialize_report_detail(report, session)
+    async def commit(self) -> None:
+        return None
 
-    async def delete_report(
-        self,
-        _db: AsyncSession,
-        *,
-        id_or_slug: str,
-        session: SessionClaims,
-    ) -> None:
-        report = self._find(id_or_slug)
-        if report is None:
-            raise ReportNotFoundError("not found")
-        is_owner = session.role == "admin" or report.session_id == session.session_id
-        if not is_owner:
-            if not report.is_public:
-                raise ReportNotFoundError("not found")
-            raise ReportPermissionError("forbidden")
-        self.reports.pop(report.id, None)
+    async def rollback(self) -> None:
+        return None
+
+    async def refresh(self, _obj: Any, attribute_names: Any = None) -> None:
+        _ = attribute_names
+
+    async def delete(self, obj: Any) -> None:
+        if isinstance(obj, BenchmarkReport):
+            self.reports.pop(obj.id, None)
+
+    async def scalar(self, stmt: Any) -> Any:
+        compiled = stmt.compile()
+        sql = str(compiled)
+        params = compiled.params
+
+        if "count(benchmark_reports.id)" in sql.lower():
+            sess_id = params.get("session_id_1")
+            return sum(1 for r in self.reports.values() if r.session_id == sess_id)
+
+        if "SELECT benchmark_reports.id" in sql and "SELECT benchmark_reports.id, " not in sql:
+            slug = params.get("slug_1")
+            excl = params.get("id_1")
+            for r in self.reports.values():
+                if r.slug == slug and (excl is None or r.id != excl):
+                    return r.id
+            return None
+
+        if "WHERE benchmark_reports.id =" in sql:
+            return self.reports.get(params.get("id_1"))
+
+        if "WHERE benchmark_reports.slug =" in sql:
+            slug = params.get("slug_1")
+            return next((r for r in self.reports.values() if r.slug == slug), None)
+
+        return None
+
+    async def scalars(self, stmt: Any) -> Any:
+        from tests.conftest import FakeScalarResult
+
+        compiled = stmt.compile()
+        sql = str(compiled)
+        params = compiled.params
+
+        if "SELECT benchmark_reports.slug" in sql:
+            base = params.get("slug_1")
+            excl = params.get("id_1")
+            like_prefix = str(params.get("slug_2", "")).rstrip("%")
+            matched = [
+                r.slug
+                for r in self.reports.values()
+                if r.slug is not None
+                and (excl is None or r.id != excl)
+                and (r.slug == base or (like_prefix and r.slug.startswith(like_prefix)))
+            ]
+            return FakeScalarResult(matched)
+
+        rows = list(self.reports.values())
+        if "benchmark_reports.session_id =" in sql:
+            sess_id = params.get("session_id_1")
+            rows = [r for r in rows if r.is_public or r.session_id == sess_id]
+        elif "benchmark_reports.is_public IS true" in sql:
+            rows = [r for r in rows if r.is_public]
+        rows.sort(key=lambda r: (r.created_at, str(r.id)), reverse=True)
+        return FakeScalarResult(rows)
 
 
 async def test_results_api_permissions_visibility_and_crud(
     test_app: FastAPI,
-    test_settings: Settings,
-    monkeypatch: pytest.MonkeyPatch,
+    async_client: AsyncClient,
+    auth_headers: Any,
 ) -> None:
-    store = _InMemoryReportStore()
+    fake_db = _FakeResultsSession()
 
     async def fake_db_dep() -> AsyncIterator[AsyncSession]:
-        yield cast(AsyncSession, object())
+        yield cast(AsyncSession, fake_db)
 
     test_app.dependency_overrides[get_db_session] = fake_db_dep
-    monkeypatch.setattr("chunk_me.api.v1.results.list_reports", store.list_reports)
-    monkeypatch.setattr(
-        "chunk_me.api.v1.results.get_report_for_session", store.get_report_for_session
-    )
-    monkeypatch.setattr("chunk_me.api.v1.results.create_report", store.create_report)
-    monkeypatch.setattr("chunk_me.api.v1.results.update_report", store.update_report)
-    monkeypatch.setattr("chunk_me.api.v1.results.delete_report", store.delete_report)
-    _ = results_service
 
-    demo_token_a, _ = create_access_token(test_settings, "demo", session_id="demo-a")
-    demo_token_b, _ = create_access_token(test_settings, "demo", session_id="demo-b")
-    admin_token, _ = create_access_token(test_settings, "admin")
+    demo_headers_a = auth_headers(role="demo", session_id="demo-a")
+    demo_headers_b = auth_headers(role="demo", session_id="demo-b")
+    admin_headers = auth_headers(role="admin", session_id="admin")
 
     sample_payload = BenchmarkReportPayload(
         side_a_label="Baseline",
@@ -526,20 +476,17 @@ async def test_results_api_permissions_visibility_and_crud(
         runs=[_make_run_entry(eval_a=_make_side_eval(), eval_b=_make_side_eval())],
     ).model_dump(mode="json")
 
-    async with AsyncClient(
-        transport=ASGITransport(app=test_app), base_url="http://testserver"
-    ) as client:
-        # Unauthenticated POST denied
+    client = async_client
+    try:
         unauth_post = await client.post(
             "/api/v1/results",
             json={"title": "Unauth", "document_filename": "a.pdf", "payload": sample_payload},
         )
         assert unauth_post.status_code == 401
 
-        # Demo cannot publish public report (403)
         demo_pub = await client.post(
             "/api/v1/results",
-            headers={"Authorization": f"Bearer {demo_token_a}"},
+            headers=demo_headers_a,
             json={
                 "title": "Demo Public Attempt",
                 "document_filename": "a.pdf",
@@ -549,10 +496,9 @@ async def test_results_api_permissions_visibility_and_crud(
         )
         assert demo_pub.status_code == 403
 
-        # Demo creates private report (201)
         demo_priv = await client.post(
             "/api/v1/results",
-            headers={"Authorization": f"Bearer {demo_token_a}"},
+            headers=demo_headers_a,
             json={
                 "title": "Demo Private Report",
                 "document_filename": "a.pdf",
@@ -566,10 +512,9 @@ async def test_results_api_permissions_visibility_and_crud(
         assert priv_slug == "demo-private-report"
         assert demo_priv.json()["is_owner"] is True
 
-        # Admin creates public report (201)
         admin_pub = await client.post(
             "/api/v1/results",
-            headers={"Authorization": f"Bearer {admin_token}"},
+            headers=admin_headers,
             json={
                 "title": "Public Benchmark",
                 "slug": "public-bench-2026",
@@ -582,10 +527,9 @@ async def test_results_api_permissions_visibility_and_crud(
         assert admin_pub.status_code == 201
         assert admin_pub.json()["slug"] == "public-bench-2026"
 
-        # Duplicate slug returns 409
         dup_resp = await client.post(
             "/api/v1/results",
-            headers={"Authorization": f"Bearer {admin_token}"},
+            headers=admin_headers,
             json={
                 "title": "Duplicate",
                 "slug": "public-bench-2026",
@@ -595,7 +539,6 @@ async def test_results_api_permissions_visibility_and_crud(
         )
         assert dup_resp.status_code == 409
 
-        # Unauthenticated GET list sees public only; private lookup returns 404
         anon_list = await client.get("/api/v1/results")
         assert anon_list.status_code == 200
         assert [r["slug"] for r in anon_list.json()] == ["public-bench-2026"]
@@ -604,65 +547,52 @@ async def test_results_api_permissions_visibility_and_crud(
         assert anon_get_pub.status_code == 200
         assert anon_get_pub.json()["is_owner"] is False
 
-        anon_get_priv = await client.get(f"/api/v1/results/{priv_slug}")
-        assert anon_get_priv.status_code == 404
+        assert (await client.get(f"/api/v1/results/{priv_slug}")).status_code == 404
 
-        # Other demo session B cannot see or mutate demo A's private report (404)
-        other_list = await client.get(
-            "/api/v1/results",
-            headers={"Authorization": f"Bearer {demo_token_b}"},
-        )
+        other_list = await client.get("/api/v1/results", headers=demo_headers_b)
         assert [r["slug"] for r in other_list.json()] == ["public-bench-2026"]
         assert (
-            await client.get(
-                f"/api/v1/results/{priv_slug}",
-                headers={"Authorization": f"Bearer {demo_token_b}"},
-            )
+            await client.get(f"/api/v1/results/{priv_slug}", headers=demo_headers_b)
         ).status_code == 404
         assert (
             await client.patch(
                 f"/api/v1/results/{priv_slug}",
-                headers={"Authorization": f"Bearer {demo_token_b}"},
+                headers=demo_headers_b,
                 json={"title": "Hijack"},
             )
         ).status_code == 404
 
-        # Demo B cannot edit or delete admin's public report (403)
         assert (
             await client.patch(
                 "/api/v1/results/public-bench-2026",
-                headers={"Authorization": f"Bearer {demo_token_b}"},
+                headers=demo_headers_b,
                 json={"title": "Vandalize"},
             )
         ).status_code == 403
         assert (
-            await client.delete(
-                "/api/v1/results/public-bench-2026",
-                headers={"Authorization": f"Bearer {demo_token_b}"},
+            await client.delete("/api/v1/results/public-bench-2026", headers=demo_headers_b)
+        ).status_code == 403
+
+        assert (
+            await client.patch(
+                f"/api/v1/results/{priv_slug}",
+                headers=demo_headers_a,
+                json={"is_public": True},
             )
         ).status_code == 403
 
-        # Demo A can edit own conclusions, cannot flip is_public=True
-        demo_flip = await client.patch(
-            f"/api/v1/results/{priv_slug}",
-            headers={"Authorization": f"Bearer {demo_token_a}"},
-            json={"is_public": True},
-        )
-        assert demo_flip.status_code == 403
-
         demo_edit = await client.patch(
             f"/api/v1/results/{priv_slug}",
-            headers={"Authorization": f"Bearer {demo_token_a}"},
+            headers=demo_headers_a,
             json={"conclusions_md": "Updated notes"},
         )
         assert demo_edit.status_code == 200
         assert demo_edit.json()["conclusions_md"] == "Updated notes"
 
-        # Early Content-Length > 11 MiB returns 413
         too_big = await client.post(
             "/api/v1/results",
             headers={
-                "Authorization": f"Bearer {demo_token_a}",
+                **demo_headers_a,
                 "Content-Length": str(12 * 1024 * 1024),
                 "Content-Type": "application/json",
             },
@@ -670,87 +600,31 @@ async def test_results_api_permissions_visibility_and_crud(
         )
         assert too_big.status_code == 413
 
-        # Demo A can delete own report
-        del_resp = await client.delete(
-            f"/api/v1/results/{priv_slug}",
-            headers={"Authorization": f"Bearer {demo_token_a}"},
-        )
-        assert del_resp.status_code == 204
         assert (
-            await client.get(
-                f"/api/v1/results/{priv_slug}",
-                headers={"Authorization": f"Bearer {demo_token_a}"},
-            )
+            await client.delete(f"/api/v1/results/{priv_slug}", headers=demo_headers_a)
+        ).status_code == 204
+        assert (
+            await client.get(f"/api/v1/results/{priv_slug}", headers=demo_headers_a)
         ).status_code == 404
-
-
-async def test_spa_results_detail_seo_and_api_isolation(
-    tmp_path: Any,
-    test_settings: Settings,
-    fake_redis: FakeRedis,
-    fake_db_engine: FakeAsyncEngine,
-) -> None:
-    dist_dir = tmp_path / "dist"
-    (dist_dir / "assets").mkdir(parents=True)
-    (dist_dir / "index.html").write_text(
-        (
-            "<!doctype html><html><head>"
-            "<!-- SEO_META_START --><title>Default</title><!-- SEO_META_END -->"
-            "</head><body><div id='root'></div></body></html>"
-        ),
-        encoding="utf-8",
-    )
-
-    spa_settings = test_settings.model_copy(
-        update={
-            "serve_static": True,
-            "static_dir": str(dist_dir),
-            "allow_iframe_embedding": True,
-        }
-    )
-    app = create_app(spa_settings)
-    app.state.redis_client = cast(Redis, fake_redis)
-    app.state.db_engine = cast(AsyncEngine, fake_db_engine)
-
-    headers = {"Host": "chunkme.example.com", "X-Forwarded-Proto": "https"}
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://testserver"
-    ) as client:
-        dir_resp = await client.get("/results", headers=headers)
-        assert dir_resp.status_code == 200
-        assert (
-            '<link rel="canonical" href="https://chunkme.example.com/results" />' in dir_resp.text
-        )
-        assert '/data/results.json" as="fetch"' in dir_resp.text
-
-        detail_resp = await client.get("/results/my-benchmark-slug", headers=headers)
-        assert detail_resp.status_code == 200
-        assert (
-            '<link rel="canonical" href="https://chunkme.example.com/results/my-benchmark-slug" />'
-            in detail_resp.text
-        )
-        assert "Benchmark Report: my-benchmark-slug" in detail_resp.text
-        assert "/data/results.json" not in detail_resp.text
-
-        missing_api = await client.get("/api/v1/does-not-exist")
-        assert missing_api.status_code == 404
-        assert missing_api.json()["detail"] == "Not Found"
+    finally:
+        test_app.dependency_overrides.clear()
 
 
 async def test_results_chunked_post_limit_and_rate_limit_and_slug_policy(
     test_app: FastAPI,
+    async_client: AsyncClient,
     test_settings: Settings,
-    monkeypatch: pytest.MonkeyPatch,
+    auth_headers: Any,
 ) -> None:
-    store = _InMemoryReportStore()
+    fake_db = _FakeResultsSession()
 
     async def fake_db_dep() -> AsyncIterator[AsyncSession]:
-        yield cast(AsyncSession, object())
+        yield cast(AsyncSession, fake_db)
 
     test_app.dependency_overrides[get_db_session] = fake_db_dep
-    monkeypatch.setattr("chunk_me.api.v1.results.create_report", store.create_report)
-
-    demo_token, _ = create_access_token(test_settings, "demo", session_id="demo-sec")
+    prev_settings = test_app.state.settings
+    test_app.state.settings = test_settings.model_copy(update={"max_demo_session_reports": 20})
+    demo_headers = auth_headers(role="demo", session_id="demo-sec")
     sample_payload = BenchmarkReportPayload(
         runs=[_make_run_entry(eval_a=_make_side_eval(), eval_b=_make_side_eval())],
     ).model_dump(mode="json")
@@ -760,25 +634,18 @@ async def test_results_chunked_post_limit_and_rate_limit_and_slug_policy(
         for _ in range(12):
             yield chunk
 
-    async with AsyncClient(
-        transport=ASGITransport(app=test_app), base_url="http://testserver"
-    ) as client:
-        # Chunked streaming POST without Content-Length exceeding 11 MiB returns 413
-        chunked_resp = await client.post(
+    try:
+        chunked_resp = await async_client.post(
             "/api/v1/results",
-            headers={
-                "Authorization": f"Bearer {demo_token}",
-                "Content-Type": "application/json",
-            },
+            headers={**demo_headers, "Content-Type": "application/json"},
             content=_oversized_stream(),
         )
         assert chunked_resp.status_code == 413
 
-        # POST /api/v1/results enforces session write rate limit (15 / 60s)
         for idx in range(15):
-            ok_resp = await client.post(
+            ok_resp = await async_client.post(
                 "/api/v1/results",
-                headers={"Authorization": f"Bearer {demo_token}"},
+                headers=demo_headers,
                 json={
                     "title": f"Rate Limit Report {idx}",
                     "document_filename": "doc.pdf",
@@ -787,9 +654,9 @@ async def test_results_chunked_post_limit_and_rate_limit_and_slug_policy(
             )
             assert ok_resp.status_code == 201
 
-        limited_resp = await client.post(
+        limited_resp = await async_client.post(
             "/api/v1/results",
-            headers={"Authorization": f"Bearer {demo_token}"},
+            headers=demo_headers,
             json={
                 "title": "Rate Limit Exceeded",
                 "document_filename": "doc.pdf",
@@ -797,8 +664,11 @@ async def test_results_chunked_post_limit_and_rate_limit_and_slug_policy(
             },
         )
         assert limited_resp.status_code == 429
+    finally:
+        test_app.state.settings = prev_settings
+        test_app.dependency_overrides.clear()
 
-    # Real service functions reject non-admin custom slugs and enforce report count limits
+    # Real service functions reject non-admin custom slugs and enforce report count limits.
     demo_claims = SessionClaims(
         sub="session:demo-sec",
         session_id="demo-sec",
