@@ -462,6 +462,11 @@ class HybridRetrievalService:
                 "ts_norm": ts_norm,
             }
 
+        if retrieval_mode != "sparse_only":
+            # Enable pgvector iterative HNSW scans inside the transaction so index_id
+            # filtering never truncates candidate_k below recall targets on large corpora.
+            await session.execute(text("SET LOCAL hnsw.iterative_scan = relaxed_order"))
+
         result = await session.execute(stmt, params)
         rows = result.mappings().all()
         return [

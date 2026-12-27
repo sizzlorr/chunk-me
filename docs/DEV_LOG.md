@@ -1224,3 +1224,61 @@ cd frontend && npm run build
 - **Regenerate Raster Brand Assets:** Update `favicon-*.png`, `apple-touch-icon.png`, and `og-image.png` to match the new architectural isometric `frontend/public/favicon.svg`.
 - **Shared Custom-Instructions Pill Clarity:** Distinguish active shared custom instructions from `Clean Baseline` inside `ArenaControls` when no other retrieval/generation knobs differ from defaults.
 - **Automate M23 Checks Under Milestone 21:** Fold Charcoal Dark single-theme, modal `Escape` layering, `Clean Baseline` pill state, and responsive overflow checks into the planned Vitest + Playwright CI suite.
+
+
+---
+
+## Milestone 24: PostgreSQL Query, Index & Storage Optimization
+
+### 1. Architectural Decisions & Trade-offs
+- **HNSW Vector Index Eligibility + Iterative Scans:** Kept `ix_chunks_embedding_hnsw` instead of dropping it for a B-tree scan so ANN scaling remains intact as corpora grow. Removed `, id ASC` and `ROW_NUMBER()` from the inner `dense_top` CTE so PostgreSQL can match the HNSW index, tie-breaking in the outer `dense_candidates` CTE over `candidate_k` rows. Added transaction-scoped `SET LOCAL hnsw.iterative_scan = relaxed_order` on dense/hybrid retrieval queries so `WHERE index_id = :index_id` filtering cannot silently truncate recall below `candidate_k`.
+- **Snapshot-Only `raw_table_markdown` Stripping (Zero Spec Churn):** Retained `raw_table_markdown` inside `chunks.metadata_json` (preserving `docs/SPEC.md` and M14 chunker/indexing tests) and stripped it via shallow metadata dict copies in `snapshot_payload` and `retrieval_trace_output` (`src/chunk_me/services/arena/tracing.py`) to stop cascading 8 KB+ table blobs into `arena_runs`, `benchmark_reports`, and Langfuse traces.
+- **Persisted Generated `documents.has_cleaned_text` + Eager `UPDATE ... RETURNING`:** Added a PostgreSQL `GENERATED ALWAYS AS (...) STORED` boolean column (`has_cleaned_text`) and mapped `Document.__mapper_args__` via `@declared_attr.directive` returning `{"eager_defaults": True}` so deferring `cleaned_raw_text` on metadata queries and updating `custom_instructions` never triggers `MissingGreenlet` or silently resets `has_cleaned_text` to `False` after `commit()`.
+- **Single-Pass Arena Benchmarks SQL:** Collapsed 4 separate SQL round-trips (6 table scans + repeated TOAST JSONB decompressions) into one `WITH base_runs AS MATERIALIZED` query using `CROSS JOIN LATERAL (VALUES ...)` for Side A/B unpivoting and a subquery-wrapped `UNION ALL` for PostgreSQL `ORDER BY` compatibility.
+- **Grace-Windowed Checkpoint Cleanup:** Precomputed `DocumentFeatures` before `graph.ainvoke(...)` in `ProfilerAgent.start_profile` so full `raw_text` is never serialized into LangGraph checkpoints. Added immediate best-effort thread cleanup on approve/dismiss/delete/index-creation plus periodic `purge_orphaned_checkpoints` enforcing `min_age_seconds=900` so in-flight uploads executing on the separate autocommit `psycopg` pool before committing `documents.profiler_thread_id` are never pruned.
+- **Neon Observability & Safe Migration Rollout:** Enabled `pg_stat_statements` on both Neon `dev` and `production`; applied Alembic `0009_db_optimization_indexes` on `dev` only (leaving `production` DDL migration for manual release execution).
+
+### 2. File Structure & Data Flow Walkthrough
+- **Schema & Migration:**
+  - `src/chunk_me/db/models.py`: added `Document.has_cleaned_text_flag`, `@declared_attr.directive` `__mapper_args__`, `inspect(self).unloaded`-safe `Document.has_cleaned_text`, 10 targeted FK/composite/partial indexes, and removed redundant/unused `index=True` flags.
+  - `alembic/versions/0009_db_optimization_indexes.py`: adds `documents.has_cleaned_text`, drops 12 redundant/zero-scan/unfiltered indexes (including full `ix_chunks_tsv_gin`), creates 10 optimized indexes (including partial GIN `ix_chunks_tsv_gin`), with symmetric `downgrade()`.
+- **Retrieval, Benchmarks & Tracing:**
+  - `src/chunk_me/services/retrieval/sql.py`: splits dense legs into `dense_top` + `dense_candidates`; deduplicates `websearch_to_tsquery` and `ts_rank_cd` once per sparse leg (`strict_query`/`strict_top`, `relaxed_query`/`relaxed_top`).
+  - `src/chunk_me/services/retrieval/service.py`: executes `SET LOCAL hnsw.iterative_scan = relaxed_order` when `retrieval_mode != "sparse_only"`.
+  - `src/chunk_me/services/arena/benchmarks.py`: single-pass `_SINGLE_PASS_BENCHMARKS_SQL` returning tagged `overview`/`model`/`strategy` rows with exact filter/rounding/zero-run parity.
+  - `src/chunk_me/services/arena/tracing.py`: `_strip_chunk_snapshot_bloat` removes `raw_table_markdown` inside `snapshot_payload` and `retrieval_trace_output` without mutating source `RetrievedChunk` instances.
+- **TOAST Deferral & Lifecycle Cleanup:**
+  - `src/chunk_me/api/v1/documents.py`: defers `raw_text`, `cleaned_raw_text`, `page_map`, `cleaned_page_map` (opt-in `include_raw_text=True` solely for `suggest_document_questions`) and runs `_cleanup_checkpoint_thread_best_effort` post-commit across `approve_document_index`, `dismiss_document_profiler`, `delete_document`, and `create_document_index`.
+  - `src/chunk_me/api/v1/indexes.py` & `src/chunk_me/services/indexing.py`: uses `selectinload(DocumentIndex.document).load_only(Document.id, Document.is_demo)` for index mutations; defers `DocumentFigure.image_bytes` and fetches bytes only for figures lacking cached `vision_description`.
+  - `src/chunk_me/services/results/builder.py` & `src/chunk_me/services/projection.py`: defers heavy `Document` TOAST columns when assembling report payloads and slices `func.left(Chunk.content, 512).label("content")` in 2D PCA projection.
+  - `src/chunk_me/agents/profiler.py`, `src/chunk_me/core/cleanup.py`, & `src/chunk_me/lifespan.py`: precomputes features before checkpointing, adds `delete_checkpoint_threads` and grace-windowed `purge_orphaned_checkpoints` (guarded by `to_regclass('public.checkpoints')`), and enables `purge_checkpoints=True` in `lifespan.py`.
+- **Docs & Tests:**
+  - `docs/plan/milestone-24-db-performance-optimization.md`, `docs/features/m24-db-performance-optimization/{spec,plan}.md`, `docs/PLAN.md`.
+  - `tests/unit/test_db_optimization.py`, `tests/integration/test_db_optimization_db.py`, and updated SQL constant assertions in `tests/unit/test_arena_api.py`.
+
+### 3. Applied Python / PostgreSQL / AI Engineering Concepts
+- **Async SQLAlchemy `defer()` / `load_only()` + `eager_defaults=True`:** Combines PostgreSQL `GENERATED ALWAYS ... STORED` flags with `@declared_attr.directive def __mapper_args__(cls)` (`UPDATE ... RETURNING`) and `inspect(self).unloaded` checks to keep metadata queries lightweight without `MissingGreenlet` or post-commit stale flags.
+- **`pgvector` HNSW Iterative Scans:** Isolates `ORDER BY embedding <=> :vec LIMIT :k` from tie-breaking window functions and scopes `hnsw.iterative_scan = relaxed_order` per transaction via `SET LOCAL`.
+- **Single-Pass SQL Materialization & Unpivoting:** Uses `MATERIALIZED` CTE + `CROSS JOIN LATERAL (VALUES ...)` to scan TOASTed JSONB columns once per request instead of 6 times across 4 queries.
+- **Dual-Pool Race Safety:** Protects autocommit `psycopg` LangGraph checkpoint writes against concurrent `asyncpg` orphan sweeps using a `HAVING MAX((checkpoint->>'ts')::timestamptz) < :cutoff` grace window.
+
+### 4. Exact CLI Commands to Verify
+```bash
+uv run alembic upgrade head
+uv run pytest tests/unit/test_db_optimization.py tests/integration/test_db_optimization_db.py tests/unit/test_arena_api.py tests/integration/test_arena_benchmarks_db.py tests/integration/test_hybrid_retrieval.py tests/integration/test_indexing_db.py tests/integration/test_figures_db.py tests/integration/test_profiler_postgres.py tests/unit/test_documents_api.py tests/unit/test_cleanup.py tests/unit/test_projection.py tests/unit/test_profiler_agent.py tests/unit/test_arena_tracing_spans.py tests/integration/test_results_db.py -v
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy .
+uv run pytest -v
+cd frontend && npm run build
+```
+
+### 5. Agent's Critical Reflection & Trade-offs
+- **3-Round Adversarial `/review` Payoff:** Round 1 (`f853759`) caught a real `HIGH` concurrency race where `purge_orphaned_checkpoints` lacked a grace window and could delete active uploads' LangGraph checkpoints before `documents.profiler_thread_id` committed, plus missing cleanup in `create_document_index` and live SQL/integration test gaps. Round 2 (`e9ccd53`) caught a subtle `HIGH` SQLAlchemy 2.0 bug where default `eager_defaults="auto"` expires `Computed(..., persisted=True)` columns after `UPDATE`, silently returning `has_cleaned_text=False` on `PATCH /documents/{id}/instructions` — fixed via `@declared_attr.directive` `eager_defaults=True` (satisfying both `RUF012` and `mypy --strict` without `# noqa`). Round 3 returned **`ZERO FINDINGS`** across both `spec-code-reviewer` and `architecture-critic`.
+- **Small-Corpus HNSW Planner Behavior:** `EXPLAIN (ANALYZE, BUFFERS)` on Neon `dev` (2,356 chunks) confirmed sparse CTEs hit `ix_chunks_tsv_gin` (`0.026 ms`) and single-pass benchmarks scan `arena_runs`/`documents` once, while the dense leg currently prefers `Seq Scan` because the largest test index comprises ~32% of the table; HNSW engages automatically at larger multi-document scale.
+- **Release Gate:** Alembic `0009_db_optimization_indexes` has been applied to Neon `dev` only and must be run on Neon `production` during release.
+
+### 6. Future Improvements
+- **Review `pg_stat_statements` After Production Traffic:** Re-run Neon's `list_slow_queries`, `outliers`, and `calls` checks after 1–2 weeks of real traffic to validate top queries and HNSW crossover threshold.
+- **Scalar Cost/Strategy Mirror Columns on `arena_runs`:** Mirror `strategy_a`/`strategy_b`, `rerank_cost_usd`, and `has_custom_instructions` out of TOASTed `retrieval_a`/`retrieval_b` if benchmark dashboard latency grows past ~50 ms on large sessions.
+- **Deduplicated Table-Markdown Sidecar:** If KV table chunk counts push `chunks.metadata_json` storage significantly higher, move `raw_table_markdown` out of per-row chunk metadata into a deduplicated table/document store.

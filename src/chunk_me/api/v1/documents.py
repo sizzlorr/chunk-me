@@ -17,13 +17,15 @@ from fastapi import (
 )
 from redis.asyncio import Redis
 from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import defer, selectinload
 
 from chunk_me.agents.profiler import ProfilerAgent
 from chunk_me.core.budget import require_daily_budget
+from chunk_me.core.cleanup import delete_checkpoint_threads
 from chunk_me.core.config import Settings
 from chunk_me.core.database import get_db_session
+from chunk_me.core.logging import get_logger
 from chunk_me.core.rate_limit import require_ip_rate_limit, require_session_rate_limit
 from chunk_me.core.sanitization import sanitize_fallback_reason
 from chunk_me.core.security import get_app_settings, get_current_session
@@ -70,6 +72,33 @@ def get_query_generator(request: Request) -> QueryGeneratorService:
 
 _MULTIPART_OVERHEAD_BYTES = 1_048_576
 _UPLOAD_READ_CHUNK_BYTES = 65_536
+_LOGGER = get_logger(__name__)
+_DEFERRED_DOCUMENT_COLUMNS = (
+    defer(Document.raw_text),
+    defer(Document.cleaned_raw_text),
+    defer(Document.page_map),
+    defer(Document.cleaned_page_map),
+)
+
+
+async def _cleanup_checkpoint_thread_best_effort(request: Request, thread_id: str | None) -> None:
+    """Best-effort delete LangGraph checkpoint rows for a finished or deleted Profiler thread."""
+    if not thread_id:
+        return
+    session_factory = getattr(request.app.state, "db_session_factory", None)
+    if session_factory is None:
+        return
+    try:
+        await delete_checkpoint_threads(
+            cast(async_sessionmaker[AsyncSession], session_factory),
+            [thread_id],
+        )
+    except Exception as exc:
+        _LOGGER.warning(
+            "checkpoint_thread_cleanup_failed",
+            thread_id=thread_id,
+            error=str(exc),
+        )
 
 
 async def _read_upload_bounded(
@@ -98,10 +127,20 @@ async def _load_accessible_document(
     *,
     document_id: UUID,
     session_id: str,
+    include_raw_text: bool = False,
 ) -> Document:
+    deferred = (
+        (
+            defer(Document.cleaned_raw_text),
+            defer(Document.page_map),
+            defer(Document.cleaned_page_map),
+        )
+        if include_raw_text
+        else _DEFERRED_DOCUMENT_COLUMNS
+    )
     stmt = (
         select(Document)
-        .options(selectinload(Document.indexes))
+        .options(selectinload(Document.indexes), *deferred)
         .where(
             Document.id == document_id,
             Document.is_demo.is_(True) | (Document.session_id == session_id),
@@ -124,7 +163,7 @@ async def list_documents(
     """List pre-seeded demo documents and documents belonging to the current session."""
     stmt = (
         select(Document)
-        .options(selectinload(Document.indexes))
+        .options(selectinload(Document.indexes), *_DEFERRED_DOCUMENT_COLUMNS)
         .where(Document.is_demo.is_(True) | (Document.session_id == session.session_id))
         .order_by(Document.is_demo.desc(), Document.created_at.desc())
     )
@@ -207,6 +246,7 @@ async def get_document_profiler_state(
 @router.delete("/{document_id}/profiler", status_code=status.HTTP_204_NO_CONTENT)
 async def dismiss_document_profiler(
     document_id: UUID,
+    request: Request,
     session: SessionClaims = Depends(get_current_session),
     db: AsyncSession = Depends(get_db_session),
 ) -> Response:
@@ -221,9 +261,11 @@ async def dismiss_document_profiler(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Demo documents are read-only and cannot be modified.",
         )
-    if doc.profiler_thread_id is not None:
+    thread_id = doc.profiler_thread_id
+    if thread_id is not None:
         doc.profiler_thread_id = None
         await db.commit()
+        await _cleanup_checkpoint_thread_best_effort(request, thread_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -246,8 +288,10 @@ async def delete_document(
             detail="Demo documents are read-only and cannot be deleted.",
         )
     index_ids = [idx.id for idx in doc.indexes]
+    thread_id = doc.profiler_thread_id
     await db.delete(doc)
     await db.commit()
+    await _cleanup_checkpoint_thread_best_effort(request, thread_id)
     redis_client = cast(Redis | None, getattr(request.app.state, "redis_client", None))
     for index_id in index_ids:
         await invalidate_projection_cache(redis_client, index_id)
@@ -392,6 +436,7 @@ async def upload_document(
 async def approve_document_index(
     document_id: UUID,
     payload: ApproveIndexRequest,
+    request: Request,
     session: SessionClaims = Depends(get_current_session),
     _rate_limit: None = Depends(require_session_rate_limit("index", fail_closed=True)),
     _ip_rate_limit: None = Depends(
@@ -426,6 +471,7 @@ async def approve_document_index(
     )
     doc.profiler_thread_id = None
     await db.commit()
+    await _cleanup_checkpoint_thread_best_effort(request, thread_id)
 
     index_row = await db.get(DocumentIndex, index_id)
     if index_row is None:
@@ -444,6 +490,7 @@ async def approve_document_index(
 async def create_document_index(
     document_id: UUID,
     payload: CreateIndexRequest,
+    request: Request,
     session: SessionClaims = Depends(get_current_session),
     _rate_limit: None = Depends(require_session_rate_limit("index", fail_closed=True)),
     _ip_rate_limit: None = Depends(
@@ -471,9 +518,11 @@ async def create_document_index(
         config=payload.config,
         name=payload.name,
     )
-    if doc.profiler_thread_id is not None:
+    thread_id = doc.profiler_thread_id
+    if thread_id is not None:
         doc.profiler_thread_id = None
     await db.commit()
+    await _cleanup_checkpoint_thread_best_effort(request, thread_id)
     if should_process:
         indexing_service.start_background_indexing_for_index(index_id=index_row.id)
 
@@ -498,6 +547,7 @@ async def suggest_document_questions(
         db,
         document_id=document_id,
         session_id=session.session_id,
+        include_raw_text=True,
     )
     try:
         return await query_generator.suggest_questions(

@@ -298,7 +298,7 @@ class VectorProjectionService:
                 Chunk.page_number,
                 Chunk.section_path,
                 Chunk.token_count,
-                Chunk.content,
+                func.left(Chunk.content, 512).label("content"),
                 Chunk.embedding,
             )
             .where(

@@ -10,7 +10,7 @@ from uuid import UUID
 from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import defer, selectinload
 
 from chunk_me.core.logging import get_logger
 from chunk_me.core.sanitization import sanitize_fallback_reason
@@ -78,7 +78,7 @@ async def rename_index(
     """Load an accessible ``DocumentIndex`` and update its custom name on non-demo docs."""
     stmt = (
         select(DocumentIndex)
-        .options(selectinload(DocumentIndex.document))
+        .options(selectinload(DocumentIndex.document).load_only(Document.id, Document.is_demo))
         .join(Document, DocumentIndex.document_id == Document.id)
         .where(
             DocumentIndex.id == index_id,
@@ -422,12 +422,30 @@ class IndexingService:
     ) -> list[ChunkDraft]:
         figures = list(
             await session.scalars(
-                select(DocumentFigure).where(DocumentFigure.document_id == document_id)
+                select(DocumentFigure)
+                .options(defer(DocumentFigure.image_bytes))
+                .where(DocumentFigure.document_id == document_id)
             )
         )
         if not figures:
             return []
         figures.sort(key=self._figure_sort_key)
+
+        uncached_ids = [
+            fig.id
+            for fig in figures
+            if fig.vision_description is None or not fig.vision_description.strip()
+        ]
+        bytes_by_id: dict[UUID, bytes] = {}
+        if self._vision_captioner is not None and uncached_ids:
+            byte_rows = (
+                await session.execute(
+                    select(DocumentFigure.id, DocumentFigure.image_bytes).where(
+                        DocumentFigure.id.in_(uncached_ids)
+                    )
+                )
+            ).all()
+            bytes_by_id = {row.id: row.image_bytes for row in byte_rows}
 
         snapshots = [
             _FigureSnapshot(
@@ -436,7 +454,7 @@ class IndexingService:
                 page_number=fig.page_number,
                 source_type=fig.source_type,
                 image_sha256=fig.image_sha256,
-                image_bytes=fig.image_bytes,
+                image_bytes=bytes_by_id.get(fig.id, b""),
                 media_type=fig.media_type,
                 nearby_caption=fig.nearby_caption,
                 vision_description=fig.vision_description,
@@ -457,7 +475,8 @@ class IndexingService:
             else (None, False)
             for snap in snapshots
         }
-        if self._vision_captioner is not None:
+        uncached_snapshots = [snap for snap in snapshots if not descriptions[snap.id][1]]
+        if self._vision_captioner is not None and uncached_snapshots:
             captioner = self._vision_captioner
 
             async def _caption_one(snap: _FigureSnapshot) -> tuple[UUID, str | None, bool]:
@@ -476,7 +495,7 @@ class IndexingService:
                 )
                 return snap.id, res.vision_description, res.vision_described
 
-            tasks = [asyncio.create_task(_caption_one(snap)) for snap in snapshots]
+            tasks = [asyncio.create_task(_caption_one(snap)) for snap in uncached_snapshots]
             try:
                 for snap_id, desc, described in await asyncio.gather(*tasks):
                     descriptions[snap_id] = (desc, described)

@@ -114,7 +114,7 @@ async def delete_index(
     """Delete an individual chunking strategy index from a user-uploaded document."""
     stmt = (
         select(DocumentIndex)
-        .options(selectinload(DocumentIndex.document))
+        .options(selectinload(DocumentIndex.document).load_only(Document.id, Document.is_demo))
         .join(Document, DocumentIndex.document_id == Document.id)
         .where(
             DocumentIndex.id == index_id,
@@ -162,7 +162,7 @@ async def retry_failed_index(
     """Re-queue a ``failed`` chunking strategy index on a user-uploaded document."""
     stmt = (
         select(DocumentIndex)
-        .options(selectinload(DocumentIndex.document))
+        .options(selectinload(DocumentIndex.document).load_only(Document.id, Document.is_demo))
         .join(Document, DocumentIndex.document_id == Document.id)
         .where(
             DocumentIndex.id == index_id,

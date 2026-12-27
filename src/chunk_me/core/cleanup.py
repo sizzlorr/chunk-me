@@ -2,9 +2,10 @@
 
 import asyncio
 import contextlib
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from chunk_me.core.logging import get_logger
@@ -178,6 +179,93 @@ async def purge_expired_private_presets(
     return deleted_count
 
 
+async def delete_checkpoint_threads(
+    session_factory: async_sessionmaker[AsyncSession],
+    thread_ids: Sequence[str],
+) -> int:
+    """Delete LangGraph checkpoint rows for the given ``thread_ids`` if tables exist."""
+    cleaned_ids = list(dict.fromkeys(tid for tid in thread_ids if tid))
+    if not cleaned_ids:
+        return 0
+
+    async with session_factory() as session:
+        has_table = bool(await session.scalar(text("SELECT to_regclass('public.checkpoints')")))
+        if not has_table:
+            return 0
+        await session.execute(
+            text("DELETE FROM checkpoint_writes WHERE thread_id = ANY(:tids)"),
+            {"tids": cleaned_ids},
+        )
+        await session.execute(
+            text("DELETE FROM checkpoint_blobs WHERE thread_id = ANY(:tids)"),
+            {"tids": cleaned_ids},
+        )
+        res = await session.execute(
+            text("DELETE FROM checkpoints WHERE thread_id = ANY(:tids)"),
+            {"tids": cleaned_ids},
+        )
+        await session.commit()
+    return max(0, int(getattr(res, "rowcount", 0) or 0))
+
+
+async def purge_orphaned_checkpoints(
+    session_factory: async_sessionmaker[AsyncSession],
+    *,
+    min_age_seconds: int = 900,
+    now: datetime | None = None,
+) -> int:
+    """Delete stale LangGraph checkpoint rows not referenced by any ``profiler_thread_id``.
+
+    Enforces a ``min_age_seconds`` grace window so in-flight uploads executing
+    ``ProfilerAgent.start_profile`` on the separate autocommit ``psycopg`` pool
+    before committing ``documents.profiler_thread_id`` are never pruned.
+    """
+    cutoff = (now or datetime.now(tz=UTC)) - timedelta(seconds=max(0, min_age_seconds))
+    async with session_factory() as session:
+        has_table = bool(await session.scalar(text("SELECT to_regclass('public.checkpoints')")))
+        if not has_table:
+            return 0
+        stale_stmt = text(
+            "SELECT c.thread_id "
+            "FROM checkpoints c "
+            "WHERE NOT EXISTS ("
+            "    SELECT 1 FROM documents d WHERE d.profiler_thread_id = c.thread_id"
+            ") "
+            "GROUP BY c.thread_id "
+            "HAVING MAX("
+            "    CASE "
+            "        WHEN c.checkpoint ? 'ts' AND NULLIF(c.checkpoint->>'ts', '') IS NOT NULL "
+            "        THEN (c.checkpoint->>'ts')::timestamptz "
+            "        ELSE '-infinity'::timestamptz "
+            "    END"
+            ") < :cutoff"
+        )
+        stale_tids = list((await session.scalars(stale_stmt, {"cutoff": cutoff})).all())
+        if not stale_tids:
+            _LOGGER.debug("orphaned_checkpoints_cleanup_completed", deleted_count=0)
+            return 0
+        await session.execute(
+            text("DELETE FROM checkpoint_writes WHERE thread_id = ANY(:tids)"),
+            {"tids": stale_tids},
+        )
+        await session.execute(
+            text("DELETE FROM checkpoint_blobs WHERE thread_id = ANY(:tids)"),
+            {"tids": stale_tids},
+        )
+        res = await session.execute(
+            text("DELETE FROM checkpoints WHERE thread_id = ANY(:tids)"),
+            {"tids": stale_tids},
+        )
+        await session.commit()
+
+    deleted_count = max(0, int(getattr(res, "rowcount", 0) or 0))
+    if deleted_count > 0:
+        _LOGGER.info("orphaned_checkpoints_cleanup_completed", deleted_count=deleted_count)
+    else:
+        _LOGGER.debug("orphaned_checkpoints_cleanup_completed", deleted_count=0)
+    return deleted_count
+
+
 class SessionCleanupWorker:
     """Periodic asyncio background task purging expired session-scoped documents."""
 
@@ -189,12 +277,14 @@ class SessionCleanupWorker:
         stale_index_timeout_seconds: int = 0,
         demo_run_ttl_hours: int = 0,
         private_report_ttl_days: int = 0,
+        purge_checkpoints: bool = False,
     ) -> None:
         self._session_factory = session_factory
         self._interval_seconds = max(1, interval_seconds)
         self._stale_index_timeout_seconds = max(0, stale_index_timeout_seconds)
         self._demo_run_ttl_hours = max(0, demo_run_ttl_hours)
         self._private_report_ttl_days = max(0, private_report_ttl_days)
+        self._purge_checkpoints = purge_checkpoints
         self._task: asyncio.Task[None] | None = None
 
     def start(self) -> None:
@@ -240,5 +330,7 @@ class SessionCleanupWorker:
                         self._session_factory,
                         ttl_days=self._private_report_ttl_days,
                     )
+                if self._purge_checkpoints:
+                    await purge_orphaned_checkpoints(self._session_factory)
             except Exception as exc:
                 _LOGGER.warning("session_cleanup_failed", error=str(exc))

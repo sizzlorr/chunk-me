@@ -6,6 +6,7 @@ from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import defer
 
 from chunk_me.core.config import Settings
 from chunk_me.db.models import ArenaRun, Document
@@ -65,6 +66,12 @@ async def _load_session_arena_runs(
 ) -> dict[UUID, tuple[ArenaRun, Document]]:
     stmt = (
         select(ArenaRun, Document)
+        .options(
+            defer(Document.raw_text),
+            defer(Document.cleaned_raw_text),
+            defer(Document.page_map),
+            defer(Document.cleaned_page_map),
+        )
         .join(Document, ArenaRun.document_id == Document.id)
         .where(
             ArenaRun.id.in_(ordered_unique_ids),

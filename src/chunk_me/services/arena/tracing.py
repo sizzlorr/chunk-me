@@ -1,7 +1,7 @@
 """Langfuse trace naming, metadata flattening, and span/output builders for Arena runs."""
 
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 from uuid import UUID
@@ -16,7 +16,7 @@ from chunk_me.schemas.arena import (
     SidePipelineConfig,
 )
 from chunk_me.schemas.evals import ArenaEvalResult
-from chunk_me.schemas.retrieval import RetrieveResponse
+from chunk_me.schemas.retrieval import RetrievedChunk, RetrieveResponse
 from chunk_me.services.evaluator import JudgeUsage
 
 if TYPE_CHECKING:
@@ -33,23 +33,37 @@ class TraceSpec:
     input_data: dict[str, object]
 
 
+def _strip_chunk_snapshot_bloat(chunks: Sequence[RetrievedChunk]) -> list[RetrievedChunk]:
+    """Remove duplicated ``raw_table_markdown`` blobs from persisted/traced chunk metadata."""
+    cleaned: list[RetrievedChunk] = []
+    for chunk in chunks:
+        if "raw_table_markdown" in chunk.metadata_json:
+            meta = {k: v for k, v in chunk.metadata_json.items() if k != "raw_table_markdown"}
+            cleaned.append(chunk.model_copy(update={"metadata_json": meta}))
+        else:
+            cleaned.append(chunk)
+    return cleaned
+
+
 def snapshot_payload(result: RetrieveResponse) -> dict[str, object]:
     """Serialize a ``RetrieveResponse`` into the persisted Arena retrieval snapshot."""
     return RetrievalSnapshot(
-        chunks=result.chunks,
-        near_miss_chunks=result.near_miss_chunks,
+        chunks=_strip_chunk_snapshot_bloat(result.chunks),
+        near_miss_chunks=_strip_chunk_snapshot_bloat(result.near_miss_chunks),
         telemetry=result.telemetry,
     ).model_dump(mode="json")
 
 
 def retrieval_trace_output(result: RetrieveResponse) -> dict[str, object]:
     """Serialize retrieval chunks, near-misses, and telemetry for Langfuse span output."""
+    chunks = _strip_chunk_snapshot_bloat(result.chunks)
+    near_misses = _strip_chunk_snapshot_bloat(result.near_miss_chunks)
     return {
-        "chunk_count": len(result.chunks),
-        "near_miss_count": len(result.near_miss_chunks),
+        "chunk_count": len(chunks),
+        "near_miss_count": len(near_misses),
         "telemetry": result.telemetry.model_dump(mode="json"),
-        "chunks": [c.model_dump(mode="json") for c in result.chunks],
-        "near_miss_chunks": [c.model_dump(mode="json") for c in result.near_miss_chunks],
+        "chunks": [c.model_dump(mode="json") for c in chunks],
+        "near_miss_chunks": [c.model_dump(mode="json") for c in near_misses],
     }
 
 
