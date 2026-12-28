@@ -43,7 +43,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """Return process liveness without querying Postgres or Redis."""
         return {"status": "ok", "version": resolved_settings.app_version}
 
-    application.include_router(build_api_v1_router(include_demo_routes=not is_prod))
+    application.include_router(build_api_v1_router())
     mount_static_spa(application, resolved_settings)
     return application
 

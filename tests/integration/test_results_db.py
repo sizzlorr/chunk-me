@@ -1,24 +1,20 @@
 """Live PostgreSQL integration tests for persisted BenchmarkReport CRUD & TTL immunity."""
 
-import os
-from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
 from pydantic import SecretStr
-from sqlalchemy import delete, select, text
-from sqlalchemy.ext.asyncio import (
-    AsyncEngine,
-    AsyncSession,
-    async_sessionmaker,
-    create_async_engine,
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from tests.integration.conftest import (
+    make_eval_payload,
+    make_retrieval_snapshot,
+    make_side_metrics,
 )
 
 from chunk_me.core.cleanup import purge_expired_session_documents
 from chunk_me.core.config import Settings
-from chunk_me.core.database import create_session_factory, prepare_asyncpg_engine_args
 from chunk_me.db.models import ArenaRun, BenchmarkReport, Document, DocumentIndex
 from chunk_me.schemas.auth import SessionClaims
 from chunk_me.schemas.results import (
@@ -35,36 +31,7 @@ from chunk_me.services.results import (
     update_report,
 )
 
-_DEFAULT_LOCAL_DB_URL = "postgresql+asyncpg://chunkme:chunkme@localhost:5432/chunkme"
-
-
-def _resolve_integration_db_url() -> str:
-    env_url = os.environ.get("TEST_DATABASE_URL") or os.environ.get("DATABASE_URL")
-    if env_url:
-        return env_url
-    dotenv_path = Path(".env")
-    if dotenv_path.is_file():
-        for line in dotenv_path.read_text(encoding="utf-8").splitlines():
-            stripped = line.strip()
-            if stripped.startswith("DATABASE_URL="):
-                raw = stripped.split("=", 1)[1].strip().strip('"').strip("'")
-                if raw.startswith("postgresql+asyncpg://"):
-                    return raw
-    return _DEFAULT_LOCAL_DB_URL
-
-
-@pytest.fixture
-async def pg_session_factory() -> AsyncIterator[async_sessionmaker[AsyncSession]]:
-    """Provide an AsyncSession factory connected to a migrated Postgres database."""
-    raw_url = _resolve_integration_db_url()
-    clean_url, connect_args = prepare_asyncpg_engine_args(raw_url)
-    engine: AsyncEngine = create_async_engine(clean_url, connect_args=connect_args)
-    try:
-        async with engine.connect() as conn:
-            await conn.execute(text("SELECT 1"))
-        yield create_session_factory(engine)
-    finally:
-        await engine.dispose()
+pytestmark = pytest.mark.asyncio(loop_scope="session")
 
 
 def _db_test_settings() -> Settings:
@@ -89,9 +56,11 @@ def _session(session_id: str, role: str = "demo") -> SessionClaims:
 
 async def test_benchmark_reports_postgres_crud_visibility_and_ttl_immunity(
     pg_session_factory: async_sessionmaker[AsyncSession],
+    track_document_cleanup: list[UUID],
 ) -> None:
     """Verify report creation from ArenaRuns, slug collisions, visibility, and TTL independence."""
     doc_id = uuid4()
+    track_document_cleanup.append(doc_id)
     idx_a_id = uuid4()
     idx_b_id = uuid4()
     run_id = uuid4()
@@ -158,8 +127,9 @@ async def test_benchmark_reports_postgres_crud_visibility_and_ttl_immunity(
                     index_b_id=idx_b_id,
                     model_a="gemini-3.5-flash-lite",
                     model_b="gemini-3.5-flash-lite",
-                    retrieval_a={
-                        "chunks": [
+                    retrieval_a=make_retrieval_snapshot(
+                        "recursive",
+                        chunks=[
                             {
                                 "chunk_id": str(cid),
                                 "source_chunk_id": str(cid),
@@ -173,82 +143,17 @@ async def test_benchmark_reports_postgres_crud_visibility_and_ttl_immunity(
                                 "final_rank": 1,
                             }
                         ],
-                        "near_miss_chunks": [],
-                        "telemetry": {
-                            "embed_ms": 2.5,
-                            "db_search_ms": 4.0,
-                            "rerank_ms": 6.0,
-                            "total_ms": 12.5,
-                            "dense_candidates": 1,
-                            "sparse_candidates": 1,
-                            "fused_candidates": 1,
-                            "hydrated_candidates": 1,
-                            "reranker_enabled": True,
-                            "rerank_cost_usd": 0.0,
-                            "strategy": "recursive",
-                        },
-                    },
+                    ),
                     retrieval_b=None,
                     response_a="99.95% [1].",
                     response_b="99.95% [1].",
-                    metrics_a={
-                        "side": "a",
-                        "model": "gemini-3.5-flash-lite",
-                        "ttft_ms": 90.0,
-                        "total_ms": 250.0,
-                        "input_tokens": 50,
-                        "output_tokens": 12,
-                        "cost_usd": 0.0004,
-                        "error": None,
-                    },
-                    metrics_b={
-                        "side": "b",
-                        "model": "gemini-3.5-flash-lite",
-                        "ttft_ms": 110.0,
-                        "total_ms": 290.0,
-                        "input_tokens": 50,
-                        "output_tokens": 14,
-                        "cost_usd": 0.0005,
-                        "error": None,
-                    },
-                    eval_result={
-                        "side_a": {
-                            "faithfulness": 1.0,
-                            "answer_relevancy": 1.0,
-                            "citation_accuracy": 1.0,
-                            "notes": "Grounded",
-                            "citation_check": {
-                                "cited_indices": [1],
-                                "valid_indices": [1],
-                                "invalid_indices": [],
-                                "total_citations": 1,
-                                "has_citations": True,
-                                "syntax_accuracy": 1.0,
-                            },
-                            "abstained": False,
-                        },
-                        "side_b": {
-                            "faithfulness": 1.0,
-                            "answer_relevancy": 1.0,
-                            "citation_accuracy": 1.0,
-                            "notes": "Grounded",
-                            "citation_check": {
-                                "cited_indices": [1],
-                                "valid_indices": [1],
-                                "invalid_indices": [],
-                                "total_citations": 1,
-                                "has_citations": True,
-                                "syntax_accuracy": 1.0,
-                            },
-                            "abstained": False,
-                        },
-                        "winner": "tie",
-                        "reasoning": "Both sides grounded.",
-                        "judge_model": "gemini-3.5-flash-lite",
-                        "eval_ms": 100.0,
-                        "used_fallback": False,
-                        "rubric": "standard",
-                    },
+                    metrics_a=make_side_metrics(
+                        "a", "gemini-3.5-flash-lite", ttft_ms=90.0, total_ms=250.0, cost_usd=0.0004
+                    ),
+                    metrics_b=make_side_metrics(
+                        "b", "gemini-3.5-flash-lite", ttft_ms=110.0, total_ms=290.0, cost_usd=0.0005
+                    ),
+                    eval_result=make_eval_payload(winner="tie"),
                     langfuse_trace_id="trace-m18-integration",
                 )
             )
@@ -281,7 +186,6 @@ async def test_benchmark_reports_postgres_crud_visibility_and_ttl_immunity(
             assert created_1.payload.runs[0].langfuse_trace_url is not None
             assert created_1.payload.runs[0].expected_pages == [1]
 
-            # Auto-generated slug collision appends -2 (also exercises direct payload persistence)
             created_2 = await create_report(
                 db,
                 body=BenchmarkReportCreate(
@@ -296,7 +200,6 @@ async def test_benchmark_reports_postgres_crud_visibility_and_ttl_immunity(
             created_report_ids.append(created_2.id)
             assert created_2.slug == f"{created_1.slug}-2"
 
-            # Lookup by UUID and slug + visibility scoping
             by_uuid = await get_report_for_session(
                 db, id_or_slug=str(created_1.id), session=owner_claims
             )
@@ -315,7 +218,6 @@ async def test_benchmark_reports_postgres_crud_visibility_and_ttl_immunity(
             assert created_2.id in other_ids
             assert created_1.id not in other_ids
 
-            # Update persisted conclusions
             updated = await update_report(
                 db,
                 id_or_slug=created_1.slug,
@@ -324,7 +226,7 @@ async def test_benchmark_reports_postgres_crud_visibility_and_ttl_immunity(
             )
             assert updated.conclusions_md == "Updated conclusion."
 
-        # Trigger TTL cleanup: Document & ArenaRun are deleted, BenchmarkReport MUST survive
+        # Trigger TTL cleanup: Document & ArenaRun are deleted, BenchmarkReport MUST survive.
         deleted_docs = await purge_expired_session_documents(pg_session_factory)
         assert deleted_docs >= 1
 
@@ -354,10 +256,9 @@ async def test_benchmark_reports_postgres_crud_visibility_and_ttl_immunity(
                     session=owner_claims,
                 )
     finally:
-        async with pg_session_factory() as db:
-            if created_report_ids:
+        if created_report_ids:
+            async with pg_session_factory() as db:
                 await db.execute(
                     delete(BenchmarkReport).where(BenchmarkReport.id.in_(created_report_ids))
                 )
-            await db.execute(delete(Document).where(Document.id == doc_id))
-            await db.commit()
+                await db.commit()

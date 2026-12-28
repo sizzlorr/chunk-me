@@ -23,6 +23,7 @@ from chunk_me.schemas.chunking import ChunkingConfig, RecursiveConfig, compute_c
 from chunk_me.schemas.profiler import DocumentFeatures, ProfilerRecommendation
 from chunk_me.services.analyzer import DocumentStructureAnalyzer
 from chunk_me.services.query_generator import QueryGenerationError
+from tests.conftest import FakeScalarResult
 
 
 class _FakeAsyncSession:
@@ -78,8 +79,8 @@ class _FakeAsyncSession:
             return self.next_scalar_queue.pop(0)
         return None
 
-    async def scalars(self, _stmt: Any) -> list[Any]:
-        return list(self.next_scalars_list)
+    async def scalars(self, _stmt: Any) -> FakeScalarResult:
+        return FakeScalarResult(list(self.next_scalars_list))
 
 
 class _StubProfilerAgent:
@@ -99,6 +100,7 @@ class _StubProfilerAgent:
         header_footer_samples: list[str] | None = None,
         figure_count: int = 0,
         figure_samples: list[str] | None = None,
+        thread_id: str | None = None,
     ) -> tuple[str, DocumentFeatures, ProfilerRecommendation]:
         _ = document_id
         features = self.analyzer.analyze(
@@ -112,7 +114,7 @@ class _StubProfilerAgent:
             figure_samples=figure_samples,
         )
         rec = self.analyzer.recommend_heuristic(features)
-        return "thread-hitl-1", features, rec
+        return thread_id or "thread-hitl-1", features, rec
 
     async def get_pending_profile(
         self,
@@ -303,8 +305,11 @@ async def test_demo_document_is_immutable_and_index_status_is_session_scoped(
     test_app: FastAPI,
     async_client: AsyncClient,
     test_settings: Settings,
+    fake_redis: Any,
 ) -> None:
     """Demo documents return 403 on delete/approve/add-index; missing indexes return 404."""
+    from chunk_me.services.projection import build_projection_cache_key
+
     fake_db = _FakeAsyncSession()
     demo_doc = _make_doc(session_id=None, is_demo=True)
     user_doc = _make_doc(session_id="sess-owner", is_demo=False)
@@ -319,6 +324,7 @@ async def test_demo_document_is_immutable_and_index_status_is_session_scoped(
         embedded_chunks=4,
         created_at=datetime.now(tz=UTC),
     )
+    user_doc.indexes = [idx]
 
     async def _override_db() -> AsyncIterator[AsyncSession]:
         yield fake_db  # type: ignore[misc]
@@ -358,6 +364,18 @@ async def test_demo_document_is_immutable_and_index_status_is_session_scoped(
         fake_db.next_scalar_queue.append(None)
         poll_404 = await async_client.get(f"/api/v1/indexes/{idx.id}", headers=headers)
         assert poll_404.status_code == 404
+
+        # Happy-path user document delete evicts projection cache for child indexes
+        cache_key = build_projection_cache_key(idx.id)
+        fake_redis.kv[cache_key] = '{"cached": true}'
+        fake_db.next_scalar_queue.append(user_doc)
+        del_user = await async_client.delete(
+            f"/api/v1/documents/{user_doc.id}",
+            headers=headers,
+        )
+        assert del_user.status_code == 204
+        assert user_doc in fake_db.deleted
+        assert cache_key not in fake_redis.kv
     finally:
         test_app.dependency_overrides.clear()
 
@@ -366,8 +384,11 @@ async def test_delete_index_enforces_demo_immutability_running_guard_and_session
     test_app: FastAPI,
     async_client: AsyncClient,
     test_settings: Settings,
+    fake_redis: Any,
 ) -> None:
-    """DELETE /indexes/{id} deletes user indexes and guards demo, active, and foreign ones."""
+    """DELETE /indexes/{id} deletes user indexes, evicts projection cache, and guards access."""
+    from chunk_me.services.projection import build_projection_cache_key
+
     fake_db = _FakeAsyncSession()
     demo_doc = _make_doc(session_id=None, is_demo=True)
     user_doc = _make_doc(session_id="sess-owner", is_demo=False)
@@ -442,10 +463,13 @@ async def test_delete_index_enforces_demo_immutability_running_guard_and_session
     headers = _auth_header(test_settings, session_id="sess-owner")
 
     try:
+        cache_key = build_projection_cache_key(ready_idx.id)
+        fake_redis.kv[cache_key] = '{"stale": true}'
         fake_db.next_scalar_queue.append(ready_idx)
         del_ready = await async_client.delete(f"/api/v1/indexes/{ready_idx.id}", headers=headers)
         assert del_ready.status_code == 204
         assert ready_idx in fake_db.deleted
+        assert cache_key not in fake_redis.kv
 
         fake_db.next_scalar_queue.append(failed_idx)
         del_failed = await async_client.delete(f"/api/v1/indexes/{failed_idx.id}", headers=headers)
@@ -481,8 +505,11 @@ async def test_get_document_profiler_state_and_retry_failed_index(
     test_app: FastAPI,
     async_client: AsyncClient,
     test_settings: Settings,
+    fake_redis: Any,
 ) -> None:
-    """Verify HITL profiler hydration on refresh and POST /indexes/{id}/retry guards."""
+    """Verify HITL profiler hydration on refresh and POST /indexes/{id}/retry guards & eviction."""
+    from chunk_me.services.projection import build_projection_cache_key
+
     fake_db = _FakeAsyncSession()
     profiler = _StubProfilerAgent(fake_db)
     indexer = _StubIndexingService(fake_db)
@@ -556,12 +583,15 @@ async def test_get_document_profiler_state_and_retry_failed_index(
         )
         assert prof_no_thread.status_code == 404
 
+        retry_cache_key = build_projection_cache_key(failed_idx.id)
+        fake_redis.kv[retry_cache_key] = '{"stale": true}'
         fake_db.next_scalar_queue.append(failed_idx)
         retry_ok = await async_client.post(
             f"/api/v1/indexes/{failed_idx.id}/retry",
             headers=headers,
         )
         assert retry_ok.status_code == 200
+        assert retry_cache_key not in fake_redis.kv
         retry_body = retry_ok.json()
         assert retry_body["status"] == "pending"
         assert retry_body["error_message"] is None
@@ -742,260 +772,167 @@ async def test_suggest_questions_sanitizes_query_generation_error_detail(
     assert "[REDACTED]" in detail
 
 
-async def test_create_index_stores_custom_name_without_changing_config_hash(
+async def test_custom_names_thread_clearing_and_dismiss_profiler_lifecycle(
     test_app: FastAPI,
     async_client: AsyncClient,
     test_settings: Settings,
 ) -> None:
+    """Custom index names preserve config_hash; approve/manual/dismiss manage profiler_thread_id."""
     fake_db = _FakeAsyncSession()
-    doc = _make_doc(session_id="sess-name", is_demo=False)
+    doc = _make_doc(session_id="sess-owner", is_demo=False)
+    doc.profiler_thread_id = "thread-hitl-1"
+    demo_doc = _make_doc(session_id=None, is_demo=True)
+    demo_doc.profiler_thread_id = "thread-demo"
     fake_db.docs[doc.id] = doc
-    fake_db.next_scalar_queue.append(doc)
+    fake_db.docs[demo_doc.id] = demo_doc
     stub_indexer = _StubIndexingService(fake_db)
+    stub_profiler = _StubProfilerAgent(fake_db)
 
     async def _override_db() -> AsyncIterator[AsyncSession]:
         yield fake_db  # type: ignore[misc]
 
     test_app.dependency_overrides[get_db_session] = _override_db
     test_app.dependency_overrides[get_indexing_service] = lambda: stub_indexer
-    headers = _auth_header(test_settings, session_id="sess-name")
-    cfg = RecursiveConfig(chunk_size=512, chunk_overlap=64)
-    try:
-        resp = await async_client.post(
-            f"/api/v1/documents/{doc.id}/indexes",
-            headers=headers,
-            json={"config": cfg.model_dump(mode="json"), "name": "  My Baseline 512  "},
-        )
-    finally:
-        test_app.dependency_overrides.clear()
-
-    assert resp.status_code == 201
-    body = resp.json()
-    assert body["name"] == "My Baseline 512"
-    assert body["config_hash"] == compute_config_hash(cfg)
-
-
-async def test_patch_index_renames_clears_and_blocks_demo(
-    test_app: FastAPI,
-    async_client: AsyncClient,
-    test_settings: Settings,
-) -> None:
-    fake_db = _FakeAsyncSession()
-    user_doc = _make_doc(session_id="sess-rename", is_demo=False)
-    demo_doc = _make_doc(session_id=None, is_demo=True)
-    cfg = RecursiveConfig(chunk_size=512, chunk_overlap=64)
-    user_idx = DocumentIndex(
-        id=uuid4(),
-        document_id=user_doc.id,
-        config_hash=compute_config_hash(cfg),
-        name=None,
-        strategy=cfg.strategy,
-        config=cfg.model_dump(mode="json"),
-        status="ready",
-        total_chunks=5,
-        embedded_chunks=5,
-        created_at=datetime.now(tz=UTC),
-    )
-    user_idx.document = user_doc
-    demo_idx = DocumentIndex(
-        id=uuid4(),
-        document_id=demo_doc.id,
-        config_hash=compute_config_hash(cfg),
-        name="Demo Default",
-        strategy=cfg.strategy,
-        config=cfg.model_dump(mode="json"),
-        status="ready",
-        total_chunks=5,
-        embedded_chunks=5,
-        created_at=datetime.now(tz=UTC),
-    )
-    demo_idx.document = demo_doc
-    fake_db.docs[user_doc.id] = user_doc
-    fake_db.docs[demo_doc.id] = demo_doc
-    fake_db.indexes[user_idx.id] = user_idx
-    fake_db.indexes[demo_idx.id] = demo_idx
-
-    async def _override_db() -> AsyncIterator[AsyncSession]:
-        yield fake_db  # type: ignore[misc]
-
-    test_app.dependency_overrides[get_db_session] = _override_db
-    headers = _auth_header(test_settings, session_id="sess-rename")
-    try:
-        fake_db.next_scalar_queue.append(user_idx)
-        renamed = await async_client.patch(
-            f"/api/v1/indexes/{user_idx.id}",
-            headers=headers,
-            json={"name": "  Tech Docs 512  "},
-        )
-        assert renamed.status_code == 200
-        assert renamed.json()["name"] == "Tech Docs 512"
-
-        fake_db.next_scalar_queue.append(user_idx)
-        noop = await async_client.patch(
-            f"/api/v1/indexes/{user_idx.id}",
-            headers=headers,
-            json={},
-        )
-        assert noop.status_code == 200
-        assert noop.json()["name"] == "Tech Docs 512"
-
-        fake_db.next_scalar_queue.append(user_idx)
-        cleared = await async_client.patch(
-            f"/api/v1/indexes/{user_idx.id}",
-            headers=headers,
-            json={"name": "   "},
-        )
-        assert cleared.status_code == 200
-        assert cleared.json()["name"] is None
-
-        fake_db.next_scalar_queue.append(None)
-        missing = await async_client.patch(
-            f"/api/v1/indexes/{uuid4()}",
-            headers=headers,
-            json={"name": "Missing"},
-        )
-        assert missing.status_code == 404
-
-        fake_db.next_scalar_queue.append(demo_idx)
-        blocked = await async_client.patch(
-            f"/api/v1/indexes/{demo_idx.id}",
-            headers=headers,
-            json={"name": "Hack"},
-        )
-        assert blocked.status_code == 403
-    finally:
-        test_app.dependency_overrides.clear()
-
-
-async def test_approve_document_index_passes_custom_name(
-    test_app: FastAPI,
-    async_client: AsyncClient,
-    test_settings: Settings,
-) -> None:
-    fake_db = _FakeAsyncSession()
-    doc = _make_doc(session_id="sess-approve-name", is_demo=False)
-    doc.profiler_thread_id = "thread-hitl-1"
-    fake_db.docs[doc.id] = doc
-    fake_db.next_scalar_queue.append(doc)
-    stub_profiler = _StubProfilerAgent(fake_db)
-
-    async def _override_db() -> AsyncIterator[AsyncSession]:
-        yield fake_db  # type: ignore[misc]
-
-    test_app.dependency_overrides[get_db_session] = _override_db
     test_app.dependency_overrides[get_profiler_agent] = lambda: stub_profiler
-    headers = _auth_header(test_settings, session_id="sess-approve-name")
+    headers = _auth_header(test_settings, session_id="sess-owner")
+    other_headers = _auth_header(test_settings, session_id="sess-other")
     cfg = RecursiveConfig(chunk_size=512, chunk_overlap=64)
     try:
-        resp = await async_client.post(
+        # Approve with custom name preserves config_hash
+        fake_db.next_scalar_queue.append(doc)
+        approve_resp = await async_client.post(
             f"/api/v1/documents/{doc.id}/approve",
             headers=headers,
             json={"config": cfg.model_dump(mode="json"), "name": "  Approved Name  "},
         )
-    finally:
-        test_app.dependency_overrides.clear()
+        assert approve_resp.status_code == 200
+        assert approve_resp.json()["name"] == "Approved Name"
+        assert approve_resp.json()["config_hash"] == compute_config_hash(cfg)
 
-    assert resp.status_code == 200
-    assert resp.json()["name"] == "Approved Name"
-    assert resp.json()["config_hash"] == compute_config_hash(cfg)
-
-
-async def test_dismiss_document_profiler_clears_thread_id_and_is_idempotent(
-    test_app: FastAPI,
-    async_client: AsyncClient,
-    test_settings: Settings,
-) -> None:
-    fake_db = _FakeAsyncSession()
-    doc = _make_doc(session_id="sess-dismiss", is_demo=False)
-    doc.profiler_thread_id = "thread-hitl-dismiss"
-    fake_db.docs[doc.id] = doc
-    stub_profiler = _StubProfilerAgent(fake_db)
-
-    async def _override_db() -> AsyncIterator[AsyncSession]:
-        yield fake_db  # type: ignore[misc]
-
-    test_app.dependency_overrides[get_db_session] = _override_db
-    test_app.dependency_overrides[get_profiler_agent] = lambda: stub_profiler
-    headers = _auth_header(test_settings, session_id="sess-dismiss")
-    try:
+        # Manual index creation stores custom name & clears pending profiler_thread_id
+        doc.profiler_thread_id = "thread-hitl-manual"
         fake_db.next_scalar_queue.append(doc)
-        first = await async_client.delete(f"/api/v1/documents/{doc.id}/profiler", headers=headers)
-        assert first.status_code == 204
+        create_resp = await async_client.post(
+            f"/api/v1/documents/{doc.id}/indexes",
+            headers=headers,
+            json={"config": cfg.model_dump(mode="json"), "name": "  My Baseline 512  "},
+        )
+        assert create_resp.status_code == 201
+        assert create_resp.json()["name"] == "My Baseline 512"
+        assert create_resp.json()["config_hash"] == compute_config_hash(cfg)
+        assert fake_db.docs[doc.id].profiler_thread_id is None
+        assert len(stub_indexer.started) == 1
+
+        # Dismiss clears thread_id, is idempotent, and blocks demo/missing
+        fake_db.docs[doc.id].profiler_thread_id = "thread-hitl-dismiss"
+        fake_db.next_scalar_queue.append(doc)
+        assert (
+            await async_client.delete(f"/api/v1/documents/{doc.id}/profiler", headers=headers)
+        ).status_code == 204
         assert fake_db.docs[doc.id].profiler_thread_id is None
 
         fake_db.next_scalar_queue.append(doc)
-        repeat = await async_client.delete(f"/api/v1/documents/{doc.id}/profiler", headers=headers)
-        assert repeat.status_code == 204
+        assert (
+            await async_client.delete(f"/api/v1/documents/{doc.id}/profiler", headers=headers)
+        ).status_code == 204
 
         fake_db.next_scalar_queue.append(doc)
-        state = await async_client.get(f"/api/v1/documents/{doc.id}/profiler", headers=headers)
-        assert state.status_code == 404
+        assert (
+            await async_client.get(f"/api/v1/documents/{doc.id}/profiler", headers=headers)
+        ).status_code == 404
+
+        fake_db.next_scalar_queue.append(demo_doc)
+        assert (
+            await async_client.delete(
+                f"/api/v1/documents/{demo_doc.id}/profiler", headers=other_headers
+            )
+        ).status_code == 403
+        assert demo_doc.profiler_thread_id == "thread-demo"
+
+        fake_db.next_scalar_queue.append(None)
+        assert (
+            await async_client.delete(
+                f"/api/v1/documents/{uuid4()}/profiler", headers=other_headers
+            )
+        ).status_code == 404
     finally:
         test_app.dependency_overrides.clear()
 
 
-async def test_dismiss_document_profiler_enforces_demo_and_session_isolation(
+async def test_patch_document_instructions_validation_isolation_and_demo_guard(
     test_app: FastAPI,
     async_client: AsyncClient,
     test_settings: Settings,
 ) -> None:
+    """PATCH instructions validates <=2000 chars, trims, enforces isolation & Demo 403."""
     fake_db = _FakeAsyncSession()
+    owned_doc = _make_doc(session_id="sess-owner", is_demo=False)
     demo_doc = _make_doc(session_id=None, is_demo=True)
-    demo_doc.profiler_thread_id = "thread-demo"
+    fake_db.docs[owned_doc.id] = owned_doc
     fake_db.docs[demo_doc.id] = demo_doc
 
     async def _override_db() -> AsyncIterator[AsyncSession]:
         yield fake_db  # type: ignore[misc]
 
     test_app.dependency_overrides[get_db_session] = _override_db
-    headers = _auth_header(test_settings, session_id="sess-other")
+    owner_headers = _auth_header(test_settings, session_id="sess-owner")
+    other_headers = _auth_header(test_settings, session_id="sess-other")
+
     try:
-        fake_db.next_scalar_queue.append(demo_doc)
-        demo_resp = await async_client.delete(
-            f"/api/v1/documents/{demo_doc.id}/profiler",
-            headers=headers,
-        )
-        assert demo_resp.status_code == 403
-        assert demo_doc.profiler_thread_id == "thread-demo"
+        assert (
+            await async_client.patch(
+                f"/api/v1/documents/{owned_doc.id}/instructions",
+                json={"custom_instructions": "Use bullets."},
+            )
+        ).status_code == 401
+
+        assert (
+            await async_client.patch(
+                f"/api/v1/documents/{owned_doc.id}/instructions",
+                headers=owner_headers,
+                json={"custom_instructions": "x" * 2001},
+            )
+        ).status_code == 422
 
         fake_db.next_scalar_queue.append(None)
-        missing_resp = await async_client.delete(
-            f"/api/v1/documents/{uuid4()}/profiler",
-            headers=headers,
+        assert (
+            await async_client.patch(
+                f"/api/v1/documents/{owned_doc.id}/instructions",
+                headers=other_headers,
+                json={"custom_instructions": "Use bullets."},
+            )
+        ).status_code == 404
+
+        fake_db.next_scalar_queue.append(demo_doc)
+        assert (
+            await async_client.patch(
+                f"/api/v1/documents/{demo_doc.id}/instructions",
+                headers=owner_headers,
+                json={"custom_instructions": "Use bullets."},
+            )
+        ).status_code == 403
+
+        fake_db.next_scalar_queue.append(owned_doc)
+        r200 = await async_client.patch(
+            f"/api/v1/documents/{owned_doc.id}/instructions",
+            headers=owner_headers,
+            json={"custom_instructions": "  Lead with exact CLI flags.  "},
         )
-        assert missing_resp.status_code == 404
+        assert r200.status_code == 200
+        assert r200.json()["custom_instructions"] == "Lead with exact CLI flags."
+
+        fake_db.next_scalar_queue.append(owned_doc)
+        r_get = await async_client.get(f"/api/v1/documents/{owned_doc.id}", headers=owner_headers)
+        assert r_get.status_code == 200
+        assert r_get.json()["custom_instructions"] == "Lead with exact CLI flags."
+
+        fake_db.next_scalar_queue.append(owned_doc)
+        r_clear = await async_client.patch(
+            f"/api/v1/documents/{owned_doc.id}/instructions",
+            headers=owner_headers,
+            json={"custom_instructions": "   \n  "},
+        )
+        assert r_clear.status_code == 200
+        assert r_clear.json()["custom_instructions"] is None
     finally:
         test_app.dependency_overrides.clear()
-
-
-async def test_create_document_index_clears_pending_profiler_thread_id(
-    test_app: FastAPI,
-    async_client: AsyncClient,
-    test_settings: Settings,
-) -> None:
-    fake_db = _FakeAsyncSession()
-    doc = _make_doc(session_id="sess-manual-idx", is_demo=False)
-    doc.profiler_thread_id = "thread-hitl-manual"
-    fake_db.docs[doc.id] = doc
-    fake_db.next_scalar_queue.append(doc)
-    stub_indexing = _StubIndexingService(fake_db)
-
-    async def _override_db() -> AsyncIterator[AsyncSession]:
-        yield fake_db  # type: ignore[misc]
-
-    test_app.dependency_overrides[get_db_session] = _override_db
-    test_app.dependency_overrides[get_indexing_service] = lambda: stub_indexing
-    headers = _auth_header(test_settings, session_id="sess-manual-idx")
-    cfg = RecursiveConfig(chunk_size=512, chunk_overlap=64)
-    try:
-        resp = await async_client.post(
-            f"/api/v1/documents/{doc.id}/indexes",
-            headers=headers,
-            json={"config": cfg.model_dump(mode="json"), "name": "Manual Baseline"},
-        )
-    finally:
-        test_app.dependency_overrides.clear()
-
-    assert resp.status_code == 201
-    assert fake_db.docs[doc.id].profiler_thread_id is None
-    assert len(stub_indexing.started) == 1

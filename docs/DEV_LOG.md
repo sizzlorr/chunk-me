@@ -1282,3 +1282,47 @@ cd frontend && npm run build
 - **Review `pg_stat_statements` After Production Traffic:** Re-run Neon's `list_slow_queries`, `outliers`, and `calls` checks after 1–2 weeks of real traffic to validate top queries and HNSW crossover threshold.
 - **Scalar Cost/Strategy Mirror Columns on `arena_runs`:** Mirror `strategy_a`/`strategy_b`, `rerank_cost_usd`, and `has_custom_instructions` out of TOASTed `retrieval_a`/`retrieval_b` if benchmark dashboard latency grows past ~50 ms on large sessions.
 - **Deduplicated Table-Markdown Sidecar:** If KV table chunk counts push `chunks.metadata_json` storage significantly higher, move `raw_table_markdown` out of per-row chunk metadata into a deduplicated table/document store.
+
+---
+
+## Milestone 25: Test Suite Optimization & Dead `sse_demo` Removal
+
+### 1. Architectural Decisions & Trade-offs
+- **Dead Milestone 1 Route Removal (`sse_demo.py`):** Deleted the unused `src/chunk_me/api/v1/sse_demo.py` endpoint and `tests/unit/test_sse_demo.py`, removed the `include_demo_routes` toggle from `build_api_v1_router()` (`router.py`) and `create_app()` (`main.py`), and preserved rate-limit and GZip-skips-SSE test coverage via minimal inline test-only routes (`/api/v1/_test/rl` and `/api/v1/_test/sse`).
+- **Session-Scoped Integration Infrastructure (`tests/integration/conftest.py`):** Shared one `AsyncEngine`, `async_sessionmaker`, `psycopg` LangGraph checkpoint pool (`ensure_checkpoint_tables`), and Redis client across all 8 integration test modules using `pytest-asyncio` `loop_scope="session"`, eliminating repeated pool teardown and order-dependent skips while adding a strict `APP_ENV=production` safety guard anchored to `_REPO_ROOT / ".env"` (with `.strip()` on URL env vars and `hide_password=True` redaction in failure/skip logs).
+- **Zero-Sleep Determinism & Collection Hygiene:** Converted `tests/unit/test_agent_hooks.py` from ~124 Python subprocess spawns to in-process hook entry calls plus a 2-command CLI smoke test, lazy-imported `deepeval` in `tests/evals/test_rag_golden.py` so default collection avoids importing it, replaced wall-clock sleeps with `asyncio.Event` barriers or `asyncio.sleep(0)`, shrunk oversized PDF/vector/matrix inputs, and halved the Redis sliding-window expiry test wait from `2s` to `1s`.
+- **Hardened Contract Pins & Real `results` Repository Coverage:** Replaced tautological M14/M15 hash assertions in `tests/unit/test_chunking_schemas.py` with frozen pre-M14 canonical JSON SHA-256 hex digest literals across all 4 strategies. Replaced `_InMemoryReportStore` in `tests/unit/test_results_api.py` with a fail-loud `_FakeResultsSession` exercising real `src/chunk_me/services/results/repository.py` SQL generation, visibility predicates (`" OR "`), `LIMIT` slicing, and owner/admin/anon/other access control.
+- **LSP-Compliant Shared Test Doubles:** Consolidated strict `SpySpan`/`SpyTrace`/`SpyObservability` (exact `SpanHandle`/`TraceHandle`/`ObservabilityClient` signatures, `get_trace_url`/`resolve_trace_url` gated on `enabled`), `StubProfilerAgent` (matching `ProfilerAgent`), `FakeScalarResult`, and `FakeAsyncSession` into `tests/conftest.py`, aligned `DummyEmbeddingProvider` in `tests/unit/reranker_fixtures.py` to `EmbeddingProvider` length invariants, and removed unused dead test builders (`make_document`, `make_index`).
+
+### 2. File Structure & Data Flow Walkthrough
+- **Specs, Plans & Issue:** GitHub Issue #16, [milestone-25-test-suite-optimization.md](plan/milestone-25-test-suite-optimization.md), [spec.md](features/m25-test-suite-optimization/spec.md), [plan.md](features/m25-test-suite-optimization/plan.md), [PLAN.md](PLAN.md).
+- **Deleted Files:** `src/chunk_me/api/v1/sse_demo.py`, `tests/unit/test_sse_demo.py`, `tests/unit/test_document_instructions.py` (merged into `test_documents_api.py`).
+- **Production Changes:** [router.py](../src/chunk_me/api/v1/router.py), [main.py](../src/chunk_me/main.py).
+- **New & Consolidated Test Infrastructure:** [tests/integration/conftest.py](../tests/integration/conftest.py), [tests/conftest.py](../tests/conftest.py), [arena_fixtures.py](../tests/unit/arena_fixtures.py), [evaluator_fixtures.py](../tests/unit/evaluator_fixtures.py), [reranker_fixtures.py](../tests/unit/reranker_fixtures.py).
+- **Refactored Suites:** All 8 `tests/integration/test_*.py` modules (`loop_scope="session"`, shared helpers, deterministic reranker stub in `test_hybrid_retrieval.py`), [test_rag_golden.py](../tests/evals/test_rag_golden.py), and 41 unit test modules (bench, arena, eval, OpenRouter, retrieval, reranking, DB optimization, hooks, config, health, rate limit, budget, documents, results, static serving, projection, figures, table compressor, vision captioner).
+
+### 3. Applied Python / Testing Engineering Patterns
+- **`pytest-asyncio` `loop_scope="session"` Resource Sharing:** Aligns fixture and module event-loop scopes (`pytestmark = pytest.mark.asyncio(loop_scope="session")`) so asyncpg, psycopg, and Redis clients remain safely reusable across integration modules.
+- **Deterministic Concurrency Barriers (`asyncio.Event`):** Verifies semaphore concurrency caps (`embedding_concurrency=2` across 3 batches, `LLMListwiseReranker` `concurrency=2`) without flaky wall-clock sleeps.
+- **Fail-Loud In-Memory SQL Doubles:** `_FakeResultsSession` raises `NotImplementedError` on unexpected compiled SQL queries and asserts `" OR "` visibility filtering rather than silently returning `None` or unfiltered rows.
+- **Frozen Pre-M14 Digest Pins:** Hardcoded 64-character SHA-256 hex digests prevent accidental `compute_config_hash()` drift when adding opt-in fields.
+
+### 4. Exact CLI Commands to Verify
+```bash
+uv run pytest tests/unit/test_health.py tests/unit/test_rate_limit.py tests/unit/test_static_serving.py tests/unit/test_results_api.py tests/unit/test_budget.py tests/unit/test_embeddings.py tests/unit/test_agent_hooks.py tests/unit/test_chunking_schemas.py tests/unit/test_documents_api.py -v
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy .
+uv run pytest -v
+cd frontend && npm run build
+```
+
+### 5. Agent's Critical Reflection & Trade-offs
+- **Size & Speed Gains:** Commit diff vs `main` is `66 files changed, 4,579 insertions(+), 7,234 deletions(-)` (**-2,655 net LOC**); test suite shrunk from **25,628 -> 22,976 LOC (-10.3%)**. Full `uv run pytest` runtime dropped from **68.94s -> 35.95s** (~48% faster, **48.15s** in verbose mode), and unit suite runtime dropped from **13.04s -> ~7s** (~46% faster).
+- **3-Round Adversarial `/review` Payoff:** Round 1 (`09a8aa5`) caught a gutted `test_budget.py` fail-closed test, a 2-batch semaphore blind spot in `test_embeddings.py`, an assertionless hook test in `test_agent_hooks.py`, a CWD-relative `.env` production guard in `tests/integration/conftest.py`, silent `None` fallthrough in `_FakeResultsSession`, unused `tests/conftest.py` builders, and duplicate `SpyObservability` / non-LSP `DummyEmbeddingProvider` doubles. Round 2 (`24d01fe`) caught rate-limiting 503 shadowing `require_daily_budget` 503 in `test_budget.py`, missing happy-path `DELETE /api/v1/documents/{id}` cache-eviction coverage and raw-list `scalars()` return in `test_documents_api.py`, unredacted DB/Redis URLs in integration error messages, `SpyObservability.get_trace_url()` drift, and private `_timeout_seconds` mutation in `test_retrieval_rerank_integration.py`. Round 3 returned **`CLEAN PASS`** (0 blocking findings, 1 minor `LOW` nit).
+- **Zero Production RAG Changes:** All changes outside dead `sse_demo` removal are confined to tests and docs; baseline-first defaults, `config_hash` logic, and DB schema are untouched.
+
+### 6. Future Improvements
+- **Align `SpyObservability.start_trace()` When `enabled=False`:** Return a no-op `TraceHandle(None, None)` instead of an active `SpyTrace` so disabled-mode tests mirror `ObservabilityClient(None)` strictly (`architecture-critic` Round 3 `LOW` nit).
+- **Deferred Low-ROI Test Polish:** Consolidate mock JSON builders in `bench_fixtures.py` / `test_bench_{client,sse,runner}.py`, share a `presets_db` fixture in `test_presets_api.py`, trim minor duplication across `test_analyzer.py`, `test_hydration.py`, and `test_query_generator.py`, and switch `test_vision_captioner.py`'s local `_FakeRedis` to `tests/conftest.py::FakeRedis`.
+

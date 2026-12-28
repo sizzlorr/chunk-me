@@ -179,6 +179,25 @@ async def test_vision_captioner_falls_back_gemini_to_openrouter_and_handles_budg
     assert len(redis.writes) == 1
     assert len(budget.reconciled) == 1
 
+    # Subsequent Redis cache read preserves fallback vision_model provenance.
+    cached_res = await captioner.caption_figure(
+        document_id="doc-1-cached",
+        filename="board.pdf",
+        figure_id="FIG-5-1",
+        page_number=5,
+        image_sha256="c" * 64,
+        image_bytes=b"img-c",
+        media_type="image/jpeg",
+        nearby_caption=None,
+        existing_description=None,
+        existing_model=None,
+    )
+    assert cached_res.cache_source == "redis"
+    assert cached_res.vision_model == "openai/gpt-4.1-mini"
+    assert cached_res.vision_description == "OpenRouter pinout summary."
+    assert gemini.calls == 1
+    assert openrouter.calls == 1
+
     # Exhausted budget returns fallback without invoking providers.
     capped_captioner = VisionCaptioner(
         providers={"gemini": gemini, "openrouter": openrouter},
@@ -310,45 +329,3 @@ async def test_vision_captioner_persist_failure_and_redis_model_provenance() -> 
     assert openrouter.calls == 0
     assert len(budget.reconciled) == 1
     assert budget.reconciled[0] > 0.0
-
-    # Redis cache written by fallback_model preserves model provenance on subsequent read
-    fb_gemini = _FakeVisionProvider(error=LLMProviderError("429"))
-    fb_openrouter = _FakeVisionProvider(text="OpenRouter cached summary.")
-    fb_redis = _FakeRedis()
-    fb_captioner = VisionCaptioner(
-        providers={"gemini": fb_gemini, "openrouter": fb_openrouter},
-        primary_model="gemini-3.5-flash-lite",
-        fallback_model="openai/gpt-4.1-mini",
-        redis_client=cast(Any, fb_redis),
-    )
-    first = await fb_captioner.caption_figure(
-        document_id="doc-4",
-        filename="board.pdf",
-        figure_id="FIG-2-1",
-        page_number=2,
-        image_sha256="f" * 64,
-        image_bytes=b"img-f",
-        media_type="image/jpeg",
-        nearby_caption=None,
-        existing_description=None,
-        existing_model=None,
-    )
-    assert first.vision_model == "openai/gpt-4.1-mini"
-
-    second = await fb_captioner.caption_figure(
-        document_id="doc-5",
-        filename="board.pdf",
-        figure_id="FIG-2-1",
-        page_number=2,
-        image_sha256="f" * 64,
-        image_bytes=b"img-f",
-        media_type="image/jpeg",
-        nearby_caption=None,
-        existing_description=None,
-        existing_model=None,
-    )
-    assert second.cache_source == "redis"
-    assert second.vision_model == "openai/gpt-4.1-mini"
-    assert second.vision_description == "OpenRouter cached summary."
-    assert fb_gemini.calls == 1
-    assert fb_openrouter.calls == 1

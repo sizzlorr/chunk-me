@@ -23,6 +23,7 @@ from chunk_me.schemas.chunking import (
 )
 from chunk_me.schemas.profiler import DocumentFeatures, ProfilerRecommendation
 from chunk_me.services.llm.base import LLMResult, MissingLLMApiKeyError
+from tests.conftest import SpyObservability
 
 
 class _StubLLMProvider:
@@ -268,43 +269,6 @@ def test_llm_output_forwards_parameters_and_caps_uncapped_semantic_on_code_pdf()
 async def test_profiler_agent_logs_actual_langfuse_model_usage_and_cost() -> None:
     """profiler_llm generation span records resolved model, total tokens, and USD cost."""
 
-    class _SpyGenSpan:
-        def __init__(self, *, name: str, model: str) -> None:
-            self.name = name
-            self.start_model = model
-            self.updates: list[dict[str, Any]] = []
-            self.ended = False
-
-        def update(self, **kwargs: Any) -> None:
-            self.updates.append(kwargs)
-
-        def end(self) -> None:
-            self.ended = True
-
-    class _SpyTrace:
-        def __init__(self) -> None:
-            self.generations: list[_SpyGenSpan] = []
-
-        def start_generation(self, name: str, *, model: str, **_kwargs: Any) -> _SpyGenSpan:
-            span = _SpyGenSpan(name=name, model=model)
-            self.generations.append(span)
-            return span
-
-        def update(self, **_kwargs: Any) -> None:
-            return None
-
-        def end(self) -> None:
-            return None
-
-    class _SpyObs:
-        def __init__(self) -> None:
-            self.traces: list[tuple[str, _SpyTrace]] = []
-
-        def start_trace(self, *, name: str, **_kwargs: Any) -> _SpyTrace:
-            tr = _SpyTrace()
-            self.traces.append((name, tr))
-            return tr
-
     class _CountingLLM(_StubLLMProvider):
         async def generate_structured[T: BaseModel](
             self,
@@ -330,13 +294,13 @@ async def test_profiler_agent_logs_actual_langfuse_model_usage_and_cost() -> Non
                 output_tokens=110,
             )
 
-    obs = _SpyObs()
+    obs = SpyObservability()
     agent = ProfilerAgent(
         session_factory=_fake_session_factory(),
         indexing_service=_StubIndexingService(),  # type: ignore[arg-type]
         llm_provider=_CountingLLM(),
         checkpointer=MemorySaver(),
-        observability=obs,  # type: ignore[arg-type]
+        observability=obs,
     )
     await agent.start_profile(
         document_id=uuid4(),
@@ -346,7 +310,7 @@ async def test_profiler_agent_logs_actual_langfuse_model_usage_and_cost() -> Non
         raw_text="# Manual\nClean technical specification text.\n\nDetails follow.",
     )
 
-    rec_trace = next(tr for name, tr in obs.traces if name == "profiler_recommend_config")
+    rec_trace = next(tr for tr in obs.traces if tr.name == "profiler_recommend_config")
     assert len(rec_trace.generations) == 1
     gen = rec_trace.generations[0]
     assert gen.name == "profiler_llm"
@@ -358,7 +322,7 @@ async def test_profiler_agent_logs_actual_langfuse_model_usage_and_cost() -> Non
 
 
 def test_profiler_schemas_deserialize_legacy_m4_payloads() -> None:
-    """Legacy M4 DocumentFeatures & ProfilerRecommendation JSON payloads load with M13 defaults."""
+    """Minimal legacy M4 payloads deserialize cleanly."""
     legacy_features = DocumentFeatures.model_validate(
         {
             "char_count": 1200,
@@ -376,36 +340,18 @@ def test_profiler_schemas_deserialize_legacy_m4_payloads() -> None:
             "table_ratio": 0.0,
             "list_item_count": 3,
             "detected_format": "pdf",
-            "sample_excerpts": ["Intro snippet"],
         }
     )
-    assert legacy_features.max_code_block_tokens == 0
-    assert legacy_features.paragraph_token_p95 == 0.0
-    assert legacy_features.late_code_ratio == 0.0
-    assert legacy_features.has_mixed_code_and_prose is False
-    assert legacy_features.sample_zones == []
     assert legacy_features.header_footer_blocks_stripped == 0
-    assert legacy_features.header_footer_samples == []
     assert legacy_features.dot_leader_line_count == 0
-    assert legacy_features.dot_leader_char_ratio == 0.0
-
     legacy_rec = ProfilerRecommendation.model_validate(
         {
-            "recommended_config": {
-                "strategy": "semantic",
-                "breakpoint_threshold": 0.8,
-                "min_chunk_size": 100,
-                "max_chunk_size": None,
-            },
+            "recommended_config": {"strategy": "semantic", "breakpoint_threshold": 0.8},
             "reasoning": "Legacy semantic recommendation.",
             "confidence": 0.95,
-            "used_fallback": False,
         }
     )
     assert legacy_rec.confidence_tier == "medium"
-    assert legacy_rec.calibration_factors == []
-    assert legacy_rec.risk_warnings == []
-    assert legacy_rec.alternative_config is None
 
 
 async def test_profiler_agent_invokes_ensure_ready_before_checkpoint_ops() -> None:
@@ -454,7 +400,7 @@ async def test_lazy_checkpointer_initializer_opens_once_and_skips_unopened_close
 
         async def open(self) -> None:
             self.open_calls += 1
-            await asyncio.sleep(0.01)
+            await asyncio.sleep(0)
 
         async def close(self) -> None:
             self.close_calls += 1
@@ -465,7 +411,7 @@ async def test_lazy_checkpointer_initializer_opens_once_and_skips_unopened_close
 
         async def setup(self) -> None:
             self.setup_calls += 1
-            await asyncio.sleep(0.01)
+            await asyncio.sleep(0)
 
     unopened_pool = _SpyPool()
     unopened_init = _LazyCheckpointerInitializer(

@@ -1,12 +1,15 @@
-"""Shared strictly typed fakes and tracing spies for reranker unit/integration tests."""
+"""Shared strictly typed fakes for reranker unit/integration tests."""
 
 import asyncio
-from typing import Any
+from collections.abc import Sequence
+from typing import Any, Literal
+from uuid import UUID, uuid4
 
 from pydantic import BaseModel
 
-from chunk_me.observability import ObservabilityClient, SpanHandle, TraceHandle
+from chunk_me.services.embeddings import EmbeddingTaskType
 from chunk_me.services.llm.base import LLMResult
+from chunk_me.services.retrieval.hydration import FusedCandidate
 
 
 class FakeLLMProvider:
@@ -66,92 +69,52 @@ class FakeLLMProvider:
             self.active_concurrency -= 1
 
 
-class RecordingSpan(SpanHandle):
-    """In-memory span spy recording updates and end calls."""
-
-    def __init__(self, name: str, model: str, input_data: Any, metadata: Any) -> None:
-        super().__init__(None)
-        self.name = name
-        self.model = model
-        self.input_data = input_data
-        self.metadata = metadata
-        self.updates: list[dict[str, Any]] = []
-        self.ended = False
-
-    def update(self, **kwargs: Any) -> None:
-        self.updates.append(kwargs)
-
-    def end(self) -> None:
-        self.ended = True
-
-
-class RecordingTrace(TraceHandle):
-    """In-memory trace spy capturing generation spans and updates."""
-
-    def __init__(self) -> None:
-        super().__init__(None, None)
-        self.generations: list[RecordingSpan] = []
-        self.updates: list[dict[str, Any]] = []
-        self.ended = False
-
-    def start_generation(
-        self,
-        name: str,
-        *,
-        model: str,
-        input_data: Any = None,
-        metadata: dict[str, Any] | None = None,
-    ) -> SpanHandle:
-        span = RecordingSpan(name, model, input_data, metadata)
-        self.generations.append(span)
-        return span
-
-    def update(self, **kwargs: Any) -> None:
-        self.updates.append(kwargs)
-
-    def end(self) -> None:
-        self.ended = True
-
-
-class SpyObservability(ObservabilityClient):
-    """ObservabilityClient spy collecting standalone traces."""
-
-    def __init__(self) -> None:
-        super().__init__(None)
-        self.traces: list[RecordingTrace] = []
-
-    @property
-    def enabled(self) -> bool:
-        return True
-
-    def start_trace(
-        self,
-        *,
-        name: str,
-        session_id: str | None = None,
-        user_id: str | None = None,
-        tags: list[str] | None = None,
-        metadata: dict[str, Any] | None = None,
-        input_data: Any = None,
-    ) -> TraceHandle:
-        _ = (name, session_id, user_id, tags, metadata, input_data)
-        trace = RecordingTrace()
-        self.traces.append(trace)
-        return trace
-
-
 class DummyEmbeddingProvider:
-    """Minimal 768-dim embedding provider stub for retrieval tests."""
+    """Minimal 768-dim embedding provider stub matching the EmbeddingProvider protocol."""
 
     model_name = "dummy"
     dimensions = 768
 
     async def embed_texts(
-        self, texts: Any, *, task_type: str = "RETRIEVAL_DOCUMENT"
+        self,
+        texts: Sequence[str],
+        *,
+        task_type: EmbeddingTaskType = "RETRIEVAL_DOCUMENT",
     ) -> list[list[float]]:
-        _ = (texts, task_type)
-        return []
+        _ = task_type
+        return [[0.1] * self.dimensions for _ in texts]
 
     async def embed_query(self, query: str) -> list[float]:
         _ = query
-        return [0.1] * 768
+        return [0.1] * self.dimensions
+
+
+def make_fused_candidate(
+    content: str = "Sample passage",
+    *,
+    chunk_id: UUID | None = None,
+    parent_chunk_id: UUID | None = None,
+    chunk_level: Literal["standard", "parent", "child"] = "standard",
+    chunk_index: int = 0,
+    token_count: int = 10,
+    page_number: int | None = 1,
+    section_path: str | None = "Section",
+    dense_score: float | None = 0.85,
+    sparse_score: float | None = 0.5,
+    rrf_score: float = 0.032,
+) -> FusedCandidate:
+    """Build a FusedCandidate with sensible defaults for hydration/rerank unit tests."""
+    return FusedCandidate(
+        chunk_id=chunk_id or uuid4(),
+        parent_chunk_id=parent_chunk_id,
+        chunk_level=chunk_level,
+        chunk_index=chunk_index,
+        content=content,
+        token_count=token_count,
+        page_number=page_number,
+        section_path=section_path,
+        metadata_json={},
+        dense_score=dense_score,
+        sparse_score=sparse_score,
+        rrf_score=rrf_score,
+    )

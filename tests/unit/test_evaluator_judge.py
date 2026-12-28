@@ -247,7 +247,7 @@ async def test_evaluator_deducts_relevancy_for_sub_item_omissions_with_cross_sid
     )
     assert all("Additional Document Reference Passages" not in p for p in shared_provider.prompts)
 
-    # Side A (5/6 items, omits Apollo Riposte) vs Side B (5/6 items, omits Abrams Siphon Life)
+    # Side A/B omission caps + cross-side reference injection.
     chunks_a = [
         make_chunk("Abrams Siphon Life heals; Infernal Resilience regens."),
         make_chunk("Bebop Hook restores health.", idx=1),
@@ -256,115 +256,53 @@ async def test_evaluator_deducts_relevancy_for_sub_item_omissions_with_cross_sid
         make_chunk("Apollo Riposte T3 grants lifesteal.", idx=2),
         make_chunk("Bebop Hook restores health.", idx=1),
     ]
-    two_partial_omissions = StubJudgeProvider(
-        payload_by_side={
-            "a": {
-                "abstention": "none",
-                "unsupported_claims": [],
-                "missing_details": ["Apollo's Riposte T3 lifesteal"],
-                "notes": "Missed one ability shown in reference context.",
-                "faithfulness": 1.0,
-                "answer_relevancy": 1.0,  # Judge over-scored despite omission
-                "citation_accuracy": 1.0,
-            },
-            "b": {
-                "abstention": "none",
-                "unsupported_claims": [],
-                "missing_details": ["Abrams's Siphon Life"],
-                "notes": "Missed one ability shown in reference context.",
-                "faithfulness": 1.0,
-                "answer_relevancy": 1.0,
-                "citation_accuracy": 1.0,
-            },
-        }
-    )
-    both_five_of_six = await ArenaEvaluator(llm_provider=two_partial_omissions).evaluate_run(
-        query="List all healing abilities for Abrams, Apollo, and Bebop.",
-        mode="ablation",
-        chunks_a=chunks_a,
-        chunks_b=chunks_b,
-        response_a="Abrams Siphon Life & Infernal Resilience [1]; Bebop Hook [2].",
-        response_b="Apollo Riposte [1]; Bebop Hook [2].",
-    )
-    prompt_a = next(p for p in two_partial_omissions.prompts if "(Side A" in p)
-    prompt_b = next(p for p in two_partial_omissions.prompts if "(Side B" in p)
-    assert "Additional Document Reference Passages" in prompt_a
-    assert "Apollo Riposte T3 grants lifesteal." in prompt_a
-    assert "Additional Document Reference Passages" in prompt_b
-    assert "Abrams Siphon Life" in prompt_b
-    assert both_five_of_six.side_a.faithfulness == 1.0
-    assert both_five_of_six.side_a.answer_relevancy == 0.85
-    assert both_five_of_six.side_b.answer_relevancy == 0.85
 
-    # Complete 6/6 side beats 5/6 side
-    complete_vs_five = StubJudgeProvider(
-        payload_by_side={
-            "a": {
-                "abstention": "none",
-                "unsupported_claims": [],
-                "missing_details": [],
-                "notes": "All 6 abilities covered.",
-                "faithfulness": 1.0,
-                "answer_relevancy": 1.0,
-                "citation_accuracy": 1.0,
-            },
-            "b": {
-                "abstention": "none",
-                "unsupported_claims": [],
-                "missing_details": ["Abrams's Siphon Life"],
-                "notes": "Omitted Abrams's Siphon Life.",
-                "faithfulness": 1.0,
-                "answer_relevancy": 0.98,
-                "citation_accuracy": 1.0,
-            },
-        }
-    )
-    complete_wins = await ArenaEvaluator(llm_provider=complete_vs_five).evaluate_run(
-        query="List all healing abilities.",
-        mode="ablation",
-        chunks_a=chunks_a,
-        chunks_b=chunks_b,
-        response_a="All 6 abilities [1, 2].",
-        response_b="5/6 abilities [1, 2].",
-    )
-    assert complete_wins.winner == "a"
-    assert complete_wins.side_a.answer_relevancy == 1.0
-    assert complete_wins.side_b.answer_relevancy == 0.85
-
-    # 2 omissions -> 0.75 cap; 3+ omissions -> 0.65 cap
-    multi_omissions = StubJudgeProvider(
-        payload_by_side={
-            "a": {
-                "abstention": "none",
-                "unsupported_claims": [],
-                "missing_details": ["Item 1", "Item 2"],
-                "notes": "Missed two items.",
-                "faithfulness": 1.0,
-                "answer_relevancy": 0.95,
-                "citation_accuracy": 1.0,
-            },
-            "b": {
-                "abstention": "none",
-                "unsupported_claims": [],
-                "missing_details": ["Item 1", "Item 2", "Item 3"],
-                "notes": "Missed three items.",
-                "faithfulness": 1.0,
-                "answer_relevancy": 0.95,
-                "citation_accuracy": 1.0,
-            },
-        }
-    )
-    multi_res = await ArenaEvaluator(llm_provider=multi_omissions).evaluate_run(
-        query="List all items.",
-        mode="ablation",
-        chunks_a=chunks_a,
-        chunks_b=chunks_b,
-        response_a="Partial list A [1].",
-        response_b="Partial list B [1].",
-    )
-    assert multi_res.side_a.answer_relevancy == 0.75
-    assert multi_res.side_b.answer_relevancy == 0.65
-    assert multi_res.winner == "a"
+    for missing_a, missing_b, exp_a, exp_b, exp_winner, check_cross_ref in (
+        (["Apollo's Riposte T3 lifesteal"], ["Abrams's Siphon Life"], 0.85, 0.85, "tie", True),
+        ([], ["Abrams's Siphon Life"], 1.0, 0.85, "a", False),
+        (["Item 1", "Item 2"], ["Item 1", "Item 2", "Item 3"], 0.75, 0.65, "a", False),
+    ):
+        provider = StubJudgeProvider(
+            payload_by_side={
+                "a": {
+                    "abstention": "none",
+                    "unsupported_claims": [],
+                    "missing_details": missing_a,
+                    "notes": "Omission check A.",
+                    "faithfulness": 1.0,
+                    "answer_relevancy": 1.0,
+                    "citation_accuracy": 1.0,
+                },
+                "b": {
+                    "abstention": "none",
+                    "unsupported_claims": [],
+                    "missing_details": missing_b,
+                    "notes": "Omission check B.",
+                    "faithfulness": 1.0,
+                    "answer_relevancy": 0.98,
+                    "citation_accuracy": 1.0,
+                },
+            }
+        )
+        res = await ArenaEvaluator(llm_provider=provider).evaluate_run(
+            query="List all healing abilities for Abrams, Apollo, and Bebop.",
+            mode="ablation",
+            chunks_a=chunks_a,
+            chunks_b=chunks_b,
+            response_a="Answer A [1].",
+            response_b="Answer B [1].",
+        )
+        if check_cross_ref:
+            prompt_a = next(p for p in provider.prompts if "(Side A" in p)
+            prompt_b = next(p for p in provider.prompts if "(Side B" in p)
+            assert "Additional Document Reference Passages" in prompt_a
+            assert "Apollo Riposte T3 grants lifesteal." in prompt_a
+            assert "Additional Document Reference Passages" in prompt_b
+            assert "Abrams Siphon Life" in prompt_b
+            assert res.side_a.faithfulness == 1.0
+        assert res.side_a.answer_relevancy == exp_a
+        assert res.side_b.answer_relevancy == exp_b
+        assert res.winner == exp_winner
 
 
 async def test_evaluator_reports_aggregated_judge_usage_and_cost() -> None:
@@ -587,34 +525,6 @@ async def test_evaluator_instruction_violations_cap_relevancy_and_grade_per_side
     assert "Instruction violations:" in res.side_a.notes
     assert "Exceeded 5 bullets" in res.side_b.notes
 
-    # Asymmetric ON vs OFF: Side B receives no Document Instructions block
-    asym_provider = StubJudgeProvider(
-        payload={
-            "abstention": "none",
-            "unsupported_claims": [],
-            "missing_details": [],
-            "instruction_violations": [],
-            "notes": "Compliant.",
-            "faithfulness": 1.0,
-            "answer_relevancy": 1.0,
-            "citation_accuracy": 1.0,
-        }
-    )
-    await ArenaEvaluator(llm_provider=asym_provider).evaluate_run(
-        query="Summarize GP0",
-        mode="ablation",
-        chunks_a=chunks,
-        chunks_b=chunks,
-        response_a="GP0 is UART0_TX [1].",
-        response_b="GP0 is UART0_TX [1].",
-        custom_instructions_a="Use executive bullets.",
-        custom_instructions_b=None,
-    )
-    asym_a = next(p for p in asym_provider.prompts if "(Side A" in p)
-    asym_b = next(p for p in asym_provider.prompts if "(Side B" in p)
-    assert "Use executive bullets." in asym_a
-    assert "Document Instructions" not in asym_b
-
 
 async def test_evaluator_ignores_violations_without_instructions_and_appends_missed_notes() -> None:
     """Violations are ignored when custom_instructions=None; real items survive generic notes."""
@@ -657,3 +567,7 @@ async def test_evaluator_ignores_violations_without_instructions_and_appends_mis
     assert "Omitted bullet list" in res.side_a.notes
     assert res.side_b.answer_relevancy == 1.0
     assert "Hallucinated violation" not in res.side_b.notes
+    prompt_a = next(p for p in provider.prompts if "(Side A" in p)
+    prompt_b = next(p for p in provider.prompts if "(Side B" in p)
+    assert "Use bullets." in prompt_a
+    assert "Document Instructions" not in prompt_b

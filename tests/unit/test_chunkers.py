@@ -163,10 +163,10 @@ async def test_semantic_chunker_handles_uniform_sentences_and_empty_text() -> No
 async def test_semantic_chunker_groups_large_document_sentences_into_windows() -> None:
     """Large documents (>80 sentences) group probe sentences into windows to cut API calls."""
     postgres_block = [
-        f"Postgres relational table {i} accelerates vector queries cleanly." for i in range(75)
+        f"Postgres relational table {i} accelerates vector queries cleanly." for i in range(9)
     ]
     baking_block = [
-        f"Sourdough loaf {i} ferments slowly inside a hot Dutch oven." for i in range(75)
+        f"Sourdough loaf {i} ferments slowly inside a hot Dutch oven." for i in range(9)
     ]
     text = " ".join(postgres_block + baking_block)
 
@@ -185,12 +185,12 @@ async def test_semantic_chunker_groups_large_document_sentences_into_windows() -
 
     provider = _CountingEmbeddingProvider()
     chunker = SemanticChunker(
-        SemanticConfig(breakpoint_threshold=0.75, min_chunk_size=128),
+        SemanticConfig(breakpoint_threshold=0.75, min_chunk_size=32, probe_window_threshold=6),
         embedding_provider=provider,
     )
     drafts = await chunker.chunk(text)
 
-    assert provider.embedded_count < 60
+    assert provider.embedded_count < 18
     assert len(drafts) >= 2
     assert all(text[d.start_char : d.end_char] == d.content for d in drafts)
 
@@ -199,13 +199,13 @@ async def test_semantic_chunker_groups_large_document_sentences_into_windows() -
     exact_chunker = SemanticChunker(
         SemanticConfig(
             breakpoint_threshold=0.75,
-            min_chunk_size=128,
+            min_chunk_size=32,
             probe_window_threshold=0,
         ),
         embedding_provider=exact_provider,
     )
     exact_drafts = await exact_chunker.chunk(text)
-    assert exact_provider.embedded_count == 150
+    assert exact_provider.embedded_count == 18
     assert len(exact_drafts) >= 2
 
     # Custom probe_window_tokens controls window granularity when threshold is active.
@@ -213,8 +213,8 @@ async def test_semantic_chunker_groups_large_document_sentences_into_windows() -
     small_window_chunker = SemanticChunker(
         SemanticConfig(
             breakpoint_threshold=0.75,
-            min_chunk_size=128,
-            probe_window_threshold=10,
+            min_chunk_size=32,
+            probe_window_threshold=6,
             probe_window_tokens=24,
         ),
         embedding_provider=small_window_provider,

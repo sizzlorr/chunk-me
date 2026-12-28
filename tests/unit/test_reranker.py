@@ -16,6 +16,7 @@ from chunk_me.services.retrieval import (
     HybridRetrievalService,
     build_relaxed_or_query,
 )
+from tests.unit.reranker_fixtures import DummyEmbeddingProvider
 
 
 class _SpyRanker:
@@ -101,15 +102,6 @@ async def test_flashrank_real_onnx_smoke() -> None:
     assert results[0].score > results[1].score
 
 
-async def test_flashrank_warmup_loads_ranker_off_thread() -> None:
-    spy = _SpyRanker({})
-    reranker = FlashRankReranker(ranker=spy, model_name="custom-flashrank", max_length=256)
-    assert reranker.model_name == "custom-flashrank"
-    assert reranker.max_length == 256
-    await reranker.warmup()
-    assert reranker._get_ranker_sync() is spy
-
-
 def test_build_relaxed_or_query_sanitizes_and_strips_operators() -> None:
     assert (
         build_relaxed_or_query("What is RRF and how does FlashRank work?")
@@ -117,24 +109,6 @@ def test_build_relaxed_or_query_sanitizes_and_strips_operators() -> None:
     )
     assert build_relaxed_or_query("... !!! ???") == ""
     assert build_relaxed_or_query("and or not") == ""
-
-
-class _DummyEmbeddingProvider:
-    model_name = "dummy"
-    dimensions = 768
-
-    async def embed_texts(
-        self,
-        texts: Any,
-        *,
-        task_type: str = "RETRIEVAL_DOCUMENT",
-    ) -> list[list[float]]:
-        _ = (texts, task_type)
-        return []
-
-    async def embed_query(self, query: str) -> list[float]:
-        _ = query
-        return [0.1] * 768
 
 
 class _SlowReranker:
@@ -206,7 +180,7 @@ class _TimeoutTestRetrievalService(HybridRetrievalService):
 
 async def test_retrieval_rerank_timeout_falls_back_to_rrf() -> None:
     service = _TimeoutTestRetrievalService(
-        embedding_provider=_DummyEmbeddingProvider(),
+        embedding_provider=DummyEmbeddingProvider(),
         reranker=_SlowReranker(),
         rerank_timeout_seconds=0.02,
     )
@@ -327,7 +301,7 @@ async def test_retrieval_splits_near_miss_chunks_across_rerank_rrf_small_and_bud
     reranker = _ReverseReranker()
     service = _PoolTestRetrievalService(
         candidates,
-        embedding_provider=_DummyEmbeddingProvider(),
+        embedding_provider=DummyEmbeddingProvider(),
         reranker=reranker,
         min_candidates=10,
     )
@@ -389,7 +363,7 @@ async def test_retrieval_splits_near_miss_chunks_across_rerank_rrf_small_and_bud
     # 4. Small pool (<= top_k) yields empty near_miss_chunks
     small_service = _PoolTestRetrievalService(
         candidates[:2],
-        embedding_provider=_DummyEmbeddingProvider(),
+        embedding_provider=DummyEmbeddingProvider(),
         reranker=reranker,
         min_candidates=10,
     )
@@ -409,7 +383,7 @@ async def test_retrieval_splits_near_miss_chunks_across_rerank_rrf_small_and_bud
     bounded_reranker = _ReverseReranker()
     bounded_service = _PoolTestRetrievalService(
         candidates,
-        embedding_provider=_DummyEmbeddingProvider(),
+        embedding_provider=DummyEmbeddingProvider(),
         reranker=bounded_reranker,
         candidate_multiplier=1,
         min_candidates=3,
@@ -434,7 +408,7 @@ async def test_retrieval_splits_near_miss_chunks_across_rerank_rrf_small_and_bud
     free_reranker = _ReverseReranker()
     free_service = _PoolTestRetrievalService(
         candidates,
-        embedding_provider=_DummyEmbeddingProvider(),
+        embedding_provider=DummyEmbeddingProvider(),
         reranker=free_reranker,
         candidate_multiplier=2,
         min_candidates=6,

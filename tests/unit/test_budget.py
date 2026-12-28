@@ -115,6 +115,14 @@ async def test_budget_circuit_breaker_blocks_arena_and_upload_with_503(
     )
     assert upload_resp.status_code == 503
 
+    retrieve_resp = await async_client.post(
+        f"/api/v1/documents/{uuid4()}/retrieve",
+        headers=headers,
+        json={"query": "test budget", "index_id": str(uuid4())},
+    )
+    assert retrieve_resp.status_code == 503
+    assert "budget cap" in retrieve_resp.json()["detail"].lower()
+
     health_resp = await async_client.get("/api/v1/health")
     assert health_resp.status_code == 200
 
@@ -276,9 +284,9 @@ async def test_daily_budget_fail_closed_in_production_and_protects_retrieve(
     from chunk_me.core.security import get_app_settings
 
     # 1. Fail-closed tracker blocks when Redis is unavailable.
-    fake_redis.healthy = False
+    unhealthy_redis = FakeRedis(healthy=False)
     strict_tracker = DailyBudgetTracker(
-        cast(Redis, fake_redis),
+        cast(Redis, unhealthy_redis),
         daily_cap_usd=1.0,
         fail_closed=True,
     )
@@ -307,7 +315,7 @@ async def test_daily_budget_fail_closed_in_production_and_protects_retrieve(
     with pytest.raises(HTTPException) as exc_info:
         await require_daily_budget(
             Request(req_scope),
-            redis_client=cast(Redis, fake_redis),
+            redis_client=cast(Redis, unhealthy_redis),
             settings=prod_settings,
         )
     assert exc_info.value.status_code == 503
@@ -322,26 +330,18 @@ async def test_daily_budget_fail_closed_in_production_and_protects_retrieve(
     test_app.dependency_overrides[get_retrieval_service] = lambda: object()
 
     token, _ = create_access_token(prod_settings, role="demo", session_id="sess-prod-budget")
-    headers = {"Authorization": f"Bearer {token}"}
 
     try:
-        # Test retrieve budget cap directly with healthy Redis and exhausted budget:
-        fake_redis.healthy = True
-        capped_tracker = DailyBudgetTracker(
-            cast(Redis, fake_redis),
-            daily_cap_usd=0.05,
-            fail_closed=True,
-        )
-        await capped_tracker.record_spend(0.05)
-        test_app.state.budget_tracker = capped_tracker
-
-        retrieve_resp = await async_client.post(
+        # Keep app-level fake_redis healthy so rate limiting passes and execution
+        # reaches require_daily_budget (backed by strict_tracker / unhealthy_redis).
+        resp = await async_client.post(
             f"/api/v1/documents/{uuid4()}/retrieve",
-            headers=headers,
-            json={"query": "test budget", "index_id": str(uuid4())},
+            headers={"Authorization": f"Bearer {token}"},
+            json={"query": "test", "index_id": str(uuid4())},
         )
-        assert retrieve_resp.status_code == 503
-        assert "budget cap" in retrieve_resp.json()["detail"].lower()
+        assert resp.status_code == 503
+        assert resp.headers.get("Retry-After") == "5"
+        assert "budget" in resp.json()["detail"].lower()
     finally:
         test_app.dependency_overrides.clear()
 

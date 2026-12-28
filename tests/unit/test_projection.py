@@ -3,7 +3,6 @@
 import math
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from typing import Any, cast
 from uuid import UUID, uuid4
 
@@ -14,13 +13,11 @@ from httpx import AsyncClient
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from chunk_me.api.v1.indexes import get_indexing_service, get_projection_service
-from chunk_me.core.budget import require_daily_budget
+from chunk_me.api.v1.indexes import get_projection_service
 from chunk_me.core.config import Settings
 from chunk_me.core.database import get_db_session
-from chunk_me.core.rate_limit import require_ip_rate_limit, require_session_rate_limit
 from chunk_me.core.security import create_access_token
-from chunk_me.db.models import Document, DocumentIndex
+from chunk_me.db.models import DocumentIndex
 from chunk_me.schemas.projection import VectorProjectionPoint, VectorProjectionResponse
 from chunk_me.services.embeddings import (
     EmbeddingServiceError,
@@ -206,7 +203,7 @@ def test_compute_pca_2d_deterministic_and_recovers_variance() -> None:
         ],
         dtype=np.float64,
     )
-    basis_matrix = rng.normal(size=(2, 768))
+    basis_matrix = rng.normal(size=(2, 16))
     vectors = (raw_2d @ basis_matrix).tolist()
 
     first = compute_pca_2d(vectors)
@@ -388,6 +385,7 @@ async def test_projection_endpoint_auth_validation_and_error_mapping(
     test_app: FastAPI,
     async_client: AsyncClient,
     test_settings: Settings,
+    fake_redis: FakeRedis,
 ) -> None:
     """GET projection endpoint enforces JWT, validates query length, and maps 404/409/200."""
     doc_id = uuid4()
@@ -448,7 +446,13 @@ async def test_projection_endpoint_auth_validation_and_error_mapping(
         parsed = VectorProjectionResponse.model_validate(r200.json())
         assert parsed.cached is True
         assert parsed.projected_chunks == 1
+
+        # Fail-open rate limiting when Redis is unavailable.
+        fake_redis.healthy = False
+        r_degraded = await async_client.get(url, headers=headers)
+        assert r_degraded.status_code == 200
     finally:
+        fake_redis.healthy = True
         test_app.dependency_overrides.clear()
 
 
@@ -563,131 +567,3 @@ async def test_projection_service_raises_not_found_and_not_ready() -> None:
             index_id=index_id,
             session_id="sess-1",
         )
-
-
-async def test_projection_endpoint_fails_open_when_redis_unhealthy(
-    test_app: FastAPI,
-    async_client: AsyncClient,
-    test_settings: Settings,
-    fake_redis: FakeRedis,
-) -> None:
-    """Projection endpoint degrades to in-memory rate limiter when Redis is unavailable."""
-    doc_id = uuid4()
-    idx_id = uuid4()
-    fake_redis.healthy = False
-    canned = VectorProjectionResponse(
-        document_id=doc_id,
-        index_id=idx_id,
-        strategy="recursive",
-        total_embedded_chunks=0,
-        projected_chunks=0,
-        truncated=False,
-        explained_variance_ratio=(0.0, 0.0),
-        points=[],
-        cached=False,
-    )
-    test_app.dependency_overrides[get_db_session] = _dummy_db
-    test_app.dependency_overrides[get_projection_service] = lambda: _StubProjectionService(canned)
-    try:
-        res = await async_client.get(
-            f"/api/v1/documents/{doc_id}/indexes/{idx_id}/projection",
-            headers=_auth_header(test_settings, session_id="sess-redis-down"),
-        )
-        assert res.status_code == 200
-        assert res.json()["index_id"] == str(idx_id)
-    finally:
-        fake_redis.healthy = True
-        test_app.dependency_overrides.clear()
-
-
-class _FakeMutationDb:
-    def __init__(self, index_row: DocumentIndex) -> None:
-        self._index_row = index_row
-        self.deleted = False
-        self.committed = False
-
-    async def scalar(self, _stmt: object) -> DocumentIndex:
-        return self._index_row
-
-    async def delete(self, _obj: object) -> None:
-        self.deleted = True
-
-    async def commit(self) -> None:
-        self.committed = True
-
-
-class _StubIndexingService:
-    async def retry_failed_index(self, _db: AsyncSession, *, index_row: DocumentIndex) -> None:
-        index_row.status = "pending"
-
-    def start_background_indexing_for_index(self, *, index_id: UUID) -> None:
-        _ = index_id
-
-
-async def test_delete_and_retry_index_invalidate_projection_cache(
-    test_app: FastAPI,
-    async_client: AsyncClient,
-    test_settings: Settings,
-    fake_redis: FakeRedis,
-) -> None:
-    """DELETE and POST /retry on /api/v1/indexes/{id} evict proj:v1:{id} from Redis."""
-    doc_id = uuid4()
-    idx_id = uuid4()
-    cache_key = build_projection_cache_key(idx_id)
-    headers = _auth_header(test_settings, session_id="sess-owner")
-
-    def _build_index(status: str) -> DocumentIndex:
-        idx = _make_index(doc_id=doc_id, index_id=idx_id, status=status)
-        idx.created_at = datetime.now(tz=UTC)
-        idx.document = Document(
-            id=doc_id,
-            session_id="sess-owner",
-            is_demo=False,
-            filename="doc.md",
-            content_type="text/markdown",
-            byte_size=10,
-            sha256="0" * 64,
-            raw_text="hello",
-            page_map=[],
-        )
-        return idx
-
-    fake_redis.kv[cache_key] = '{"stale": true}'
-    delete_db = _FakeMutationDb(_build_index("ready"))
-
-    async def _delete_db_dep() -> AsyncIterator[AsyncSession]:
-        yield cast(AsyncSession, delete_db)
-
-    test_app.dependency_overrides[get_db_session] = _delete_db_dep
-    try:
-        r_del = await async_client.delete(f"/api/v1/indexes/{idx_id}", headers=headers)
-        assert r_del.status_code == 204
-        assert delete_db.deleted is True
-        assert delete_db.committed is True
-        assert cache_key not in fake_redis.kv
-    finally:
-        test_app.dependency_overrides.clear()
-
-    fake_redis.kv[cache_key] = '{"stale": true}'
-    retry_db = _FakeMutationDb(_build_index("failed"))
-
-    async def _retry_db_dep() -> AsyncIterator[AsyncSession]:
-        yield cast(AsyncSession, retry_db)
-
-    async def _noop() -> None:
-        return None
-
-    test_app.dependency_overrides[get_db_session] = _retry_db_dep
-    test_app.dependency_overrides[get_indexing_service] = _StubIndexingService
-    test_app.dependency_overrides[require_daily_budget] = _noop
-    test_app.dependency_overrides[require_session_rate_limit("index", fail_closed=True)] = _noop
-    test_app.dependency_overrides[
-        require_ip_rate_limit("index", limit=15, window_seconds=60, fail_closed=True)
-    ] = _noop
-    try:
-        r_retry = await async_client.post(f"/api/v1/indexes/{idx_id}/retry", headers=headers)
-        assert r_retry.status_code == 200
-        assert retry_db.committed is True
-        assert cache_key not in fake_redis.kv
-    finally:
-        test_app.dependency_overrides.clear()

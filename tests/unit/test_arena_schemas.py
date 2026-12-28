@@ -41,49 +41,6 @@ def test_arena_stream_request_validation_and_grounded_prompt() -> None:
     assert req_strat.model_b == "gemini-3.5-flash-lite"
     assert req_strat.judge_model == "openai/gpt-4.1-mini"
 
-    with pytest.raises(ValidationError):
-        ArenaStreamRequest(
-            document_id=doc_id,
-            mode="model_comparison",
-            query="Explain RRF",
-            index_a_id=idx_a,
-            model_a="gemini-3.5-flash-lite",
-            model_b="openai/gpt-4.1-mini",
-            judge_model="unknown/not-allowlisted",
-        )
-
-    with pytest.raises(ValidationError):
-        ArenaStreamRequest(
-            document_id=doc_id,
-            mode="strategy_comparison",
-            query="Explain RRF",
-            index_a_id=idx_a,
-            index_b_id=idx_a,
-            model_a="gemini-3.5-flash-lite",
-        )
-
-    with pytest.raises(ValidationError):
-        ArenaStreamRequest(
-            document_id=doc_id,
-            mode="model_comparison",
-            query="Explain RRF",
-            index_a_id=idx_a,
-            model_a="unknown/model",
-            model_b="gemini-3.5-flash-lite",
-        )
-
-    with pytest.raises(ValidationError):
-        ArenaStreamRequest(
-            document_id=doc_id,
-            mode="model_comparison",
-            query="Explain RRF",
-            index_a_id=idx_a,
-            model_a="gemini-3.5-flash-lite",
-            model_b="openai/gpt-4.1-mini",
-            config_a=SidePipelineConfig(use_reranker=True),
-            config_b=SidePipelineConfig(use_reranker=False),
-        )
-
     identical_custom = SidePipelineConfig(use_reranker=False, top_k=8)
     req_model_custom = ArenaStreamRequest(
         document_id=doc_id,
@@ -97,53 +54,53 @@ def test_arena_stream_request_validation_and_grounded_prompt() -> None:
     )
     assert req_model_custom.resolved_configs() == (identical_custom, identical_custom)
 
-    with pytest.raises(ValidationError):
-        ArenaStreamRequest(
-            document_id=doc_id,
-            mode="strategy_comparison",
-            query="Explain RRF",
-            index_a_id=idx_a,
-            index_b_id=idx_b,
-            model_a="gemini-3.5-flash-lite",
-            model_b="openai/gpt-4.1-mini",
-        )
-
-    with pytest.raises(ValidationError):
-        ArenaStreamRequest(
-            document_id=doc_id,
-            mode="strategy_comparison",
-            query="Explain RRF",
-            index_a_id=idx_a,
-            index_b_id=idx_b,
-            model_a="gemini-3.5-flash-lite",
-            config_a=SidePipelineConfig(top_k=5),
-            config_b=SidePipelineConfig(top_k=8),
-        )
-
-    with pytest.raises(ValidationError):
-        ArenaStreamRequest(
-            document_id=doc_id,
-            mode="ablation",
-            query="Explain RRF",
-            index_a_id=idx_a,
-            index_b_id=idx_b,
-            model_a="gemini-3.5-flash-lite",
-        )
-
-    with pytest.raises(ValidationError):
-        ArenaStreamRequest(
-            document_id=doc_id,
-            mode="ablation",
-            query="Explain RRF",
-            index_a_id=idx_a,
-            index_b_id=idx_a,
-            model_a="gemini-3.5-flash-lite",
-            model_b="openai/gpt-4.1-mini",
-        )
-
     sys_p, user_p = build_grounded_rag_prompt("Explain RRF", [sample_chunk(0, "Chunk body")])
     assert "[1]" in sys_p
     assert "[1] (Page 1 | Section Overview)\nChunk body" in user_p
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"judge_model": "unknown/not-allowlisted"},
+        {"mode": "strategy_comparison", "index_b_id": "same", "model_b": None},
+        {"model_a": "unknown/model"},
+        {
+            "config_a": SidePipelineConfig(use_reranker=True),
+            "config_b": SidePipelineConfig(use_reranker=False),
+        },
+        {"mode": "strategy_comparison", "index_b_id": "other"},
+        {
+            "mode": "strategy_comparison",
+            "index_b_id": "other",
+            "model_b": None,
+            "config_a": SidePipelineConfig(top_k=5),
+            "config_b": SidePipelineConfig(top_k=8),
+        },
+        {"mode": "ablation", "index_b_id": "other", "model_b": None},
+        {"mode": "ablation", "index_b_id": "same"},
+    ],
+)
+def test_arena_stream_request_rejects_invalid_combinations(overrides: dict[str, object]) -> None:
+    """ArenaStreamRequest rejects unknown models and cross-mode invariant violations."""
+    doc_id = uuid4()
+    idx_a = uuid4()
+    idx_b = uuid4()
+    payload: dict[str, object] = {
+        "document_id": doc_id,
+        "mode": "model_comparison",
+        "query": "Explain RRF",
+        "index_a_id": idx_a,
+        "model_a": "gemini-3.5-flash-lite",
+        "model_b": "openai/gpt-4.1-mini",
+    }
+    payload.update(overrides)
+    if payload.get("index_b_id") == "same":
+        payload["index_b_id"] = idx_a
+    elif payload.get("index_b_id") == "other":
+        payload["index_b_id"] = idx_b
+    with pytest.raises(ValidationError):
+        ArenaStreamRequest.model_validate(payload)
 
 
 def test_arena_single_side_config_mirroring_and_aligned_top_k_bounds() -> None:

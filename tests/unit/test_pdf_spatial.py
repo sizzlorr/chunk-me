@@ -162,27 +162,27 @@ def test_extract_spatial_cleaned_pdf_redacts_headers_and_preserves_body() -> Non
     pages = [
         (
             "ACME Hardware Datasheet",
-            f"Page {i + 1} of 6",
+            f"Page {i + 1} of 4",
             f"Section {i + 1} discusses GPIO pin {i + 10} electrical ratings.",
         )
-        for i in range(6)
+        for i in range(4)
     ]
     pdf_bytes = _make_synthetic_pdf(pages)
-    result = extract_spatial_cleaned_pdf(pdf_bytes, page_count=6)
+    result = extract_spatial_cleaned_pdf(pdf_bytes, page_count=4)
 
-    assert result.header_footer_blocks_stripped >= 6
+    assert result.header_footer_blocks_stripped >= 4
     assert result.cleaned_raw_text is not None
     assert "ACME Hardware Datasheet" not in result.cleaned_raw_text
-    assert "Page 1 of 6" not in result.cleaned_raw_text
+    assert "Page 1 of 4" not in result.cleaned_raw_text
     assert "GPIO pin 10" in result.cleaned_raw_text
-    assert "GPIO pin 15" in result.cleaned_raw_text
+    assert "GPIO pin 13" in result.cleaned_raw_text
     assert result.cleaned_page_map is not None
-    assert len(result.cleaned_page_map) == 6
+    assert len(result.cleaned_page_map) == 4
     assert result.header_footer_samples
 
 
 def test_extract_spatial_cleaned_pdf_returns_none_when_no_headers_detected() -> None:
-    """Short (<4 page) or header-free PDFs skip cleaning and keep cleaned_raw_text=None."""
+    """Short (<4 page) or header-free PDFs at 1-inch margins skip cleaning cleanly."""
     short_pdf = _make_synthetic_pdf(
         [("Header", "Footer", "Page 1 body"), ("Header", "Footer", "Page 2 body")]
     )
@@ -191,11 +191,24 @@ def test_extract_spatial_cleaned_pdf_returns_none_when_no_headers_detected() -> 
     assert res_short.cleaned_page_map is None
     assert res_short.header_footer_blocks_stripped == 0
 
-    clean_pdf = _make_synthetic_pdf(
-        [(None, None, f"Unique body content on page {i + 1}") for i in range(5)]
-    )
-    res_clean = extract_spatial_cleaned_pdf(clean_pdf, page_count=5)
+    topics = [
+        "Introduction to asynchronous database migrations and index safety",
+        "Overview of pgvector cosine distance scaling across shards",
+        "Configuring structured telemetry spans with Langfuse tracers",
+        "Evaluating retrieval recall deltas across parent child windows",
+    ]
+    doc: Any = cast(Any, pymupdf).open()
+    try:
+        for topic in topics:
+            page = doc.new_page(width=612, height=792)
+            page.insert_text((72, 72), topic, fontsize=11)
+        clean_pdf = bytes(doc.tobytes())
+    finally:
+        doc.close()
+
+    res_clean = extract_spatial_cleaned_pdf(clean_pdf, page_count=4)
     assert res_clean.cleaned_raw_text is None
+    assert res_clean.cleaned_page_map is None
     assert res_clean.header_footer_blocks_stripped == 0
 
 
@@ -223,20 +236,6 @@ def test_detect_repeating_margin_blocks_preserves_unique_body_lines_at_standard_
         for idx, topic in enumerate(topics)
     ]
     assert detect_repeating_margin_blocks(blocks, page_count=6) == []
-
-    doc: Any = cast(Any, pymupdf).open()
-    try:
-        for topic in topics:
-            page = doc.new_page(width=612, height=792)
-            page.insert_text((72, 72), topic, fontsize=11)
-        pdf_bytes = bytes(doc.tobytes())
-    finally:
-        doc.close()
-
-    res = extract_spatial_cleaned_pdf(pdf_bytes, page_count=6)
-    assert res.cleaned_raw_text is None
-    assert res.cleaned_page_map is None
-    assert res.header_footer_blocks_stripped == 0
 
 
 def test_detect_repeating_margin_blocks_skips_oversized_windows() -> None:

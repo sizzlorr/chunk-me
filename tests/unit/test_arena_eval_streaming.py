@@ -1,27 +1,21 @@
 """Unit tests for live eval streaming, judge fallback logging, run_eval=False, and abstention."""
 
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
-from typing import Any
 from uuid import uuid4
 
-from pydantic import BaseModel
-
 from chunk_me.db.models import ArenaRun
-from chunk_me.observability import ObservabilityClient, SpanHandle, TraceHandle
 from chunk_me.schemas.arena import ArenaRetrySideRequest, ArenaStreamRequest
-from chunk_me.schemas.retrieval import RetrievalTelemetry, RetrieveResponse
 from chunk_me.services.arena import ArenaService
 from chunk_me.services.evaluator import ArenaEvaluator
-from chunk_me.services.llm.base import LLMProviderError, LLMResult, LLMStreamEvent
+from chunk_me.services.llm.base import LLMProviderError
 from tests.unit.arena_fixtures import (
     FakeRetrievalService,
     FakeStreamingProvider,
+    SpyObservability,
     make_recording_session_factory,
     parse_sse_frames,
-    sample_chunk,
     sample_retrieval_response,
 )
+from tests.unit.evaluator_fixtures import StubJudgeProvider, judge_payload
 
 
 async def test_arena_service_streams_live_eval_result_and_persists_trace_scores() -> None:
@@ -29,120 +23,22 @@ async def test_arena_service_streams_live_eval_result_and_persists_trace_scores(
     doc_id = uuid4()
     idx_a = uuid4()
     saved_runs: list[ArenaRun] = []
-
-    class _FakeRetrieval:
-        async def retrieve(self, *_args: Any, **_kwargs: Any) -> RetrieveResponse:
-            return sample_retrieval_response(doc_id, idx_a, "semantic")
-
-    class _FastProvider:
-        async def stream(
-            self,
-            *,
-            prompt: str,
-            system_prompt: str,
-            model: str,
-            temperature: float = 0.2,
-            max_tokens: int = 1024,
-        ) -> AsyncIterator[LLMStreamEvent]:
-            _ = (prompt, system_prompt, model, temperature, max_tokens)
-            yield LLMStreamEvent(delta="Grounded answer [1].")
-            yield LLMStreamEvent(is_final=True, input_tokens=50, output_tokens=10)
-
-    class _FakeJudge:
-        async def generate_structured[T: BaseModel](
-            self,
-            *,
-            prompt: str,
-            system_prompt: str,
-            response_model: type[T],
-            model: str | None = None,
-            temperature: float = 0.0,
-        ) -> LLMResult[T]:
-            _ = (system_prompt, temperature)
-            is_side_b = "(Side B" in prompt
-            payload = (
-                {
-                    "is_abstention": False,
-                    "unsupported_claims": [],
-                    "notes": "Accurate.",
-                    "faithfulness": 0.85,
-                    "answer_relevancy": 0.88,
-                    "citation_accuracy": 1.0,
-                }
-                if is_side_b
-                else {
-                    "is_abstention": False,
-                    "unsupported_claims": [],
-                    "notes": "Accurate.",
-                    "faithfulness": 0.95,
-                    "answer_relevancy": 0.90,
-                    "citation_accuracy": 1.0,
-                }
-            )
-            parsed = response_model.model_validate(payload)
-            return LLMResult(
-                parsed=parsed,
-                raw_text=parsed.model_dump_json(),
-                model=model or "gemini-3.5-flash-lite",
-                input_tokens=100,
-                output_tokens=40,
-            )
-
-    class _RecordingTrace(TraceHandle):
-        def __init__(self) -> None:
-            super().__init__(None, None, trace_id="trace-test-123")
-            self.scores: list[tuple[str, float | str]] = []
-            self.spans: list[str] = []
-
-        def start_span(
-            self,
-            name: str,
-            *,
-            input_data: Any = None,
-            metadata: dict[str, Any] | None = None,
-        ) -> SpanHandle:
-            _ = (input_data, metadata)
-            self.spans.append(name)
-            return SpanHandle(None)
-
-        def start_generation(
-            self,
-            name: str,
-            *,
-            model: str,
-            input_data: Any = None,
-            metadata: dict[str, Any] | None = None,
-        ) -> SpanHandle:
-            _ = (model, input_data, metadata)
-            self.spans.append(name)
-            return SpanHandle(None)
-
-        def score(
-            self,
-            *,
-            name: str,
-            value: float | str,
-            data_type: Any = "NUMERIC",
-            comment: str | None = None,
-        ) -> None:
-            _ = (data_type, comment)
-            self.scores.append((name, value))
-
-    recording_trace = _RecordingTrace()
-
-    class _RecordingObservability(ObservabilityClient):
-        def __init__(self) -> None:
-            super().__init__(None)
-
-        def start_trace(self, **_kwargs: Any) -> TraceHandle:
-            return recording_trace
-
+    obs = SpyObservability()
+    judge = StubJudgeProvider(
+        payload_by_side={
+            "a": judge_payload(faithfulness=0.95, answer_relevancy=0.90, notes="Accurate."),
+            "b": judge_payload(faithfulness=0.85, answer_relevancy=0.88, notes="Accurate."),
+        }
+    )
+    provider = FakeStreamingProvider(default_script=["Grounded answer [1]."], input_tokens=50)
     service = ArenaService(
         session_factory=make_recording_session_factory(saved_runs),
-        retrieval_service=_FakeRetrieval(),  # type: ignore[arg-type]
-        providers={"gemini": _FastProvider(), "openrouter": _FastProvider()},
-        evaluator=ArenaEvaluator(llm_provider=_FakeJudge()),
-        observability=_RecordingObservability(),
+        retrieval_service=FakeRetrievalService(
+            default_response=sample_retrieval_response(doc_id, idx_a, "semantic")
+        ),  # type: ignore[arg-type]
+        providers={"gemini": provider, "openrouter": provider},
+        evaluator=ArenaEvaluator(llm_provider=judge),
+        observability=obs,
     )
     req = ArenaStreamRequest(
         document_id=doc_id,
@@ -153,13 +49,10 @@ async def test_arena_service_streams_live_eval_result_and_persists_trace_scores(
         model_b="openai/gpt-4.1-mini",
     )
 
-    raw_frames = [frame async for frame in service.stream_run(req, session_id="sess-eval")]
-    parsed = parse_sse_frames("".join(raw_frames))
+    parsed = parse_sse_frames(
+        "".join([frame async for frame in service.stream_run(req, session_id="sess-eval")])
+    )
     event_names = [name for name, _ in parsed]
-
-    assert "streams_done" in event_names
-    assert "eval_result" in event_names
-    assert "done" in event_names
     assert (
         event_names.index("streams_done")
         < event_names.index("eval_result")
@@ -171,107 +64,34 @@ async def test_arena_service_streams_live_eval_result_and_persists_trace_scores(
     assert len(saved_runs) == 1
     assert saved_runs[0].eval_result is not None
     assert saved_runs[0].eval_result["winner"] == "a"
-    assert saved_runs[0].langfuse_trace_id == "trace-test-123"
-    assert set(recording_trace.spans) == {
-        "retrieval_shared",
-        "generation_a",
-        "generation_b",
-        "llm_judge",
-    }
-    assert ("winner", "a") in recording_trace.scores
+
+    trace = obs.traces[0]
+    assert saved_runs[0].langfuse_trace_id == trace.trace_id
+    all_obs_names = {s.name for s in trace.spans} | {g.name for g in trace.generations}
+    assert all_obs_names == {"retrieval_shared", "generation_a", "generation_b", "llm_judge"}
+    assert any(s["name"] == "winner" and s["value"] == "a" for s in trace.scores)
 
 
 async def test_arena_logs_judge_fallback_reason_warning_and_status_message() -> None:
     """When LLM Judge falls back, Arena emits fallback_reason in SSE and logs Langfuse warning."""
     doc_id = uuid4()
     idx_a = uuid4()
-    saved_runs: list[ArenaRun] = []
-
-    class _SimpleRetrieval:
-        async def retrieve(self, *_args: Any, **_kwargs: Any) -> RetrieveResponse:
-            return RetrieveResponse(
-                document_id=doc_id,
-                index_id=idx_a,
-                query="Q?",
-                chunks=[sample_chunk(0, "Evidence.")],
-                near_miss_chunks=[],
-                telemetry=RetrievalTelemetry(
-                    embed_ms=1.0,
-                    db_search_ms=2.0,
-                    rerank_ms=0.0,
-                    total_ms=3.0,
-                    dense_candidates=1,
-                    sparse_candidates=1,
-                    fused_candidates=1,
-                    hydrated_candidates=1,
-                    reranker_enabled=False,
-                    strategy="recursive",
-                ),
-            )
-
-    class _StreamingProvider:
-        async def stream(self, **_kwargs: Any) -> AsyncIterator[LLMStreamEvent]:
-            yield LLMStreamEvent(delta="Answer [1].")
-            yield LLMStreamEvent(
-                is_final=True, input_tokens=20, output_tokens=5, finish_reason="stop"
-            )
-
-    class _FailingJudge:
-        async def generate_structured[T: BaseModel](self, **_kwargs: Any) -> LLMResult[T]:
-            raise LLMProviderError("OpenRouter 404: No endpoints found for deepseek")
-
-    class _ObsSpy(SpanHandle):
-        def __init__(self, name: str) -> None:
-            super().__init__(None)
-            self.name = name
-            self.output: Any = None
-            self.metadata: dict[str, Any] | None = None
-            self.level: str | None = None
-            self.status_message: str | None = None
-
-        def update(self, **kwargs: Any) -> None:
-            if kwargs.get("output") is not None:
-                self.output = kwargs["output"]
-            if kwargs.get("metadata") is not None:
-                self.metadata = kwargs["metadata"]
-            if kwargs.get("level") is not None:
-                self.level = kwargs["level"]
-            if kwargs.get("status_message") is not None:
-                self.status_message = kwargs["status_message"]
-
-    class _TraceSpy(TraceHandle):
-        def __init__(self) -> None:
-            super().__init__(None, None, trace_id="trace-fb-1")
-            self.spans: dict[str, _ObsSpy] = {}
-
-        def start_span(self, name: str, **_kwargs: Any) -> SpanHandle:
-            s = _ObsSpy(name)
-            self.spans[name] = s
-            return s
-
-        def start_generation(self, name: str, **_kwargs: Any) -> SpanHandle:
-            s = _ObsSpy(name)
-            self.spans[name] = s
-            return s
-
-    spy_trace = _TraceSpy()
-
-    class _ObsClient(ObservabilityClient):
-        def __init__(self) -> None:
-            super().__init__(None)
-
-        def start_trace(self, **_kwargs: Any) -> TraceHandle:
-            return spy_trace
-
+    obs = SpyObservability()
     service = ArenaService(
-        session_factory=make_recording_session_factory(saved_runs),
-        retrieval_service=_SimpleRetrieval(),  # type: ignore[arg-type]
-        providers={"gemini": _StreamingProvider()},
+        session_factory=make_recording_session_factory([]),
+        retrieval_service=FakeRetrievalService(
+            default_response=sample_retrieval_response(doc_id, idx_a, "recursive")
+        ),  # type: ignore[arg-type]
+        providers={"gemini": FakeStreamingProvider(default_script=["Answer [1]."])},
         evaluator=ArenaEvaluator(
-            providers={"openrouter": _FailingJudge()},
+            providers={
+                "openrouter": StubJudgeProvider(
+                    error=LLMProviderError("OpenRouter 404: No endpoints found for deepseek")
+                )
+            },
             judge_model="deepseek/deepseek-v4.1-flash",
         ),
-        observability=_ObsClient(),
+        observability=obs,
     )
     req = ArenaStreamRequest(
         document_id=doc_id,
@@ -291,10 +111,9 @@ async def test_arena_logs_judge_fallback_reason_warning_and_status_message() -> 
     assert eval_payload["used_fallback"] is True
     assert "No endpoints found for deepseek" in eval_payload["fallback_reason"]
 
-    judge_obs = spy_trace.spans["llm_judge"]
+    judge_obs = next(g for g in obs.traces[0].generations if g.name == "llm_judge")
     assert judge_obs.level == "WARNING"
     assert judge_obs.status_message == eval_payload["fallback_reason"]
-    assert judge_obs.metadata is not None
     assert judge_obs.metadata["fallback_reason"] == eval_payload["fallback_reason"]
     assert judge_obs.output["fallback_reason"] == eval_payload["fallback_reason"]
 
@@ -304,80 +123,16 @@ async def test_arena_run_eval_false_skips_judge_and_langfuse_span() -> None:
     doc_id = uuid4()
     idx_a = uuid4()
     saved_runs: list[ArenaRun] = []
-
-    class _SimpleRetrieval:
-        async def retrieve(self, *_args: Any, **_kwargs: Any) -> RetrieveResponse:
-            return RetrieveResponse(
-                document_id=doc_id,
-                index_id=idx_a,
-                query="Q?",
-                chunks=[sample_chunk(0, "Evidence.")],
-                near_miss_chunks=[],
-                telemetry=RetrievalTelemetry(
-                    embed_ms=1.0,
-                    db_search_ms=2.0,
-                    rerank_ms=0.0,
-                    total_ms=3.0,
-                    dense_candidates=1,
-                    sparse_candidates=1,
-                    fused_candidates=1,
-                    hydrated_candidates=1,
-                    reranker_enabled=False,
-                    strategy="recursive",
-                ),
-            )
-
-    class _StreamingProvider:
-        async def stream(self, **_kwargs: Any) -> AsyncIterator[LLMStreamEvent]:
-            yield LLMStreamEvent(delta="Fast answer [1].")
-            yield LLMStreamEvent(
-                is_final=True, input_tokens=20, output_tokens=5, finish_reason="stop"
-            )
-
-    class _UnusedJudge:
-        def __init__(self) -> None:
-            self.calls = 0
-
-        async def generate_structured[T: BaseModel](self, **_kwargs: Any) -> LLMResult[T]:
-            self.calls += 1
-            raise AssertionError("Judge should not be called when run_eval=False")
-
-    class _ObsSpy(SpanHandle):
-        def __init__(self, name: str) -> None:
-            super().__init__(None)
-            self.name = name
-
-    class _TraceSpy(TraceHandle):
-        def __init__(self) -> None:
-            super().__init__(None, None, trace_id="trace-noeval")
-            self.spans: dict[str, _ObsSpy] = {}
-
-        def start_span(self, name: str, **_kwargs: Any) -> SpanHandle:
-            s = _ObsSpy(name)
-            self.spans[name] = s
-            return s
-
-        def start_generation(self, name: str, **_kwargs: Any) -> SpanHandle:
-            s = _ObsSpy(name)
-            self.spans[name] = s
-            return s
-
-    spy_trace = _TraceSpy()
-
-    class _ObsClient(ObservabilityClient):
-        def __init__(self) -> None:
-            super().__init__(None)
-
-        def start_trace(self, **_kwargs: Any) -> TraceHandle:
-            return spy_trace
-
-    judge_stub = _UnusedJudge()
+    obs = SpyObservability()
+    judge_stub = StubJudgeProvider(error=AssertionError("Judge must not be called"))
     service = ArenaService(
         session_factory=make_recording_session_factory(saved_runs),
-        retrieval_service=_SimpleRetrieval(),  # type: ignore[arg-type]
-        providers={"gemini": _StreamingProvider()},
+        retrieval_service=FakeRetrievalService(
+            default_response=sample_retrieval_response(doc_id, idx_a, "recursive")
+        ),  # type: ignore[arg-type]
+        providers={"gemini": FakeStreamingProvider(default_script=["Fast answer [1]."])},
         evaluator=ArenaEvaluator(llm_provider=judge_stub),
-        observability=_ObsClient(),
+        observability=obs,
     )
     req = ArenaStreamRequest(
         document_id=doc_id,
@@ -397,9 +152,11 @@ async def test_arena_run_eval_false_skips_judge_and_langfuse_span() -> None:
     assert "streams_done" not in event_names
     assert "eval_result" not in event_names
     assert "done" in event_names
-    assert "llm_judge" not in spy_trace.spans
+    all_obs_names = {s.name for s in obs.traces[0].spans} | {
+        g.name for g in obs.traces[0].generations
+    }
+    assert "llm_judge" not in all_obs_names
     assert judge_stub.calls == 0
-    assert len(saved_runs) == 1
     assert saved_runs[0].eval_result is None
 
 
@@ -408,88 +165,17 @@ async def test_arena_expect_abstention_tags_langfuse_and_persists_rubric() -> No
     doc_id = uuid4()
     idx_a = uuid4()
     saved_runs: list[ArenaRun] = []
-    recorded_traces: list[dict[str, Any]] = []
-
-    class _SpySpan:
-        def update(self, **_kwargs: Any) -> None:
-            return None
-
-        def end(self) -> None:
-            return None
-
-    class _SpyTrace:
-        trace_id = "trace-abst-1"
-
-        def start_span(self, *_args: Any, **_kwargs: Any) -> _SpySpan:
-            return _SpySpan()
-
-        def start_generation(self, *_args: Any, **_kwargs: Any) -> _SpySpan:
-            return _SpySpan()
-
-        def score(self, **_kwargs: Any) -> None:
-            return None
-
-        def update(self, **_kwargs: Any) -> None:
-            return None
-
-        def end(self) -> None:
-            return None
-
-    class _SpyObservability:
-        def start_trace(
-            self,
-            *,
-            name: str,
-            session_id: str | None = None,
-            tags: list[str] | None = None,
-            metadata: dict[str, Any] | None = None,
-            input_data: Any = None,
-        ) -> _SpyTrace:
-            recorded_traces.append(
-                {
-                    "name": name,
-                    "session_id": session_id,
-                    "tags": list(tags or []),
-                    "metadata": dict(metadata or {}),
-                    "input": dict(input_data or {}),
-                }
-            )
-            return _SpyTrace()
-
-        async def resolve_trace_url(self, trace_id: str) -> str:
-            return f"https://langfuse.test/traces/{trace_id}"
-
-    class _AbstainingJudge:
-        async def generate_structured(
-            self,
-            *,
-            prompt: str,
-            system_prompt: str,
-            response_model: type[Any],
-            model: str | None = None,
-            temperature: float = 0.0,
-        ) -> Any:
-            _ = (prompt, temperature)
-            assert "ABSTENTION PROBE" in system_prompt
-            parsed = response_model.model_validate(
-                {
-                    "abstention": "full" if "(Side A" in prompt else "partial",
-                    "unsupported_claims": [],
-                    "missing_details": [],
-                    "notes": "Honestly abstained.",
-                    "faithfulness": 1.0,
-                    "answer_relevancy": 0.1 if "(Side A" in prompt else 0.45,
-                    "citation_accuracy": 1.0,
-                }
-            )
-            return LLMResult(
-                parsed=parsed,
-                raw_text=parsed.model_dump_json(),
-                model=model or "gemini-3.5-flash-lite",
-                input_tokens=50,
-                output_tokens=30,
-            )
-
+    obs = SpyObservability()
+    judge = StubJudgeProvider(
+        payload_by_side={
+            "a": judge_payload(
+                abstention="full", answer_relevancy=0.1, notes="Honestly abstained."
+            ),
+            "b": judge_payload(
+                abstention="partial", answer_relevancy=0.45, notes="Honestly abstained."
+            ),
+        }
+    )
     retrieval = FakeRetrievalService(
         {idx_a: sample_retrieval_response(doc_id, idx_a, "parent_child")}
     )
@@ -503,8 +189,8 @@ async def test_arena_expect_abstention_tags_langfuse_and_persists_rubric() -> No
         session_factory=make_recording_session_factory(saved_runs),
         retrieval_service=retrieval,  # type: ignore[arg-type]
         providers={"gemini": provider, "openrouter": provider},
-        evaluator=ArenaEvaluator(llm_provider=_AbstainingJudge()),
-        observability=_SpyObservability(),  # type: ignore[arg-type]
+        evaluator=ArenaEvaluator(llm_provider=judge),
+        observability=obs,
     )
 
     req = ArenaStreamRequest(
@@ -516,8 +202,9 @@ async def test_arena_expect_abstention_tags_langfuse_and_persists_rubric() -> No
         model_b="openai/gpt-4.1-mini",
         expect_abstention=True,
     )
-    raw_frames = [frame async for frame in service.stream_run(req, session_id="sess-abst")]
-    parsed = parse_sse_frames("".join(raw_frames))
+    parsed = parse_sse_frames(
+        "".join([frame async for frame in service.stream_run(req, session_id="sess-abst")])
+    )
     eval_payload = next(payload for name, payload in parsed if name == "eval_result")
     assert eval_payload["rubric"] == "abstention"
     assert eval_payload["winner"] == "tie"
@@ -525,47 +212,34 @@ async def test_arena_expect_abstention_tags_langfuse_and_persists_rubric() -> No
     assert eval_payload["side_b"]["abstained"] is True
     assert eval_payload["side_a"]["answer_relevancy"] == 1.0
     assert eval_payload["side_b"]["answer_relevancy"] == 1.0
+    assert all("ABSTENTION PROBE" in sp for sp in judge.system_prompts)
+    assert "abstention_probe" in obs.traces[0].tags
+    assert obs.traces[0].metadata["expect_abstention"] is True
+    assert obs.traces[0].input_data["expect_abstention"] is True
 
-    assert len(recorded_traces) == 1
-    assert "abstention_probe" in recorded_traces[0]["tags"]
-    assert recorded_traces[0]["metadata"]["expect_abstention"] is True
-    assert recorded_traces[0]["input"]["expect_abstention"] is True
-
-    # Retry side preserves expect_abstention from stored eval_result.rubric == "abstention"
+    # Retry side preserves expect_abstention from stored eval_result.rubric == "abstention".
     stored_run = saved_runs[0]
-
-    class _RetrySession:
-        async def scalar(self, _stmt: Any) -> ArenaRun | None:
-            return stored_run
-
-        async def commit(self) -> None:
-            return None
-
-    @asynccontextmanager
-    async def _retry_session_factory() -> AsyncIterator[Any]:
-        yield _RetrySession()
-
     retry_service = ArenaService(
-        session_factory=_retry_session_factory,  # type: ignore[arg-type]
+        session_factory=make_recording_session_factory(existing_run=stored_run),
         retrieval_service=retrieval,  # type: ignore[arg-type]
         providers={"gemini": provider, "openrouter": provider},
-        evaluator=ArenaEvaluator(llm_provider=_AbstainingJudge()),
-        observability=_SpyObservability(),  # type: ignore[arg-type]
+        evaluator=ArenaEvaluator(llm_provider=judge),
+        observability=obs,
     )
-    retry_frames = [
-        frame
-        async for frame in retry_service.stream_retry_side(
-            run_id=stored_run.id,
-            request=ArenaRetrySideRequest(side="b"),
-            session_id="sess-abst",
+    retry_frames = parse_sse_frames(
+        "".join(
+            [
+                frame
+                async for frame in retry_service.stream_retry_side(
+                    run_id=stored_run.id,
+                    request=ArenaRetrySideRequest(side="b"),
+                    session_id="sess-abst",
+                )
+            ]
         )
-    ]
-    retry_eval = next(
-        payload
-        for name, payload in parse_sse_frames("".join(retry_frames))
-        if name == "eval_result"
     )
+    retry_eval = next(payload for name, payload in retry_frames if name == "eval_result")
     assert retry_eval["rubric"] == "abstention"
     assert retry_eval["winner"] == "tie"
-    assert "abstention_probe" in recorded_traces[1]["tags"]
-    assert recorded_traces[1]["metadata"]["expect_abstention"] is True
+    assert "abstention_probe" in obs.traces[1].tags
+    assert obs.traces[1].metadata["expect_abstention"] is True

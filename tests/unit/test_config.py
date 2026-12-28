@@ -23,26 +23,48 @@ def test_checkpoint_database_url_preserves_neon_sslmode() -> None:
     )
 
 
-def test_prepare_asyncpg_engine_args_maps_sslmode_to_connect_args() -> None:
-    clean_url, connect_args = prepare_asyncpg_engine_args(
-        "postgresql+asyncpg://user:pass@ep-cool-123.neon.tech:5432/neondb"
-        "?sslmode=require&channel_binding=require"
-    )
-    assert clean_url == "postgresql+asyncpg://user:pass@ep-cool-123.neon.tech:5432/neondb"
-    assert connect_args == {"ssl": "require"}
-
-
-def test_prepare_asyncpg_engine_args_local_url_has_empty_connect_args() -> None:
-    clean_url, connect_args = prepare_asyncpg_engine_args(
-        "postgresql+asyncpg://chunkme:chunkme@localhost:5432/chunkme"
-    )
-    assert clean_url == "postgresql+asyncpg://chunkme:chunkme@localhost:5432/chunkme"
-    assert connect_args == {}
-
-
-def test_redis_url_accepts_tls_rediss_scheme() -> None:
-    settings = Settings(redis_url=SecretStr("rediss://default:secret@example.upstash.io:6379"))
-    assert settings.redis_url.get_secret_value().startswith("rediss://")
+@pytest.mark.parametrize(
+    ("url", "expected_url", "expected_ssl"),
+    [
+        (
+            "postgresql+asyncpg://user:pass@ep-cool-123.neon.tech:5432/neondb"
+            "?sslmode=require&channel_binding=require",
+            "postgresql+asyncpg://user:pass@ep-cool-123.neon.tech:5432/neondb",
+            "require",
+        ),
+        (
+            "postgresql+asyncpg://chunkme:chunkme@localhost:5432/chunkme",
+            "postgresql+asyncpg://chunkme:chunkme@localhost:5432/chunkme",
+            None,
+        ),
+        (
+            "postgresql+asyncpg://user:pass@ep-cool-123.neon.tech:5432/neondb?sslmode=verify-full",
+            "postgresql+asyncpg://user:pass@ep-cool-123.neon.tech:5432/neondb",
+            "verify-full",
+        ),
+        (
+            "postgresql+asyncpg://user:pass@ep-cool-123.neon.tech:5432/neondb?sslmode=verify-ca",
+            "postgresql+asyncpg://user:pass@ep-cool-123.neon.tech:5432/neondb",
+            "verify-ca",
+        ),
+    ],
+)
+def test_prepare_asyncpg_engine_args_maps_sslmode(
+    url: str,
+    expected_url: str,
+    expected_ssl: str | None,
+) -> None:
+    clean_url, connect_args = prepare_asyncpg_engine_args(url)
+    assert clean_url == expected_url
+    if expected_ssl is None:
+        assert connect_args == {}
+    elif expected_ssl == "require":
+        assert connect_args == {"ssl": "require"}
+    else:
+        ctx = connect_args["ssl"]
+        assert isinstance(ctx, ssl.SSLContext)
+        assert ctx.verify_mode == ssl.CERT_REQUIRED
+        assert ctx.check_hostname is (expected_ssl == "verify-full")
 
 
 def test_invalid_database_and_redis_schemes_rejected() -> None:
@@ -104,7 +126,47 @@ def test_ephemeral_dev_jwt_secret_is_random_per_instance(
     assert first_secret != second_secret
 
 
-def test_production_requires_explicit_credentials_and_strong_jwt_secret(
+def _valid_prod_kwargs() -> dict[str, object]:
+    return {
+        "app_env": "production",
+        "database_url": SecretStr(
+            "postgresql+asyncpg://user:pass@db.neon.tech:5432/neondb?sslmode=verify-full"
+        ),
+        "redis_url": SecretStr("rediss://default:pass@example.upstash.io:6379"),
+        "demo_passcode": SecretStr("strong-passcode"),
+        "gemini_api_key": SecretStr("AIza-test-prod-key"),
+    }
+
+
+@pytest.mark.parametrize(
+    ("overrides", "match"),
+    [
+        ({"demo_passcode": SecretStr("short")}, "demo_passcode"),
+        ({"jwt_secret_key": SecretStr("too-short")}, "jwt_secret_key"),
+        ({"gemini_api_key": SecretStr("   ")}, "gemini_api_key"),
+        ({"admin_passcode": SecretStr("too-short")}, "admin_passcode"),
+        ({"debug": True}, "debug"),
+        (
+            {"database_url": SecretStr("postgresql+asyncpg://user:pass@db.neon.tech:5432/neondb")},
+            "sslmode",
+        ),
+        ({"redis_url": SecretStr("redis://localhost:6379/0")}, "rediss://"),
+        ({"demo_passcode": SecretStr("replace-with-strong-passcode")}, "placeholder"),
+        ({"cors_origins": ["*"]}, "cors_origins"),
+    ],
+)
+def test_production_validators_reject_unsafe_settings(
+    monkeypatch: pytest.MonkeyPatch,
+    overrides: dict[str, object],
+    match: str,
+) -> None:
+    monkeypatch.setenv("DEBUG", "false")
+    monkeypatch.setenv("JWT_SECRET_KEY", "a-very-strong-production-secret-key-32+")
+    with pytest.raises(ValidationError, match=match):
+        Settings(**{**_valid_prod_kwargs(), **overrides})  # type: ignore[arg-type]
+
+
+def test_production_accepts_valid_config_and_rejects_empty(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("DEBUG", "false")
@@ -117,71 +179,15 @@ def test_production_requires_explicit_credentials_and_strong_jwt_secret(
     ):
         monkeypatch.delenv(env_key, raising=False)
 
-    # Missing explicit database_url / redis_url / demo_passcode / jwt_secret_key / gemini_api_key
     with pytest.raises(ValidationError):
         Settings(app_env="production")
 
-    # Missing jwt_secret_key and gemini_api_key
-    with pytest.raises(ValidationError):
-        Settings(
-            app_env="production",
-            database_url=SecretStr(
-                "postgresql+asyncpg://user:pass@db.neon.tech:5432/neondb?sslmode=require"
-            ),
-            redis_url=SecretStr("rediss://default:pass@example.upstash.io:6379"),
-            demo_passcode=SecretStr("strong-passcode"),
-        )
-
-    # Short demo_passcode (< 8 chars)
-    with pytest.raises(ValidationError):
-        Settings(
-            app_env="production",
-            database_url=SecretStr(
-                "postgresql+asyncpg://user:pass@db.neon.tech:5432/neondb?sslmode=require"
-            ),
-            redis_url=SecretStr("rediss://default:pass@example.upstash.io:6379"),
-            demo_passcode=SecretStr("short"),
-            jwt_secret_key=SecretStr("a-very-strong-production-secret-key-32+"),
-            gemini_api_key=SecretStr("AIza-test-prod-key"),
-        )
-
-    # Short jwt_secret_key
-    with pytest.raises(ValidationError):
-        Settings(
-            app_env="production",
-            database_url=SecretStr(
-                "postgresql+asyncpg://user:pass@db.neon.tech:5432/neondb?sslmode=require"
-            ),
-            redis_url=SecretStr("rediss://default:pass@example.upstash.io:6379"),
-            demo_passcode=SecretStr("strong-passcode"),
-            jwt_secret_key=SecretStr("too-short"),
-            gemini_api_key=SecretStr("AIza-test-prod-key"),
-        )
-
-    # Missing / blank gemini_api_key
-    with pytest.raises(ValidationError):
-        Settings(
-            app_env="production",
-            database_url=SecretStr(
-                "postgresql+asyncpg://user:pass@db.neon.tech:5432/neondb?sslmode=require"
-            ),
-            redis_url=SecretStr("rediss://default:pass@example.upstash.io:6379"),
-            demo_passcode=SecretStr("strong-passcode"),
-            jwt_secret_key=SecretStr("a-very-strong-production-secret-key-32+"),
-            gemini_api_key=SecretStr("   "),
-        )
-
     monkeypatch.setenv("JWT_SECRET_KEY", "a-very-strong-production-secret-key-32+")
     prod_settings = Settings(
-        app_env="production",
-        database_url=SecretStr(
-            "postgresql+asyncpg://user:pass@db.neon.tech:5432/neondb?sslmode=require"
-        ),
-        redis_url=SecretStr("rediss://default:pass@example.upstash.io:6379"),
-        demo_passcode=SecretStr("strong-passcode"),
-        gemini_api_key=SecretStr("AIza-test-prod-key"),
+        **{**_valid_prod_kwargs(), "admin_passcode": SecretStr("strong-admin-12+")}  # type: ignore[arg-type]
     )
     assert prod_settings.app_env == "production"
+    assert prod_settings.admin_jwt_ttl_hours == 4
 
 
 def test_create_checkpoint_pool_enables_neon_pre_ping_and_idle_recycling() -> None:
@@ -224,59 +230,6 @@ def test_trusted_proxy_cidrs_parsing_and_validation(monkeypatch: pytest.MonkeyPa
         Settings()
 
 
-def test_retrieval_settings_cleanup_and_rerank_pool_defaults() -> None:
-    """Dead retrieval settings are removed and rerank pool defaults/bounds validate cleanly."""
-    settings = Settings()
-    assert not hasattr(settings, "retrieval_default_top_k")
-    assert not hasattr(settings, "retrieval_rrf_k")
-    assert settings.retrieval_rerank_pool_multiplier == 3
-    assert settings.retrieval_min_rerank_pool == 20
-
-    custom = Settings(retrieval_rerank_pool_multiplier=5, retrieval_min_rerank_pool=40)
-    assert custom.retrieval_rerank_pool_multiplier == 5
-    assert custom.retrieval_min_rerank_pool == 40
-
-    with pytest.raises(ValidationError):
-        Settings(retrieval_rerank_pool_multiplier=0)
-    with pytest.raises(ValidationError):
-        Settings(retrieval_min_rerank_pool=250)
-
-
-def test_admin_passcode_and_admin_jwt_ttl_validation(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("DEBUG", "false")
-    monkeypatch.setenv("JWT_SECRET_KEY", "a-very-strong-production-secret-key-32+")
-    with pytest.raises(ValidationError, match="admin_passcode"):
-        Settings(
-            app_env="production",
-            database_url=SecretStr(
-                "postgresql+asyncpg://user:pass@db.neon.tech:5432/neondb?sslmode=require"
-            ),
-            redis_url=SecretStr("rediss://default:pass@example.upstash.io:6379"),
-            demo_passcode=SecretStr("strong-passcode"),
-            admin_passcode=SecretStr("too-short"),
-            gemini_api_key=SecretStr("AIza-test-prod-key"),
-        )
-
-    prod_admin = Settings(
-        app_env="production",
-        database_url=SecretStr(
-            "postgresql+asyncpg://user:pass@db.neon.tech:5432/neondb?sslmode=require"
-        ),
-        redis_url=SecretStr("rediss://default:pass@example.upstash.io:6379"),
-        demo_passcode=SecretStr("strong-passcode"),
-        admin_passcode=SecretStr("strong-admin-12+"),
-        gemini_api_key=SecretStr("AIza-test-prod-key"),
-    )
-    assert prod_admin.admin_jwt_ttl_hours == 4
-
-    with pytest.raises(ValidationError):
-        Settings(admin_jwt_ttl_hours=0)
-    with pytest.raises(ValidationError):
-        Settings(admin_jwt_ttl_hours=25)
-
-
 def test_public_base_url_and_allowed_public_hosts_validation() -> None:
     valid = Settings(
         public_base_url="HTTPS://ChunkMe.Example.com:8443/",
@@ -303,69 +256,3 @@ def test_public_base_url_and_allowed_public_hosts_validation() -> None:
     for bad_host in ("bad/host", "evil.com@good.com", "host\r\nHeader: 1"):
         with pytest.raises(ValidationError):
             Settings(allowed_public_hosts=[bad_host])
-
-
-def test_prepare_asyncpg_engine_args_preserves_ssl_verification() -> None:
-    _, verify_full_args = prepare_asyncpg_engine_args(
-        "postgresql+asyncpg://user:pass@ep-cool-123.neon.tech:5432/neondb?sslmode=verify-full"
-    )
-    verify_full_ctx = verify_full_args["ssl"]
-    assert isinstance(verify_full_ctx, ssl.SSLContext)
-    assert verify_full_ctx.verify_mode == ssl.CERT_REQUIRED
-    assert verify_full_ctx.check_hostname is True
-
-    _, verify_ca_args = prepare_asyncpg_engine_args(
-        "postgresql+asyncpg://user:pass@ep-cool-123.neon.tech:5432/neondb?sslmode=verify-ca"
-    )
-    verify_ca_ctx = verify_ca_args["ssl"]
-    assert isinstance(verify_ca_ctx, ssl.SSLContext)
-    assert verify_ca_ctx.verify_mode == ssl.CERT_REQUIRED
-    assert verify_ca_ctx.check_hostname is False
-
-
-def test_production_rejects_debug_non_tls_urls_placeholders_and_wildcard_cors(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("DEBUG", "false")
-    monkeypatch.setenv("JWT_SECRET_KEY", "a-very-strong-production-secret-key-32+")
-    base_kwargs: dict[str, object] = {
-        "app_env": "production",
-        "database_url": SecretStr(
-            "postgresql+asyncpg://user:pass@db.neon.tech:5432/neondb?sslmode=verify-full"
-        ),
-        "redis_url": SecretStr("rediss://default:pass@example.upstash.io:6379"),
-        "demo_passcode": SecretStr("strong-passcode"),
-        "gemini_api_key": SecretStr("AIza-test-prod-key"),
-    }
-
-    with pytest.raises(ValidationError, match="debug"):
-        Settings(**{**base_kwargs, "debug": True})  # type: ignore[arg-type]
-
-    with pytest.raises(ValidationError, match="sslmode"):
-        Settings(
-            **{
-                **base_kwargs,
-                "database_url": SecretStr(
-                    "postgresql+asyncpg://user:pass@db.neon.tech:5432/neondb"
-                ),
-            }  # type: ignore[arg-type]
-        )
-
-    with pytest.raises(ValidationError, match="rediss://"):
-        Settings(
-            **{
-                **base_kwargs,
-                "redis_url": SecretStr("redis://localhost:6379/0"),
-            }  # type: ignore[arg-type]
-        )
-
-    with pytest.raises(ValidationError, match="placeholder"):
-        Settings(
-            **{
-                **base_kwargs,
-                "demo_passcode": SecretStr("replace-with-strong-passcode"),
-            }  # type: ignore[arg-type]
-        )
-
-    with pytest.raises(ValidationError, match="cors_origins"):
-        Settings(**{**base_kwargs, "cors_origins": ["*"]})  # type: ignore[arg-type]

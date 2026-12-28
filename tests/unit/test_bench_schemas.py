@@ -101,31 +101,6 @@ def test_experiment_config_merges_shared_and_batch_overrides() -> None:
     assert b2.config_b.reranker_model == "ms-marco-MiniLM-L-12-v2"
 
 
-def test_experiment_config_enforces_baseline_first_labeling() -> None:
-    raw = _base_config_dict()
-    raw["shared"] = {
-        "slug": "no-baseline-test",
-        "title": "No Baseline",
-        "document": {"document_id": str(uuid4())},
-        "indexes": {
-            "alpha": {"strategy": "recursive"},
-            "beta": {"strategy": "markdown"},
-        },
-        "model": "gemini-3.5-flash-lite",
-    }
-    raw["batches"] = [
-        {
-            "id": "b1",
-            "label": "Alpha vs Beta",
-            "mode": "strategy_comparison",
-            "side_a": {"label": "Alpha", "index": "alpha"},
-            "side_b": {"label": "Beta", "index": "beta"},
-        }
-    ]
-    with pytest.raises(ValidationError, match="Baseline-First"):
-        ExperimentConfig.model_validate(raw)
-
-
 def test_baseline_warnings_flagged_for_non_default_baseline_flags() -> None:
     raw = _base_config_dict()
     shared = raw["shared"]
@@ -144,42 +119,125 @@ def test_baseline_warnings_flagged_for_non_default_baseline_flags() -> None:
     assert "table_format='key_value'" in warnings[0]
 
 
-def test_experiment_config_validates_arena_mode_invariants() -> None:
-    # strategy_comparison rejects mismatched pipeline_overrides between sides
+@pytest.mark.parametrize(
+    ("shared_overrides", "batch_override", "match"),
+    [
+        (
+            {
+                "indexes": {
+                    "alpha": {"strategy": "recursive"},
+                    "beta": {"strategy": "markdown"},
+                },
+                "baseline_index": None,
+            },
+            {
+                "id": "b1",
+                "label": "Alpha vs Beta",
+                "mode": "strategy_comparison",
+                "side_a": {"label": "Alpha", "index": "alpha"},
+                "side_b": {"label": "Beta", "index": "beta"},
+            },
+            "Baseline-First",
+        ),
+        (
+            {},
+            {
+                "id": "b1_bad_strategy",
+                "label": "Bad Strategy",
+                "mode": "strategy_comparison",
+                "side_a": {"label": "Baseline", "index": "baseline", "is_baseline": True},
+                "side_b": {
+                    "label": "Treatment",
+                    "index": "treatment",
+                    "pipeline_overrides": {"top_k": 8},
+                },
+            },
+            "identical pipeline configs",
+        ),
+        (
+            {},
+            {
+                "id": "b2_bad_ablation",
+                "label": "Bad Ablation",
+                "mode": "ablation",
+                "side_a": {"label": "Baseline", "index": "baseline", "is_baseline": True},
+                "side_b": {"label": "Treatment", "index": "treatment"},
+            },
+            "single shared index",
+        ),
+        (
+            {},
+            {
+                "id": "b_bad_model_idx",
+                "label": "Baseline vs Flash",
+                "mode": "model_comparison",
+                "side_a": {
+                    "label": "Baseline",
+                    "index": "baseline",
+                    "model": "gemini-3.5-flash-lite",
+                    "is_baseline": True,
+                },
+                "side_b": {
+                    "label": "Flash",
+                    "index": "treatment",
+                    "model": "gemini-3.5-flash",
+                },
+            },
+            "model_comparison",
+        ),
+        (
+            {},
+            {
+                "id": "b1_dup_qids",
+                "label": "Dup QIDs",
+                "mode": "strategy_comparison",
+                "question_ids": ["q1", "q1"],
+                "side_a": {"label": "Baseline", "index": "baseline", "is_baseline": True},
+                "side_b": {"label": "Treatment", "index": "treatment"},
+            },
+            "Duplicate question_id",
+        ),
+        (
+            {},
+            {
+                "id": "b_model_inherit",
+                "label": "Treatment Model A vs B",
+                "mode": "model_comparison",
+                "side_a": {
+                    "label": "Flash-Lite",
+                    "index": "treatment",
+                    "model": "gemini-3.5-flash-lite",
+                },
+                "side_b": {
+                    "label": "Flash",
+                    "model": "gemini-3.5-flash",
+                },
+            },
+            "Baseline-First",
+        ),
+    ],
+)
+def test_experiment_config_rejects_invalid_invariants(
+    shared_overrides: dict[str, object],
+    batch_override: dict[str, object],
+    match: str,
+) -> None:
     raw = _base_config_dict()
-    batches = raw["batches"]
-    assert isinstance(batches, list)
-    batches[0] = {
-        "id": "b1_bad_strategy",
-        "label": "Bad Strategy",
-        "mode": "strategy_comparison",
-        "side_a": {"label": "Baseline", "index": "baseline", "is_baseline": True},
-        "side_b": {
-            "label": "Treatment",
-            "index": "treatment",
-            "pipeline_overrides": {"top_k": 8},
-        },
-    }
-    with pytest.raises(ValidationError, match="identical pipeline configs"):
+    shared = raw["shared"]
+    assert isinstance(shared, dict)
+    for k, v in shared_overrides.items():
+        if v is None:
+            shared.pop(k, None)
+        else:
+            shared[k] = v
+    raw["batches"] = [batch_override]
+    with pytest.raises(ValidationError, match=match):
         ExperimentConfig.model_validate(raw)
 
-    # ablation rejects different indexes across sides
-    raw2 = _base_config_dict()
-    batches2 = raw2["batches"]
-    assert isinstance(batches2, list)
-    batches2[1] = {
-        "id": "b2_bad_ablation",
-        "label": "Bad Ablation",
-        "mode": "ablation",
-        "side_a": {"label": "Baseline", "index": "baseline", "is_baseline": True},
-        "side_b": {"label": "Treatment", "index": "treatment"},
-    }
-    with pytest.raises(ValidationError, match="single shared index"):
-        ExperimentConfig.model_validate(raw2)
 
-    # model_comparison validates distinct models with shared config
-    raw3 = _base_config_dict()
-    raw3["batches"] = [
+def test_model_comparison_resolves_shared_and_inherited_index() -> None:
+    raw = _base_config_dict()
+    raw["batches"] = [
         {
             "id": "b_model",
             "label": "Flash-Lite Baseline vs Flash",
@@ -190,16 +248,24 @@ def test_experiment_config_validates_arena_mode_invariants() -> None:
                 "model": "gemini-3.5-flash-lite",
                 "is_baseline": True,
             },
-            "side_b": {
-                "label": "Flash",
-                "index": "baseline",
-                "model": "gemini-3.5-flash",
+            "side_b": {"label": "Flash", "index": "baseline", "model": "gemini-3.5-flash"},
+        },
+        {
+            "id": "b_model_inherit",
+            "label": "Treatment Model A vs B",
+            "mode": "model_comparison",
+            "side_a": {
+                "label": "Flash-Lite",
+                "index": "treatment",
+                "model": "gemini-3.5-flash-lite",
+                "is_baseline": True,
             },
-        }
+            "side_b": {"label": "Flash", "model": "gemini-3.5-flash"},
+        },
     ]
-    cfg3 = ExperimentConfig.model_validate(raw3)
-    req = cfg3.build_arena_request(
-        cfg3.resolve_batch("b_model"),
+    cfg = ExperimentConfig.model_validate(raw)
+    req = cfg.build_arena_request(
+        cfg.resolve_batch("b_model"),
         document_id=uuid4(),
         index_ids_by_key={"baseline": uuid4(), "treatment": uuid4()},
         question=BenchmarkQuestion(
@@ -210,6 +276,10 @@ def test_experiment_config_validates_arena_mode_invariants() -> None:
     )
     assert req.index_b_id is None
     assert req.model_b == "gemini-3.5-flash"
+
+    resolved_inherit = cfg.resolve_batch("b_model_inherit")
+    assert resolved_inherit.index_a_key == "treatment"
+    assert resolved_inherit.index_b_key == "treatment"
 
 
 def test_question_set_loading_abstention_and_cross_refs(tmp_path: Path) -> None:
@@ -264,71 +334,6 @@ def test_question_set_loading_abstention_and_cross_refs(tmp_path: Path) -> None:
     cfg = load_experiment_config(cfg_path)
     with pytest.raises(ValueError, match="missing_q"):
         validate_experiment_cross_refs(cfg, loaded)
-
-
-def test_model_comparison_rejects_distinct_indexes_and_duplicate_qids() -> None:
-    raw = _base_config_dict()
-    raw["batches"] = [
-        {
-            "id": "b_bad_model_idx",
-            "label": "Baseline vs Flash",
-            "mode": "model_comparison",
-            "side_a": {
-                "label": "Baseline",
-                "index": "baseline",
-                "model": "gemini-3.5-flash-lite",
-                "is_baseline": True,
-            },
-            "side_b": {
-                "label": "Flash",
-                "index": "treatment",
-                "model": "gemini-3.5-flash",
-            },
-        }
-    ]
-    with pytest.raises(ValidationError, match="model_comparison"):
-        ExperimentConfig.model_validate(raw)
-
-    raw_dup = _base_config_dict()
-    batches = raw_dup["batches"]
-    assert isinstance(batches, list)
-    assert isinstance(batches[0], dict)
-    batches[0]["question_ids"] = ["q1", "q1"]
-    with pytest.raises(ValidationError, match="Duplicate question_id"):
-        ExperimentConfig.model_validate(raw_dup)
-
-    # model_comparison with side_b.index=None inherits side_a.index (not baseline_index)
-    # and still enforces Baseline-First when side_a.index is non-baseline
-    raw_inherit = _base_config_dict()
-    raw_inherit["batches"] = [
-        {
-            "id": "b_model_inherit",
-            "label": "Treatment Model A vs B",
-            "mode": "model_comparison",
-            "side_a": {
-                "label": "Flash-Lite",
-                "index": "treatment",
-                "model": "gemini-3.5-flash-lite",
-            },
-            "side_b": {
-                "label": "Flash",
-                "model": "gemini-3.5-flash",
-            },
-        }
-    ]
-    with pytest.raises(ValidationError, match="Baseline-First"):
-        ExperimentConfig.model_validate(raw_inherit)
-
-    batches_inherit = raw_inherit["batches"]
-    assert isinstance(batches_inherit, list)
-    assert isinstance(batches_inherit[0], dict)
-    side_a_dict = batches_inherit[0]["side_a"]
-    assert isinstance(side_a_dict, dict)
-    side_a_dict["is_baseline"] = True
-    cfg_inherit = ExperimentConfig.model_validate(raw_inherit)
-    resolved_inherit = cfg_inherit.resolve_batch("b_model_inherit")
-    assert resolved_inherit.index_a_key == "treatment"
-    assert resolved_inherit.index_b_key == "treatment"
 
 
 def test_build_retrieve_request_forwards_pipeline_fields() -> None:

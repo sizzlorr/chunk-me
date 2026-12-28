@@ -79,6 +79,7 @@ async def test_session_cleanup_worker_survives_errors_and_stops_cleanly(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     calls = 0
+    done = asyncio.Event()
 
     async def _fake_purge(
         _session_factory: async_sessionmaker[AsyncSession],
@@ -88,6 +89,8 @@ async def test_session_cleanup_worker_survives_errors_and_stops_cleanly(
         nonlocal calls
         _ = now
         calls += 1
+        if calls >= 3:
+            done.set()
         if calls == 1:
             raise RuntimeError("transient DB error")
         return 1
@@ -95,7 +98,7 @@ async def test_session_cleanup_worker_survives_errors_and_stops_cleanly(
     orig_sleep = asyncio.sleep
 
     async def _fast_sleep(_seconds: float) -> None:
-        await orig_sleep(0.001)
+        await orig_sleep(0)
 
     monkeypatch.setattr(cleanup_module, "purge_expired_session_documents", _fake_purge)
     monkeypatch.setattr(asyncio, "sleep", _fast_sleep)
@@ -104,11 +107,7 @@ async def test_session_cleanup_worker_survives_errors_and_stops_cleanly(
     worker = SessionCleanupWorker(dummy_factory, interval_seconds=1)
     worker.start()
 
-    for _ in range(50):
-        if calls >= 3:
-            break
-        await orig_sleep(0.005)
-
+    await asyncio.wait_for(done.wait(), timeout=2.0)
     await worker.stop()
     assert calls >= 3
 
@@ -145,46 +144,52 @@ async def test_recover_stale_indexes_compiles_startup_and_periodic_updates() -> 
     assert "document_indexes.created_at <" in periodic_sql
 
 
-async def test_purge_expired_demo_arena_runs_and_private_reports_compile_safely() -> None:
+@pytest.mark.parametrize(
+    ("purge_fn", "extra_kwargs", "expected_snippets"),
+    [
+        (
+            purge_expired_demo_arena_runs,
+            {"ttl_hours": 24},
+            (
+                "DELETE FROM arena_runs",
+                "arena_runs.session_id IS NOT NULL",
+                "arena_runs.session_id !=",
+                "documents.is_demo IS true",
+            ),
+        ),
+        (
+            purge_expired_private_reports,
+            {"ttl_days": 30},
+            (
+                "DELETE FROM benchmark_reports",
+                "benchmark_reports.is_public IS false",
+                "benchmark_reports.session_id IS NOT NULL",
+                "benchmark_reports.session_id !=",
+            ),
+        ),
+        (
+            purge_expired_private_presets,
+            {"ttl_days": 30},
+            (
+                "DELETE FROM config_presets",
+                "config_presets.is_public IS false",
+                "config_presets.session_id IS NOT NULL",
+                "config_presets.session_id !=",
+            ),
+        ),
+    ],
+)
+async def test_purge_expired_helpers_compile_safety_predicates(
+    purge_fn: Any,
+    extra_kwargs: dict[str, Any],
+    expected_snippets: tuple[str, ...],
+) -> None:
     fixed_now = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
-
-    runs_session = _StubCleanupSession([uuid4()])
-    runs_factory = cast(async_sessionmaker[AsyncSession], lambda: runs_session)
-    deleted_runs = await purge_expired_demo_arena_runs(runs_factory, ttl_hours=24, now=fixed_now)
-    assert deleted_runs == 1
-    assert runs_session.committed is True
-    runs_sql = str(runs_session.statements[0].compile(dialect=cast(Any, postgresql.dialect)()))
-    assert "DELETE FROM arena_runs" in runs_sql
-    assert "arena_runs.session_id IS NOT NULL" in runs_sql
-    assert "arena_runs.session_id !=" in runs_sql
-    assert "documents.is_demo IS true" in runs_sql
-
-    reports_session = _StubCleanupSession([uuid4(), uuid4()])
-    reports_factory = cast(async_sessionmaker[AsyncSession], lambda: reports_session)
-    deleted_reports = await purge_expired_private_reports(
-        reports_factory, ttl_days=30, now=fixed_now
-    )
-    assert deleted_reports == 2
-    assert reports_session.committed is True
-    reports_sql = str(
-        reports_session.statements[0].compile(dialect=cast(Any, postgresql.dialect)())
-    )
-    assert "DELETE FROM benchmark_reports" in reports_sql
-    assert "benchmark_reports.is_public IS false" in reports_sql
-    assert "benchmark_reports.session_id IS NOT NULL" in reports_sql
-    assert "benchmark_reports.session_id !=" in reports_sql
-
-    presets_session = _StubCleanupSession([uuid4()])
-    presets_factory = cast(async_sessionmaker[AsyncSession], lambda: presets_session)
-    deleted_presets = await purge_expired_private_presets(
-        presets_factory, ttl_days=30, now=fixed_now
-    )
-    assert deleted_presets == 1
-    assert presets_session.committed is True
-    presets_sql = str(
-        presets_session.statements[0].compile(dialect=cast(Any, postgresql.dialect)())
-    )
-    assert "DELETE FROM config_presets" in presets_sql
-    assert "config_presets.is_public IS false" in presets_sql
-    assert "config_presets.session_id IS NOT NULL" in presets_sql
-    assert "config_presets.session_id !=" in presets_sql
+    session = _StubCleanupSession([uuid4()])
+    factory = cast(async_sessionmaker[AsyncSession], lambda: session)
+    deleted = await purge_fn(factory, now=fixed_now, **extra_kwargs)
+    assert deleted == 1
+    assert session.committed is True
+    compiled = str(session.statements[0].compile(dialect=cast(Any, postgresql.dialect)()))
+    for snippet in expected_snippets:
+        assert snippet in compiled

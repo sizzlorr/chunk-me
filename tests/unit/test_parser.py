@@ -121,32 +121,41 @@ async def test_parse_pdf_rejects_excessive_page_count_and_timeout(
     async def _slow_to_thread(*_args: Any, **_kwargs: Any) -> Any:
         import asyncio
 
-        await asyncio.sleep(0.2)
-        return "text", [], 1
+        await asyncio.Event().wait()
 
     monkeypatch.setattr("chunk_me.services.parser.asyncio.to_thread", _slow_to_thread)
-    timeout_parser = DocumentParser(parse_timeout_seconds=0.02)
+    timeout_parser = DocumentParser(parse_timeout_seconds=0.005)
     with pytest.raises(PdfParseTimeoutError) as timeout_err:
         await timeout_parser.parse(filename="slow.pdf", content=pdf_bytes)
     assert timeout_err.value.status_code == 504
 
 
-async def test_parse_pdf_degrades_gracefully_when_spatial_cleanup_fails(
+@pytest.mark.parametrize("failing_hook", ["spatial", "figures"])
+async def test_parse_pdf_degrades_gracefully_when_optional_extractor_fails(
     monkeypatch: pytest.MonkeyPatch,
+    failing_hook: str,
 ) -> None:
-    """Unexpected spatial redaction errors degrade cleanly to cleaned_raw_text=None."""
-    pdf_bytes = _build_digital_pdf([f"Page {i + 1} content." for i in range(4)])
+    """Unexpected spatial or figure extraction errors degrade cleanly without failing upload."""
+    pdf_bytes = _build_digital_pdf(["Page 1 content."])
 
     def _boom(*_args: Any, **_kwargs: Any) -> Any:
-        raise RuntimeError("Simulated redaction failure")
+        raise RuntimeError(f"Simulated {failing_hook} failure")
 
-    monkeypatch.setattr("chunk_me.services.parser.extract_spatial_cleaned_pdf", _boom)
+    target = (
+        "chunk_me.services.parser.extract_spatial_cleaned_pdf"
+        if failing_hook == "spatial"
+        else "chunk_me.services.parser.extract_pdf_figures"
+    )
+    monkeypatch.setattr(target, _boom)
     parser = DocumentParser()
     result = await parser.parse(filename="guide.pdf", content=pdf_bytes)
 
-    assert result.page_count == 4
+    assert result.page_count == 1
     assert "Page 1 content." in result.raw_text
-    assert result.cleaned_raw_text is None
-    assert result.cleaned_page_map is None
-    assert result.header_footer_blocks_stripped == 0
-    assert result.header_footer_samples == []
+    if failing_hook == "spatial":
+        assert result.cleaned_raw_text is None
+        assert result.cleaned_page_map is None
+        assert result.header_footer_blocks_stripped == 0
+        assert result.header_footer_samples == []
+    else:
+        assert result.figures == []
