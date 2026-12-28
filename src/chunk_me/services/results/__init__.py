@@ -12,6 +12,11 @@ from chunk_me.services.results.errors import (
     ReportRunsNotFoundError,
     ReportSlugConflictError,
 )
+from chunk_me.services.results.prod_publish import (
+    ProdPublishError,
+    get_prod_publish_config,
+    publish_report_to_prod,
+)
 from chunk_me.services.results.repository import (
     create_report,
     delete_report,
@@ -32,6 +37,7 @@ from chunk_me.services.results.taxonomy import (
 )
 
 __all__ = [
+    "ProdPublishError",
     "ReportLimitExceededError",
     "ReportNotFoundError",
     "ReportPayloadTooLargeError",
@@ -45,10 +51,12 @@ __all__ = [
     "compute_report_total_cost",
     "create_report",
     "delete_report",
+    "get_prod_publish_config",
     "get_report_for_session",
     "is_abstention_entry",
     "list_reports",
     "lookup_report",
+    "publish_report_to_prod",
     "resolve_unique_slug",
     "serialize_report_detail",
     "serialize_report_summary",

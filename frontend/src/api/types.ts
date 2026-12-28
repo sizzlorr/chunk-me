@@ -622,6 +622,28 @@ export interface BenchmarkReportDetail extends BenchmarkReportSummary {
   conclusions_md: string;
 }
 
+export interface ProdPublishConfigResponse {
+  enabled: boolean;
+  target_base_url: string | null;
+  has_default_passcode: boolean;
+}
+
+export interface PublishToProdRequest {
+  passcode?: string | null;
+  slug?: string | null;
+  is_public?: boolean;
+  overwrite_existing?: boolean;
+}
+
+export interface PublishToProdResponse {
+  id: string;
+  slug: string | null;
+  is_public: boolean;
+  target_base_url: string;
+  remote_url: string;
+  action: "created" | "updated";
+}
+
 export type PresetKind = "chunking" | "pipeline";
 
 interface BaseConfigPreset {

@@ -8,7 +8,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from chunk_me.core.config import Settings
 from chunk_me.core.database import get_db_session
 from chunk_me.core.rate_limit import require_ip_rate_limit, require_session_rate_limit
-from chunk_me.core.security import get_app_settings, get_current_session, get_optional_session
+from chunk_me.core.security import (
+    get_app_settings,
+    get_current_session,
+    get_optional_session,
+    require_admin_session,
+)
 from chunk_me.observability import ObservabilityClient
 from chunk_me.schemas.auth import SessionClaims
 from chunk_me.schemas.results import (
@@ -16,8 +21,11 @@ from chunk_me.schemas.results import (
     BenchmarkReportDetail,
     BenchmarkReportSummary,
     BenchmarkReportUpdate,
+    PublishToProdRequest,
+    PublishToProdResponse,
 )
 from chunk_me.services.results import (
+    ProdPublishError,
     ReportLimitExceededError,
     ReportNotFoundError,
     ReportPayloadTooLargeError,
@@ -28,6 +36,7 @@ from chunk_me.services.results import (
     delete_report,
     get_report_for_session,
     list_reports,
+    publish_report_to_prod,
     update_report,
 )
 
@@ -171,3 +180,39 @@ async def delete_benchmark_report(
     except ReportPermissionError as exc:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/{id_or_slug}/publish-to-prod",
+    response_model=PublishToProdResponse,
+    dependencies=[
+        Depends(
+            require_session_rate_limit(
+                "results_write", limit=15, window_seconds=60, fail_closed=True
+            )
+        ),
+        Depends(
+            require_ip_rate_limit("results_write", limit=20, window_seconds=60, fail_closed=True)
+        ),
+    ],
+)
+async def publish_benchmark_report_to_prod(
+    id_or_slug: str,
+    body: PublishToProdRequest,
+    session: SessionClaims = Depends(require_admin_session),
+    settings: Settings = Depends(get_app_settings),
+    db: AsyncSession = Depends(get_db_session),
+) -> PublishToProdResponse:
+    """Local-dev-only endpoint pushing a persisted report to ``PUBLIC_BASE_URL``."""
+    try:
+        return await publish_report_to_prod(
+            db,
+            id_or_slug=id_or_slug,
+            body=body,
+            session=session,
+            settings=settings,
+        )
+    except ReportNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ProdPublishError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc

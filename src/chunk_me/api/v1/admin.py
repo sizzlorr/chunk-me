@@ -15,6 +15,8 @@ from chunk_me.core.security import get_app_settings, require_admin_session
 from chunk_me.db.models import ArenaRun, Document
 from chunk_me.schemas.admin import AdminBudgetSummary, AdminUsageResponse
 from chunk_me.schemas.auth import SessionClaims
+from chunk_me.schemas.results import ProdPublishConfigResponse
+from chunk_me.services.results import get_prod_publish_config
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
@@ -80,3 +82,12 @@ async def get_admin_usage(
         total_arena_runs=total_runs,
         generated_at=now,
     )
+
+
+@router.get("/prod-publish-config", response_model=ProdPublishConfigResponse)
+async def read_prod_publish_config(
+    _admin: SessionClaims = Depends(require_admin_session),
+    settings: Settings = Depends(get_app_settings),
+) -> ProdPublishConfigResponse:
+    """Return local-dev ``Publish to Prod`` availability without exposing any credentials."""
+    return get_prod_publish_config(settings)

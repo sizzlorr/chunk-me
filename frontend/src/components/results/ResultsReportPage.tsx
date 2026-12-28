@@ -1,9 +1,11 @@
 import { FileJson2, Loader2 } from "lucide-react";
-import { useCallback, useMemo, useState } from "react";
-import type { StoredAuth } from "../../api/client";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { apiClient, type StoredAuth } from "../../api/client";
+import type { ProdPublishConfigResponse } from "../../api/types";
 import { formatDurationMs } from "../../utils/format";
 import { ConfirmModal } from "../ui/ConfirmModal";
 import { PublishBenchmarkReportModal } from "./PublishBenchmarkReportModal";
+import { PublishToProdModal } from "./PublishToProdModal";
 import { ReportConclusionsCard } from "./ReportConclusionsCard";
 import { ReportHeaderActions } from "./ReportHeaderActions";
 import { formatPct, ReportKpiStrip } from "./ReportKpiStrip";
@@ -42,6 +44,10 @@ export function ResultsReportPage({
   const [editingReport, setEditingReport] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [publishModalOpen, setPublishModalOpen] = useState(false);
+  const [publishToProdModalOpen, setPublishToProdModalOpen] = useState(false);
+  const [prodPublishConfig, setProdPublishConfig] = useState<ProdPublishConfigResponse | null>(
+    null
+  );
 
   const [activeSuiteKey, setActiveSuiteKey] = useState<string>("all");
   const [winnerFilter, setWinnerFilter] = useState<WinnerFilter>("all");
@@ -62,6 +68,34 @@ export function ResultsReportPage({
   const closeDeleteModal = useCallback(() => setConfirmDeleteOpen(false), []);
 
   const isAdmin = auth?.role === "admin";
+  const isLocalDevHost =
+    Boolean((import.meta as ImportMeta & { env?: { DEV?: boolean } }).env?.DEV) ||
+    window.location.hostname === "localhost" ||
+    window.location.hostname === "127.0.0.1";
+
+  useEffect(() => {
+    if (!isAdmin || !isLocalDevHost) {
+      setProdPublishConfig(null);
+      return;
+    }
+    let cancelled = false;
+    void apiClient
+      .getProdPublishConfig()
+      .then((config) => {
+        if (!cancelled) {
+          setProdPublishConfig(config);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setProdPublishConfig(null);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isAdmin, isLocalDevHost]);
+
   const loader = useResultsReportLoader({
     reportIdOrSlug,
     isAdmin,
@@ -210,6 +244,10 @@ export function ResultsReportPage({
         onOpenWorkbench={onOpenWorkbench}
         onNavigate={onNavigate}
         onQuickPublish={() => void loader.handleQuickPublishReport()}
+        onOpenPublishToProd={() => setPublishToProdModalOpen(true)}
+        prodPublishTargetUrl={
+          prodPublishConfig?.enabled ? prodPublishConfig.target_base_url : null
+        }
         onToggleEdit={() => setEditingReport((prev) => !prev)}
         onOpenDeleteConfirm={() => setConfirmDeleteOpen(true)}
         onOpenPublishModal={() => setPublishModalOpen(true)}
@@ -491,6 +529,16 @@ export function ResultsReportPage({
           onClose={() => setPublishModalOpen(false)}
           onPublished={loader.handleReportPublished}
           onOpenReport={(target) => onNavigate(`/results/${encodeURIComponent(target)}`)}
+        />
+      )}
+
+      {reportDetail && prodPublishConfig?.enabled && prodPublishConfig.target_base_url && (
+        <PublishToProdModal
+          open={publishToProdModalOpen}
+          report={reportDetail}
+          targetBaseUrl={prodPublishConfig.target_base_url}
+          hasDefaultPasscode={prodPublishConfig.has_default_passcode}
+          onClose={() => setPublishToProdModalOpen(false)}
         />
       )}
 

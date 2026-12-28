@@ -14,7 +14,10 @@ import type {
   IndexJobStatus,
   ModelCatalogItem,
   PresetKind,
+  ProdPublishConfigResponse,
   ProfilerStateResponse,
+  PublishToProdRequest,
+  PublishToProdResponse,
   SessionRole,
   SuggestQuestionsResponse,
   TokenResponse,
@@ -336,6 +339,23 @@ export const apiClient = {
 
   async getAdminUsage(): Promise<AdminUsageResponse> {
     return apiFetch<AdminUsageResponse>("/api/v1/admin/usage");
+  },
+
+  async getProdPublishConfig(): Promise<ProdPublishConfigResponse> {
+    return apiFetch<ProdPublishConfigResponse>("/api/v1/admin/prod-publish-config");
+  },
+
+  async publishResultToProd(
+    idOrSlug: string,
+    body: PublishToProdRequest
+  ): Promise<PublishToProdResponse> {
+    return apiFetch<PublishToProdResponse>(
+      `/api/v1/results/${encodeURIComponent(idOrSlug)}/publish-to-prod`,
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+      }
+    );
   },
 
   async listResults(limit = 50): Promise<BenchmarkReportSummary[]> {

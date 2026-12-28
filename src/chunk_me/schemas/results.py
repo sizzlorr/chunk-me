@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 
 from chunk_me.schemas.arena import (
     ArenaMode,
@@ -280,3 +280,53 @@ class BenchmarkReportDetail(BenchmarkReportSummary):
 
     payload: BenchmarkReportPayload
     conclusions_md: str
+
+
+class ProdPublishConfigResponse(BaseModel):
+    """Local-dev capability flag indicating whether ``Publish to Prod`` is enabled."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool
+    target_base_url: str | None = None
+    has_default_passcode: bool = False
+
+
+class PublishToProdRequest(BaseModel):
+    """Request body for local-dev ``POST /api/v1/results/{id_or_slug}/publish-to-prod``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    passcode: SecretStr | None = None
+    slug: str | None = Field(default=None, min_length=3, max_length=80)
+    is_public: bool = True
+    overwrite_existing: bool = False
+
+    @field_validator("slug", mode="before")
+    @classmethod
+    def normalize_blank_slug(cls, value: Any) -> Any:
+        """Convert empty or whitespace-only slug strings to ``None`` before validation."""
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
+    @field_validator("slug")
+    @classmethod
+    def validate_slug(cls, value: str | None) -> str | None:
+        """Validate explicit production slug format and reserved words."""
+        if value is None:
+            return None
+        return validate_report_slug(value)
+
+
+class PublishToProdResponse(BaseModel):
+    """Outcome returned after pushing a local benchmark report to production."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: UUID
+    slug: str | None = None
+    is_public: bool
+    target_base_url: str
+    remote_url: str
+    action: Literal["created", "updated"]

@@ -2,6 +2,7 @@ import {
   ArrowLeft,
   BarChart3,
   Check,
+  CloudUpload,
   Download,
   FolderOpen,
   Globe,
@@ -31,6 +32,8 @@ interface ReportHeaderActionsProps {
   onOpenWorkbench: () => void;
   onNavigate: (to: string) => void;
   onQuickPublish: () => void;
+  onOpenPublishToProd?: () => void;
+  prodPublishTargetUrl?: string | null;
   onToggleEdit: () => void;
   onOpenDeleteConfirm: () => void;
   onOpenPublishModal: () => void;
@@ -55,6 +58,8 @@ export function ReportHeaderActions({
   onOpenWorkbench,
   onNavigate,
   onQuickPublish,
+  onOpenPublishToProd,
+  prodPublishTargetUrl = null,
   onToggleEdit,
   onOpenDeleteConfirm,
   onOpenPublishModal,
@@ -204,6 +209,17 @@ export function ReportHeaderActions({
                       <Globe className="h-3.5 w-3.5" />
                     )}
                     <span>{publishingExisting ? "Publishing..." : "Publish"}</span>
+                  </button>
+                )}
+                {isAdmin && reportDetail && prodPublishTargetUrl && onOpenPublishToProd && (
+                  <button
+                    type="button"
+                    title={`Local dev only → ${prodPublishTargetUrl}`}
+                    onClick={onOpenPublishToProd}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[var(--side-a-soft)] px-2.5 py-1.5 text-xs font-medium text-[var(--side-a)] transition hover:opacity-85"
+                  >
+                    <CloudUpload className="h-3.5 w-3.5" />
+                    <span>Publish to Prod</span>
                   </button>
                 )}
                 <button type="button" onClick={onToggleEdit} className={GHOST_BTN_CLS}>

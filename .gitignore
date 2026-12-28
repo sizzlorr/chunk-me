@@ -43,6 +43,7 @@ data-tests/
 # RAG Benchmark Experiments (M19)
 experiments/**/*.pdf
 experiments/**/runs/
+experiments/**/charts/
 experiments/**/.state.json
 experiments/src_docs/
 
