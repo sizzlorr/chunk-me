@@ -259,7 +259,7 @@ async def app_lifespan(app: FastAPI) -> AsyncIterator[None]:
         cleanup_worker = SessionCleanupWorker(
             db_session_factory,
             interval_seconds=settings.session_cleanup_interval_seconds,
-            stale_index_timeout_seconds=settings.session_cleanup_interval_seconds,
+            stale_index_timeout_seconds=settings.stale_index_timeout_seconds,
             demo_run_ttl_hours=settings.session_document_ttl_hours,
             private_report_ttl_days=settings.private_report_ttl_days,
             purge_checkpoints=True,

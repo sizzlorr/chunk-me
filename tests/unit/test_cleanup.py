@@ -193,3 +193,54 @@ async def test_purge_expired_helpers_compile_safety_predicates(
     compiled = str(session.statements[0].compile(dialect=cast(Any, postgresql.dialect)()))
     for snippet in expected_snippets:
         assert snippet in compiled
+
+
+async def test_session_cleanup_worker_default_interval_and_decoupled_stale_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    dummy_factory = cast(async_sessionmaker[AsyncSession], lambda: None)
+    default_worker = SessionCleanupWorker(dummy_factory)
+    assert default_worker._interval_seconds == 21600
+
+    observed_timeouts: list[int] = []
+    done = asyncio.Event()
+
+    async def _fake_purge(
+        _session_factory: async_sessionmaker[AsyncSession],
+        *,
+        now: datetime | None = None,
+    ) -> int:
+        _ = now
+        return 0
+
+    async def _fake_recover(
+        _session_factory: async_sessionmaker[AsyncSession],
+        *,
+        older_than_seconds: int = 900,
+        now: datetime | None = None,
+    ) -> int:
+        _ = now
+        observed_timeouts.append(older_than_seconds)
+        done.set()
+        return 0
+
+    orig_sleep = asyncio.sleep
+
+    async def _fast_sleep(_seconds: float) -> None:
+        await orig_sleep(0)
+
+    monkeypatch.setattr(cleanup_module, "purge_expired_session_documents", _fake_purge)
+    monkeypatch.setattr(cleanup_module, "recover_stale_indexes", _fake_recover)
+    monkeypatch.setattr(asyncio, "sleep", _fast_sleep)
+
+    worker = SessionCleanupWorker(
+        dummy_factory,
+        interval_seconds=21600,
+        stale_index_timeout_seconds=900,
+    )
+    assert worker._interval_seconds == 21600
+    worker.start()
+
+    await asyncio.wait_for(done.wait(), timeout=2.0)
+    await worker.stop()
+    assert observed_timeouts[0] == 900

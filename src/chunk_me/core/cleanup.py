@@ -273,7 +273,7 @@ class SessionCleanupWorker:
         self,
         session_factory: async_sessionmaker[AsyncSession],
         *,
-        interval_seconds: int = 900,
+        interval_seconds: int = 21600,
         stale_index_timeout_seconds: int = 0,
         demo_run_ttl_hours: int = 0,
         private_report_ttl_days: int = 0,

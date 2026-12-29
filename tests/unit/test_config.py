@@ -256,3 +256,16 @@ def test_public_base_url_and_allowed_public_hosts_validation() -> None:
     for bad_host in ("bad/host", "evil.com@good.com", "host\r\nHeader: 1"):
         with pytest.raises(ValidationError):
             Settings(allowed_public_hosts=[bad_host])
+
+
+def test_session_cleanup_defaults_and_stale_index_timeout_validation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("SESSION_CLEANUP_INTERVAL_SECONDS", raising=False)
+    monkeypatch.delenv("STALE_INDEX_TIMEOUT_SECONDS", raising=False)
+    settings = Settings(_env_file=None)  # type: ignore[call-arg]
+    assert settings.session_cleanup_interval_seconds == 21600
+    assert settings.stale_index_timeout_seconds == 900
+
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, stale_index_timeout_seconds=30)  # type: ignore[call-arg]

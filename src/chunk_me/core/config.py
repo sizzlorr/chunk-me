@@ -111,8 +111,9 @@ class Settings(BaseSettings):
     serve_static: bool = False
     static_dir: str = "frontend/dist"
     daily_budget_usd_cap: float = Field(default=5.0, ge=0.0)
-    session_cleanup_interval_seconds: int = Field(default=900, ge=10)
+    session_cleanup_interval_seconds: int = Field(default=21600, ge=10)
     session_cleanup_enabled: bool = True
+    stale_index_timeout_seconds: int = Field(default=900, ge=60)
     private_report_ttl_days: int = Field(default=30, ge=1, le=365)
     auto_seed_demo: bool = False
 
