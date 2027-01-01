@@ -1,10 +1,11 @@
 ---
 name: review
 description: >-
-  Runs simultaneous integrated code and spec review alongside a SOLID
-  architecture critic and a conditional hybrid UI/UX reviewer (when frontend
-  files change), confirms real findings, applies fixes, and iterates through up
-  to three review rounds until a clean pass.
+  Invoke only when explicitly requested by the user. Runs simultaneous
+  integrated code and spec review alongside a SOLID architecture critic and a
+  conditional hybrid UI/UX reviewer (when frontend files change), confirms real
+  findings, applies fixes, and iterates through up to three review rounds
+  until a clean pass.
 ---
 
 # Review (`chunk_me`)
@@ -16,12 +17,15 @@ Adversarial multi-agent review workflow for `chunk_me`. Runs a Spec & Code Revie
 ## Step 1 — Gather Review Context
 
 1. Confirm you are on the target feature branch (not `main`, unless reviewing uncommitted changes intentionally).
-2. Inspect working tree state and branch diff:
+2. **Fail-fast ref & non-empty diff check** (run before spawning any subagent):
    ```bash
+   git rev-parse --verify main
    git status -sb
-   git diff --stat main...HEAD
+   git diff --stat --merge-base main
+   git ls-files --others --exclude-standard
    ```
-   Include any uncommitted changes (`git diff` / `git diff --cached`) in the review scope if present.
+   - If `main` cannot be resolved, or **both** `git diff --merge-base main` and `git ls-files --others --exclude-standard` are empty, **halt immediately** and report why instead of spawning empty reviewer runs.
+   - Include any uncommitted changes (`git diff` / `git diff --cached` / untracked files) in the review scope when present.
 3. Locate the active feature spec and plan:
    - Check `docs/features/*/spec.md` and `docs/features/*/plan.md` added on this branch (or the relevant `docs/plan/milestone-*.md` if working from a milestone).
 4. Detect whether frontend changes are in scope:
@@ -40,7 +44,8 @@ Adversarial multi-agent review workflow for `chunk_me`. Runs a Spec & Code Revie
 Define the read-only subagent types via `define_subagent` (all with `EnableWriteTools: false` and `EnableSubagentTools: false`):
 
 1. **`spec-code-reviewer`** (`EnableMCPTools: false`)
-   - **Focus:** Functional correctness, spec & plan completeness, edge cases, bug hunting, test quality, `AGENTS.md` invariants (baseline-first & opt-in configurability so default settings stay clean and features are toggleable, async discipline with `asyncio.to_thread` / `asyncio.Semaphore`, Bearer JWT iframe-safe auth, `is_demo=True` OR `session_id` isolation, read-only demo protection, per-side SSE `error` isolation in `asyncio.TaskGroup`, `frontend/src/api/types.ts` parity, `fetch()` + `ReadableStream` SSE), and **semantic Anti-Cheat auditing** (unauthorized edits to existing tests, weakened assertions like `toBeTruthy`/`toBeDefined` replacing strict equality, hardcoded/stubbed outputs, edits outside `plan.md`'s declared `target_files`, and unrequested refactoring). Tag any tampering or bypass finding with category `ANTI_CHEAT` (zero-retry replacement trigger).
+   - **Focus:** Functional correctness, **Spec Fidelity** (`spec.md` / `plan.md` completeness, missing or partial requirements, unrequested behavior), edge cases, bug hunting, semantic test quality (referencing `AGENTS.md`, `.agents/rules/`, `GLOSSARY.md`, and `docs/OUT_OF_SCOPE.md` rather than restating them here), and **semantic Anti-Cheat auditing** (unauthorized edits to existing tests, weakened assertions like `toBeTruthy`/`toBeDefined` replacing strict equality, hardcoded/stubbed outputs, edits outside `plan.md`'s declared `target_files`, and unrequested refactoring). Tag any tampering or bypass finding with category `ANTI_CHEAT` (zero-retry replacement trigger).
+   - Return findings grouped separately under **`Spec Fidelity`** and **`Code & Test Quality`** so neither masks the other.
 2. **`architecture-critic`** (`EnableMCPTools: false`)
    - **Focus:** Strict SOLID principles (SRP, OCP, LSP, ISP, DIP) and `chunk_me` architectural layering (`api/v1` -> `services`/`agents` -> `db`/`schemas`/`core`, plus `observability`), checking [references/critic-rubric.md](./references/critic-rubric.md).
 3. **`ui-ux-reviewer`** (`EnableMCPTools: true`, defined and launched **only when active for this round**)
@@ -62,7 +67,7 @@ Before launching `ui-ux-reviewer`, set up an isolated built-SPA preview using th
 
 ### Parallel Invocation
 
-In **each round** (`round = 1..3`), launch **fresh** instances of all active reviewers **simultaneously** in the same turn using parallel `invoke_subagent` calls (2 reviewers on backend/docs-only diffs; 3 reviewers when `ui-ux-reviewer` is active). Fresh instances ensure the updated diff is evaluated without anchoring on prior rounds.
+In **each round** (`round = 1..3`), launch **fresh** instances of all active reviewers **simultaneously** in the same turn using parallel `invoke_subagent` calls (2 reviewers on backend/docs-only diffs; 3 reviewers when `ui-ux-reviewer` is active). Every reviewer dispatch **must start in a fresh context window** (never fork the parent conversation) so prior anchoring never leaks into the review.
 
 Provide each subagent with:
 - The repository root path and branch name
@@ -75,7 +80,7 @@ Provide each subagent with:
   - `location`: `relative/path.py:line` or `frontend/src/...:line`
   - `evidence`: concise factual description of what the code/UI does (including viewport, DOM check, or scratch screenshot path for live UI findings) and why it violates the spec, invariant, SOLID/layering rule, or UI/UX rubric
   - `recommended_fix`: concrete minimal change
-- **Anti-Bureaucracy Rule (Mandatory for All Reviewers):** Do **not** raise blocking findings over subjective style preferences absent from `AGENTS.md`, `.agents/rules/`, `spec.md`, or `plan.md`. Evaluate strictly requirements, `git diff`, and deterministic check outputs — never worker chat history.
+- **Anti-Bureaucracy Rule (Mandatory for All Reviewers):** Evaluate strictly requirements, `git diff`, and deterministic check outputs — never worker chat history. Skip mechanical checks already enforced by tooling/hooks (`ruff`, `mypy`, `pre_edit_guard.py`, `tests/unit/test_layer_boundaries.py`, `npm run lint:boundaries`), and avoid raising blocking findings over subjective style preferences absent from `AGENTS.md`, `.agents/rules/`, `spec.md`, or `plan.md`.
 
 Stop calling tools and wait for all active subagent messages to arrive (never poll).
 
@@ -96,7 +101,7 @@ Always execute teardown across **all** round exit paths (normal subagent complet
 
 Once all active reviewers (`spec-code-reviewer`, `architecture-critic`, and `ui-ux-reviewer` when active) report back:
 
-1. Deduplicate overlapping findings across all active reviewers.
+1. Deduplicate overlapping findings **within each review axis** (`Spec Fidelity`, `Code & Architecture Standards`, and `UI/UX` when active) — keep the axes separate so a clean Standards pass never masks a Spec failure (or vice versa).
 2. **Verify every finding directly** by reading the cited files/lines yourself (and inspecting any cited scratch screenshots via `read_file` for live UI/UX findings):
    - Mark as **CONFIRMED** only if the issue actually exists in the current code/rendered UI and is a real defect, spec gap, security/isolation flaw, material SOLID/layering violation, or objective UI/UX rubric violation.
    - Mark as **DISMISSED** if it is a false positive, misread symbol, over-engineered abstraction that would violate `AGENTS.md` simplicity, purely subjective aesthetic preference, or out-of-scope legacy UI. Record a 1-line rationale for each dismissed item.
@@ -121,7 +126,7 @@ Once all active reviewers (`spec-code-reviewer`, `architecture-critic`, and `ui-
        uv run ruff format --check .
        uv run mypy .
        uv run pytest
-       cd frontend && npm run build
+       cd frontend && npm run lint:boundaries && npm run build
        ```
     3. Commit the round's fixes on the feature branch:
        ```bash
@@ -155,11 +160,14 @@ uv run python scripts/agent_metrics.py record-review \
 ```
 (Omit reviewers, categories, or severities with zero counts.)
 
-Present a concise, factual summary:
+Present a concise, factual summary keeping review axes **explicitly unmerged** (do not rerank across axes):
 1. **Verdict:** `CLEAN PASS` (or `ESCALATED AFTER 3 ROUNDS`)
-2. **UI/UX Review Status (Per Round):** `LIVE_PLAYWRIGHT (<surfaces/viewports>)`, `STATIC_ONLY (<reason>)`, `CARRIED_FORWARD`, or `SKIPPED (no frontend changes)`
-3. **Round-by-Round Tally:** findings raised, confirmed, dismissed, and fixed per round
+2. **Axis Results (Unmerged):**
+   - **Spec Fidelity:** status, count, and worst finding (if any)
+   - **Code & Architecture Standards:** status, count, and worst finding (if any)
+   - **UI/UX Review Status (Per Round):** `LIVE_PLAYWRIGHT (<surfaces/viewports>)`, `STATIC_ONLY (<reason>)`, `CARRIED_FORWARD`, or `SKIPPED (no frontend changes)`, plus count and worst finding (if any)
+3. **Round-by-Round Tally:** findings raised, confirmed, dismissed, and fixed per round (by axis)
 4. **Confirmed Fixes Applied:** bullet list with `file:line` links
-5. **Non-Blocking Nits (`LOW`):** optional polish items logged for awareness
+5. **Non-Blocking Nits (`LOW`):** optional polish items and Fowler smell observations logged for awareness
 6. **Post-Fix Verification:** exact commands run after the final edit and observed pass/fail counts
 7. **Next Step:** ready for the `ship` skill when `CLEAN PASS`.

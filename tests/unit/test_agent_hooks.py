@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -12,6 +13,7 @@ from types import ModuleType
 from typing import Any
 
 import pytest
+import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 AGENTS_DIR = REPO_ROOT / ".agents"
@@ -133,6 +135,16 @@ def test_hooks_json_schema_and_script_paths() -> None:
         "git push origin refs/heads/master",
         'psql "$DATABASE_URL" -c "DROP TABLE chunks;"',
         "python3 -c \"sql = 'DROP DATABASE app'\"",
+        "git branch -D feat/unmerged",
+        "git branch --delete --force feat/unmerged",
+        "git checkout .",
+        "git checkout -- .",
+        "git checkout HEAD -- .",
+        "git checkout ./",
+        "git checkout -f main",
+        "git restore .",
+        "git restore --worktree .",
+        "git restore -W .",
     ],
 )
 def test_pre_command_guard_denies_forbidden_commands(command: str) -> None:
@@ -159,6 +171,11 @@ def test_pre_command_guard_denies_forbidden_commands(command: str) -> None:
         "git -C . push -u origin feat/m22-agent-governance-metrics",
         "git reset --soft HEAD~1",
         "git clean -n",
+        "git branch -d feat/merged",
+        "git checkout main",
+        "git checkout -b feat/new main",
+        "git restore src/chunk_me/main.py",
+        "git restore -s HEAD src/chunk_me/main.py",
     ],
 )
 def test_pre_command_guard_allows_safe_commands(command: str) -> None:
@@ -472,3 +489,33 @@ def test_common_repo_root_ignores_subdirectory_cwd(tmp_path: Path) -> None:
 
     (tmp_path / "AGENTS.md").write_text("# test\n", encoding="utf-8")
     assert common.repo_root({"cwd": str(tmp_path)}) == tmp_path.resolve()
+
+
+_FRONTMATTER_RE = re.compile(r"\A---\r?\n(.*?)\r?\n---(?:\r?\n|\Z)", re.DOTALL)
+_SKILL_NAME_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+
+
+def test_all_skills_frontmatter_is_valid_yaml() -> None:
+    skills_dir = AGENTS_DIR / "skills"
+    skill_files = sorted(skills_dir.glob("*/SKILL.md"))
+    assert len(skill_files) >= 10, f"Expected >=10 skills, found {len(skill_files)}"
+
+    for skill_path in skill_files:
+        text = skill_path.read_text(encoding="utf-8")
+        match = _FRONTMATTER_RE.match(text)
+        assert match is not None, f"{skill_path}: missing YAML frontmatter block"
+        try:
+            data = yaml.safe_load(match.group(1))
+        except yaml.YAMLError as exc:
+            pytest.fail(f"{skill_path}: invalid YAML frontmatter: {exc}")
+        assert isinstance(data, dict), f"{skill_path}: frontmatter must be a mapping"
+        name = data.get("name")
+        description = data.get("description")
+        assert isinstance(name, str) and name.strip(), f"{skill_path}: missing 'name'"
+        assert _SKILL_NAME_RE.match(name), f"{skill_path}: invalid skill name '{name}'"
+        assert name == skill_path.parent.name, (
+            f"{skill_path}: frontmatter name '{name}' != directory '{skill_path.parent.name}'"
+        )
+        assert isinstance(description, str) and description.strip(), (
+            f"{skill_path}: missing 'description'"
+        )

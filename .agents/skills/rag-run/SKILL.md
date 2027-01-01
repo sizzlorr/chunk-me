@@ -1,10 +1,11 @@
 ---
 name: rag-run
 description: >-
-  Executes an approved ChunkMe RAG benchmark experiment under
-  experiments/<YYYY-MM-DD>-<slug>/ with a --max-usd budget cap, runs offline
-  5-bucket failure analysis, inspects top failure slices, authors grounded
-  conclusions.md, and publishes the report to /results/{slug}.
+  Invoke only when explicitly requested by the user. Executes an approved
+  ChunkMe RAG benchmark experiment under experiments/<YYYY-MM-DD>-<slug>/ with a
+  --max-usd budget cap, runs offline 5-bucket failure analysis, inspects top
+  failure slices, authors grounded conclusions.md, and publishes the report to
+  /results/{slug}.
 ---
 
 # RAG Experiment Runner & Analyst (`chunk_me`)

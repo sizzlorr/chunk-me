@@ -1,10 +1,11 @@
 ---
 name: env-status
 description: >-
-  Answers "What is the current state of the system?" for chunk_me by running a
-  read-only, secret-safe inspection of git branches and worktrees, local service
-  ports, Alembic migration state, redacted environment keys, local toolchain,
-  and optional GitHub PR/CI status.
+  Invoke only when explicitly requested by the user. Answers "What is the
+  current state of the system?" for chunk_me by running a read-only, secret-safe
+  inspection of git branches and worktrees, local service ports, Alembic
+  migration state, redacted environment keys, local toolchain, and optional
+  GitHub PR/CI status.
 ---
 
 # Environment Status (`chunk_me`)

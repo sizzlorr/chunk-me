@@ -1,10 +1,11 @@
 ---
 name: start-issue
 description: >-
-  Starts a new feature or milestone in chunk_me by resolving a GitHub issue or
-  local milestone, creating an in-place feature git branch, confirming the
-  objective in a single message, drafting committed spec and plan docs, and
-  implementing through all quality gates without pausing between phases.
+  Invoke only when explicitly requested by the user. Starts a new feature or
+  milestone in chunk_me by resolving a GitHub issue or local milestone, creating
+  an in-place feature git branch, confirming the objective in a single message,
+  drafting committed spec and plan docs, and implementing through all quality
+  gates without pausing between phases.
 ---
 
 # Start Issue (`chunk_me`)
@@ -40,6 +41,7 @@ Use this lean **2.5-tier model** when a feature benefits from parallelizing disj
   - Explicit `new_tests_allowed_in` allowlist when the task writes new tests.
   - Exact verification commands to run and report verbatim.
   - **Model Routing:** Top reasoning tier for Tech Lead / Overseer and high-risk tasks (concurrency, security/isolation, LangGraph state machines); fast execution tier for well-scoped CRUD, UI, and test slices.
+- **Shared Exploration + Sparse Context Pointers:** For multi-worker features, run **one** read-only exploration pass writing shared notes to scratch and pass workers sparse context pointers (paths to `spec.md`, `plan.md`, exploration notes, and commit SHAs) instead of duplicated prose.
 - **Retry Budget & Clean-Slate Legacy Handoff:**
   - Max **2 Worker attempts** per task; on the **3rd failure**, run an Overseer **Root-Cause Audit** (`worker_fault` vs. `spec_fault`) before any further retry.
   - Replacement workers always start fresh with only a concise **Legacy Handoff** note (attempted approach, confirmed repo facts/constraints, exact failure point, concrete advice — never raw chat history). The outgoing agent writes the note on standard failure; the **Overseer** writes it on `TAMPERING`.
@@ -98,8 +100,9 @@ Determine whether the user passed a **GitHub issue** or a **local milestone**:
 Ask **at most one** concise clarifying message (using `ask_question` or a single grouped message) before drafting `spec.md` and `plan.md`:
 
 - Summarize your understanding of the objective and key acceptance criteria from the issue/milestone.
+- **Finding repo facts is your job, never the user's** — look up existing files, schemas, and contracts first, then ask **only** unresolved decisions, phrasing each with a concrete recommended default so `"yes"` accepts it.
 - Ask only about genuine scope ambiguities, UX/API trade-offs, or out-of-scope boundaries.
-- Do **not** ask about feature flags.
+- Do **not** ask about feature flags (see [docs/OUT_OF_SCOPE.md](../../../docs/OUT_OF_SCOPE.md)).
 - If the issue/milestone already answers everything unambiguously, confirm the objective and proceed without unnecessary questions.
 
 Once the user responds, **do not pause again** until Step 6 finishes.
@@ -112,20 +115,18 @@ In the repository root on `feat/<id>-<slug>`, create:
 - `docs/features/<id>-<slug>/spec.md`
 - `docs/features/<id>-<slug>/plan.md`
 
-Use the structures in [references/templates.md](./references/templates.md). Ensure both documents explicitly honor `AGENTS.md` invariants:
-- **Baseline-First & Opt-In Configurability:** Every document must remain testable on clean default (baseline) settings; any new ingestion, chunking, retrieval, prompting, or multimodal feature must be explicitly configurable/toggleable (reflected in `config_hash` or per-run settings) rather than silently forced on.
-- **Stack guardrails:** `LLMProvider` (`google-genai` + `openai.AsyncOpenAI`), `gemini-embedding-001` at 768 dims, local ONNX `flashrank` via `asyncio.to_thread`; never add `litellm`, `torch`, `sentence-transformers`, or Cohere.
-- **Async & resilience:** Offload blocking/CPU work via `asyncio.to_thread`; bound concurrent LLM/embedding calls with `asyncio.Semaphore`; configure timeouts and `tenacity` retries; instrument with Langfuse tracing helpers.
-- **DB & migrations:** SQLAlchemy 2.0 async (`select()`, `AsyncSession`), Alembic migrations for any schema changes, `pydantic-settings` (never `os.environ` in app logic).
-- **Security & isolation:** Bearer JWT auth (never cookie auth, iframe-safe headers), queries scoped to `is_demo=True` OR `session_id == current_session.session_id`, block mutations on `is_demo=True`, per-side SSE `error` isolation in `asyncio.TaskGroup`.
-- **Frontend parity:** Native `fetch()` + `ReadableStream` SSE (never `EventSource`), strict TypeScript parity with backend Pydantic schemas in `frontend/src/api/types.ts`.
-- **Auditability:** Write `plan.md` with an explicit numbered `[ ]` checklist mapping each task to target files so `ship` can verify 100% completeness.
+Use the structures in [references/templates.md](./references/templates.md), grounded in the canonical vocabulary of [GLOSSARY.md](../../../GLOSSARY.md) and the guardrails in [AGENTS.md](../../../AGENTS.md), `.agents/rules/`, and [docs/OUT_OF_SCOPE.md](../../../docs/OUT_OF_SCOPE.md) (point to those single sources of truth rather than copy-pasting rule lists):
+- **Optional — Design It Twice (one-way doors only):** Before locking a high-cost contract (Alembic migration, `config_hash` change, public API/LangGraph state machine), dispatch 3 fresh read-only subagents with competing constraints (*minimal 1–3 entry points*, *max extensibility*, *trivial baseline caller*), compare depth and locality, and pick one opinionated design.
+- **Baseline-First & Opt-In Configurability:** Keep the default **Baseline** path untouched and expose any new ingestion, chunking, retrieval, prompting, or multimodal enhancement as an explicit, `config_hash`/run-scoped toggle.
+- **Auditability:** Write `plan.md` with explicit **Test Seams** and a numbered `[ ]` checklist mapping each task to target files so `ship` can verify 100% completeness.
 
 ---
 
 ## Step 5 — Implement & Verify
 
-1. Implement every item in `docs/features/<id>-<slug>/plan.md` in order, writing unit and/or integration tests alongside the code.
+1. Implement every item in `docs/features/<id>-<slug>/plan.md` in order, writing unit and/or integration tests at the agreed **Test Seams** alongside the code.
+   - **Expand–Contract (wide refactors):** When changing a shared schema, column, or union across many callers, add the new shape alongside the old first, migrate callers in green batches, and delete the old shape last.
+   - **Replace, don't layer tests:** Once a higher-seam interface test covers a behavior, remove obsolete shallow unit tests that only mirror internals.
 2. Check off completed items (`[x]`) in `docs/features/<id>-<slug>/plan.md` as you finish them.
 3. Run **all** `AGENTS.md` quality gates in the repository root:
    ```bash
@@ -133,7 +134,7 @@ Use the structures in [references/templates.md](./references/templates.md). Ensu
    uv run ruff format --check .
    uv run mypy .
    uv run pytest
-   cd frontend && npm run build
+   cd frontend && npm run lint:boundaries && npm run build
    ```
 4. Fix any lint, formatting, strict typing, test, or frontend build failures and re-run until every gate passes cleanly.
 

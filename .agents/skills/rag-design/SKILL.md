@@ -1,11 +1,12 @@
 ---
 name: rag-design
 description: >-
-  Designs a reproducible, Baseline-First ChunkMe RAG benchmark experiment:
-  aligns on hypothesis and baseline control, optionally runs low-cost
-  retrieval-only probes, scaffolds experiments/<YYYY-MM-DD>-<slug>/ (goal.md,
-  questions.json, configs.json), and runs offline validate + dry-run cost
-  estimates before halting for user approval.
+  Invoke only when explicitly requested by the user. Designs a reproducible,
+  Baseline-First ChunkMe RAG benchmark experiment: aligns on hypothesis and
+  baseline control, optionally runs low-cost retrieval-only probes, scaffolds
+  experiments/<YYYY-MM-DD>-<slug>/ (goal.md, questions.json, configs.json), and
+  runs offline validate + dry-run cost estimates before halting for user
+  approval.
 ---
 
 # RAG Experiment Design (`chunk_me`)
@@ -16,7 +17,7 @@ Turns an ad-hoc RAG idea into a reproducible, git-tracked, Baseline-First experi
 
 ## Workflow Rules
 
-- **Baseline-First Invariant (`AGENTS.md`):** Every batch MUST compare against an explicit clean baseline (`is_baseline: true`, `"baseline"` in `label`, or `baseline_index`). Never silently enable `contextual_prefix`, `strip_headers_footers`, `normalize_dot_leaders`, or `table_format="key_value"` inside the baseline control.
+- **Baseline-First Invariant:** Compare every batch against an explicit clean **Baseline** (`is_baseline: true`, `"baseline"` in `label`, or `baseline_index`) per [AGENTS.md](../../../AGENTS.md) and [GLOSSARY.md](../../../GLOSSARY.md); keep all opt-in enhancements off in the control arm.
 - **No Unapproved Generation Spend:** Never run `scripts/rag_bench.py run` during `rag-design`. Only optional low-cost `retrieve` probes, `suggest-questions`, and offline `validate` / `dry-run` are permitted before user sign-off.
 - **Git Hygiene:** Keep `goal.md`, `questions.json`, and `configs.json` clean and git-trackable; `*.pdf`, `runs/`, and `.state.json` are gitignored.
 

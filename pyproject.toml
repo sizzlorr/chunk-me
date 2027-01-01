@@ -65,7 +65,7 @@ warn_unreachable = true
 show_error_codes = true
 
 [[tool.mypy.overrides]]
-module = ["pymupdf4llm", "pymupdf4llm.*", "flashrank", "flashrank.*"]
+module = ["pymupdf4llm", "pymupdf4llm.*", "flashrank", "flashrank.*", "yaml"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

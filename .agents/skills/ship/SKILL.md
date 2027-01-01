@@ -1,11 +1,11 @@
 ---
 name: ship
 description: >-
-  Ships a reviewed chunk_me feature branch to the Pull Request stage by
-  verifying completeness against the plan, running affected tests, full quality
-  gates, and a local Playwright E2E smoke suite, updating docs/DEV_LOG.md,
-  merging safely into staging, opening a PR to main, and reporting locations
-  and remaining action items.
+  Invoke only when explicitly requested by the user. Ships a reviewed chunk_me
+  feature branch to the Pull Request stage by verifying completeness against the
+  plan, running affected tests, full quality gates, and a local Playwright E2E
+  smoke suite, updating docs/DEV_LOG.md, merging safely into staging, opening a
+  PR to main, and reporting locations and remaining action items.
 ---
 
 # Ship (`chunk_me`)
@@ -45,7 +45,7 @@ Brings a completed feature branch (`feat/<id>-<slug>`) to the Pull Request stage
    uv run ruff format --check .
    uv run mypy .
    uv run pytest -v
-   cd frontend && npm run build
+   cd frontend && npm run lint:boundaries && npm run build
    ```
 4. If any affected test or quality gate fails, **halt** and fix/report before proceeding.
 
@@ -125,12 +125,29 @@ Never force-push (`--force`) and never switch branches with a dirty working tree
    ```bash
    git push -u origin "feat/<id>-<slug>"
    ```
-2. Open the Pull Request targeting `main`:
+2. Open the Pull Request targeting `main` using this concise, scannable PR body template (use canonical terms from [GLOSSARY.md](../../../GLOSSARY.md)):
+
+   ```markdown
+   ## Summary
+   <compact visual: diff-tree, call-tree, component-tree, or Mermaid flow>
+
+   ## Evidence
+   - **Before:** <failing test / previous behavior / screenshot>
+   - **After:** <passing test output / Playwright screenshot / gate summary>
+
+   ## Merge Danger
+   **Door:** <one-way | two-way>
+   <call out Alembic migrations, config_hash changes, or auth/isolation changes as one-way doors>
+
+   **Blast Radius:** <one-word or short scope>
+   <staging merge status, spec/plan links, and follow-up actions if any>
+   ```
+
    - **Preferred (`gh` CLI):**
      ```bash
      gh pr create --base main --head "feat/<id>-<slug>" \
        --title "<concise PR title>" \
-       --body "<summary, spec/plan links, verification results, staging status>"
+       --body "<formatted Summary / Evidence / Merge Danger body>"
      ```
    - **Fallback 1 (GitHub REST API via `GITHUB_TOKEN`):**
      If `gh` is missing or unauthenticated and `GITHUB_TOKEN` is set, create the PR via `POST https://api.github.com/repos/sizzlorr/chunk-me/pulls` (`base: "main"`, `head: "feat/<id>-<slug>"`).

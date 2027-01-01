@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "lint:boundaries": "depcruise src --config .dependency-cruiser.cjs"
   },
   "dependencies": {
     "lucide-react": "^0.475.0",
@@ -20,6 +21,7 @@
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "^4.3.4",
+    "dependency-cruiser": "^18.9.1",
     "typescript": "^5.7.3",
     "vite": "^6.1.0"
   }

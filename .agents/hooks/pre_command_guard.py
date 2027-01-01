@@ -32,6 +32,7 @@ _PYTHON_BIN_RE = re.compile(r"^python(\d+(\.\d+)*)?$")
 _PKG_SPLIT_RE = re.compile(r"[<>=!~;\[\s]")
 _DESTRUCTIVE_SQL_RE = re.compile(r"(?i)\bDROP\s+(?:DATABASE|TABLE|SCHEMA)\b")
 _SHORT_FORCE_FLAG_RE = re.compile(r"^-[A-Za-z]*f[A-Za-z]*$")
+_SHORT_BRANCH_DELETE_FORCE_RE = re.compile(r"^-[A-Za-z]*D[A-Za-z]*$")
 _ATTACHED_INPUT_REDIR_RE = re.compile(r"(?<!<)(?:<>|<)(?!<)([^<>\s]+)")
 
 _SECRET_ACCESS_CMDS = frozenset(
@@ -230,6 +231,63 @@ def _check_git(tokens: list[str]) -> tuple[str, str] | None:
                 return (
                     "destructive_git",
                     "Blocked destructive 'git clean -f'; inspect untracked files manually.",
+                )
+
+    if subcmd == "branch":
+        flags: list[str] = []
+        for tok in args:
+            if tok == "--":
+                break
+            if tok.startswith("-"):
+                flags.append(tok)
+        if any(_SHORT_BRANCH_DELETE_FORCE_RE.match(tok) for tok in flags) or (
+            "--delete" in flags and "--force" in flags
+        ):
+            return (
+                "destructive_git",
+                "Blocked destructive 'git branch -D'; "
+                "use 'git branch -d' to safely delete merged branches.",
+            )
+
+    if subcmd == "checkout":
+        after_double_dash = False
+        for tok in args:
+            if not after_double_dash and tok == "--":
+                after_double_dash = True
+                continue
+            if not after_double_dash and tok.startswith("-"):
+                if tok == "--force" or _SHORT_FORCE_FLAG_RE.match(tok):
+                    return (
+                        "destructive_git",
+                        "Blocked destructive 'git checkout --force'; "
+                        "discard or stash changes explicitly.",
+                    )
+                continue
+            if tok in {".", "./"}:
+                return (
+                    "destructive_git",
+                    "Blocked destructive 'git checkout .'; "
+                    "discard specific files intentionally or stash changes.",
+                )
+
+    if subcmd == "restore":
+        after_double_dash = False
+        skip_next = False
+        for tok in args:
+            if skip_next:
+                skip_next = False
+                continue
+            if not after_double_dash and tok == "--":
+                after_double_dash = True
+                continue
+            if not after_double_dash and tok.startswith("-"):
+                if tok in {"-s", "--source"}:
+                    skip_next = True
+                continue
+            if tok in {".", "./"}:
+                return (
+                    "destructive_git",
+                    "Blocked destructive 'git restore .'; restore specific paths instead.",
                 )
 
     return None

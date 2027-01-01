@@ -22,6 +22,8 @@ api/v1/ (HTTP, SSE, DI, request/response mapping)
    └──> observability/ (Langfuse tracing & typed no-op fallback)
 ```
 
+> **Deterministic Enforcement Note:** Static Python import-direction checks are enforced automatically by `tests/unit/test_layer_boundaries.py`, and frontend import-boundary / cycle checks are enforced by `cd frontend && npm run lint:boundaries`. Focus `architecture-critic` review on **semantic** layering leaks, coupling, SOLID, and test-seam quality beyond what static import checks catch.
+
 ### Layer Rules & Red Flags
 | Layer | Must Own | Must NOT Contain |
 | :--- | :--- | :--- |
@@ -51,19 +53,32 @@ api/v1/ (HTTP, SSE, DI, request/response mapping)
 
 ---
 
-## 3. `chunk_me` Guardrail Violations (Automatic `HIGH` or `CRITICAL`)
+## 3. Deep-Module & Semantic Test Heuristics
 
-- Forcing any new ingestion, chunking, retrieval, prompting, or multimodal feature on unconditionally instead of keeping clean default baseline behavior intact and exposing the feature as an explicit, `config_hash`/run-scoped configurable option (violates **Baseline-First & Opt-In Configurability**).
-- Adding banned dependencies (`litellm`, `torch`, `sentence-transformers`, Cohere, S3/MinIO).
-- Blocking I/O or CPU-bound work (`pymupdf`, `flashrank`, sync file/network calls) inside `async def` without `asyncio.to_thread`.
-- Unbounded concurrent LLM/embedding fan-out without `asyncio.Semaphore`.
-- Missing `is_demo=True OR session_id == current_session.session_id` scoping or allowing mutations/deletes on `is_demo=True` documents.
-- Emitting `X-Frame-Options: DENY` when `allow_iframe_embedding=True`, or relying on cookies instead of Bearer JWT.
-- Arena `asyncio.TaskGroup` allowing one side's provider error to crash or cancel the other side instead of emitting a side-scoped `error` SSE event.
-- Direct `os.environ` access in `src/chunk_me/` instead of `Settings`.
+- **Deletion test:** Imagine deleting a wrapper/helper module. If complexity concentrates back across callers, it earns its keep; if complexity vanishes, it is a shallow pass-through worth inlining.
+- **Seam discipline:** One adapter means a hypothetical seam; two adapters (e.g., production + test fake) means a real seam. Flag speculative ports with a single adapter.
+- **Semantic test anti-patterns:**
+  - *Tautological assertions:* recomputing expected values with the SUT's own formula instead of an independent known-good literal or spec value.
+  - *Mock drift:* boundary mocks returning or raising shapes the real dependency never exhibits.
+  - *Internal-collaborator mocking:* mocking internal modules instead of external boundaries (`LLMProvider`, HTTP, clock) so tests break on refactors.
 
 ---
 
-## 4. Proportionate Judgment & Anti-Bureaucracy Rule
+## 4. Fowler Code-Smell Baseline (Non-Blocking `LOW` Judgement Calls)
+
+Documented repo standards always override this baseline; skip anything already enforced by tooling:
+- **Duplicated Code** · **Feature Envy** · **Data Clumps** · **Primitive Obsession** · **Repeated Switches** · **Shotgun Surgery** · **Divergent Change** · **Speculative Generality** · **Message Chains** · **Middle Man**
+
+Report these only as non-blocking `LOW` judgement calls naming the smell and quoting the hunk.
+
+---
+
+## 5. `chunk_me` Guardrail Violations (Automatic `HIGH` or `CRITICAL`)
+
+Consult [AGENTS.md](../../../../AGENTS.md), `.agents/rules/`, and [docs/OUT_OF_SCOPE.md](../../../../docs/OUT_OF_SCOPE.md) as the single source of truth; highlight violations of **Baseline-First & Opt-In Configurability**, async/concurrency discipline (`asyncio.to_thread`, `asyncio.Semaphore`), session/demo isolation (`is_demo=True OR session_id`), iframe-safe Bearer JWT auth, and Arena per-side SSE `error` isolation.
+
+---
+
+## 6. Proportionate Judgment & Anti-Bureaucracy Rule
 
 Do **not** recommend speculative interfaces, factory-of-factory boilerplate, or splitting tiny 15-line helpers into separate files when a direct, explicit module already satisfies SOLID cleanly. **Anti-Bureaucracy Clause:** Never reject work over subjective naming, formatting, or style preferences absent from `AGENTS.md`, `.agents/rules/`, `spec.md`, or `plan.md`. Every finding must identify a concrete maintenance, coupling, or correctness cost grounded in a repository rule or task contract.
