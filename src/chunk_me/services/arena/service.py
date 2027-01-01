@@ -263,85 +263,93 @@ class ArenaService:
             input_data=spec.input_data,
         )
 
-        yield format_sse_event(
-            "run_started",
-            {
-                "run_id": str(run_id),
-                "mode": request.mode,
-                "created_at": created_at.isoformat(),
-            },
-        )
-
+        end_trace_once = streaming.make_end_trace_once(trace)
+        trace_handed_off = False
         try:
-            if shared_retrieval:
-                retrieval_a = await streaming.execute_retrieval_span(
-                    trace,
-                    "retrieval_shared",
-                    query=request.query,
-                    index_id=request.index_a_id,
-                    side_cfg=cfg_a,
-                    effective_ret=effective_a,
-                    index_meta=index_meta_a,
-                    retrieve_fn=lambda: self._retrieve_for_index(
-                        document_id=request.document_id,
+            yield format_sse_event(
+                "run_started",
+                {
+                    "run_id": str(run_id),
+                    "mode": request.mode,
+                    "created_at": created_at.isoformat(),
+                },
+            )
+
+            try:
+                if shared_retrieval:
+                    retrieval_a = await streaming.execute_retrieval_span(
+                        trace,
+                        "retrieval_shared",
+                        query=request.query,
                         index_id=request.index_a_id,
-                        query=request.query,
-                        side_config=cfg_a,
-                        session_id=session_id,
+                        side_cfg=cfg_a,
+                        effective_ret=effective_a,
+                        index_meta=index_meta_a,
+                        retrieve_fn=lambda: self._retrieve_for_index(
+                            document_id=request.document_id,
+                            index_id=request.index_a_id,
+                            query=request.query,
+                            side_config=cfg_a,
+                            session_id=session_id,
+                            trace=trace,
+                            rerank_span_name="rerank_llm",
+                        ),
+                    )
+                    retrieval_b: RetrieveResponse | None = None
+                    snapshot_a = tracing.snapshot_payload(retrieval_a)
+                    snapshot_b: dict[str, object] | None = None
+                    yield format_sse_event("retrieval", {"side": "shared", **snapshot_a})
+                    chunks_a = retrieval_a.chunks
+                    chunks_b = retrieval_a.chunks
+                else:
+                    retrieval_a, retrieval_b = await streaming.run_parallel_retrieval_spans(
                         trace=trace,
-                        rerank_span_name="rerank_llm",
-                    ),
-                )
-                retrieval_b: RetrieveResponse | None = None
-                snapshot_a = tracing.snapshot_payload(retrieval_a)
-                snapshot_b: dict[str, object] | None = None
-                yield format_sse_event("retrieval", {"side": "shared", **snapshot_a})
-                chunks_a = retrieval_a.chunks
-                chunks_b = retrieval_a.chunks
-            else:
-                retrieval_a, retrieval_b = await streaming.run_parallel_retrieval_spans(
-                    trace=trace,
-                    query=request.query,
-                    index_a_id=request.index_a_id,
-                    index_b_id=index_b_id,
-                    cfg_a=cfg_a,
-                    cfg_b=cfg_b,
-                    effective_a=effective_a,
-                    effective_b=effective_b,
-                    index_meta_a=index_meta_a,
-                    index_meta_b=index_meta_b,
-                    retrieve_a=lambda: self._retrieve_for_index(
-                        document_id=request.document_id,
-                        index_id=request.index_a_id,
                         query=request.query,
-                        side_config=cfg_a,
-                        session_id=session_id,
-                        trace=trace,
-                        rerank_span_name="rerank_llm_a",
-                    ),
-                    retrieve_b=lambda: self._retrieve_for_index(
-                        document_id=request.document_id,
-                        index_id=index_b_id,
-                        query=request.query,
-                        side_config=cfg_b,
-                        session_id=session_id,
-                        trace=trace,
-                        rerank_span_name="rerank_llm_b",
-                    ),
-                )
-                snapshot_a = tracing.snapshot_payload(retrieval_a)
-                snapshot_b = tracing.snapshot_payload(retrieval_b)
-                yield format_sse_event("retrieval", {"side": "a", **snapshot_a})
-                yield format_sse_event("retrieval", {"side": "b", **snapshot_b})
-                chunks_a = retrieval_a.chunks
-                chunks_b = retrieval_b.chunks
-        except Exception as exc:
-            safe_err = streaming.format_retrieval_exception(exc)
-            trace.update(level="ERROR", status_message=safe_err)
-            trace.end()
-            yield format_sse_event("error", {"side": "global", "message": safe_err})
-            yield format_sse_event("done", {"run_id": str(run_id)})
-            return
+                        index_a_id=request.index_a_id,
+                        index_b_id=index_b_id,
+                        cfg_a=cfg_a,
+                        cfg_b=cfg_b,
+                        effective_a=effective_a,
+                        effective_b=effective_b,
+                        index_meta_a=index_meta_a,
+                        index_meta_b=index_meta_b,
+                        retrieve_a=lambda: self._retrieve_for_index(
+                            document_id=request.document_id,
+                            index_id=request.index_a_id,
+                            query=request.query,
+                            side_config=cfg_a,
+                            session_id=session_id,
+                            trace=trace,
+                            rerank_span_name="rerank_llm_a",
+                        ),
+                        retrieve_b=lambda: self._retrieve_for_index(
+                            document_id=request.document_id,
+                            index_id=index_b_id,
+                            query=request.query,
+                            side_config=cfg_b,
+                            session_id=session_id,
+                            trace=trace,
+                            rerank_span_name="rerank_llm_b",
+                        ),
+                    )
+                    snapshot_a = tracing.snapshot_payload(retrieval_a)
+                    snapshot_b = tracing.snapshot_payload(retrieval_b)
+                    yield format_sse_event("retrieval", {"side": "a", **snapshot_a})
+                    yield format_sse_event("retrieval", {"side": "b", **snapshot_b})
+                    chunks_a = retrieval_a.chunks
+                    chunks_b = retrieval_b.chunks
+            except Exception as exc:
+                safe_err = streaming.format_retrieval_exception(exc)
+                trace.update(level="ERROR", status_message=safe_err)
+                end_trace_once()
+                yield format_sse_event("error", {"side": "global", "message": safe_err})
+                yield format_sse_event("done", {"run_id": str(run_id)})
+                return
+
+            trace_handed_off = True
+        finally:
+            if not trace_handed_off:
+                end_trace_once()
 
         queue: asyncio.Queue[tuple[str, dict[str, object]] | None] = asyncio.Queue(maxsize=256)
 
@@ -434,10 +442,11 @@ class ArenaService:
                     ] = await self._observability.resolve_trace_url(trace.trace_id)
                 await queue.put(("done", done_payload))
             finally:
-                trace.end()
+                end_trace_once()
                 await queue.put(None)
 
         coordinator_task = asyncio.create_task(_coordinate())
+        coordinator_task.add_done_callback(lambda _t: end_trace_once())
         async for frame in streaming.drain_sse_queue(queue, coordinator_task):
             yield frame
 
@@ -500,6 +509,7 @@ class ArenaService:
             metadata=spec.metadata,
             input_data=spec.input_data,
         )
+        end_trace_once = streaming.make_end_trace_once(trace)
         queue: asyncio.Queue[tuple[str, dict[str, object]] | None] = asyncio.Queue(maxsize=128)
 
         async def _run_retry() -> None:
@@ -578,9 +588,10 @@ class ArenaService:
                 )
                 await queue.put(("done", {"run_id": str(run_id), "side": request.side}))
             finally:
-                trace.end()
+                end_trace_once()
                 await queue.put(None)
 
         task = asyncio.create_task(_run_retry())
+        task.add_done_callback(lambda _t: end_trace_once())
         async for frame in streaming.drain_sse_queue(queue, task):
             yield frame

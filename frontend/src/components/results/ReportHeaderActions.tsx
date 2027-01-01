@@ -99,7 +99,7 @@ export function ReportHeaderActions({
             )}
           </div>
 
-          <div className="flex min-w-0 items-center gap-2.5">
+          <div className="flex min-w-0 items-start gap-2.5 sm:items-center">
             <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[var(--side-b-soft)] text-[var(--side-b)]">
               <BarChart3 className="h-4 w-4" />
             </span>
@@ -129,7 +129,7 @@ export function ReportHeaderActions({
                   </span>
                 )}
               </div>
-              <p className="text-[11px] text-[var(--text-muted)]">
+              <p className="text-[11px] text-[var(--text-muted)] [overflow-wrap:anywhere]">
                 {reportDetail ? (
                   <>
                     Doc:{" "}
@@ -174,7 +174,7 @@ export function ReportHeaderActions({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-xs">
-          <div className="inline-flex flex-wrap items-center gap-0.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-pane)] p-0.5">
+          <div className="inline-flex flex-wrap items-center gap-0.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-pane)] p-0.5 empty:hidden">
             {reportDetail && (
               <button
                 type="button"

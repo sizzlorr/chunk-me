@@ -1,7 +1,10 @@
 """Unit tests for near-miss trace enrichment, generation TTFT, judge spans, and dual retrieval."""
 
+import asyncio
 from datetime import UTC
 from uuid import uuid4
+
+import pytest
 
 from chunk_me.db.models import ArenaRun
 from chunk_me.schemas.arena import ArenaStreamRequest, RetrievalSnapshot, SidePipelineConfig
@@ -218,3 +221,41 @@ async def test_arena_langfuse_generation_ttft_judge_generation_and_dual_retrieva
     assert judge_gen.input_data["chunk_ids_b"] == [str(chunk_b.chunk_id)]
     assert judge_gen.usage_details == {"input": 420, "output": 90, "total": 510}
     assert judge_gen.cost_details is not None and judge_gen.cost_details["total"] > 0.0
+
+
+async def test_arena_retrieval_cancelled_error_ends_trace_and_disabled_spy_is_noop() -> None:
+    """CancelledError during retrieval ends the active trace once; disabled spy records none."""
+    doc_id = uuid4()
+    idx_a = uuid4()
+
+    class _CancellingRetrieval:
+        async def retrieve(self, *_args: object, **_kwargs: object) -> RetrieveResponse:
+            raise asyncio.CancelledError
+
+    obs = SpyObservability(enabled=True)
+    service = ArenaService(
+        session_factory=make_recording_session_factory([]),
+        retrieval_service=_CancellingRetrieval(),  # type: ignore[arg-type]
+        providers={"gemini": FakeStreamingProvider(default_script=["unused"])},
+        observability=obs,
+    )
+    req = ArenaStreamRequest(
+        document_id=doc_id,
+        mode="model_comparison",
+        query="Cancel during retrieval",
+        index_a_id=idx_a,
+        model_a="gemini-3.5-flash-lite",
+        model_b="gemini-3.5-flash",
+    )
+
+    stream = service.stream_run(req, session_id="sess-cancel")
+    with pytest.raises(asyncio.CancelledError):
+        _ = [frame async for frame in stream]
+
+    assert len(obs.traces) == 1
+    assert obs.traces[0].ended is True
+
+    disabled_spy = SpyObservability(enabled=False)
+    handle = disabled_spy.start_trace(name="noop_test", session_id="sess-noop")
+    assert handle.trace_id is None
+    assert disabled_spy.traces == []

@@ -362,8 +362,14 @@ export function RunConfigModal({
     },
     {
       label: "Custom instructions",
-      valueA: (effectiveA.custom_instructions ?? "").trim() || "None",
-      valueB: (effectiveB.custom_instructions ?? "").trim() || "None",
+      valueA:
+        effectiveA.use_custom_instructions ?? true
+          ? (effectiveA.custom_instructions ?? "").trim() || "None"
+          : "Disabled",
+      valueB:
+        effectiveB.use_custom_instructions ?? true
+          ? (effectiveB.custom_instructions ?? "").trim() || "None"
+          : "Disabled",
     },
     {
       label: "Judge model",

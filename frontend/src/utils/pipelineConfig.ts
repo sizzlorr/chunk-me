@@ -459,6 +459,12 @@ export function describeActiveCustomizations(
   const useB = b.use_custom_instructions ?? true;
   if (!useA && !useB) {
     pills.push("Doc Rules OFF");
+  } else if (useA && useB) {
+    const instA = (a.custom_instructions ?? "").trim();
+    const instB = (b.custom_instructions ?? "").trim();
+    if (instA.length > 0 && instA === instB) {
+      pills.push("Custom Prompt");
+    }
   }
   if (a.temperature === b.temperature && a.temperature !== DEFAULT_SIDE_PIPELINE_CONFIG.temperature) {
     pills.push(`Temp ${a.temperature}`);

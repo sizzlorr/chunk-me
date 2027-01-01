@@ -1,5 +1,6 @@
 import { Loader2, X } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
+import { createPortal } from "react-dom";
 import { apiClient } from "../../api/client";
 import type { ArenaMode, BenchmarkReportDetail, SessionRole } from "../../api/types";
 import type { BatchQueueItem } from "./BatchRunnerPanel";
@@ -113,7 +114,7 @@ export function SaveBenchmarkReportModal({
     }
   }
 
-  return (
+  return createPortal(
     <div
       role="dialog"
       aria-modal="true"
@@ -269,6 +270,7 @@ export function SaveBenchmarkReportModal({
           </form>
         )}
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

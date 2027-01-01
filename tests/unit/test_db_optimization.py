@@ -19,8 +19,9 @@ from chunk_me.schemas.retrieval import RetrievalTelemetry, RetrieveResponse
 from chunk_me.services.arena.tracing import retrieval_trace_output, snapshot_payload
 from chunk_me.services.embeddings import EmbeddingTaskType
 from chunk_me.services.indexing import IndexingService
-from chunk_me.services.llm.base import LLMResult
+from chunk_me.services.llm.base import LLMResult, VisionResult
 from chunk_me.services.retrieval.service import HybridRetrievalService
+from chunk_me.services.vision_captioner import VisionCaptioner
 from tests.unit.arena_fixtures import sample_chunk
 
 
@@ -386,19 +387,31 @@ async def test_build_figure_drafts_skips_image_bytes_and_vision_for_cached_figur
         vision_model=None,
     )
 
-    class _FakeCaptionResult:
-        def __init__(self, description: str) -> None:
-            self.vision_description = description
-            self.vision_described = True
-
-    class _SpyCaptioner:
+    class _FakeVisionProvider:
         def __init__(self) -> None:
-            self.called_ids: list[str] = []
+            self.called_prompts: list[str] = []
 
-        async def caption_figure(self, **kwargs: Any) -> _FakeCaptionResult:
-            self.called_ids.append(str(kwargs["figure_id"]))
-            assert kwargs["image_bytes"] == b"uncached-png-bytes"
-            return _FakeCaptionResult("Freshly captioned vector diagram.")
+        async def generate_from_image(
+            self,
+            *,
+            image_bytes: bytes,
+            media_type: str,
+            prompt: str,
+            system_prompt: str,
+            model: str | None = None,
+            temperature: float = 0.0,
+            max_tokens: int = 512,
+            timeout_seconds: float | None = None,
+        ) -> VisionResult:
+            _ = (media_type, system_prompt, temperature, max_tokens, timeout_seconds)
+            assert image_bytes == b"uncached-png-bytes"
+            self.called_prompts.append(prompt)
+            return VisionResult(
+                text="Freshly captioned vector diagram.",
+                model=model or "gemini-3.5-flash-lite",
+                input_tokens=100,
+                output_tokens=20,
+            )
 
     class _FakeByteRow:
         def __init__(self, row_id: UUID, image_bytes: bytes) -> None:
@@ -449,11 +462,14 @@ async def test_build_figure_drafts_skips_image_bytes_and_vision_for_cached_figur
             _ = query
             return []
 
-    captioner = _SpyCaptioner()
+    vision_provider = _FakeVisionProvider()
     indexer = IndexingService(
         cast(async_sessionmaker[AsyncSession], _noop_sf),
         _DummyEmbed(),
-        vision_captioner=cast(Any, captioner),
+        vision_captioner=VisionCaptioner(
+            providers={"gemini": vision_provider},
+            redis_client=None,
+        ),
     )
 
     # All cached -> zero execute() calls for image_bytes and zero Vision API calls.
@@ -466,7 +482,7 @@ async def test_build_figure_drafts_skips_image_bytes_and_vision_for_cached_figur
         contextual_prefix=False,
     )
     assert sess_cached.execute_calls == 0
-    assert captioner.called_ids == []
+    assert vision_provider.called_prompts == []
     assert "Already described bar chart." in cached_drafts[0].content
 
     # Mixed cached + uncached -> fetches image_bytes once and captions only fig-2.
@@ -479,6 +495,7 @@ async def test_build_figure_drafts_skips_image_bytes_and_vision_for_cached_figur
         contextual_prefix=False,
     )
     assert sess_mixed.execute_calls == 1
-    assert captioner.called_ids == ["fig-2"]
+    assert len(vision_provider.called_prompts) == 1
+    assert "fig-2" in vision_provider.called_prompts[0]
     assert "Already described bar chart." in mixed_drafts[0].content
     assert "Freshly captioned vector diagram." in mixed_drafts[1].content

@@ -270,7 +270,7 @@ export function ArenaControls({
             </span>
           ) : (
             <span className="hidden shrink-0 font-sans text-[11px] font-normal text-[var(--text-muted)] md:inline">
-              · Defaults
+              · {isDefaults ? "Defaults" : "Customized"}
             </span>
           )}
           <ChevronDown

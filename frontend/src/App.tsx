@@ -34,6 +34,14 @@ function RouteLoadingFallback() {
   );
 }
 
+function safeDecodePathSegment(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
 export default function App() {
   const [auth, setAuth] = useState<StoredAuth | null>(() => loadStoredAuth());
   const [pathname, setPathname] = useState<string>(() =>
@@ -99,7 +107,7 @@ export default function App() {
   const cleanPath = pathname.replace(/\/+$/, "") || "/";
   const isResultsIndex = cleanPath === "/results";
   const reportIdOrSlug = cleanPath.startsWith("/results/")
-    ? decodeURIComponent(cleanPath.slice("/results/".length))
+    ? safeDecodePathSegment(cleanPath.slice("/results/".length))
     : null;
   const isResultsRoute = isResultsIndex || reportIdOrSlug !== null;
   const showWorkbench = Boolean(auth) && !isResultsRoute;

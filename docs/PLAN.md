@@ -131,7 +131,7 @@ Introduced cleanly via Alembic across 9 migrations (`0001` initial schema, `0002
 | **Milestone 23** | Done | NotebookLM / Gemini-Inspired Compact UI Redesign (Charcoal Dark Single Theme, Floating Panes & Open Arena Canvas, Popup-Button Sidepanels, Architectural Isometric Logo & Full-App Visual Calm) | [milestone-23-notebooklm-ui-redesign.md](plan/milestone-23-notebooklm-ui-redesign.md) |
 | **Milestone 24** | Done | PostgreSQL Query, Index & Storage Optimization (HNSW `iterative_scan`, Single-Pass Benchmarks SQL, TOAST Deferral, Alembic `0009` Index Hygiene & Checkpoint Cleanup) | [milestone-24-db-performance-optimization.md](plan/milestone-24-db-performance-optimization.md) |
 | **Milestone 25** | Done | Test Suite Optimization (Shared Integration Engine, In-Process Hooks, Dedup/Parametrize, Real Results Repo Coverage) & Dead `sse_demo` Removal | [milestone-25-test-suite-optimization.md](plan/milestone-25-test-suite-optimization.md) |
-| **Milestone 26** | Planned | PDF Figure Extraction RAG Quality Fix & Reliability / UX / CI Hardening (Vector Code-Box Filter, Reused-Artwork Captions, `figure_captions.py` Split, SSE EOF & Frontend/CI Bugfixes) | [milestone-26-figure-quality-and-hardening.md](plan/milestone-26-figure-quality-and-hardening.md) |
+| **Milestone 26** | Done | PDF Figure Extraction RAG Quality Fix & Reliability / UX / CI Hardening (Vector Code-Box Filter, Reused-Artwork Captions, `figure_captions.py` Split, SSE EOF & Frontend/CI Bugfixes) | [milestone-26-figure-quality-and-hardening.md](plan/milestone-26-figure-quality-and-hardening.md) |
 
 ---
 

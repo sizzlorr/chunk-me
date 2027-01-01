@@ -355,3 +355,102 @@ async def test_consume_sse_lines_builds_run_from_split_frames() -> None:
     assert run.response_a == "Chunk size is 512 [1]."
     assert run.response_b == "Default chunk size is 512 tokens [1]."
     assert run.langfuse_trace_id == "trace-123"
+
+
+async def test_sse_accumulator_rejects_missing_done_and_client_retries_clean_eof() -> None:
+    """Clean proxy EOF before event: done raises BenchClientError and triggers client retry."""
+    doc_id = uuid4()
+    idx_id = uuid4()
+    req = ArenaStreamRequest(
+        document_id=doc_id,
+        mode="ablation",
+        query="Test premature EOF",
+        index_a_id=idx_id,
+        model_a="gemini-3.5-flash-lite",
+    )
+    truncated_sse = (
+        f"event: run_started\n"
+        f"data: {json.dumps({'run_id': str(uuid4()), 'mode': 'ablation'})}\n\n"
+        f"event: delta\n"
+        f"data: {json.dumps({'side': 'a', 'text': 'TRUNCATED'})}\n\n"
+    )
+
+    async def _truncated_lines() -> Any:
+        for line in truncated_sse.splitlines():
+            yield line
+
+    acc = SseRunAccumulator(req)
+    await consume_sse_lines(_truncated_lines(), acc)
+    assert acc.done_received is False
+    with pytest.raises(BenchClientError, match="before receiving 'done'"):
+        acc.to_arena_run_read()
+
+    # Bare event: done (no data line) and empty data line both mark done_received=True
+    for done_wire in ("event: done\n\n", "event: done\ndata: \n\n"):
+
+        async def _done_lines(raw: str = done_wire) -> Any:
+            for line in raw.splitlines():
+                yield line
+
+        acc_done = SseRunAccumulator(req)
+        await consume_sse_lines(_done_lines(), acc_done)
+        assert acc_done.done_received is True
+
+    attempts = 0
+    always_truncate = False
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        if request.url.path == "/api/v1/auth/login":
+            return httpx.Response(
+                200,
+                json={
+                    "access_token": "tok",
+                    "token_type": "bearer",
+                    "expires_in": 3600,
+                    "session_id": "s1",
+                    "role": "admin",
+                },
+            )
+        if request.url.path == "/api/v1/arena/stream":
+            attempts += 1
+            if always_truncate or attempts == 1:
+                return httpx.Response(
+                    200,
+                    headers={"Content-Type": "text/event-stream"},
+                    content=truncated_sse.encode("utf-8"),
+                )
+            return httpx.Response(
+                200,
+                headers={"Content-Type": "text/event-stream"},
+                content=make_sse_body(
+                    run_id=uuid4(),
+                    doc_id=doc_id,
+                    index_id=idx_id,
+                    query=req.query,
+                ),
+            )
+        if request.url.path == "/api/v1/arena/runs":
+            return httpx.Response(200, json=[])
+        return httpx.Response(404)
+
+    async def noop_sleep(_sec: float) -> None:
+        return None
+
+    async with RagBenchClient(
+        base_url="http://test.local",
+        passcode="p",
+        transport=httpx.MockTransport(handler),
+        max_retries=1,
+        sleep_fn=noop_sleep,
+    ) as client:
+        run = await client.stream_arena_run(req)
+        assert attempts == 2
+        assert "TRUNCATED" not in run.response_a
+        assert run.response_a == "Chunk size is 512 [1]."
+
+        attempts = 0
+        always_truncate = True
+        with pytest.raises(BenchClientError, match="before receiving 'done'"):
+            await client.stream_arena_run(req)
+        assert attempts == 2

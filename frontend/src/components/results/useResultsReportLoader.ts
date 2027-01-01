@@ -45,16 +45,26 @@ export function useResultsReportLoader({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const dragDepthRef = useRef(0);
   const requestSeqRef = useRef(0);
+  const isMountedRef = useRef(true);
   const onResetViewRef = useRef(onResetView);
   const onCloseEditorRef = useRef(onCloseEditor);
   onResetViewRef.current = onResetView;
   onCloseEditorRef.current = onCloseEditor;
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const loadDirectoryView = useCallback(async () => {
     const reqSeq = ++requestSeqRef.current;
     setLoading(true);
     setError(null);
     setReportDetail(null);
+    setDeletingReport(false);
+    setPublishingExisting(false);
     onCloseEditorRef.current();
     document.title = "RAG Chunking Strategy Benchmark Results — ChunkMe";
     const [showcaseResult, savedResult] = await Promise.allSettled([
@@ -105,6 +115,8 @@ export function useResultsReportLoader({
     setError(null);
     setDataset(null);
     setReportDetail(null);
+    setDeletingReport(false);
+    setPublishingExisting(false);
     onCloseEditorRef.current();
     try {
       const detail = await apiClient.getResult(idOrSlug);
@@ -227,16 +239,25 @@ export function useResultsReportLoader({
     if (!reportDetail) {
       return;
     }
+    const reqSeq = requestSeqRef.current;
     setDeletingReport(true);
     try {
       await apiClient.deleteResult(reportDetail.slug ?? reportDetail.id);
+      if (!isMountedRef.current || reqSeq !== requestSeqRef.current) {
+        return;
+      }
       onCloseDeleteModal();
       onNavigate("/results");
     } catch (err) {
+      if (!isMountedRef.current || reqSeq !== requestSeqRef.current) {
+        return;
+      }
       setError(err instanceof Error ? err.message : "Failed to delete benchmark report.");
       onCloseDeleteModal();
     } finally {
-      setDeletingReport(false);
+      if (isMountedRef.current && reqSeq === requestSeqRef.current) {
+        setDeletingReport(false);
+      }
     }
   }
 
@@ -251,18 +272,20 @@ export function useResultsReportLoader({
       const updated = await apiClient.updateResult(reportDetail.slug ?? reportDetail.id, {
         is_public: true,
       });
-      if (reqSeq !== requestSeqRef.current) {
+      if (!isMountedRef.current || reqSeq !== requestSeqRef.current) {
         return;
       }
       setReportDetail(updated);
       document.title = `${updated.title} — ChunkMe`;
     } catch (err) {
-      if (reqSeq !== requestSeqRef.current) {
+      if (!isMountedRef.current || reqSeq !== requestSeqRef.current) {
         return;
       }
       setError(err instanceof Error ? err.message : "Failed to publish benchmark report.");
     } finally {
-      setPublishingExisting(false);
+      if (isMountedRef.current && reqSeq === requestSeqRef.current) {
+        setPublishingExisting(false);
+      }
     }
   }
 

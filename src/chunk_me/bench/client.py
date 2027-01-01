@@ -551,6 +551,14 @@ class RagBenchClient:
                             continue
 
                     await consume_sse_lines(response.aiter_lines(), accumulator)
+                    if not accumulator.done_received:
+                        if attempt >= self._max_retries:
+                            raise BenchClientError(
+                                "Arena SSE stream ended before receiving 'done' event."
+                            )
+                        await self._sleep_fn(self._backoff_seconds(attempt))
+                        attempt += 1
+                        continue
                     break
             except httpx.TransportError as exc:
                 await self._handle_transport_error(
