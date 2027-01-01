@@ -410,7 +410,7 @@ uv run pytest -v
 
 ### 6. Future Improvements
 - **[Done — M16 / Issue #1] Multi-Child Score Aggregation:** Experiment with Sum/Max/RRF bonus when multiple child chunks of the same parent match a query.
-- **Database Migration in CI:** Add an automated Alembic upgrade/downgrade round-trip check against `0002_ablation_configs` in integration tests.
+- **[Done — M26] Database Migration in CI:** Add an automated Alembic upgrade/downgrade round-trip check against `0002_ablation_configs` in integration tests.
 
 
 ---
@@ -871,7 +871,7 @@ cd frontend && npm run build
 - **Sequential Batch Query Execution:** `run_experiment` executes queries sequentially (with optional `--delay`) rather than fanning out concurrent Arena streams, trading wall-clock speed for predictable rate-limit pacing and exact `--max-usd` stopping.
 
 ### 6. Future Improvements
-- **Require `done` Frame in `_SseRunAccumulator`:** Reject premature clean SSE EOF before `event: done` so truncated proxy responses trigger a retry rather than being checkpointed.
+- **[Done — M26] Require `done` Frame in `_SseRunAccumulator`:** Reject premature clean SSE EOF before `event: done` so truncated proxy responses trigger a retry rather than being checkpointed.
 - **Multi-Experiment Comparison Reports:** Extend `rag_bench.py` / `/results` to diff two `analysis_summary.json` snapshots across shared `question_id` sets.
 
 ---
@@ -956,7 +956,7 @@ cd frontend && npm run build
 - **Logged Non-Blocking Nits (`LOW`):** Guarding `handleConfirmDeleteReport` and `handleQuickPublishReport`'s `finally` in `useResultsReportLoader.ts`, `items-start sm:items-center` icon alignment and right-cluster `whitespace-nowrap` in `ReportHeaderActions.tsx`, importing `RetrievalDefaults` from the `chunk_me.services.retrieval` barrel in `arena/tracing.py`, making `_aggregate_parent_score` public in `hydration.py`, calling `trace.end()` on `asyncio.CancelledError` during retrieval in `arena/service.py`, and pre-existing mobile textarea/prop-count nits (`CenterArenaPane.tsx:419`, `BatchQueueEditor.tsx:45`, `ArenaHistoryListProps`, `ModeSetupSectionProps`).
 
 ### 6. Future Improvements
-- **Fix Mobile Filename Wrapping in `ReportHeaderActions.tsx`:** Add `break-words [overflow-wrap:anywhere]` to the header metadata `<p>` and `items-start sm:items-center` on the title/icon row so long underscore filenames never overflow at `390x844`.
+- **[Done — M26] Fix Mobile Filename Wrapping in `ReportHeaderActions.tsx`:** Add `break-words [overflow-wrap:anywhere]` to the header metadata `<p>` and `items-start sm:items-center` on the title/icon row so long underscore filenames never overflow at `390x844`.
 - **Decompose Deferred >600L Modules When Touched:** Split `src/chunk_me/services/table_compressor.py` (759L), `frontend/src/api/types.ts` (645L), and `frontend/src/components/results/ReportConclusionsCard.tsx` (618L) in a focused follow-up PR if they continue growing.
 - **Narrow `ArenaHistoryList` / `ModeSetupSection` Props:** Replace raw state setters and scroll refs on `ArenaHistoryListProps` with narrow intent callbacks when next extending Arena history.
 
@@ -1006,9 +1006,9 @@ cd frontend && npm run build
 - **Seed a Diagram-Rich Demo PDF:** Add a real compact technical schematic PDF demo asset using `persist_document_figures()` so users can test `Figures ON vs OFF` immediately without uploading a file.
 - **Cross-Document Demo Caption Reuse:** Reuse existing non-null `vision_description` rows from `is_demo=True` or same-session documents by `image_sha256` when Redis is cold or disabled.
 - **Per-Model Total Vision Timeout Budget:** Pass a lower `max_retries=1` (or outer per-model deadline) when fallback Vision providers are configured to keep worst-case indexing latency tightly bounded.
-- **Filter Uncaptioned Source-Code & Callout Vector Boxes (`figure_extractor.py`):** `page.cluster_drawings()` captures large shaded monospace code-block backgrounds (~83% page height, just below `_FULL_PAGE_RATIO = 0.90`) as `vector` figures when slots remain in `max_figures=12`. In `experiments/2026-12-24-include-figures-v2-captions` (`b1/q10`, Run `b01dc44d-8a72-4ccc-8c8d-419011db6922`), uncaptioned `FIG-43-1` (PDF p. 43 / footer p. 42, `sh1106.py` listing — described by Vision as *"purely textual, with no graphical elements"*) ranked `#2` under FlashRank (`raw_rank=15 → final_rank=2`) and displaced the `Table 3` SPI0 continuation chunk (`MOSI`/`MISO`) to near-miss `final_rank=7`. Reject uncaptioned `vector` candidates that are simple background fills or exceed a high extracted-text density threshold inside their bounding box.
-- **Preserve Distinct Page/Caption Links for Reused Duplicate Artwork:** SHA-256 deduplication currently collapses identical images reused across two distinct sections (e.g., `Fig. 3` p. 20 PWM LED vs `Fig. 4` p. 31 Wireless LED; `Fig. 9` p. 38 SSD1306 vs `Fig. 10` p. 40 SH1106) into a single `DocumentFigure` row, dropping the second page's caption and `page_number`. Reuse cached `vision_description` by `image_sha256` at `$0` extra Vision cost while preserving separate figure chunks when captions/pages differ meaningfully.
-- **Decompose `figure_extractor.py` Below 600 Lines:** After adding side-margin and multi-line caption stitching (Case #8), extract caption geometry/stitching helpers (`_find_nearby_caption`, `_stitch_caption_lines`, `_matches_caption_column`, `_join_caption_parts`) into a sibling module (e.g., `figure_captions.py`) when next modifying figure extraction.
+- **[Done — M26] Filter Uncaptioned Source-Code & Callout Vector Boxes (`figure_extractor.py`):** `page.cluster_drawings()` captures large shaded monospace code-block backgrounds (~83% page height, just below `_FULL_PAGE_RATIO = 0.90`) as `vector` figures when slots remain in `max_figures=12`. In `experiments/2026-12-24-include-figures-v2-captions` (`b1/q10`, Run `b01dc44d-8a72-4ccc-8c8d-419011db6922`), uncaptioned `FIG-43-1` (PDF p. 43 / footer p. 42, `sh1106.py` listing — described by Vision as *"purely textual, with no graphical elements"*) ranked `#2` under FlashRank (`raw_rank=15 → final_rank=2`) and displaced the `Table 3` SPI0 continuation chunk (`MOSI`/`MISO`) to near-miss `final_rank=7`. Reject uncaptioned `vector` candidates that are simple background fills or exceed a high extracted-text density threshold inside their bounding box.
+- **[Done — M26] Preserve Distinct Page/Caption Links for Reused Duplicate Artwork:** SHA-256 deduplication currently collapses identical images reused across two distinct sections (e.g., `Fig. 3` p. 20 PWM LED vs `Fig. 4` p. 31 Wireless LED; `Fig. 9` p. 38 SSD1306 vs `Fig. 10` p. 40 SH1106) into a single `DocumentFigure` row, dropping the second page's caption and `page_number`. Reuse cached `vision_description` by `image_sha256` at `$0` extra Vision cost while preserving separate figure chunks when captions/pages differ meaningfully.
+- **[Done — M26] Decompose `figure_extractor.py` Below 600 Lines:** After adding side-margin and multi-line caption stitching (Case #8), extract caption geometry/stitching helpers (`_find_nearby_caption`, `_stitch_caption_lines`, `_matches_caption_column`, `_join_caption_parts`) into a sibling module (e.g., `figure_captions.py`) when next modifying figure extraction.
 
 ---
 
@@ -1220,9 +1220,9 @@ cd frontend && npm run build
 - **Ship E2E Verification Note:** Local `SERVE_STATIC=true` FastAPI + HTTP/API pre-flight (`/api/v1/health`, `/results`, `/data/results.json`, `/`, `POST /api/v1/auth/login` -> `200`, `GET /api/v1/documents` -> `200`) and Playwright MCP Chromium checks on `/results` (`1440×900`, `1024×768`, `390×844`) and `/` login gate (`1440×900`, `390×844`) passed with zero console/page/5xx errors, `rgb(19, 19, 20)` canvas, `color-scheme: dark`, zero theme-toggle buttons, and zero horizontal overflow. Playwright MCP's sandboxed VM omits `require`/`import()`, so interactive authenticated Workbench verification relied on Round 3 `ui-ux-reviewer`'s live Playwright pass on the identical app code (`a5b3164`).
 
 ### 6. Future Improvements
-- **Portal-Mount `SaveBenchmarkReportModal`:** Mirror `ExportEvalModal`'s `createPortal(..., document.body)` pattern for consistent stacking on `< lg` viewports.
+- **[Done — M26] Portal-Mount `SaveBenchmarkReportModal`:** Mirror `ExportEvalModal`'s `createPortal(..., document.body)` pattern for consistent stacking on `< lg` viewports.
 - **[Partially Done — 500880b updated favicon/apple-touch-icon; og-image.png pending] Regenerate Raster Brand Assets:** Update `favicon-*.png`, `apple-touch-icon.png`, and `og-image.png` to match the new architectural isometric `frontend/public/favicon.svg`.
-- **Shared Custom-Instructions Pill Clarity:** Distinguish active shared custom instructions from `Clean Baseline` inside `ArenaControls` when no other retrieval/generation knobs differ from defaults.
+- **[Done — M26] Shared Custom-Instructions Pill Clarity:** Distinguish active shared custom instructions from `Clean Baseline` inside `ArenaControls` when no other retrieval/generation knobs differ from defaults.
 - **Automate M23 Checks Under Milestone 21:** Fold Charcoal Dark single-theme, modal `Escape` layering, `Clean Baseline` pill state, and responsive overflow checks into the planned Vitest + Playwright CI suite.
 
 
@@ -1323,6 +1323,56 @@ cd frontend && npm run build
 - **Zero Production RAG Changes:** All changes outside dead `sse_demo` removal are confined to tests and docs; baseline-first defaults, `config_hash` logic, and DB schema are untouched.
 
 ### 6. Future Improvements
-- **Align `SpyObservability.start_trace()` When `enabled=False`:** Return a no-op `TraceHandle(None, None)` instead of an active `SpyTrace` so disabled-mode tests mirror `ObservabilityClient(None)` strictly (`architecture-critic` Round 3 `LOW` nit).
+- **[Done — M26] Align `SpyObservability.start_trace()` When `enabled=False`:** Return a no-op `TraceHandle(None, None)` instead of an active `SpyTrace` so disabled-mode tests mirror `ObservabilityClient(None)` strictly (`architecture-critic` Round 3 `LOW` nit).
 - **Deferred Low-ROI Test Polish:** Consolidate mock JSON builders in `bench_fixtures.py` / `test_bench_{client,sse,runner}.py`, share a `presets_db` fixture in `test_presets_api.py`, trim minor duplication across `test_analyzer.py`, `test_hydration.py`, and `test_query_generator.py`, and switch `test_vision_captioner.py`'s local `_FakeRedis` to `tests/conftest.py::FakeRedis`.
+
+---
+
+## Milestone 26: PDF Figure Extraction RAG Quality Fix & Reliability / UX / CI Hardening
+
+### 1. Architectural Decisions & Trade-offs
+- **Track A — Figure Extraction RAG Quality Fix & Modularity (`M15` Follow-Up):**
+  - **Caption Helper Extraction (`figure_captions.py`):** Extracted caption regexes, placement tolerances, and multi-line stitching helpers behind a narrow `CaptionRect(Protocol)` so `figure_extractor.py` stays `< 600L` (`598L`) with zero circular imports.
+  - **Uncaptioned Dense Text/Code Vector Filter:** Rejects uncaptioned `vector` drawing clusters exceeding extracted-text density thresholds (`weighted_chars >= 280`, `text_area_ratio >= 0.25 and weighted_chars >= 120`, or `line_count >= 6 and weighted_chars >= 100 and _is_simple_background_box`), fixing the regression where `FIG-43-1` (`sh1106.py` listing) displaced `Table 3` SPI0 data into **Near-Miss Chunks**. Captioned diagrams and sparse/zero-text vector boxes are always preserved.
+  - **Caption-Aware Artwork Deduplication:** Preserves distinct `DocumentFigure` rows when identical `image_sha256` artwork is reused across distinct captions (both cross-page within `<= 2` pages and same-page via `(digest, normalized_caption)` keying), while continuing to suppress repeating margin logos (`> 2` pages) and uncaptioned duplicates.
+  - **In-Document Vision Caption Reuse (`VisionCaptioner.caption_document_figures()`):** Seeds known descriptions from any DB-persisted figure sharing `image_sha256`, calls `caption_figure()` at most once per unique uncached hash, and fans out results via `_persist_safely` even with `redis_client=None`. Removed redundant `_FigureSnapshot` in `IndexingService._build_figure_drafts()` (`575L`) and propagated whitespace-normalized DB descriptions across siblings even when `vision_captioner=None`.
+- **Track B — Reliability, Frontend UX & CI Hardening (Zero Schema Migrations):**
+  - **SSE Clean-EOF Truncation Guard (`M19`):** Added `done_received` tracking in `SseRunAccumulator` (flushing bare `event: done\n\n` and empty `data:` frames in `consume_sse_lines()`) and retry-on-premature-EOF in `RagBenchClient.stream_arena_run()`.
+  - **Idempotent Trace Cleanup (`M20`):** Extracted `make_end_trace_once()` in `src/chunk_me/services/arena/streaming.py` and attached `add_done_callback` in both `stream_run()` and `stream_retry_side()` (`service.py` `597L`), closing traces on pre-coordinator retrieval `asyncio.CancelledError` and unstarted-task cancellation without double-ending.
+  - **Frontend Route, Async Race, Layout & Pill Fixes (`M18`, `M20`, `M23`, `M9`):** Added `safeDecodePathSegment` in `App.tsx`, `isMountedRef` + `reqSeq` guards in `useResultsReportLoader.ts` (resetting mutation flags on navigation), `[overflow-wrap:anywhere]` without overriding `break-words` in `ReportHeaderActions.tsx` + `ResultsReportPage.tsx` error alert wrapping + `empty:hidden` on the action pill wrapper, `createPortal(..., document.body)` in `SaveBenchmarkReportModal.tsx`, `"Custom Prompt"` / `"Customized"` pill clarity across `pipelineConfig.ts` / `ArenaControls.tsx`, and `use_custom_instructions ?? true` gating in `RunConfigModal.tsx`.
+  - **Test Double & CI Guardrails (`M25`, `M8A`):** Aligned `SpyObservability(enabled=False).start_trace()` to return `TraceHandle(None, None)`, replaced `_SpyCaptioner` in `test_db_optimization.py` with real `VisionCaptioner` + `_FakeVisionProvider`, and added Alembic `upgrade head` -> `downgrade base` -> `upgrade head` round-trip plus `npm run lint:boundaries` to `.github/workflows/ci.yml`.
+
+### 2. File Structure & Data Flow Walkthrough
+- **Specs & Plans:** [milestone-26-figure-quality-and-hardening.md](plan/milestone-26-figure-quality-and-hardening.md), [spec.md](features/m26-figure-quality-and-hardening/spec.md), [plan.md](features/m26-figure-quality-and-hardening/plan.md), [PLAN.md](PLAN.md).
+- **Track A Backend:** [figure_captions.py](../src/chunk_me/services/figure_captions.py) *(new, 177L)*, [figure_extractor.py](../src/chunk_me/services/figure_extractor.py) *(598L)*, [vision_captioner.py](../src/chunk_me/services/vision_captioner.py) *(505L)*, [indexing.py](../src/chunk_me/services/indexing.py) *(575L)*.
+- **Track B Backend & CI:** [sse.py](../src/chunk_me/bench/sse.py) *(156L)*, [client.py](../src/chunk_me/bench/client.py) *(624L)*, [streaming.py](../src/chunk_me/services/arena/streaming.py) *(435L)*, [service.py](../src/chunk_me/services/arena/service.py) *(597L)*, [ci.yml](../.github/workflows/ci.yml).
+- **Frontend:** [App.tsx](../frontend/src/App.tsx), [useResultsReportLoader.ts](../frontend/src/components/results/useResultsReportLoader.ts), [ReportHeaderActions.tsx](../frontend/src/components/results/ReportHeaderActions.tsx), [ResultsReportPage.tsx](../frontend/src/components/results/ResultsReportPage.tsx), [SaveBenchmarkReportModal.tsx](../frontend/src/components/center-pane/SaveBenchmarkReportModal.tsx), [ArenaControls.tsx](../frontend/src/components/center-pane/ArenaControls.tsx), [RunConfigModal.tsx](../frontend/src/components/center-pane/RunConfigModal.tsx), [pipelineConfig.ts](../frontend/src/utils/pipelineConfig.ts).
+- **Tests:** [conftest.py](../tests/conftest.py), [test_figure_extractor.py](../tests/unit/test_figure_extractor.py), [test_vision_captioner.py](../tests/unit/test_vision_captioner.py), [test_figures_db.py](../tests/integration/test_figures_db.py), [test_bench_sse.py](../tests/unit/test_bench_sse.py), [test_arena_tracing_spans.py](../tests/unit/test_arena_tracing_spans.py), [test_db_optimization.py](../tests/unit/test_db_optimization.py).
+
+### 3. Applied Python / Frontend / AI Engineering Patterns
+- **Structural Protocol Boundary (`CaptionRect`):** Decouples caption matching geometry from PyMuPDF/candidate dataclasses without circular imports or `Any` casts.
+- **Idempotent Task-Completion Guard (`make_end_trace_once` + `add_done_callback`):** Closes observability handles exactly once even if an `asyncio.Task` is cancelled before entering its `try/finally` block.
+- **Leader/Sibling SHA-256 Deduplication:** Executes Vision LLM captioning once per unique image digest per document and fans out results safely with zero Redis dependency.
+- **Tailwind v4 Wrapping & Empty-Container Hygiene:** `[overflow-wrap:anywhere]` without conflicting `break-words` ensures intrinsic `min-content` shrinking inside flex layouts; `empty:hidden` prevents empty bordered pill artifacts.
+
+### 4. Exact CLI Commands to Verify
+```bash
+uv run pytest tests/unit/test_figure_extractor.py tests/unit/test_vision_captioner.py tests/unit/test_bench_sse.py tests/unit/test_bench_client.py tests/unit/test_arena_tracing_spans.py tests/unit/test_db_optimization.py tests/integration/test_figures_db.py -v
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy .
+PUBLIC_BASE_URL="" uv run pytest -q --tb=short
+cd frontend && npm run lint:boundaries && npm run build
+```
+
+### 5. Agent's Critical Reflection & Trade-offs
+- **3-Round Adversarial `/review` Payoff:** Round 1 (`48fa82d`) caught bare `event: done\n\n` skipping `apply_event()` in `consume_sse_lines()`, whitespace-only `existing_description` bypassing sibling reuse in `indexing.py`, `_SpyCaptioner` mock drift in `test_db_optimization.py`, `finally` spinner races in `useResultsReportLoader.ts`, Tailwind v4 `break-words` overriding `[overflow-wrap:anywhere]`, and a real `716px` horizontal overflow on `ResultsReportPage.tsx`'s `390x844` error banner. Round 2 (`549f7b5`) caught the unstarted `coordinator_task` cancellation race in `arena/service.py` (fixed via `make_end_trace_once()` + `add_done_callback`) and `seen_hashes_on_page` dropping same-page reused artwork with distinct captions. Round 3 returned **`CLEAN PASS`** across all 3 axes (`ui-ux-reviewer` passed live Playwright in R2 with `0` findings; `0` blocking findings overall).
+- **Zero Migrations / Baseline-First Preserved:** `include_figures` stays opt-in (`false` by default); canonical `config_hash` and DB schema are untouched.
+- **Pre-Existing Local `.env` Test Caveat:** `tests/unit/test_static_serving.py` picks up `PUBLIC_BASE_URL` when set in a developer's local `.env`; running with `PUBLIC_BASE_URL=""` yields `518 passed, 1 skipped`.
+
+### 6. Future Improvements
+- **Remove Redundant `seen_page_keys` Pre-Filter (`figure_extractor.py`):** Let `groups_by_hash` perform same-page `(digest, normalized_caption)` deduplication directly so identical same-page entries pick the largest `area` instead of first-seen (`architecture-critic` & `spec-code-reviewer` Round 3 `LOW` nits).
+- **Deduplicate Sibling Reuse Helper (`vision_captioner.py`):** Extract `_persist_and_build_reused_result()`, align returned `vision_model` with persisted `resolved_model` when `existing_model` is `None`, and propagate Redis `cache_source` to siblings.
+- **Expand Edge-Case Test Coverage:** Add FR-2 branch 2/3 & uncaptioned duplicate tie-break cases in `test_figure_extractor.py`, plus an `end_calls` counter assertion on `SpyTrace` across retrieval `CancelledError`/`Exception` and unstarted task cancellation.
+- **Supersede Concurrent Publish on Delete (`useResultsReportLoader.ts`):** Increment `requestSeqRef.current` when starting `handleConfirmDeleteReport` so an in-flight publish response cannot overwrite `document.title` before route cleanup runs.
 
