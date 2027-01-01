@@ -49,15 +49,15 @@ curl -N -H "Authorization: Bearer $TOKEN" "http://localhost:8000/api/v1/sse/demo
 ```
 
 ### 5. Agent's Critical Reflection & Trade-offs
-- **In-Memory Fakes in Milestone 1 Tests:** `../tests/conftest.py` uses `FakeRedis` (implementing the sliding-window ZSET semantics in Python) and `FakeAsyncEngine` so `uv run pytest` runs in ~70ms without Docker. The trade-off is that real Redis Lua execution and `asyncpg` SSL handshakes are only verified against live Postgres/Redis containers (planned for integration tests in Milestones 2–3).
+- **[Resolved — M2–M3 / CI] In-Memory Fakes in Milestone 1 Tests:** `../tests/conftest.py` uses `FakeRedis` (implementing the sliding-window ZSET semantics in Python) and `FakeAsyncEngine` so `uv run pytest` runs in ~70ms without Docker. The trade-off is that real Redis Lua execution and `asyncpg` SSL handshakes are only verified against live Postgres/Redis containers (planned for integration tests in Milestones 2–3).
 - **Stateless JWT Revocation Trade-off:** Because Bearer JWTs are stateless (`exp = 24h`) and there is no `users` or `revoked_tokens` table, leaking a session token cannot be individually revoked before expiry; rotating `JWT_SECRET_KEY` or `DEMO_PASSCODE` invalidates active/new sessions instead.
-- **Rate-Limit Bypass on Fake Headers:** `_client_ip_from_request` trusts the first hop of `X-Forwarded-For` so rate limiting distinguishes visitors behind HF Spaces / Render proxies, which assumes a trusted reverse proxy in production rather than direct unproxied internet exposure.
-- **Rate Limiter Failure Mode:** If Redis goes down, `SlidingWindowRateLimiter.check()` raises and fails closed (`500`) on rate-limited endpoints rather than silently allowing unbounded LLM traffic — intentional for protecting API credits on a `$0/mo` deployment, though less resilient for non-LLM routes if Redis blips.
+- **[Resolved — Hardening Batch 1 / IMP-06] Rate-Limit Bypass on Fake Headers:** `_client_ip_from_request` trusts the first hop of `X-Forwarded-For` so rate limiting distinguishes visitors behind HF Spaces / Render proxies, which assumes a trusted reverse proxy in production rather than direct unproxied internet exposure.
+- **[Resolved — Hardening Batch 1 / IMP-07] Rate Limiter Failure Mode:** If Redis goes down, `SlidingWindowRateLimiter.check()` raises and fails closed (`500`) on rate-limited endpoints rather than silently allowing unbounded LLM traffic — intentional for protecting API credits on a `$0/mo` deployment, though less resilient for non-LLM routes if Redis blips.
 
 ### 6. Future Improvements
-- **Real Redis / Postgres Integration Fixture:** Add an opt-in or Testcontainers/Docker-backed integration test verifying the exact Lua script against real Redis and `SELECT 1` against `pgvector/pgvector:pg16`.
-- **Trusted Proxy Middleware:** Restrict `X-Forwarded-For` parsing via configured trusted proxy CIDRs (e.g., Uvicorn `--proxy-headers` / Starlette middleware) instead of trusting raw client headers unconditionally.
-- **Degraded-Mode Rate Limiter Circuit Breaker:** Add a bounded in-memory fallback token bucket for non-expensive endpoints if Redis experiences transient Upstash network blips, while keeping strict Redis enforcement on Arena/Indexing endpoints.
+- **[Done — M2–M3 / CI] Real Redis / Postgres Integration Fixture:** Add an opt-in or Testcontainers/Docker-backed integration test verifying the exact Lua script against real Redis and `SELECT 1` against `pgvector/pgvector:pg16`.
+- **[Done — Hardening Batch 1 / IMP-06; Cloud Run IP observability in M21] Trusted Proxy Middleware:** Restrict `X-Forwarded-For` parsing via configured trusted proxy CIDRs (e.g., Uvicorn `--proxy-headers` / Starlette middleware) instead of trusting raw client headers unconditionally.
+- **[Done — Hardening Batch 1 / IMP-07] Degraded-Mode Rate Limiter Circuit Breaker:** Add a bounded in-memory fallback token bucket for non-expensive endpoints if Redis experiences transient Upstash network blips, while keeping strict Redis enforcement on Arena/Indexing endpoints.
 
 ---
 
@@ -101,12 +101,12 @@ uv run pytest -v
 ```
 
 ### 5. Agent's Critical Reflection & Trade-offs
-- **Module-Level `app = create_app()` in `src/chunk_me/main.py`:** Importing `chunk_me.main` eagerly initializes `Settings()`, which meant unit test modules importing `create_app` at collection time read `.env` on disk before fixtures ran. Decoupling `src/chunk_me/__init__.py` prevented `alembic` from triggering eager app creation, while moving `create_app()` behind a Uvicorn factory or lazy ASGI entrypoint remains a clean follow-up.
+- **[Resolved — Ops Polish Batch 3 / IMP-12] Module-Level `app = create_app()` in `src/chunk_me/main.py`:** Importing `chunk_me.main` eagerly initializes `Settings()`, which meant unit test modules importing `create_app` at collection time read `.env` on disk before fixtures ran. Decoupling `src/chunk_me/__init__.py` prevented `alembic` from triggering eager app creation, while moving `create_app()` behind a Uvicorn factory or lazy ASGI entrypoint remains a clean follow-up.
 - **Batch-Level Commits in `IndexingService`:** Committing `DocumentIndex.embedded_chunks` after each embedding batch enables live UI progress polling in Milestone 4, at the cost of extra DB round-trips per batch; if an error occurs mid-way, partially inserted chunks are cleaned up on the next retry via `get_or_create_index()`.
 - **Offline Fakes vs. Live Gemini API:** Unit and DB integration tests inject deterministic/fake embedding functions so `uv run pytest` stays offline, fast, and free of API spend; live Gemini embedding calls will be exercised end-to-end when demo seeding and live evals run in Milestones 4 and 6.
 
 ### 6. Future Improvements
-- **Lazy FastAPI App Factory (`--factory`):** Serve `chunk_me.main:create_app` with Uvicorn's `--factory` flag so module imports never read `.env` or instantiate settings prematurely.
+- **[Done — Ops Polish Batch 3 / IMP-12] Lazy FastAPI App Factory (`--factory`):** Serve `chunk_me.main:create_app` with Uvicorn's `--factory` flag so module imports never read `.env` or instantiate settings prematurely.
 - **Chunk Batch Copy / `pgvector` Bulk Tuning:** Switch high-volume chunk inserts to async `COPY` or larger tuned batches if multi-hundred-page PDFs are supported beyond the current ~10 MB limit.
 - **Distributed Worker Queue:** Move `start_background_indexing` from in-process `asyncio.create_task` to an external worker (e.g., ARQ / Redis Streams) if ChunkMe scales beyond a single container instance.
 
@@ -147,13 +147,13 @@ uv run pytest -v
 
 ### 5. Agent's Critical Reflection & Trade-offs
 - **`asyncpg` Vector Parameter Binding in Raw SQL CTEs:** Raw SQL `text()` requires `CAST(:query_vec AS vector)` paired with `bindparam("query_vec", type_=Vector(dims))` because `asyncpg` otherwise receives a plain string parameter without `pgvector`'s SQLAlchemy Core `bind_expression`. Keeping the CTE in raw SQL gives full control over `FULL OUTER JOIN` + `ROW_NUMBER()` RRF scoring at the cost of verifying SQL syntax via live Postgres integration tests rather than SQLite mocks.
-- **Lexical Query Strictness (`websearch_to_tsquery`):** `websearch_to_tsquery('english', :query_text)` treats multi-word queries as logical `AND` across stemmed tokens, which ensures high lexical precision when terms match but yields `0` sparse candidates on long natural-language questions containing rare extra words. Dense vector search still guarantees recall via `FULL OUTER JOIN`, while an `OR`-relaxed fallback query could boost sparse recall further if needed.
-- **Runtime Model Download on First Cold Rerank:** Until Milestone 7's `Dockerfile` pre-bakes `ms-marco-MiniLM-L-12-v2` into `FLASHRANK_CACHE_DIR`, the very first `FlashRankReranker` call downloads ~21.6 MB from Hugging Face into `.cache/flashrank`.
+- **[Resolved — M8A] Lexical Query Strictness (`websearch_to_tsquery`):** `websearch_to_tsquery('english', :query_text)` treats multi-word queries as logical `AND` across stemmed tokens, which ensures high lexical precision when terms match but yields `0` sparse candidates on long natural-language questions containing rare extra words. Dense vector search still guarantees recall via `FULL OUTER JOIN`, while an `OR`-relaxed fallback query could boost sparse recall further if needed.
+- **[Resolved — M7] Runtime Model Download on First Cold Rerank:** Until Milestone 7's `Dockerfile` pre-bakes `ms-marco-MiniLM-L-12-v2` into `FLASHRANK_CACHE_DIR`, the very first `FlashRankReranker` call downloads ~21.6 MB from Hugging Face into `.cache/flashrank`.
 
 ### 6. Future Improvements
-- **Configurable Lexical Query Mode / Synonym Fallback:** Optionally fall back to `OR`-joined `tsquery` tokens when strict `websearch_to_tsquery` returns zero sparse hits on verbose user questions.
-- **Pre-Warming Hook & Rerank Timeout Guard:** Add an optional async startup pre-warm in non-test environments and a bounded `asyncio.timeout` around reranking that gracefully degrades to RRF ordering if CPU load spikes.
-- **Per-Stage Token/Candidate Observability Spans:** Wrap `embed_query`, `_execute_rrf_query`, and `rerank` in child Langfuse spans during Milestone 6.
+- **[Done — M8A] Configurable Lexical Query Mode / Synonym Fallback:** Optionally fall back to `OR`-joined `tsquery` tokens when strict `websearch_to_tsquery` returns zero sparse hits on verbose user questions.
+- **[Done — M7 / Hardening Batch 1] Pre-Warming Hook & Rerank Timeout Guard:** Add an optional async startup pre-warm in non-test environments and a bounded `asyncio.timeout` around reranking that gracefully degrades to RRF ordering if CPU load spikes.
+- **[Done — M6 / M8] Per-Stage Token/Candidate Observability Spans:** Wrap `embed_query`, `_execute_rrf_query`, and `rerank` in child Langfuse spans during Milestone 6.
 
 ---
 
@@ -200,12 +200,12 @@ cd frontend && npm install && npm run build
 
 ### 5. Agent's Critical Reflection & Trade-offs
 - **In-Process Background Tasks (`asyncio.create_task`):** `start_background_indexing_for_index` tracks background tasks inside `IndexingService._active_tasks` on the FastAPI process. This keeps the `$0/mo` single-container footprint lean, though a container restart mid-indexing would leave an index stuck in `running` until retried or reset.
-- **Recommending Config Only on Upload:** The `ProfilerCard` displays the live `recommendation` returned from `POST /documents/upload` (held in client state while awaiting approval), whereas reloading the page mid-approval still shows extracted `features` and the pending HITL `StrategyForm` (defaulting parameters if client recommendation state was cleared) because `Document` stores `features` and `profiler_thread_id` rather than a duplicate `recommendation` JSON column.
+- **[Resolved — Hardening Batch 1 / IMP-10] Recommending Config Only on Upload:** The `ProfilerCard` displays the live `recommendation` returned from `POST /documents/upload` (held in client state while awaiting approval), whereas reloading the page mid-approval still shows extracted `features` and the pending HITL `StrategyForm` (defaulting parameters if client recommendation state was cleared) because `Document` stores `features` and `profiler_thread_id` rather than a duplicate `recommendation` JSON column.
 - **Unmocked Seeding Dependency on `GEMINI_API_KEY`:** `scripts/seed_demo.py` requires a configured `GEMINI_API_KEY` to generate the 768-dim demo chunk embeddings; once seeded, the 3 demo documents remain in Postgres across sessions without re-embedding.
 
 ### 6. Future Improvements
-- **Persist `recommendation` or Fetch Pending Interrupt State:** Expose `GET /api/v1/documents/{id}/profiler` reading the checkpointed LangGraph state (`graph.aget_state(...)`) so a browser refresh mid-HITL restores the exact AI reasoning and suggested parameters.
-- **Upload Cancel / Retry Recovery:** Add an explicit retry trigger on `failed` `DocumentIndex` cards in `IndexList.tsx`.
+- **[Done — Hardening Batch 1 / IMP-10] Persist `recommendation` or Fetch Pending Interrupt State:** Expose `GET /api/v1/documents/{id}/profiler` reading the checkpointed LangGraph state (`graph.aget_state(...)`) so a browser refresh mid-HITL restores the exact AI reasoning and suggested parameters.
+- **[Done — POST /api/v1/indexes/{id}/retry & IndexList.tsx] Upload Cancel / Retry Recovery:** Add an explicit retry trigger on `failed` `DocumentIndex` cards in `IndexList.tsx`.
 - **Frontend Unit & E2E Tests:** Add Vitest / Playwright coverage for `StrategyForm` validation, HITL approval flow, and `IndexList` progress polling.
 
 ---
@@ -248,12 +248,12 @@ npm --prefix frontend run build
 ### 5. Agent's Critical Reflection & Trade-offs
 - **Client-Side Stream Abort Behavior:** Clicking **Stop** triggers `AbortController.abort()` on the browser `fetch()`, which cancels the server generator cleanly via FastAPI disconnect, though any partially streamed run cancelled mid-flight is not persisted to `arena_runs` (persisted only once `_coordinate()` completes `streams_done`).
 - **Pre-Stream Retries Only (`AsyncRetrying`):** Retrying transient `429`/`5xx` errors happens when opening `generate_content_stream` / `chat.completions.create`, before the first delta is emitted; once tokens start streaming to the browser, mid-stream errors are emitted immediately as a side-scoped `error` event rather than replaying duplicate tokens.
-- **Minimal Right Pane Citation Preview:** Clicking `[n]` in Milestone 5 opens an inline chunk drawer and previews the cited chunk in the Right Pane shell; full latency waterfalls, rank-shift inspection, and live LLM-as-a-Judge verdicts are intentionally deferred to Milestone 6.
+- **[Resolved — M6 / M8] Minimal Right Pane Citation Preview:** Clicking `[n]` in Milestone 5 opens an inline chunk drawer and previews the cited chunk in the Right Pane shell; full latency waterfalls, rank-shift inspection, and live LLM-as-a-Judge verdicts are intentionally deferred to Milestone 6.
 
 ### 6. Future Improvements
 - **Mid-Stream Partial Persistence on Disconnect:** Optionally persist partial `ArenaRun` outputs marked `cancelled` if a user stops a slow run mid-stream.
-- **Custom Model Parameters UI:** Expose temperature and max-tokens controls in `ArenaControls.tsx` for deeper model-behavior comparisons.
-- **Citation Verification Highlighting:** Color-code `[n]` pills green vs. red once Milestone 6's programmatic citation validator evaluates bounds and groundedness.
+- **[Done — M8B] Custom Model Parameters UI:** Expose temperature and max-tokens controls in `ArenaControls.tsx` for deeper model-behavior comparisons.
+- **[Done — M6] Citation Verification Highlighting:** Color-code `[n]` pills green vs. red once Milestone 6's programmatic citation validator evaluates bounds and groundedness.
 
 
 ---
@@ -300,13 +300,13 @@ npm --prefix frontend run build
 
 ### 5. Agent's Critical Reflection & Trade-offs
 - **Post-Stream Synchronous Judge Before `done`:** Running `ArenaEvaluator.evaluate_run()` sequentially after `streams_done` keeps the multiplexed SSE connection simple and guarantees `ArenaRun.eval_result` is persisted before `done` fires, at the cost of holding the SSE connection open an extra ~1–2s while Gemini Flash grades both answers.
-- **Session Benchmarks Scoped to Loaded History:** `SessionBenchmarks.tsx` aggregates across the runs currently loaded in `CenterArenaPane` rather than adding a separate SQL aggregation endpoint; if a session has 50+ historical runs across older pages, only loaded pages are reflected until scrolled.
+- **[Resolved — Batch 2 / IMP-16] Session Benchmarks Scoped to Loaded History:** `SessionBenchmarks.tsx` aggregates across the runs currently loaded in `CenterArenaPane` rather than adding a separate SQL aggregation endpoint; if a session has 50+ historical runs across older pages, only loaded pages are reflected until scrolled.
 - **Synchronous `langfuse` OTel SDK:** `ObservabilityClient` calls the standard Langfuse OTel wrapper methods directly in-process; OTel batches spans in a background thread so request latency stays near zero, with `observability.shutdown()` flushing remaining events on app exit.
 
 ### 6. Future Improvements
-- **Server-Side Session Benchmark Endpoint:** Add `GET /api/v1/arena/benchmarks` executing SQL aggregations over `arena_runs` for full cross-session analytics regardless of pagination window.
-- **Color-Coded Citation Pills in `StreamColumn.tsx`:** Style `[n]` badges green vs. rose directly inside streamed Markdown using `eval_result.side_{a,b}.citation_check.invalid_indices`.
-- **Langfuse Trace Deep-Link:** Render a direct clickable Langfuse trace URL icon in `RightTelemetryPane.tsx` using `langfuse_trace_id` when Langfuse Cloud tracing is enabled.
+- **[Done — Batch 2 / IMP-16] Server-Side Session Benchmark Endpoint:** Add `GET /api/v1/arena/benchmarks` executing SQL aggregations over `arena_runs` for full cross-session analytics regardless of pagination window.
+- **[Done — M6+] Color-Coded Citation Pills in `StreamColumn.tsx`:** Style `[n]` badges green vs. rose directly inside streamed Markdown using `eval_result.side_{a,b}.citation_check.invalid_indices`.
+- **[Done — Batch 2 / IMP-11] Langfuse Trace Deep-Link:** Render a direct clickable Langfuse trace URL icon in `RightTelemetryPane.tsx` using `langfuse_trace_id` when Langfuse Cloud tracing is enabled.
 
 
 ---
@@ -357,13 +357,13 @@ docker run --rm --entrypoint python chunk-me:prod -c "import importlib.util, os;
 
 ### 5. Agent's Critical Reflection & Trade-offs
 - **Image Size (`1.08GB`) vs. Original `~750MB` Target:** Even with zero PyTorch and `deepeval` excluded via `--no-dev`, `pymupdf` (~150MB unpacked), `onnxruntime`, `numpy`, `psycopg[binary]`, and the pre-baked FlashRank ONNX weights push `chunk-me:prod` to `1.08GB` virtual size—well within Hugging Face Spaces' 16GB RAM / 50GB disk budget and free-tier Docker registries.
-- **Redis Spend Accounting Granularity:** `DailyBudgetTracker` records Arena spend once a stream settles (`_stream_side`) and embedding spend on cache misses; this keeps hot paths free of distributed locks, meaning concurrent in-flight requests right near `DAILY_BUDGET_USD_CAP` could slightly overshoot by one request batch before the `503` gate trips.
+- **[Resolved — Hardening Batch 1 / IMP-08] Redis Spend Accounting Granularity:** `DailyBudgetTracker` records Arena spend once a stream settles (`_stream_side`) and embedding spend on cache misses; this keeps hot paths free of distributed locks, meaning concurrent in-flight requests right near `DAILY_BUDGET_USD_CAP` could slightly overshoot by one request batch before the `503` gate trips.
 - **Standalone Background Loop:** `SessionCleanupWorker` runs per-container via `asyncio.create_task`. Since `DELETE ... WHERE expires_at < cutoff` is idempotent, running multiple replicas is safe, though multi-replica deployments could eventually move cleanup to an external cron/scheduled job.
 
 ### 6. Future Improvements
-- **Redis Advisory Pre-Reservation (`INCRBYFLOAT` Pre-Hold + Reconcile):** Reserve a conservative per-request estimate before launching `TaskGroup` streams and settle the delta afterward so high concurrency cannot overshoot the daily USD cap.
+- **[Done — Hardening Batch 1 / IMP-08] Redis Advisory Pre-Reservation (`INCRBYFLOAT` Pre-Hold + Reconcile):** Reserve a conservative per-request estimate before launching `TaskGroup` streams and settle the delta afterward so high concurrency cannot overshoot the daily USD cap.
 - **Multi-Architecture / Alpine Slimming & Distroless Runtime:** Evaluate multi-arch `linux/amd64` + `linux/arm64` GitHub Actions CI builds pushing directly to GHCR / Hugging Face Spaces.
-- **Admin Telemetry Usage Endpoint:** Expose `/api/v1/admin/usage` (gated by `role == "admin"`) returning today's `DailyBudgetTracker` spend and active session document count in the UI header.
+- **[Done — Batch 3 / IMP-14] Admin Telemetry Usage Endpoint:** Expose `/api/v1/admin/usage` (gated by `role == "admin"`) returning today's `DailyBudgetTracker` spend and active session document count in the UI header.
 
 
 ---
@@ -404,12 +404,12 @@ uv run pytest -v
 ```
 
 ### 5. Agent's Critical Reflection & Trade-offs
-- **First-Child-Wins Aggregation in `parent_child`:** Deduplicating child hits by picking the top-scoring child per `parent_chunk_id` keeps attribution (`matched_excerpt`, `dense_score`, `sparse_score`) unambiguous, though it does not boost parents hit by multiple distinct child chunks.
+- **[Resolved — M16 / Issue #1] First-Child-Wins Aggregation in `parent_child`:** Deduplicating child hits by picking the top-scoring child per `parent_chunk_id` keeps attribution (`matched_excerpt`, `dense_score`, `sparse_score`) unambiguous, though it does not boost parents hit by multiple distinct child chunks.
 - **In-Memory `max_context_tokens` Greedy Slice:** Token-budget capping truncates at whole-chunk boundaries after reranking (`idx == 0` always preserved), meaning a single 1,200-token parent chunk can still exceed a tight `max_context_tokens=512` budget.
 - **Migration Requirement:** Existing PostgreSQL databases must run `uv run alembic upgrade head` to apply `0002_ablation_configs` before inserting `mode='ablation'` runs or reading `config_a`/`config_b`.
 
 ### 6. Future Improvements
-- **Multi-Child Score Aggregation:** Experiment with Sum/Max/RRF bonus when multiple child chunks of the same parent match a query.
+- **[Done — M16 / Issue #1] Multi-Child Score Aggregation:** Experiment with Sum/Max/RRF bonus when multiple child chunks of the same parent match a query.
 - **Database Migration in CI:** Add an automated Alembic upgrade/downgrade round-trip check against `0002_ablation_configs` in integration tests.
 
 
@@ -453,7 +453,7 @@ uv run pytest -v
 - **No Frontend Component Test Harness:** Verification relies on TypeScript `tsc -b` strict type-checking + Vite production bundling (`npm run build`) rather than Vitest/Playwright UI specs in this milestone.
 
 ### 6. Future Improvements
-- **Load Config from History Card ("Re-run with these settings"):** One click on any past `ArenaRunCard` to populate `ArenaControls` with that run's `index_{a,b}_id`, `model_{a,b}`, and `config_{a,b}`.
+- **[Done — ArenaRunCard.tsx] Load Config from History Card ("Re-run with these settings"):** One click on any past `ArenaRunCard` to populate `ArenaControls` with that run's `index_{a,b}_id`, `model_{a,b}`, and `config_{a,b}`.
 - **Playwright E2E Suite:** Automate end-to-end browser verification of preset switching, drawer edits, and dual-waterfall telemetry rendering.
 
 
@@ -490,7 +490,7 @@ cd frontend && npm run build
 - **Judge Cost Exclusion:** `ArenaEvaluator` judge calls remain outside `DailyBudgetTracker` pre-holds (consistent with prior `record_spend` coverage of generation and embeddings).
 
 ### 6. Future Improvements
-- **Batch 2 & Batch 3 Improvements:** Implement `IMP-11` (Langfuse trace link), `IMP-16` (server-side SQL benchmarks), `IMP-12` (`--factory`), `IMP-14` (`/api/v1/admin/usage`), and `IMP-09` (Vitest/Playwright frontend tests).
+- **[Partially Done — IMP-11, IMP-16, IMP-12, IMP-14 done; IMP-09 planned in M21] Batch 2 & Batch 3 Improvements:** Implement `IMP-11` (Langfuse trace link), `IMP-16` (server-side SQL benchmarks), `IMP-12` (`--factory`), `IMP-14` (`/api/v1/admin/usage`), and `IMP-09` (Vitest/Playwright frontend tests).
 
 
 ---
@@ -524,7 +524,7 @@ cd frontend && npm run build
 - **`LANGFUSE_PROJECT_ID` Optionality:** Without `LANGFUSE_PROJECT_ID` set, `/trace/{id}` relies on Langfuse's legacy redirect; setting `LANGFUSE_PROJECT_ID` produces direct `/project/{id}/traces/{id}` URLs.
 
 ### 6. Future Improvements
-- **Batch 3 Ops Polish & Tests:** Implement `IMP-12` (lazy ASGI `--factory`), `IMP-14` (`GET /api/v1/admin/usage`), and `IMP-09` (Vitest + Playwright E2E suite).
+- **[Partially Done — IMP-12, IMP-14 done; IMP-09 planned in M21] Batch 3 Ops Polish & Tests:** Implement `IMP-12` (lazy ASGI `--factory`), `IMP-14` (`GET /api/v1/admin/usage`), and `IMP-09` (Vitest + Playwright E2E suite).
 
 
 ---
@@ -913,7 +913,7 @@ cd frontend && npm run build
 - **Minor Logged Review Nits (`LOW`):** Reusing `normalize_optional_strategy_name` inside `services/indexing.py` for direct non-HTTP callers, guarding `setEditingIndexId` with `(prev) => (prev === indexId ? null : prev)` in `IndexList.tsx`, tightening `ManagePresetsModalProps` generically on `<T extends ConfigPreset>`, and moving `MAX_PRESETS_PER_SESSION` onto `Settings`.
 
 ### 6. Future Improvements
-- **Index `config_presets.updated_at`:** Add a composite index on `(is_public DESC, updated_at DESC, id DESC)` in a follow-up migration if preset catalogs grow large.
+- **[Done — M24 / 0009_db_optimization_indexes] Index `config_presets.updated_at`:** Add a composite index on `(is_public DESC, updated_at DESC, id DESC)` in a follow-up migration if preset catalogs grow large.
 - **Advisory Lock for Strict Cap Enforcement:** Wrap the count + insert inside `create_preset` with `pg_advisory_xact_lock` keyed on `session_id` if strict hard caps become necessary.
 - **Container-Query Layout in `PipelineConfigDrawer`:** Switch `Reranker Model` / `Reranker LLM` grids in 3-pane `1440x900` Ablation mode to `@container` queries to prevent select label truncation.
 
@@ -1096,7 +1096,7 @@ cd frontend && npm run build
 ### 5. Agent's Critical Reflection & Trade-offs
 - **3-Round Adversarial `/review` Payoff:** Round 1 (`ebf7cce`) caught tab-label clipping (`Run Inspec...`) at `1440x900`/`1024x768`/`390x844` via live Playwright, decomposed the initial 791-line `VectorMap.tsx` into 3 focused components, fixed `fail_closed=True` contradicting Redis fail-open behavior, and extracted `services/index_access.py`. Round 2 (`f8ccde1`) caught raw SDK/network errors escaping `embed_query` (HTTP `500` instead of `query_warning`), stale cross-document `selectedRun` leakage on document switches, `<svg role="img">` hiding interactive buttons, and duplicate `IndexNotFoundError` definitions. Round 3 returned `CLEAN PASS` across all 3 reviewers.
 - **Post-Review Fullscreen UX & Blink Fix:** Added the fullscreen portal modal (`bec4e9a`) with zoom/pan/reset navigation, then caught and fixed a strategy-switch blink (`aaff9a3`) where gating the modal on `currentData` unmounted the dialog during refetches (verified via live Playwright `MutationObserver`: `detached: false`, `sameNode: true`).
-- **Non-Blocking Nits (`LOW`) Logged:** Disable the `Retry` button / show spinner while retrying from an error state in `VectorMap.tsx`; add a dedicated test asserting `DELETE /api/v1/documents/{document_id}` evicts child `proj:v1:{index_id}` keys; add `role="tablist"` / `role="tab"` / `aria-selected` semantics in `RightTelemetryPane.tsx`; simplify `get_projection_service` fallback construction in `indexes.py` to match `get_indexing_service`.
+- **Non-Blocking Nits (`LOW`) Logged:** Disable the `Retry` button / show spinner while retrying from an error state in `VectorMap.tsx`; add a dedicated test asserting `DELETE /api/v1/documents/{document_id}` evicts child `proj:v1:{index_id}` keys *(Done — M25)*; add `role="tablist"` / `role="tab"` / `aria-selected` semantics in `RightTelemetryPane.tsx`; simplify `get_projection_service` fallback construction in `indexes.py` to match `get_indexing_service`.
 
 ### 6. Future Improvements
 - **Cross-Pane Chunk Jump:** Clicking a Top-K or Near-Miss marker in the Vector Map can switch to `Inspector` and scroll directly to that chunk card in `ChunksInspector`.
@@ -1221,7 +1221,7 @@ cd frontend && npm run build
 
 ### 6. Future Improvements
 - **Portal-Mount `SaveBenchmarkReportModal`:** Mirror `ExportEvalModal`'s `createPortal(..., document.body)` pattern for consistent stacking on `< lg` viewports.
-- **Regenerate Raster Brand Assets:** Update `favicon-*.png`, `apple-touch-icon.png`, and `og-image.png` to match the new architectural isometric `frontend/public/favicon.svg`.
+- **[Partially Done — 500880b updated favicon/apple-touch-icon; og-image.png pending] Regenerate Raster Brand Assets:** Update `favicon-*.png`, `apple-touch-icon.png`, and `og-image.png` to match the new architectural isometric `frontend/public/favicon.svg`.
 - **Shared Custom-Instructions Pill Clarity:** Distinguish active shared custom instructions from `Clean Baseline` inside `ArenaControls` when no other retrieval/generation knobs differ from defaults.
 - **Automate M23 Checks Under Milestone 21:** Fold Charcoal Dark single-theme, modal `Escape` layering, `Clean Baseline` pill state, and responsive overflow checks into the planned Vitest + Playwright CI suite.
 
@@ -1276,7 +1276,7 @@ cd frontend && npm run build
 ### 5. Agent's Critical Reflection & Trade-offs
 - **3-Round Adversarial `/review` Payoff:** Round 1 (`f853759`) caught a real `HIGH` concurrency race where `purge_orphaned_checkpoints` lacked a grace window and could delete active uploads' LangGraph checkpoints before `documents.profiler_thread_id` committed, plus missing cleanup in `create_document_index` and live SQL/integration test gaps. Round 2 (`e9ccd53`) caught a subtle `HIGH` SQLAlchemy 2.0 bug where default `eager_defaults="auto"` expires `Computed(..., persisted=True)` columns after `UPDATE`, silently returning `has_cleaned_text=False` on `PATCH /documents/{id}/instructions` — fixed via `@declared_attr.directive` `eager_defaults=True` (satisfying both `RUF012` and `mypy --strict` without `# noqa`). Round 3 returned **`ZERO FINDINGS`** across both `spec-code-reviewer` and `architecture-critic`.
 - **Small-Corpus HNSW Planner Behavior:** `EXPLAIN (ANALYZE, BUFFERS)` on Neon `dev` (2,356 chunks) confirmed sparse CTEs hit `ix_chunks_tsv_gin` (`0.026 ms`) and single-pass benchmarks scan `arena_runs`/`documents` once, while the dense leg currently prefers `Seq Scan` because the largest test index comprises ~32% of the table; HNSW engages automatically at larger multi-document scale.
-- **Release Gate:** Alembic `0009_db_optimization_indexes` has been applied to Neon `dev` only and must be run on Neon `production` during release.
+- **[Resolved — Verified live on Neon production] Release Gate:** Alembic `0009_db_optimization_indexes` has been applied to Neon `dev` only and must be run on Neon `production` during release.
 
 ### 6. Future Improvements
 - **Review `pg_stat_statements` After Production Traffic:** Re-run Neon's `list_slow_queries`, `outliers`, and `calls` checks after 1–2 weeks of real traffic to validate top queries and HNSW crossover threshold.
