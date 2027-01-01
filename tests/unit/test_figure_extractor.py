@@ -350,3 +350,33 @@ def test_extract_pdf_figures_preserves_reused_artwork_with_distinct_captions() -
         assert figures[1].nearby_caption == "Fig. 4: Wireless LED wiring on WL_GPIO0."
     finally:
         doc.close()
+
+
+def test_extract_pdf_figures_preserves_same_page_reused_artwork_with_distinct_captions() -> None:
+    """Identical image_sha256 rendered twice on one page with distinct captions keeps both."""
+    doc = _make_pdf_doc()
+    try:
+        shared_bytes = _make_raster_bytes(220, 160, (55, 110, 175))
+        page = doc.new_page(width=612, height=792)
+        page.insert_image(cast(Any, pymupdf).Rect(120, 80, 340, 240), stream=shared_bytes)
+        page.insert_text(
+            cast(Any, pymupdf).Point(120, 258),
+            "Fig. 5: Top connector view.",
+            fontsize=10,
+        )
+        page.insert_image(cast(Any, pymupdf).Rect(120, 380, 340, 540), stream=shared_bytes)
+        page.insert_text(
+            cast(Any, pymupdf).Point(120, 558),
+            "Fig. 6: Bottom connector view.",
+            fontsize=10,
+        )
+
+        figures = extract_pdf_figures(doc)
+        assert len(figures) == 2
+        assert figures[0].image_sha256 == figures[1].image_sha256
+        assert [f.nearby_caption for f in figures] == [
+            "Fig. 5: Top connector view.",
+            "Fig. 6: Bottom connector view.",
+        ]
+    finally:
+        doc.close()

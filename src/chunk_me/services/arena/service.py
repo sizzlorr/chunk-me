@@ -263,7 +263,7 @@ class ArenaService:
             input_data=spec.input_data,
         )
 
-        trace_ended = False
+        end_trace_once = streaming.make_end_trace_once(trace)
         trace_handed_off = False
         try:
             yield format_sse_event(
@@ -341,16 +341,15 @@ class ArenaService:
             except Exception as exc:
                 safe_err = streaming.format_retrieval_exception(exc)
                 trace.update(level="ERROR", status_message=safe_err)
-                trace.end()
-                trace_ended = True
+                end_trace_once()
                 yield format_sse_event("error", {"side": "global", "message": safe_err})
                 yield format_sse_event("done", {"run_id": str(run_id)})
                 return
 
             trace_handed_off = True
         finally:
-            if not trace_handed_off and not trace_ended:
-                trace.end()
+            if not trace_handed_off:
+                end_trace_once()
 
         queue: asyncio.Queue[tuple[str, dict[str, object]] | None] = asyncio.Queue(maxsize=256)
 
@@ -443,10 +442,11 @@ class ArenaService:
                     ] = await self._observability.resolve_trace_url(trace.trace_id)
                 await queue.put(("done", done_payload))
             finally:
-                trace.end()
+                end_trace_once()
                 await queue.put(None)
 
         coordinator_task = asyncio.create_task(_coordinate())
+        coordinator_task.add_done_callback(lambda _t: end_trace_once())
         async for frame in streaming.drain_sse_queue(queue, coordinator_task):
             yield frame
 
@@ -509,6 +509,7 @@ class ArenaService:
             metadata=spec.metadata,
             input_data=spec.input_data,
         )
+        end_trace_once = streaming.make_end_trace_once(trace)
         queue: asyncio.Queue[tuple[str, dict[str, object]] | None] = asyncio.Queue(maxsize=128)
 
         async def _run_retry() -> None:
@@ -587,9 +588,10 @@ class ArenaService:
                 )
                 await queue.put(("done", {"run_id": str(run_id), "side": request.side}))
             finally:
-                trace.end()
+                end_trace_once()
                 await queue.put(None)
 
         task = asyncio.create_task(_run_retry())
+        task.add_done_callback(lambda _t: end_trace_once())
         async for frame in streaming.drain_sse_queue(queue, task):
             yield frame

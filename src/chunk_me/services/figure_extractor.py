@@ -490,7 +490,7 @@ def extract_pdf_figures(
     for page_num in sorted(candidates_by_page):
         page = doc[page_num - 1]
         text_blocks = text_blocks_by_page.get(page_num, [])
-        seen_hashes_on_page: set[str] = set()
+        seen_page_keys: set[tuple[str, str]] = set()
         for cand in candidates_by_page[page_num]:
             caption = find_nearby_caption(cand, text_blocks)
             if (
@@ -517,9 +517,10 @@ def extract_pdf_figures(
             if not img_bytes:
                 continue
             digest = hashlib.sha256(img_bytes).hexdigest()
-            if digest in seen_hashes_on_page:
+            page_key = (digest, " ".join(caption.lower().split()) if caption else "")
+            if page_key in seen_page_keys:
                 continue
-            seen_hashes_on_page.add(digest)
+            seen_page_keys.add(page_key)
             hash_pages.setdefault(digest, set()).add(page_num)
             encoded_items.append(
                 _EncodedCandidate(

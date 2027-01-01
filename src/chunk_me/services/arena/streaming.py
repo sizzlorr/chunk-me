@@ -21,6 +21,19 @@ from chunk_me.services.llm.base import StreamingLLMProvider
 from chunk_me.services.llm.catalog import calculate_cost_usd, get_model_spec
 
 
+def make_end_trace_once(trace: TraceHandle) -> Callable[[], None]:
+    """Return an idempotent callback ensuring ``trace.end()`` runs at most once."""
+    ended = False
+
+    def _end_once() -> None:
+        nonlocal ended
+        if not ended:
+            ended = True
+            trace.end()
+
+    return _end_once
+
+
 async def drain_sse_queue(
     queue: asyncio.Queue[tuple[str, dict[str, object]] | None],
     task: asyncio.Task[None],
