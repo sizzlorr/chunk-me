@@ -1,6 +1,6 @@
 # PROJECT SPECIFICATION: ChunkMe — Adaptive RAG & Model Arena Workbench
 
-> **Status:** Living System Specification (Aligned with Milestones 1–22, [PLAN.md](PLAN.md), and [AGENTS.md](../AGENTS.md))
+> **Status:** Living System Specification (Aligned with Milestones 1–25, [PLAN.md](PLAN.md), and [AGENTS.md](../AGENTS.md))
 
 ---
 
@@ -26,14 +26,14 @@
 | :--- | :--- |
 | **Backend API** | Python 3.12+, FastAPI (factory pattern + lifespan), Uvicorn, Pydantic v2, `pydantic-settings`, `structlog`, `PyJWT` (signed Bearer JWT), `tenacity` |
 | **Package & Quality Tooling** | `uv` exclusively (no `pip`), `ruff` (lint + format), `mypy --strict`, `pytest`, `pytest-asyncio`, `httpx` |
-| **Database & Cache** | PostgreSQL 16 + `pgvector` (`SQLAlchemy 2.0 async` + `asyncpg` + `Alembic`, `pool_pre_ping=True`, `pool_recycle`, Neon SSL ready) and Redis (`redis.asyncio`, Upstash `rediss://` TLS ready) |
+| **Database & Cache** | PostgreSQL 16 + `pgvector` (`SQLAlchemy 2.0 async` + `asyncpg` + `Alembic`, including `0009` index hygiene and `documents.has_cleaned_text` generated flag (M24), `pool_pre_ping=True`, `pool_recycle`, Neon SSL ready) and Redis (`redis.asyncio`, Upstash `rediss://` TLS ready) |
 | **Document Storage & Parsing** | `pymupdf` / `pymupdf4llm` (digital PDFs with `PageSpan` offsets, optional dual raw and spatially cleaned `cleaned_raw_text` / `cleaned_page_map` via pure-NumPy 10-page DBSCAN, and offline raster/vector figure thumbnail extraction persisted in `document_figures` at `$0` LLM cost), UTF-8 `.md` and `.txt` up to `10 MB`; normalized text, figures & structural metadata stored directly in PostgreSQL (no S3/MinIO or persistent local upload dirs) |
 | **LLM Gateway (`LLMProvider`)** | Custom typed protocol combining **Google Gemini** (`google-genai`) and **OpenRouter** (`openai.AsyncOpenAI`, strict `json_schema` mode + 1-shot validation repair retry). No `litellm`. Also powers lazy Vision AI figure captioning (`vision_primary_model` Gemini + `vision_fallback_model` OpenRouter, cached by image SHA-256 across Redis & PostgreSQL). |
 | **Embeddings & Projection** | Dual selectable **768-dim** providers: Gemini (`gemini-embedding-001` via MRL + retrieval task types) and OpenRouter (`openai/text-embedding-3-small`), backed by per-batch Redis caching and quota-aware 429 retry/resume; pure-`numpy` powers both 10-page DBSCAN spatial PDF cleanup and 2D SVD PCA embedding projection |
 | **Reranking** | Lazy LRU ONNX `RerankerRegistry` (`flashrank` / `ms-marco-MiniLM-L-12-v2` pre-baked default + curated ONNX models executed via `asyncio.to_thread(...)`, no `torch` or `sentence-transformers`) plus optional table-aware `LLMListwiseReranker` (`llm_listwise`, `llm_reranker_model`) |
 | **Agents & Workflows** | LangGraph `StateGraph` (`extract_features -> recommend_config -> interrupt(approval) -> enqueue_indexing_job`) persisted via `AsyncPostgresSaver` (`psycopg` checkpoint pool with Neon pre-ping & keepalives) |
 | **Observability & Evals** | Langfuse Cloud default (`--profile observability` local self-hosted option in `docker-compose.yml`) with typed no-op fallback; decoupled single-side live `LLM-as-a-Judge` + programmatic `[n]` citation audit; offline `DeepEval` golden suite (`--dev` only, `@pytest.mark.eval`); CLI harness `scripts/rag_bench.py` (`src/chunk_me/bench/`) |
-| **Frontend (`frontend/`)** | Vite + React 19 + TypeScript (`strict: true`) + Tailwind CSS v4 + Lucide Icons + `react-markdown` / `remark-gfm` (with `skipHtml`, URL protocol allowlist, and blocked external `<img>` beacons); interactive SVG 2D PCA `VectorMap` (with fullscreen zoom/pan modal) and `/results` / `/results/{id}` analytics charts; native `fetch()` + `ReadableStream` SSE client with `AbortController` |
+| **Frontend (`frontend/`)** | Vite + React 19 + TypeScript (`strict: true`) + Tailwind CSS v4 + Lucide Icons + `react-markdown` / `remark-gfm` (with `skipHtml`, URL protocol allowlist, and blocked external `<img>` beacons); Charcoal Dark single-theme compact workbench UI (M23) with floating sidebars, popup-button `SectionModal` inspectors, open Arena canvas, and preserved Workbench state across `/results` navigation; interactive SVG 2D PCA `VectorMap` (with fullscreen zoom/pan modal) and `/results` / `/results/{id}` analytics charts; native `fetch()` + `ReadableStream` SSE client with `AbortController` |
 | **Deployment (`$0/mo`)** | Single multi-stage `Dockerfile` serving built React SPA + FastAPI + pre-baked FlashRank ONNX weights on `${PORT:-8080}`, targeting **Google Cloud Run** (1 GiB RAM, scale-to-zero) or Render + Neon Postgres + Upstash Redis ([DEPLOYMENT.md](DEPLOYMENT.md)) |
 
 ---
@@ -42,7 +42,7 @@
 
 ### 3.1 Access Control, Demo Seed & Session Isolation
 - **Passcode-Gated Bearer JWT Auth:** Separate `demo` and `admin` roles issued by `POST /api/v1/auth/login` with signed `Authorization: Bearer <token>` headers (no cookies, optional iframe compatibility via `ALLOW_IFRAME_EMBEDDING`).
-- **Isolated Workspaces & Auto-Cleanup:** Queries scope strictly to `is_demo=True OR session_id == current_session.session_id`. Pre-seeded read-only demo documents are ready immediately; non-demo guest uploads expire cleanly on a 24h TTL while admin uploads persist.
+- **Isolated Workspaces & Auto-Cleanup:** Queries scope strictly to `is_demo=True OR session_id == current_session.session_id`. Pre-seeded read-only demo documents are ready immediately; non-demo guest uploads expire cleanly on a 24h TTL while admin uploads persist. `SessionCleanupWorker` also purges orphaned LangGraph checkpoints (M24) and decouples `SESSION_CLEANUP_INTERVAL_SECONDS` (default `21600`, 6h) from `STALE_INDEX_TIMEOUT_SECONDS` (default `900`) so Neon compute stays suspended when idle.
 
 ### 3.2 Calibrated LangGraph Profiler Agent (HITL)
 - **5-Zone Stratified Structural Analysis:** Samples early (`10%`), early-mid (`30%`), middle (`50%`), late-mid (`70%`), and appendix (`90%`) bands plus the densest code/table hotspot (`code_hotspot`), tracking unfenced PDF code runs (`max_code_block_tokens`, `late_code_ratio`, `paragraph_token_p95`).
@@ -53,7 +53,7 @@
 - **Multi-Strategy, Naming, Presets & Fault-Tolerant Jobs:** Add multiple strategies per document without re-running the Profiler; rename indexes (`PATCH /api/v1/indexes/{id}`); save and manage reusable document-agnostic `chunking` and `pipeline` presets via `ConfigPreset` CRUD (`/api/v1/presets`, private per-session + admin public); failed jobs retain completed Redis embedding batches and resume cleanly on **Retry**.
 
 ### 3.4 Hybrid Search, Reranking & Cutoff Inspector
-- **PostgreSQL RRF + Relaxed-OR Sparse Fallback:** Fuses `pgvector` partial HNSW cosine similarity and `tsvector` GIN full-text search via Reciprocal Rank Fusion (`rrf_k`, `fts_mode`), automatically widening verbose natural-language queries when strict FTS returns sparse hits.
+- **PostgreSQL RRF + Relaxed-OR Sparse Fallback:** Fuses `pgvector` partial HNSW cosine similarity (with `SET LOCAL hnsw.iterative_scan = relaxed_order` for filtered recall) and partial `tsvector` GIN full-text search (`WHERE embedding IS NOT NULL`) via Reciprocal Rank Fusion (`rrf_k`, `fts_mode`), automatically widening verbose natural-language queries when strict FTS returns sparse hits.
 - **Hydration, Configurable Reranking & Near-Miss Cutoff:** Off-thread FlashRank ONNX registry (`reranker_model` supporting curated ONNX models or table-aware `llm_listwise` with selectable `llm_reranker_model`), Parent-Child hydration (`child` or `parent` rerank target, `parent_score_aggregation`: `max` / `sum` / `rrf_bonus`), configurable `max_context_tokens` budget, and full visibility into **Near-Miss Cutoff** candidates (`rerank_cutoff`, `rrf_cutoff`, `token_budget`).
 
 ### 3.5 3-Mode Parallel Arena, Custom Instructions, Batch Suite & Synthetic Questions
@@ -71,7 +71,7 @@
 - **Query Projection & Retrieval Overlays:** Optionally projects the active Arena query into the same PCA basis (returning a graceful `query_warning` if query embedding fails), highlights Top-K and Near-Miss chunks (matching both `source_chunk_id` and hydrated parent `chunk_id`), supports Side A/B switching, and renders inside an interactive SVG scatter plot with a fullscreen zoom/pan modal.
 
 ### 3.8 Persisted Benchmark Reports & CLI Experiment Runner (`M18` & `M19`)
-- **Persisted Reports (`/api/v1/results` & `/results/{id}`):** Stores self-contained benchmark snapshots (`benchmark_reports`: runs, retrieval telemetry, near-miss chunks, judge verdicts, failure taxonomy, and Markdown conclusions) supporting UUID or readable slug lookup, admin public publishing, and 30-day private report TTL cleanup. `/results` hosts the public/saved reports directory; `/results/{id}` renders dynamic analytics (Conclusions Markdown, 5-bucket Failure Taxonomy, Stage Latency Breakdown, Quality-vs-Cost Pareto, Query Suite Heatmap, CSV export, and expandable chunk/near-miss drill-down).
+- **Persisted Reports (`/api/v1/results` & `/results/{id}`):** Stores self-contained benchmark snapshots (`benchmark_reports`: runs, retrieval telemetry, near-miss chunks, judge verdicts, failure taxonomy, and Markdown conclusions) supporting UUID or readable slug lookup, admin public publishing, local-dev admin **Publish to Prod** (`GET /api/v1/admin/prod-publish-config`, `POST /api/v1/results/{id_or_slug}/publish-to-prod`) pushing local Benchmark Reports to `PUBLIC_BASE_URL` with optional slug overwrite, and 30-day private report TTL cleanup. `/results` hosts the public/saved reports directory; `/results/{id}` renders dynamic analytics (Conclusions Markdown, 5-bucket Failure Taxonomy, Stage Latency Breakdown, Quality-vs-Cost Pareto, Query Suite Heatmap, CSV export, and expandable chunk/near-miss drill-down).
 - **CLI RAG Benchmark Runner (`scripts/rag_bench.py`):** Deterministic HTTP/SSE harness (`src/chunk_me/bench/`) driving reproducible `experiments/<date>-<slug>/` runs (`validate`, `dry-run`, `suggest-questions`, `retrieve`, resumable `--max-usd`-capped `run`, offline `analyze`, and `publish`), paired with `.agents/skills/rag-design` and `.agents/skills/rag-run`.
 
 ---
@@ -88,4 +88,4 @@
 
 ## 5. Milestone Status & Roadmap
 
-See [PLAN.md](PLAN.md#1-milestone-index) as the single source of truth for milestone status, PostgreSQL schema summaries, API contracts, and upcoming milestone blueprints (`M12`, `M21`, `M23`, and exploratory `M17`), and [DEV_LOG.md](DEV_LOG.md) for shipped milestone implementation logs.
+See [PLAN.md](PLAN.md#1-milestone-index) as the single source of truth for milestone status, PostgreSQL schema summaries, API contracts, and upcoming milestone blueprints (`M12`, `M21`, and exploratory `M17`), and [DEV_LOG.md](DEV_LOG.md) for shipped milestone implementation logs.
