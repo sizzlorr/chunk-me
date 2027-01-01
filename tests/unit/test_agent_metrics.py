@@ -86,15 +86,19 @@ def test_extract_planned_files_and_scope_drift() -> None:
     plan_text = """
     - [x] Update `.gitignore` and `pyproject.toml`
     - [x] Add `scripts/agent_metrics.py`
-    - [x] Touch `tests/unit/test_agent_metrics.py`
-    - Ignore glob `src/chunk_me/*` and directory `src/chunk_me/`
+    - [x] Touch `tests/unit/test_*.py` and `tests/integration/`
+    - [x] Update `frontend/src/components/ui/*`
+    - Ignore broad roots `src/chunk_me/*`, `src/chunk_me/`, `frontend/src/`, `tests/`
+    - Ignore placeholder `src/chunk_me/.../foo.py`
     """
     planned = am.extract_planned_files(plan_text)
     assert planned == {
         ".gitignore",
         "pyproject.toml",
         "scripts/agent_metrics.py",
-        "tests/unit/test_agent_metrics.py",
+        "tests/unit/test_*.py",
+        "tests/integration/",
+        "frontend/src/components/ui/*",
     }
 
     drift = am.compute_scope_drift(
@@ -102,6 +106,9 @@ def test_extract_planned_files_and_scope_drift() -> None:
         [
             ".gitignore",
             "scripts/agent_metrics.py",
+            "tests/unit/test_agent_metrics.py",
+            "tests/integration/test_db.py",
+            "frontend/src/components/ui/Tooltip.tsx",
             "docs/features/m22/spec.md",
             "docs/DEV_LOG.md",
             "docs/PLAN.md",
@@ -423,3 +430,73 @@ def test_mine_git_baseline_detects_escaped_defect_on_pr_merge(tmp_path: Path) ->
     assert report.features_with_escaped_defects == 1
     assert report.escaped_defect_rate_pct == 100.0
     assert len(report.escaped_defect_examples) == 1
+
+
+def test_gate_chain_failure_marks_chained_tools_first_pass_false() -> None:
+    am = _load_module()
+    events = [
+        am.HookEvent(
+            ts="2026-12-24T10:00:00Z",
+            branch="feat/chain",
+            protocol_version="v1-hybrid",
+            event_type="gate_run",
+            hook="post_command_metrics",
+            tool="gate_chain",
+            passed=False,
+            exit_code=1,
+            target="ruff,mypy",
+        ),
+        am.HookEvent(
+            ts="2026-12-24T10:01:00Z",
+            branch="feat/chain",
+            protocol_version="v1-hybrid",
+            event_type="gate_run",
+            hook="post_command_metrics",
+            tool="ruff",
+            passed=True,
+            exit_code=0,
+        ),
+        am.HookEvent(
+            ts="2026-12-24T10:01:00Z",
+            branch="feat/chain",
+            protocol_version="v1-hybrid",
+            event_type="gate_run",
+            hook="post_command_metrics",
+            tool="mypy",
+            passed=True,
+            exit_code=0,
+        ),
+    ]
+    summary = am.compute_summary(events, [])
+    assert summary.gate_chain_failures == 1
+    assert summary.gate_stats["ruff"].first_pass_rate_pct == 0.0
+    assert summary.gate_stats["mypy"].first_pass_rate_pct == 0.0
+    assert summary.gate_stats["ruff"].pass_rate_pct == 100.0
+    assert summary.gate_stats["mypy"].pass_rate_pct == 100.0
+
+
+def test_mine_git_baseline_detects_non_colon_fix_commit(tmp_path: Path) -> None:
+    am = _load_module()
+
+    def _git(*args: str) -> None:
+        subprocess.run(["git", *args], cwd=tmp_path, capture_output=True, text=True, check=True)
+
+    _git("init", "-b", "main")
+    _git("config", "user.email", "test@example.com")
+    _git("config", "user.name", "Test User")
+
+    target = tmp_path / "src" / "lifespan.py"
+    target.parent.mkdir(parents=True)
+    target.write_text("interval = 900\n", encoding="utf-8")
+    _git("add", "-A")
+    _git("commit", "-m", "feat(m24): optimize db lifecycle")
+
+    target.write_text("interval = 21600\n", encoding="utf-8")
+    _git("add", "-A")
+    _git("commit", "-m", "fix Neon usage")
+
+    report = am.mine_git_baseline(tmp_path, limit=10, window_commits=5)
+    assert report.feature_commits == 1
+    assert report.fix_commits == 1
+    assert report.features_with_escaped_defects == 1
+    assert report.escaped_defect_rate_pct == 100.0

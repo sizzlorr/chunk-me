@@ -40,6 +40,11 @@ _TS_SUPPRESS_RE = re.compile(r"@ts-(?:ignore|nocheck)\b")
 _TS_ESLINT_DISABLE_RE = re.compile(r"\beslint-disable(?:-next-line|-line)?\b")
 _TS_AS_ANY_RE = re.compile(r"\bas\s+any\b")
 _TS_SKIP_ONLY_RE = re.compile(r"\b(?:it|test|describe)\.(?:skip|only)\s*\(")
+_TS_STALE_PALETTE_RE = re.compile(
+    r"\b(?:bg|text|border|ring|from|to|via|divide|placeholder|decoration|outline|shadow)"
+    r"-(?:slate|cyan|indigo|violet|emerald|amber|rose)-\d{2,3}\b"
+)
+_TS_PROSE_INVERT_RE = re.compile(r"\bprose-invert\b")
 
 _HOOK_TEST_EXEMPT_PATHS = frozenset({"tests/unit/test_agent_hooks.py"})
 
@@ -146,6 +151,13 @@ def _check_frontend_ts(texts: list[str]) -> tuple[str, str] | None:
             return (
                 "anti_cheat_skip",
                 "Do not leave .skip() or .only() in frontend tests without explicit approval.",
+            )
+        if _TS_STALE_PALETTE_RE.search(code) or _TS_PROSE_INVERT_RE.search(code):
+            return (
+                "stale_tailwind_token",
+                "Do not use hardcoded Tailwind palette classes "
+                "(slate/cyan/indigo/violet/emerald/amber/rose) or 'prose-invert' in "
+                "frontend/src/; use semantic CSS variables from index.css and '.chunkme-prose'.",
             )
     return None
 

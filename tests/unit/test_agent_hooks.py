@@ -113,6 +113,8 @@ def test_hooks_json_schema_and_script_paths() -> None:
         "uv add --group prod deepeval",
         "cat .env",
         "sed -n '1,10p' /app/.env.local",
+        "grep KEY .env",
+        "rg SECRET .env.prod",
         "cat <.env",
         "grep KEY < .env",
         "cat foo<.env",
@@ -214,6 +216,13 @@ def test_pre_command_guard_allows_safe_commands(command: str) -> None:
         ("frontend/src/api/sse.ts", "// avoid foo as any here\nconst x = 1;\n", "allow"),
         ("frontend/src/api/sse.test.ts", "it.skip('flaky', () => {});\n", "deny"),
         ("frontend/src/api/sse.test.ts", "test.only('focus', () => {});\n", "deny"),
+        ("frontend/src/components/Foo.tsx", 'const c = "bg-slate-900";\n', "deny"),
+        ("frontend/src/components/Foo.tsx", 'const c = "prose-invert";\n', "deny"),
+        (
+            "frontend/src/components/Foo.tsx",
+            '// avoid bg-slate-900 and prose-invert\nconst c = "bg-[var(--bg-pane)]";\n',
+            "allow",
+        ),
         (".env", "SECRET=1\n", "deny"),
         ("/tmp/outside/.env", "SECRET=1\n", "deny"),
         (".env.example", "SECRET=\n", "allow"),
@@ -393,6 +402,14 @@ def test_post_command_metrics_records_gate_outcomes(
         },
         {
             "cwd": str(REPO_ROOT),
+            "toolCall": {
+                "name": "run_command",
+                "args": {"CommandLine": "cd frontend && npm run lint:boundaries"},
+            },
+            "toolResponse": {"exitCode": 0},
+        },
+        {
+            "cwd": str(REPO_ROOT),
             "toolCall": {"name": "run_command", "args": {"CommandLine": "npm test"}},
             "toolResponse": {"output": "exit status 1\n"},
         },
@@ -411,6 +428,7 @@ def test_post_command_metrics_records_gate_outcomes(
         ("mypy", False, 2),
         ("gate_chain", False, 1),
         ("npm_build", True, 0),
+        ("npm_boundaries", True, 0),
         ("npm_test", False, 1),
     ]
 
@@ -519,3 +537,48 @@ def test_all_skills_frontmatter_is_valid_yaml() -> None:
         assert isinstance(description, str) and description.strip(), (
             f"{skill_path}: missing 'description'"
         )
+
+
+def test_agents_md_stays_under_size_budget() -> None:
+    assert (REPO_ROOT / "AGENTS.md").stat().st_size < 3000
+
+
+def test_env_status_collect_runtime_targets_strips_credentials(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    script_path = AGENTS_DIR / "skills" / "env-status" / "scripts" / "env_status.py"
+    spec = importlib.util.spec_from_file_location("chunkme_env_status", script_path)
+    assert spec is not None and spec.loader is not None
+    env_status = importlib.util.module_from_spec(spec)
+    sys.modules["chunkme_env_status"] = env_status
+    spec.loader.exec_module(env_status)
+
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        "\n".join(
+            [
+                "APP_ENV=staging",
+                "DATABASE_URL=postgresql+asyncpg://user:supersecret@ep-demo.neon.tech:5432/neondb?sslmode=require",
+                "REDIS_URL=rediss://default:tok123@upstash.io:6379/0",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    monkeypatch.delenv("SESSION_CLEANUP_INTERVAL_SECONDS", raising=False)
+
+    targets = env_status.collect_runtime_targets(env_file)
+    assert targets == {
+        "app_env": "staging",
+        "database_target": "postgresql+asyncpg://ep-demo.neon.tech:5432/neondb",
+        "redis_target": "rediss://upstash.io:6379",
+        "session_cleanup_interval_seconds": "default (21600)",
+    }
+    rendered = json.dumps(targets)
+    for leaked in ("user", "supersecret", "tok123", "sslmode"):
+        assert leaked not in rendered
+
+    bad_env = tmp_path / ".env.bad"
+    bad_env.write_text("DATABASE_URL=postgresql://u:p@host:notaport/db\n", encoding="utf-8")
+    assert env_status.collect_runtime_targets(bad_env)["database_target"] == "invalid-url"

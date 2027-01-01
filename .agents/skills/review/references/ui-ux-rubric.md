@@ -33,7 +33,7 @@ Use this rubric during `ui-ux-reviewer` reviews to evaluate touched `frontend/` 
 ## 2. Evaluation Pillars
 
 1. **Token Parity & Layout Integrity**
-   - Enforce semantic CSS token parity across Charcoal Dark: flag any hardcoded Tailwind palette utilities (`slate-*`, `cyan-*`, `indigo-*`, `violet-*`, `emerald-*`, `amber-*`, `rose-*`), `prose-invert`, or hardcoded SVG hex/rgba colors in charts.
+   - Hardcoded Tailwind palette utilities (`slate-*`, `cyan-*`, `indigo-*`, `violet-*`, `emerald-*`, `amber-*`, `rose-*`) and `prose-invert` in `frontend/src/` are enforced deterministically by `.agents/hooks/pre_edit_guard.py`; skip manual stale-class audits and focus on hardcoded SVG hex/rgba colors in charts, contrast, layout, responsive/iframe behavior, and state completeness.
    - Verify crisp text/surface contrast, legible chart axes/gridlines/labels/tooltips, hairline borders, and sentence-case hierarchy matching neighboring `rounded-[20px]` panes.
    - Reuse `frontend/src/components/ui/` primitives (`ChunkMeLogo`, `SectionModal`, `SidepanelSectionButton`, `Tooltip`, `ConfirmModal`, `CopyButton`) and `lucide-react` icons instead of creating inconsistent ad-hoc variants.
    - Ensure no text clipping, overlapping elements, z-index collisions, or broken scroll containers inside `WorkbenchShell`'s `h-screen overflow-hidden` layout.
@@ -64,8 +64,8 @@ Use this rubric during `ui-ux-reviewer` reviews to evaluate touched `frontend/` 
 | :--- | :--- | :--- |
 | `CRITICAL` | Yes | Unusable or unreachable primary control; modal/drawer trap blocking the workflow; uncaught runtime crash/`pageerror`; invisible or unreadable UI; silently forcing non-baseline RAG controls on in violation of Baseline-First UX. |
 | `HIGH` | Yes | Severe layout breakage, clipping, or horizontal overflow at `1440x900` or `1024x768`; missing loading/empty/error state causing a stuck or broken UX; z-index collision hiding controls; unguarded `localStorage`/`sessionStorage` breaking sandboxed iframes; broken interactive state transitions in touched flows. |
-| `MEDIUM` | Yes | Clear visual token/spacing mismatch vs neighboring `chunk_me` components; confusing hierarchy or ambiguous labels/tooltips causing real cognitive friction; narrow-viewport (`390x844`) cramping or overflow on touched views; missing active-override indicator for opt-in RAG controls; ad-hoc reimplementation of `Tooltip`, `ConfirmModal`, or `CopyButton`. |
-| `LOW` | No (Nit) | Purely subjective aesthetic preferences, minor microcopy phrasing preferences when meaning is already clear, or optional polish outside the diff's scope. |
+| `MEDIUM` | Yes | Objective visual token/spacing defect breaking consistency vs neighboring `chunk_me` components; confusing hierarchy or ambiguous labels/tooltips causing real cognitive friction; narrow-viewport (`390x844`) cramping or overflow on touched views; missing active-override indicator for opt-in RAG controls; ad-hoc reimplementation of `Tooltip`, `ConfirmModal`, or `CopyButton`. |
+| `LOW` | No (Nit) | Purely cosmetic spacing/copy/token tweaks without a broken state, overflow, contrast defect, or explicit spec requirement; subjective aesthetic preferences; minor optional polish outside the diff's scope. |
 
 ### Proportionate Judgment Rule
 Stay strictly scoped to the branch diff and the UI surfaces it affects. Never raise blocking findings based on subjective visual taste or unrelated pre-existing legacy UI that the diff did not touch. Every `CRITICAL`, `HIGH`, or `MEDIUM` finding must cite concrete `frontend/...:line` code evidence and/or live browser evidence (viewport, DOM/computed measurement, console error, or scratch screenshot path).

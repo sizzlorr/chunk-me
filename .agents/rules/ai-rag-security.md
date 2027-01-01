@@ -1,6 +1,6 @@
 ---
 trigger: glob
-globs: "src/chunk_me/api/**/*, src/chunk_me/services/**/*, src/chunk_me/agents/**/*, src/chunk_me/schemas/**/*, src/chunk_me/observability/**/*, src/chunk_me/main.py"
+globs: "src/chunk_me/api/**/*, src/chunk_me/services/**/*, src/chunk_me/agents/**/*, src/chunk_me/schemas/**/*, src/chunk_me/observability/**/*, src/chunk_me/main.py, src/chunk_me/lifespan.py"
 description: "Locked-in AI/RAG stack, async discipline, auth/session isolation, SSE error isolation, and Langfuse tracing rules."
 ---
 

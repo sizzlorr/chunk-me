@@ -28,12 +28,12 @@ api/v1/ (HTTP, SSE, DI, request/response mapping)
 | Layer | Must Own | Must NOT Contain |
 | :--- | :--- | :--- |
 | `src/chunk_me/api/v1/` | Route declarations, FastAPI `Depends`, auth/session extraction, HTTP status/SSE framing | Raw SQLAlchemy `select()`/`session.execute()` queries, business orchestration, direct `google-genai`/`openai` SDK calls |
-| `src/chunk_me/services/` | Domain logic, protocol implementations, concurrency/retry/timeout wrappers | FastAPI `HTTPException`, `Request`/`Response` objects, direct `os.environ` reads |
+| `src/chunk_me/services/` | Domain logic, protocol implementations, concurrency/retry/timeout wrappers | FastAPI `HTTPException`, `Request`/`Response` objects |
 | `src/chunk_me/agents/` | LangGraph `StateGraph` wiring, state transitions, `interrupt()` HITL checkpoints | HTTP concerns, inline SQL queries bypassing `db/` or `services/` |
 | `src/chunk_me/db/` | ORM models, typed async repository methods scoped by `is_demo` / `session_id` | FastAPI HTTP types, LLM/embedding SDK calls |
 | `src/chunk_me/schemas/` | Pure Pydantic v2 `BaseModel`s & Discriminated Unions | Database sessions, I/O, service dependencies |
 | `src/chunk_me/core/` | `Settings` (`pydantic-settings`), engine/pool factories, security, rate-limit, budget | Feature-specific business workflows |
-| `frontend/src/api/` | `fetch()` + `ReadableStream` SSE client, `types.ts` mirroring backend schemas | `EventSource`, cookie auth assumptions, drifting types |
+| `frontend/src/api/` | `fetch()` + `ReadableStream` SSE client, `types.ts` mirroring backend schemas | Cookie auth assumptions, drifting types |
 
 ---
 
@@ -49,7 +49,7 @@ api/v1/ (HTTP, SSE, DI, request/response mapping)
 4. **Interface Segregation (ISP)**
    - Are protocols, dependencies, and React component props narrow and focused rather than forcing callers to pass huge unused context objects?
 5. **Dependency Inversion (DIP)**
-   - Do high-level workflows (`agents/`, Arena, Ingestion) depend on protocols/abstractions (`LLMProvider`, repositories, `Settings` injection) rather than instantiating raw SDK clients or reading `os.environ` directly?
+   - Do high-level workflows (`agents/`, Arena, Ingestion) depend on protocols/abstractions (`LLMProvider`, repositories, `Settings` injection) rather than instantiating raw SDK clients directly?
 
 ---
 

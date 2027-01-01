@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import fnmatch
 import re
 import subprocess
 from collections import Counter, defaultdict
@@ -22,9 +23,22 @@ _BACKTICK_PATH_RE = re.compile(
 )
 _FEATURE_COMMIT_RE = re.compile(r"^(?:feat(?:\([^)]*\))?:|Merge pull request #\d+.*feat/)", re.I)
 _REVIEW_COMMIT_RE = re.compile(r"^review\(round-\d+\):", re.I)
-_FIX_COMMIT_RE = re.compile(r"^fix(?:\([^)]*\))?:", re.I)
+_FIX_COMMIT_RE = re.compile(r"^fix(?:\([^)]*\))?(?::|\s)", re.I)
 _SECRET_RULES = frozenset({"secret_file_edit", "secret_file_read"})
-_GATE_TOOLS = ("ruff", "mypy", "pytest", "npm_build", "npm_test")
+_GATE_TOOLS = ("ruff", "mypy", "pytest", "npm_boundaries", "npm_build", "npm_test")
+_BROAD_ROOT_PREFIXES = frozenset(
+    {
+        "src",
+        "src/chunk_me",
+        "tests",
+        "scripts",
+        "frontend",
+        "frontend/src",
+        "alembic",
+        "docs",
+        ".agents",
+    }
+)
 
 
 class HookEvent(BaseModel):
@@ -199,11 +213,23 @@ def append_run(path: Path, record: RunRecord) -> None:
 
 
 def extract_planned_files(plan_md_text: str) -> set[str]:
-    """Extract repo-relative file paths referenced in backticks inside plan.md."""
+    """Extract repo-relative file paths and scoped globs/dirs from backticks in plan.md."""
     planned: set[str] = set()
     for match in _BACKTICK_PATH_RE.finditer(plan_md_text):
         candidate = match.group(1).strip()
-        if candidate.endswith("/") or "*" in candidate or "..." in candidate:
+        if "..." in candidate:
+            continue
+        if candidate.endswith("/"):
+            dir_prefix = candidate.rstrip("/")
+            if not dir_prefix or dir_prefix in _BROAD_ROOT_PREFIXES:
+                continue
+            planned.add(candidate)
+            continue
+        if "*" in candidate:
+            glob_prefix = candidate.split("*", maxsplit=1)[0].rstrip("/")
+            if not glob_prefix or glob_prefix in _BROAD_ROOT_PREFIXES:
+                continue
+            planned.add(candidate)
             continue
         planned.add(candidate)
     return planned
@@ -211,6 +237,8 @@ def extract_planned_files(plan_md_text: str) -> set[str]:
 
 def compute_scope_drift(planned_files: set[str], touched_files: Sequence[str]) -> list[str]:
     """Return sorted touched files absent from planned_files (ignoring docs bookkeeping)."""
+    dir_prefixes = tuple(p for p in planned_files if p.endswith("/"))
+    glob_patterns = tuple(p for p in planned_files if "*" in p)
     drift: set[str] = set()
     for raw_path in touched_files:
         path = raw_path.strip().removeprefix("./")
@@ -218,8 +246,13 @@ def compute_scope_drift(planned_files: set[str], touched_files: Sequence[str]) -
             continue
         if path in _IGNORED_DRIFT_FILES or path.startswith(_IGNORED_DRIFT_PREFIXES):
             continue
-        if path not in planned_files:
-            drift.add(path)
+        if path in planned_files:
+            continue
+        if dir_prefixes and any(path.startswith(prefix) for prefix in dir_prefixes):
+            continue
+        if glob_patterns and any(fnmatch.fnmatch(path, pattern) for pattern in glob_patterns):
+            continue
+        drift.add(path)
     return sorted(drift)
 
 
@@ -407,6 +440,11 @@ def _aggregate_events(
             if event.tool == "gate_chain":
                 if not event.passed:
                     gate_chain_failures += 1
+                    if event.target:
+                        for raw_tool in event.target.split(","):
+                            chained_tool = raw_tool.strip()
+                            if chained_tool:
+                                seen_gate_sessions.setdefault((event.branch, chained_tool), False)
                 continue
             gate_totals[event.tool] += 1
             is_pass = bool(event.passed)

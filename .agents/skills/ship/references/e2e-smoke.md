@@ -83,9 +83,29 @@ Run bounded `curl --max-time 5 -fsS` checks against the running server before to
    curl --max-time 5 -fsS http://127.0.0.1:<PORT>/ >/dev/null
    ```
    Verify `/api/v1/health` returns HTTP 200 with `"status":"ok"`.
-2. Live auth + documents API check (reading local `DEMO_PASSCODE` from `.env` without printing it):
-   - `POST http://127.0.0.1:<PORT>/api/v1/auth/login` with `{"passcode": "<DEMO_PASSCODE>"}` -> HTTP 200 with Bearer `access_token`.
-   - `GET http://127.0.0.1:<PORT>/api/v1/documents` with `Authorization: Bearer <token>` -> HTTP 200.
+2. Live auth + documents API check (via `get_settings()`, never reading `.env` with shell text tools or printing the passcode/token):
+   ```bash
+   uv run python -c "
+   import json, urllib.request
+   from chunk_me.core.config import get_settings
+   passcode = get_settings().demo_passcode.get_secret_value()
+   login_req = urllib.request.Request(
+       'http://127.0.0.1:<PORT>/api/v1/auth/login',
+       data=json.dumps({'passcode': passcode}).encode(),
+       headers={'Content-Type': 'application/json'},
+   )
+   with urllib.request.urlopen(login_req, timeout=5) as resp:
+       assert resp.status == 200, f'login failed: {resp.status}'
+       token = json.loads(resp.read())['access_token']
+   docs_req = urllib.request.Request(
+       'http://127.0.0.1:<PORT>/api/v1/documents',
+       headers={'Authorization': f'Bearer {token}'},
+   )
+   with urllib.request.urlopen(docs_req, timeout=5) as resp:
+       assert resp.status == 200, f'documents failed: {resp.status}'
+       print('auth+documents ok:', resp.status)
+   "
+   ```
 
 If any pre-flight check fails or times out, stop immediately, run **Section 5 (Mandatory Teardown)** in full (including port-release verification and orphaned-child cleanup), and report the exact failure — do **not** invoke Playwright against an unhealthy server.
 
@@ -99,7 +119,7 @@ Instead, use `browser_run_code_unsafe` with explicit hard timeouts (`{ waitUntil
 
 1. Attach `page.on("pageerror", ...)` and `page.on("console", ...)` error collectors (filtering console `type() === "error"`).
 2. **Public Results Route:** Navigate to `http://127.0.0.1:<PORT>/results` with `{ waitUntil: "domcontentloaded", timeout: 15000 }`, wait for the benchmark heading / dataset load (`timeout: 15000`), and verify zero console/page errors.
-3. **Passcode Gate -> Workbench:** Navigate to `http://127.0.0.1:<PORT>/` with `{ waitUntil: "domcontentloaded", timeout: 15000 }`, enter `DEMO_PASSCODE` into the passcode gate, submit, and wait for the Workbench UI to render (`timeout: 15000`).
+3. **Passcode Gate -> Workbench:** Navigate to `http://127.0.0.1:<PORT>/` with `{ waitUntil: "domcontentloaded", timeout: 15000 }`, seed `sessionStorage` (`chunkme_jwt`, `chunkme_session_id`, `chunkme_role`) from an in-memory `get_settings().demo_passcode.get_secret_value()` login (never printing the passcode or reading `.env` with shell text tools), reload `/`, and wait for the Workbench UI to render (`timeout: 15000`). (If verifying the LoginGate form itself, submit via the UI using the in-memory `get_settings()` value.)
 4. **Feature Smoke Check:** Exercise the primary UI/API surface introduced or modified by the current feature and verify zero uncaught `error` console logs, zero `pageerror` events, and zero unexpected `5xx` responses.
 
 **Graceful Fallback if Playwright MCP Is Locked/Unavailable:**

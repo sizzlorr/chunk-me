@@ -128,7 +128,11 @@ Use the structures in [references/templates.md](./references/templates.md), grou
    - **Expand–Contract (wide refactors):** When changing a shared schema, column, or union across many callers, add the new shape alongside the old first, migrate callers in green batches, and delete the old shape last.
    - **Replace, don't layer tests:** Once a higher-seam interface test covers a behavior, remove obsolete shallow unit tests that only mirror internals.
 2. Check off completed items (`[x]`) in `docs/features/<id>-<slug>/plan.md` as you finish them.
-3. Run **all** `AGENTS.md` quality gates in the repository root:
+3. Run a concise **Pre-Commit Self-Audit** before running gates:
+   - Diff `spec.md` FRs/ACs and `plan.md` checklist items against `git diff --stat` to catch missing requirements (`SPEC_GAP`).
+   - Confirm any new or edited test doubles match real protocol/class signatures and contracts (`SOLID_LSP`).
+   - Confirm failure-mode tests actually reach the target failure path (not shadowed by earlier middleware or weak assertions).
+4. Run **all** `AGENTS.md` quality gates in the repository root:
    ```bash
    uv run ruff check .
    uv run ruff format --check .

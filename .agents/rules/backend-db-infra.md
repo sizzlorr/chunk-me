@@ -1,6 +1,6 @@
 ---
 trigger: glob
-globs: "src/chunk_me/core/**/*, src/chunk_me/db/**/*, alembic/**/*, Dockerfile, docker-compose.yml, pyproject.toml, scripts/**/*"
+globs: "src/chunk_me/core/**/*, src/chunk_me/db/**/*, src/chunk_me/lifespan.py, alembic/**/*, Dockerfile, docker-compose.yml, render.yaml, pyproject.toml, scripts/**/*"
 description: "Backend Python 3.12+, SQLAlchemy 2.0 async, Neon Postgres, Alembic, Redis/Upstash, and Docker constraints."
 ---
 

@@ -14,6 +14,7 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 
 KeyState = Literal["SET", "EMPTY", "MISSING"]
 
@@ -120,6 +121,7 @@ class ConfigToolchainSummary:
 
     env_file_present: bool
     env_keys: dict[str, KeyState]
+    runtime_targets: dict[str, str]
     artifacts: dict[str, bool]
     tools: dict[str, str | None]
 
@@ -452,9 +454,66 @@ def parse_env_key_states(env_path: Path, keys: tuple[str, ...]) -> tuple[bool, d
     return env_path.is_file(), result
 
 
+def _read_env_values(env_path: Path) -> dict[str, str]:
+    values: dict[str, str] = {}
+    if not env_path.is_file():
+        return values
+    try:
+        raw_lines = env_path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return values
+    for raw_line in raw_lines:
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        if line.startswith("export "):
+            line = line.removeprefix("export ").strip()
+        key_part, _, val_part = line.partition("=")
+        key_name = key_part.strip()
+        values[key_name] = val_part.strip().strip('"').strip("'")
+    return values
+
+
+def _sanitize_url_target(raw_url: str, *, include_path: bool) -> str:
+    if not raw_url:
+        return "unset"
+    try:
+        parts = urlsplit(raw_url)
+        port = parts.port
+    except ValueError:
+        return "invalid-url"
+    if not parts.scheme or not parts.hostname:
+        return "invalid-url"
+    host = f"[{parts.hostname}]" if ":" in parts.hostname else parts.hostname
+    netloc = f"{host}:{port}" if port is not None else host
+    path = parts.path if include_path else ""
+    return f"{parts.scheme}://{netloc}{path}"
+
+
+def collect_runtime_targets(env_path: Path) -> dict[str, str]:
+    """Return credential-stripped runtime targets from ``.env`` with env fallback."""
+    file_values = _read_env_values(env_path)
+
+    def _get(key: str) -> str:
+        if key in file_values:
+            return file_values[key].strip()
+        return os.environ.get(key, "").strip()
+
+    app_env = _get("APP_ENV") or "unset"
+    cleanup_interval = _get("SESSION_CLEANUP_INTERVAL_SECONDS") or "default (21600)"
+    return {
+        "app_env": app_env,
+        "database_target": _sanitize_url_target(_get("DATABASE_URL"), include_path=True),
+        "redis_target": _sanitize_url_target(_get("REDIS_URL"), include_path=False),
+        "session_cleanup_interval_seconds": cleanup_interval,
+    }
+
+
 def collect_config_toolchain(repo_root: Path) -> ConfigToolchainSummary:
     """Collect redacted .env key states, artifact readiness, and CLI binaries."""
-    env_present, env_keys = parse_env_key_states(repo_root / ".env", EXPECTED_ENV_KEYS)
+    env_path = repo_root / ".env"
+    env_present, env_keys = parse_env_key_states(env_path, EXPECTED_ENV_KEYS)
+    runtime_targets = collect_runtime_targets(env_path)
 
     flashrank_dir = repo_root / ".cache" / "flashrank"
     has_flashrank = flashrank_dir.is_dir() and any(flashrank_dir.iterdir())
@@ -469,6 +528,7 @@ def collect_config_toolchain(repo_root: Path) -> ConfigToolchainSummary:
     return ConfigToolchainSummary(
         env_file_present=env_present,
         env_keys=env_keys,
+        runtime_targets=runtime_targets,
         artifacts=artifacts,
         tools=tools,
     )
@@ -576,6 +636,8 @@ def render_markdown(report: SystemStatusReport) -> str:
             "## 4. Config Keys (Redacted) & Toolchain",
             f"- **`.env` file:** {'present' if c.env_file_present else 'missing'}",
             "- **Env Keys:** " + ", ".join(f"`{k}`={v}" for k, v in c.env_keys.items()),
+            "- **Runtime Targets (Sanitized):** "
+            + ", ".join(f"`{k}`=`{v}`" for k, v in c.runtime_targets.items()),
             "- **Artifacts:** "
             + ", ".join(f"`{k}`={'ready' if v else 'missing'}" for k, v in c.artifacts.items()),
             "- **Tools:** "

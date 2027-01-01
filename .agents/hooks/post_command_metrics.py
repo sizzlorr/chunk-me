@@ -48,10 +48,14 @@ def _detect_tool(tokens: list[str]) -> str | None:
     if head == "npm":
         if len(args) >= 2 and args[0] == "run" and args[1] == "build":
             return "npm_build"
+        if len(args) >= 2 and args[0] == "run" and args[1] == "lint:boundaries":
+            return "npm_boundaries"
         if (args and args[0] == "test") or (
             len(args) >= 2 and args[0] == "run" and args[1] == "test"
         ):
             return "npm_test"
+    if head == "depcruise":
+        return "npm_boundaries"
     if head == "tsc" and "-b" in args:
         return "npm_build"
     if head == "vite" and args and args[0] == "build":

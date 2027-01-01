@@ -44,7 +44,7 @@ Brings a completed feature branch (`feat/<id>-<slug>`) to the Pull Request stage
    uv run ruff check .
    uv run ruff format --check .
    uv run mypy .
-   uv run pytest -v
+   uv run pytest -q --tb=short
    cd frontend && npm run lint:boundaries && npm run build
    ```
 4. If any affected test or quality gate fails, **halt** and fix/report before proceeding.
@@ -70,7 +70,7 @@ Follow [references/e2e-smoke.md](./references/e2e-smoke.md):
 
 ## Step 4 — Update `docs/DEV_LOG.md` & `docs/PLAN.md`
 
-1. Append a structured milestone/feature entry to `docs/DEV_LOG.md` following all 6 required sections in `AGENTS.md`:
+1. Append a structured milestone/feature entry to `docs/DEV_LOG.md` following all 6 required sections:
    1. Architectural decisions and trade-offs
    2. File structure and data flow walkthrough
    3. Applied Python / AI engineering patterns
@@ -177,7 +177,7 @@ Output a concise, factual report with three sections:
    - Summary of modified/added files
 2. **Verification Results**
    - Affected tests (`uv run pytest <paths> -v`)
-   - Full gates (`ruff check`, `ruff format --check`, `mypy`, `pytest`, `npm run build`)
+   - Full gates (`ruff check`, `ruff format --check`, `mypy`, `pytest`, `npm run lint:boundaries`, `npm run build`)
    - Local Playwright E2E smoke result (`PASSED` with checked routes, or `SKIPPED` with exact reason)
 3. **Remaining Action Items for You**
    - Review and merge PR into `main` (if opened) or open PR via compare URL (if `gh` unavailable)

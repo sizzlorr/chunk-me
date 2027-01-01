@@ -61,7 +61,23 @@ Before launching `ui-ux-reviewer`, set up an isolated built-SPA preview using th
    - Run `cd frontend && npm run build` (skip a redundant rebuild in Round `N + 1` if Step 4 just built `frontend/dist` with no subsequent edits).
    - Pick an unbound localhost port in `8010..8099` (never touch `:8000` or `:5173`), logging any occupied ports skipped so leaked servers are surfaced rather than silently bypassed.
    - Start **one** isolated FastAPI daemon serving the built SPA (`SERVE_STATIC=true STATIC_DIR=frontend/dist FLASHRANK_PREWARM=false uv run uvicorn chunk_me.main:app --host 127.0.0.1 --port <PORT>`, `IsDaemon: true`, `WaitMsBeforeAsync: 1000`).
-   - Run bounded `curl --max-time 5 -fsS` pre-flight checks on `/api/v1/health`, `/`, and `/results`, and mint one ephemeral localhost `demo` session via `POST /api/v1/auth/login` reading `DEMO_PASSCODE` from `.env` without printing the passcode.
+   - Run bounded `curl --max-time 5 -fsS` pre-flight checks on `/api/v1/health`, `/`, and `/results`, and mint one ephemeral localhost `demo` session via `get_settings()` without touching `.env` with shell text tools or printing the passcode:
+     ```bash
+     uv run python -c "
+     import json, urllib.request
+     from chunk_me.core.config import get_settings
+     passcode = get_settings().demo_passcode.get_secret_value()
+     req = urllib.request.Request(
+         'http://127.0.0.1:<PORT>/api/v1/auth/login',
+         data=json.dumps({'passcode': passcode}).encode(),
+         headers={'Content-Type': 'application/json'},
+     )
+     with urllib.request.urlopen(req, timeout=5) as resp:
+         body = json.loads(resp.read())
+     print(json.dumps({'status': resp.status, 'role': body.get('role'), 'session_id': body.get('session_id'), 'token_len': len(body.get('access_token', ''))}))
+     "
+     ```
+     (Pass the minted `access_token`, `session_id`, and `role` in-memory to `ui-ux-reviewer` without printing the passcode or writing secrets to disk.)
    - If pre-flight or login fails, run **Mandatory Per-Round Teardown** in full (including `<PORT>` release verification and orphaned `chunk_me.main:app` child PID cleanup per [../ship/references/e2e-smoke.md](../ship/references/e2e-smoke.md#5-mandatory-teardown)) and pass `live_mode: STATIC_ONLY (local server pre-flight failed: <reason>)` to `ui-ux-reviewer`.
 3. Create a per-round scratch directory outside the git repository (`<appDataDir>/brain/<conversation-id>/scratch/ui-review-r<N>/`) for any Playwright screenshots.
 
@@ -120,7 +136,7 @@ Once all active reviewers (`spec-code-reviewer`, `architecture-critic`, and `ui-
   - If `round == 3`: **STOP**, run a **Root-Cause Audit** classifying each unresolved blocker as `worker_fault` (implementation/cheating defect) vs. `spec_fault` (ambiguous/flawed `spec.md` or `plan.md`), and escalate to the user with the structured unresolved-issues report, root-cause classification, and concrete options to resolve or waive. Do not loop past 3 rounds. (Also trigger this Root-Cause Audit after a 3rd failed Worker attempt on any single delegated task.)
   - Otherwise (`round < 3`):
     1. Apply minimal, targeted fixes for all confirmed blocking issues, preserving existing docstrings/comments and avoiding speculative refactors.
-    2. Re-run **all** `AGENTS.md` quality gates in the repository root:
+    2. Re-verify the touched stack(s) in intermediate rounds (`round < 3`) — Python gates when Python/SQL/Alembic/config changed, frontend gates when `frontend/` changed — and run **all** `AGENTS.md` quality gates in the repository root once before finalizing `CLEAN PASS` / `ship`:
        ```bash
        uv run ruff check .
        uv run ruff format --check .
