@@ -516,7 +516,7 @@ _SKILL_NAME_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 def test_all_skills_frontmatter_is_valid_yaml() -> None:
     skills_dir = AGENTS_DIR / "skills"
     skill_files = sorted(skills_dir.glob("*/SKILL.md"))
-    assert len(skill_files) >= 10, f"Expected >=10 skills, found {len(skill_files)}"
+    assert len(skill_files) >= 11, f"Expected >=11 skills, found {len(skill_files)}"
 
     for skill_path in skill_files:
         text = skill_path.read_text(encoding="utf-8")

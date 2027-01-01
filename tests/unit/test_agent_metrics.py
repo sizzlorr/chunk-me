@@ -112,6 +112,8 @@ def test_extract_planned_files_and_scope_drift() -> None:
             "docs/features/m22/spec.md",
             "docs/DEV_LOG.md",
             "docs/PLAN.md",
+            "README.md",
+            "docs/SPEC.md",
             "src/chunk_me/main.py",
         ],
     )

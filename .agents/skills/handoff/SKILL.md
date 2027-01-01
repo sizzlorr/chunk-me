@@ -29,4 +29,4 @@ Make this choice **only at a phase boundary** (never mid-phase):
 2. **Header:** Start with exact date/time and a stale-state notice: *"Claims below were true at the timestamp above; verify `git status`, active branch, PRs, and running services before acting."*
 3. **Pointer-only content:** Reference specs, plans, commits, diffs, and log files by path/URL instead of copying their contents verbatim.
 4. **Strict redaction:** Replace all API keys, tokens, passcodes, and database credentials with `<REDACTED>`.
-5. **Tailor & suggest skills:** Focus on the user's stated next-session goal and end with a `## Suggested Skills` section naming which `chunk_me` skills to invoke next (`start-issue`, `review`, `ship`, `diagnose`, `rag-design`, `rag-run`, `plan-milestone`, `env-status`).
+5. **Tailor & suggest skills:** Focus on the user's stated next-session goal and end with a `## Suggested Skills` section naming which `chunk_me` skills to invoke next (`start-issue`, `review`, `docs-sync`, `ship`, `diagnose`, `rag-design`, `rag-run`, `plan-milestone`, `env-status`).

@@ -4,8 +4,9 @@ description: >-
   Invoke only when explicitly requested by the user. Ships a reviewed chunk_me
   feature branch to the Pull Request stage by verifying completeness against the
   plan, running affected tests, full quality gates, and a local Playwright E2E
-  smoke suite, updating docs/DEV_LOG.md, merging safely into staging, opening a
-  PR to main, and reporting locations and remaining action items.
+  smoke suite, running docs-sync for living docs, updating docs/DEV_LOG.md,
+  merging safely into staging, opening a PR to main, and reporting locations
+  and remaining action items.
 ---
 
 # Ship (`chunk_me`)
@@ -68,20 +69,21 @@ Follow [references/e2e-smoke.md](./references/e2e-smoke.md):
 
 ---
 
-## Step 4 — Update `docs/DEV_LOG.md` & `docs/PLAN.md`
+## Step 4 — Sync Living Docs (`docs-sync`) & Update `docs/DEV_LOG.md` / `docs/PLAN.md`
 
-1. Append a structured milestone/feature entry to `docs/DEV_LOG.md` following all 6 required sections:
+1. Run the [docs-sync](../docs-sync/SKILL.md) workflow scoped strictly to the feature branch diff (`git diff --name-only main...HEAD`), updating any drifted living docs (`README.md`, `docs/SPEC.md`, `docs/RAG_CONFIG_SPEC.md`, `docs/DEPLOYMENT.md`, `GLOSSARY.md`, or `docs/ENGINEERING_CHALLENGES.md` when a major post-mortem applies) and recording `NO_DOC_DRIFT` for unaffected docs.
+2. Append a structured milestone/feature entry to `docs/DEV_LOG.md` following all 6 required sections:
    1. Architectural decisions and trade-offs
    2. File structure and data flow walkthrough
    3. Applied Python / AI engineering patterns
    4. Exact CLI commands to run tests and verify the feature
    5. **Agent's Critical Reflection & Trade-offs**
    6. **Future Improvements**
-2. When shipping a local milestone (`feat/m<NN>-...`), update that milestone's status row in `docs/PLAN.md` from `Planned` to `Done`.
-3. Commit the `docs/DEV_LOG.md` update, `docs/PLAN.md` status update (when applicable), and any checked-off `plan.md` items on `feat/<id>-<slug>`:
+3. When shipping a local milestone (`feat/m<NN>-...`), update that milestone's status row in `docs/PLAN.md` from `Planned` to `Done`.
+4. Commit the `docs/DEV_LOG.md` update, `docs/PLAN.md` status update (when applicable), any living docs updated by `docs-sync`, and any checked-off `plan.md` items on `feat/<id>-<slug>` (never `.env` or stray files):
    ```bash
-   git add docs/DEV_LOG.md docs/PLAN.md
-   git commit -m "docs(<id>): update DEV_LOG for ship"
+   git add docs/DEV_LOG.md docs/PLAN.md <updated_living_docs>
+   git commit -m "docs(<id>): sync docs and update DEV_LOG for ship"
    ```
 
 ---
@@ -174,6 +176,7 @@ Output a concise, factual report with three sections:
    - Feature branch (`feat/<id>-<slug>`)
    - `staging` merge status (`merged & pushed`, `conflict aborted`, etc.)
    - Spec, plan, and dev log links (`spec.md`, `plan.md`, `docs/DEV_LOG.md`)
+   - **Docs Sync:** updated living docs (with links) or `NO_DOC_DRIFT`
    - Summary of modified/added files
 2. **Verification Results**
    - Affected tests (`uv run pytest <paths> -v`)

@@ -16,7 +16,19 @@ from pydantic import BaseModel, ConfigDict, Field
 DEFAULT_METRICS_DIR = Path(".agent-metrics")
 DEFAULT_PROTOCOL_VERSION = "v1-hybrid"
 _IGNORED_DRIFT_PREFIXES = ("docs/features/",)
-_IGNORED_DRIFT_FILES = frozenset({"docs/DEV_LOG.md", "docs/PLAN.md"})
+_IGNORED_DRIFT_FILES = frozenset(
+    {
+        "README.md",
+        "GLOSSARY.md",
+        "docs/DEV_LOG.md",
+        "docs/PLAN.md",
+        "docs/SPEC.md",
+        "docs/RAG_CONFIG_SPEC.md",
+        "docs/DEPLOYMENT.md",
+        "docs/ENGINEERING_CHALLENGES.md",
+        "docs/OUT_OF_SCOPE.md",
+    }
+)
 _BACKTICK_PATH_RE = re.compile(
     r"`((?:src|tests|scripts|frontend|alembic|\.agents|docs)/[A-Za-z0-9_./\-*]+"
     r"|\.gitignore|pyproject\.toml|AGENTS\.md|README\.md|Dockerfile|uv\.lock)`"
