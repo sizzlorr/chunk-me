@@ -472,11 +472,8 @@ class IndexingService:
             descriptions = {
                 item.id: (d, True)
                 if (
-                    d := (
-                        item.existing_description.strip()
-                        if item.existing_description
-                        else known_desc_by_hash.get(item.image_sha256, ("", None))[0]
-                    )
+                    d := (item.existing_description or "").strip()
+                    or known_desc_by_hash.get(item.image_sha256, ("", None))[0]
                 )
                 else (None, False)
                 for item in caption_inputs

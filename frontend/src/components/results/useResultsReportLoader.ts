@@ -63,6 +63,8 @@ export function useResultsReportLoader({
     setLoading(true);
     setError(null);
     setReportDetail(null);
+    setDeletingReport(false);
+    setPublishingExisting(false);
     onCloseEditorRef.current();
     document.title = "RAG Chunking Strategy Benchmark Results — ChunkMe";
     const [showcaseResult, savedResult] = await Promise.allSettled([
@@ -113,6 +115,8 @@ export function useResultsReportLoader({
     setError(null);
     setDataset(null);
     setReportDetail(null);
+    setDeletingReport(false);
+    setPublishingExisting(false);
     onCloseEditorRef.current();
     try {
       const detail = await apiClient.getResult(idOrSlug);
@@ -251,7 +255,7 @@ export function useResultsReportLoader({
       setError(err instanceof Error ? err.message : "Failed to delete benchmark report.");
       onCloseDeleteModal();
     } finally {
-      if (isMountedRef.current) {
+      if (isMountedRef.current && reqSeq === requestSeqRef.current) {
         setDeletingReport(false);
       }
     }
@@ -279,7 +283,7 @@ export function useResultsReportLoader({
       }
       setError(err instanceof Error ? err.message : "Failed to publish benchmark report.");
     } finally {
-      if (isMountedRef.current) {
+      if (isMountedRef.current && reqSeq === requestSeqRef.current) {
         setPublishingExisting(false);
       }
     }

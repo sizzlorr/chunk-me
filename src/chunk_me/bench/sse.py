@@ -141,7 +141,7 @@ async def consume_sse_lines(
     async for raw_line in lines:
         line = raw_line.rstrip("\r")
         if line == "":
-            if data_lines:
+            if data_lines or event_name == "done":
                 accumulator.apply_event(event_name, "\n".join(data_lines))
             event_name = "message"
             data_lines = []
@@ -152,5 +152,5 @@ async def consume_sse_lines(
             event_name = line[6:].strip()
         elif line.startswith("data:"):
             data_lines.append(line[5:].lstrip())
-    if data_lines:
+    if data_lines or event_name == "done":
         accumulator.apply_event(event_name, "\n".join(data_lines))

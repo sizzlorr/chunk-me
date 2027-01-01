@@ -129,7 +129,7 @@ export function ReportHeaderActions({
                   </span>
                 )}
               </div>
-              <p className="break-words text-[11px] text-[var(--text-muted)] [overflow-wrap:anywhere]">
+              <p className="text-[11px] text-[var(--text-muted)] [overflow-wrap:anywhere]">
                 {reportDetail ? (
                   <>
                     Doc:{" "}
@@ -174,7 +174,7 @@ export function ReportHeaderActions({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-xs">
-          <div className="inline-flex flex-wrap items-center gap-0.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-pane)] p-0.5">
+          <div className="inline-flex flex-wrap items-center gap-0.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-pane)] p-0.5 empty:hidden">
             {reportDetail && (
               <button
                 type="button"

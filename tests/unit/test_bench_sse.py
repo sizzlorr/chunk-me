@@ -385,10 +385,16 @@ async def test_sse_accumulator_rejects_missing_done_and_client_retries_clean_eof
     with pytest.raises(BenchClientError, match="before receiving 'done'"):
         acc.to_arena_run_read()
 
-    # Empty data on event: done still marks done_received=True
-    acc_empty_done = SseRunAccumulator(req)
-    acc_empty_done.apply_event("done", "")
-    assert acc_empty_done.done_received is True
+    # Bare event: done (no data line) and empty data line both mark done_received=True
+    for done_wire in ("event: done\n\n", "event: done\ndata: \n\n"):
+
+        async def _done_lines(raw: str = done_wire) -> Any:
+            for line in raw.splitlines():
+                yield line
+
+        acc_done = SseRunAccumulator(req)
+        await consume_sse_lines(_done_lines(), acc_done)
+        assert acc_done.done_received is True
 
     attempts = 0
     always_truncate = False
