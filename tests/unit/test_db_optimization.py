@@ -400,6 +400,18 @@ async def test_build_figure_drafts_skips_image_bytes_and_vision_for_cached_figur
             assert kwargs["image_bytes"] == b"uncached-png-bytes"
             return _FakeCaptionResult("Freshly captioned vector diagram.")
 
+        async def caption_document_figures(self, items: Any) -> dict[UUID, _FakeCaptionResult]:
+            results: dict[UUID, _FakeCaptionResult] = {}
+            for item in items:
+                if item.existing_description:
+                    results[item.id] = _FakeCaptionResult(item.existing_description)
+                else:
+                    results[item.id] = await self.caption_figure(
+                        figure_id=item.figure_id,
+                        image_bytes=item.image_bytes,
+                    )
+            return results
+
     class _FakeByteRow:
         def __init__(self, row_id: UUID, image_bytes: bytes) -> None:
             self.id = row_id

@@ -607,6 +607,8 @@ class SpyObservability(ObservabilityClient):
         metadata: dict[str, Any] | None = None,
         input_data: Any = None,
     ) -> TraceHandle:
+        if not self._spy_enabled:
+            return TraceHandle(None, None)
         trace = SpyTrace(
             name=name,
             session_id=session_id,

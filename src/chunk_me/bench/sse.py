@@ -32,9 +32,12 @@ class SseRunAccumulator:
         self.langfuse_trace_id: str | None = None
         self.langfuse_trace_url: str | None = None
         self.errors_by_side: dict[str, str] = {}
+        self.done_received: bool = False
 
     def apply_event(self, event_name: str, data_raw: str) -> None:
         """Apply one parsed SSE event payload to the accumulated run state."""
+        if event_name == "done":
+            self.done_received = True
         if not data_raw:
             return
         payload = json.loads(data_raw)
@@ -85,6 +88,8 @@ class SseRunAccumulator:
 
     def to_arena_run_read(self) -> ArenaRunRead:
         """Finalize accumulated SSE frames into an ``ArenaRunRead`` fallback record."""
+        if not self.done_received:
+            raise BenchClientError("Arena SSE stream ended before receiving 'done' event.")
         if self.run_id is None or self.retrieval_a is None:
             raise BenchClientError("Arena SSE stream ended without run_started/retrieval frames.")
         cfg_a, cfg_b = self.request.resolved_configs()

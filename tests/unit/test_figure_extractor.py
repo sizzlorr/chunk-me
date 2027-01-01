@@ -256,3 +256,97 @@ def test_extract_pdf_figures_stitches_multiline_below_caption() -> None:
         assert cap == "Figure 4: Block diagram of the sensor readout pipeline."
     finally:
         doc.close()
+
+
+def test_extract_pdf_figures_rejects_uncaptioned_code_box_keeps_captioned_and_sparse() -> None:
+    """Uncaptioned shaded dense text/code vector box is dropped; captioned and sparse kept."""
+    doc = _make_pdf_doc()
+    try:
+        # Page 1: uncaptioned shaded source-code listing box (should be rejected)
+        page1 = doc.new_page(width=612, height=792)
+        page1.draw_rect(
+            cast(Any, pymupdf).Rect(60, 80, 480, 480),
+            color=(0.7, 0.7, 0.7),
+            fill=(0.94, 0.94, 0.96),
+            width=1,
+        )
+        code_lines = [
+            f"def handler_step_{i}(self, value: int, offset: int) -> int: "
+            f"return value + offset + {i}"
+            for i in range(12)
+        ]
+        for idx, line in enumerate(code_lines):
+            page1.insert_text(
+                cast(Any, pymupdf).Point(75, 110 + idx * 18),
+                line,
+                fontsize=8,
+            )
+
+        # Page 2: captioned vector diagram with dense internal labels (must be kept)
+        page2 = doc.new_page(width=612, height=792)
+        page2.draw_rect(
+            cast(Any, pymupdf).Rect(80, 100, 440, 360),
+            color=(0.2, 0.2, 0.2),
+            fill=(0.95, 0.97, 1.0),
+            width=1.5,
+        )
+        for idx in range(10):
+            page2.insert_text(
+                cast(Any, pymupdf).Point(95, 125 + idx * 18),
+                f"PIN_{idx} -> MUX_SEL_{idx} -> SPI0_CONTROLLER_REG_{idx}_ENABLE_BITS",
+                fontsize=8,
+            )
+        page2.insert_text(
+            cast(Any, pymupdf).Point(80, 385),
+            "Figure 7: Captioned SPI0 pin multiplexer map.",
+            fontsize=10,
+        )
+
+        # Page 3: uncaptioned sparse-label vector diagram (must be kept)
+        page3 = doc.new_page(width=612, height=792)
+        page3.draw_rect(cast(Any, pymupdf).Rect(100, 120, 300, 280), color=(0, 0, 0), width=2)
+        page3.draw_line(
+            cast(Any, pymupdf).Point(100, 200),
+            cast(Any, pymupdf).Point(300, 200),
+            color=(0.1, 0.4, 0.8),
+            width=2,
+        )
+        page3.insert_text(cast(Any, pymupdf).Point(120, 160), "TX -> RX", fontsize=10)
+
+        figures = extract_pdf_figures(doc)
+        assert [f.page_number for f in figures] == [2, 3]
+        assert figures[0].nearby_caption == "Figure 7: Captioned SPI0 pin multiplexer map."
+        assert figures[1].nearby_caption is None
+    finally:
+        doc.close()
+
+
+def test_extract_pdf_figures_preserves_reused_artwork_with_distinct_captions() -> None:
+    """Identical image_sha256 across 2 pages with distinct captions keeps both figures."""
+    doc = _make_pdf_doc()
+    try:
+        shared_bytes = _make_raster_bytes(220, 180, (55, 110, 175))
+        page1 = doc.new_page(width=612, height=792)
+        page1.insert_image(cast(Any, pymupdf).Rect(120, 200, 340, 380), stream=shared_bytes)
+        page1.insert_text(
+            cast(Any, pymupdf).Point(120, 405),
+            "Fig. 3: PWM LED wiring on GPIO15.",
+            fontsize=11,
+        )
+
+        page2 = doc.new_page(width=612, height=792)
+        page2.insert_image(cast(Any, pymupdf).Rect(120, 200, 340, 380), stream=shared_bytes)
+        page2.insert_text(
+            cast(Any, pymupdf).Point(120, 405),
+            "Fig. 4: Wireless LED wiring on WL_GPIO0.",
+            fontsize=11,
+        )
+
+        figures = extract_pdf_figures(doc)
+        assert len(figures) == 2
+        assert figures[0].image_sha256 == figures[1].image_sha256
+        assert [f.page_number for f in figures] == [1, 2]
+        assert figures[0].nearby_caption == "Fig. 3: PWM LED wiring on GPIO15."
+        assert figures[1].nearby_caption == "Fig. 4: Wireless LED wiring on WL_GPIO0."
+    finally:
+        doc.close()

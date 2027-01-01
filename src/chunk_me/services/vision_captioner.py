@@ -3,9 +3,10 @@
 import asyncio
 import contextlib
 import json
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from typing import Literal
+from uuid import UUID
 
 from redis.asyncio import Redis
 
@@ -27,6 +28,24 @@ _VISION_SYSTEM_PROMPT = (
 
 CacheSource = Literal["db", "redis", "llm", "fallback"]
 _ESTIMATED_VISION_COST_USD = 0.0005
+
+
+@dataclass(frozen=True, slots=True)
+class FigureCaptionInput:
+    """Input snapshot for batch in-document Vision captioning with SHA-256 reuse."""
+
+    id: UUID
+    document_id: str
+    filename: str
+    figure_id: str
+    page_number: int
+    image_sha256: str
+    image_bytes: bytes
+    media_type: str
+    nearby_caption: str | None
+    existing_description: str | None
+    existing_model: str | None
+    persist_fn: Callable[[str, str], Awaitable[None]] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -372,3 +391,115 @@ class VisionCaptioner:
             cache_source="fallback",
             fallback_reason=last_error,
         )
+
+    async def caption_document_figures(
+        self,
+        items: Sequence[FigureCaptionInput],
+    ) -> dict[UUID, FigureCaptionResult]:
+        """Caption document figures once per unique ``image_sha256`` and reuse across siblings."""
+        results: dict[UUID, FigureCaptionResult] = {}
+        known_by_hash: dict[str, tuple[str, str | None]] = {}
+
+        for item in items:
+            desc = item.existing_description.strip() if item.existing_description else ""
+            if desc:
+                known_by_hash.setdefault(item.image_sha256, (desc, item.existing_model))
+                results[item.id] = FigureCaptionResult(
+                    vision_description=desc,
+                    vision_model=item.existing_model,
+                    vision_described=True,
+                    cache_source="db",
+                )
+
+        leaders: dict[str, FigureCaptionInput] = {}
+        siblings: dict[str, list[FigureCaptionInput]] = {}
+
+        for item in items:
+            if item.id in results:
+                continue
+            cached = known_by_hash.get(item.image_sha256)
+            if cached is not None:
+                cached_desc, cached_model = cached
+                await self._persist_safely(
+                    item.persist_fn,
+                    document_id=item.document_id,
+                    figure_id=item.figure_id,
+                    description=cached_desc,
+                    model=cached_model or self._primary_model,
+                )
+                results[item.id] = FigureCaptionResult(
+                    vision_description=cached_desc,
+                    vision_model=cached_model,
+                    vision_described=True,
+                    cache_source="db",
+                )
+                continue
+            if item.image_sha256 not in leaders:
+                leaders[item.image_sha256] = item
+                siblings[item.image_sha256] = []
+            else:
+                siblings[item.image_sha256].append(item)
+
+        if leaders:
+
+            async def _caption_leader(
+                digest: str,
+                leader: FigureCaptionInput,
+            ) -> tuple[str, FigureCaptionInput, FigureCaptionResult]:
+                res = await self.caption_figure(
+                    document_id=leader.document_id,
+                    filename=leader.filename,
+                    figure_id=leader.figure_id,
+                    page_number=leader.page_number,
+                    image_sha256=leader.image_sha256,
+                    image_bytes=leader.image_bytes,
+                    media_type=leader.media_type,
+                    nearby_caption=leader.nearby_caption,
+                    existing_description=leader.existing_description,
+                    existing_model=leader.existing_model,
+                    persist_fn=leader.persist_fn,
+                )
+                return digest, leader, res
+
+            tasks = [
+                asyncio.create_task(_caption_leader(digest, leader))
+                for digest, leader in leaders.items()
+            ]
+            try:
+                outcomes = await asyncio.gather(*tasks)
+            finally:
+                pending = [task for task in tasks if not task.done()]
+                for task in pending:
+                    task.cancel()
+                if pending:
+                    await asyncio.gather(*pending, return_exceptions=True)
+
+            for digest, leader, res in outcomes:
+                results[leader.id] = res
+                for sibling in siblings[digest]:
+                    if res.vision_described and res.vision_description:
+                        await self._persist_safely(
+                            sibling.persist_fn,
+                            document_id=sibling.document_id,
+                            figure_id=sibling.figure_id,
+                            description=res.vision_description,
+                            model=res.vision_model or self._primary_model,
+                        )
+                        results[sibling.id] = FigureCaptionResult(
+                            vision_description=res.vision_description,
+                            vision_model=res.vision_model,
+                            vision_described=True,
+                            cache_source="db",
+                            cost_usd=0.0,
+                        )
+                    else:
+                        results[sibling.id] = FigureCaptionResult(
+                            vision_description=None,
+                            vision_model=None,
+                            vision_described=False,
+                            cache_source="fallback",
+                            cost_usd=0.0,
+                            fallback_reason=res.fallback_reason,
+                        )
+
+        return results

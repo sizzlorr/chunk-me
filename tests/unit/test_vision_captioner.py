@@ -2,6 +2,7 @@
 
 from types import SimpleNamespace
 from typing import Any, cast
+from uuid import uuid4
 
 import openai
 from pydantic import SecretStr
@@ -10,7 +11,11 @@ from chunk_me.core.config import Settings
 from chunk_me.services.llm.base import LLMProviderError, VisionResult
 from chunk_me.services.llm.gemini import GeminiProvider
 from chunk_me.services.llm.openrouter import OpenRouterProvider
-from chunk_me.services.vision_captioner import VisionCaptioner, build_vision_cache_key
+from chunk_me.services.vision_captioner import (
+    FigureCaptionInput,
+    VisionCaptioner,
+    build_vision_cache_key,
+)
 
 
 class _FakeVisionProvider:
@@ -329,3 +334,95 @@ async def test_vision_captioner_persist_failure_and_redis_model_provenance() -> 
     assert openrouter.calls == 0
     assert len(budget.reconciled) == 1
     assert budget.reconciled[0] > 0.0
+
+
+async def test_caption_document_figures_reuses_sha256_without_redis() -> None:
+    """Batch captioning reuses DB descriptions and invokes LLM once per unique image_sha256."""
+    provider = _FakeVisionProvider(text="Shared schematic description.")
+    captioner = VisionCaptioner(providers={"gemini": provider}, redis_client=None)
+
+    persisted: dict[str, list[tuple[str, str]]] = {}
+
+    def _make_persist(fig_id: str) -> Any:
+        async def _persist(desc: str, model: str) -> None:
+            persisted.setdefault(fig_id, []).append((desc, model))
+
+        return _persist
+
+    existing_id = uuid4()
+    reuse_sibling_id = uuid4()
+    leader_id = uuid4()
+    dup_sibling_id = uuid4()
+
+    results = await captioner.caption_document_figures(
+        [
+            FigureCaptionInput(
+                id=existing_id,
+                document_id="doc-1",
+                filename="manual.pdf",
+                figure_id="FIG-1-1",
+                page_number=1,
+                image_sha256="1" * 64,
+                image_bytes=b"",
+                media_type="image/jpeg",
+                nearby_caption="Fig. 1: Original",
+                existing_description="Pre-existing DB summary.",
+                existing_model="gemini-3.5-flash-lite",
+                persist_fn=_make_persist("FIG-1-1"),
+            ),
+            FigureCaptionInput(
+                id=reuse_sibling_id,
+                document_id="doc-1",
+                filename="manual.pdf",
+                figure_id="FIG-2-1",
+                page_number=2,
+                image_sha256="1" * 64,
+                image_bytes=b"img-1",
+                media_type="image/jpeg",
+                nearby_caption="Fig. 2: Reused",
+                existing_description=None,
+                existing_model=None,
+                persist_fn=_make_persist("FIG-2-1"),
+            ),
+            FigureCaptionInput(
+                id=leader_id,
+                document_id="doc-1",
+                filename="manual.pdf",
+                figure_id="FIG-3-1",
+                page_number=3,
+                image_sha256="2" * 64,
+                image_bytes=b"img-2",
+                media_type="image/jpeg",
+                nearby_caption="Fig. 3: PWM LED",
+                existing_description=None,
+                existing_model=None,
+                persist_fn=_make_persist("FIG-3-1"),
+            ),
+            FigureCaptionInput(
+                id=dup_sibling_id,
+                document_id="doc-1",
+                filename="manual.pdf",
+                figure_id="FIG-4-1",
+                page_number=4,
+                image_sha256="2" * 64,
+                image_bytes=b"img-2",
+                media_type="image/jpeg",
+                nearby_caption="Fig. 4: Wireless LED",
+                existing_description=None,
+                existing_model=None,
+                persist_fn=_make_persist("FIG-4-1"),
+            ),
+        ]
+    )
+
+    assert provider.calls == 1
+    assert results[existing_id].cache_source == "db"
+    assert results[reuse_sibling_id].vision_description == "Pre-existing DB summary."
+    assert results[reuse_sibling_id].cache_source == "db"
+    assert results[leader_id].cache_source == "llm"
+    assert results[dup_sibling_id].vision_description == "Shared schematic description."
+    assert results[dup_sibling_id].cache_source == "db"
+    assert results[dup_sibling_id].cost_usd == 0.0
+    assert persisted["FIG-2-1"] == [("Pre-existing DB summary.", "gemini-3.5-flash-lite")]
+    assert persisted["FIG-3-1"] == [("Shared schematic description.", "gemini-3.5-flash-lite")]
+    assert persisted["FIG-4-1"] == [("Shared schematic description.", "gemini-3.5-flash-lite")]

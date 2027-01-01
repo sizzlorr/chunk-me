@@ -2,7 +2,7 @@
 
 import asyncio
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from datetime import UTC, datetime
 from functools import partial
 from uuid import UUID
@@ -29,7 +29,7 @@ from chunk_me.services.table_compressor import (
     compress_markdown_tables,
     normalize_dot_leaders,
 )
-from chunk_me.services.vision_captioner import VisionCaptioner
+from chunk_me.services.vision_captioner import FigureCaptionInput, VisionCaptioner
 
 
 def _apply_contextual_prefix(draft: ChunkDraft, *, filename: str) -> ChunkDraft:
@@ -41,22 +41,6 @@ def _apply_contextual_prefix(draft: ChunkDraft, *, filename: str) -> ChunkDraft:
         parts.append(f"Section: {draft.section_path}")
     enriched = f"[{' | '.join(parts)}]\n{draft.content}"
     return replace(draft, content=enriched, token_count=count_tokens(enriched))
-
-
-@dataclass(frozen=True, slots=True)
-class _FigureSnapshot:
-    """Immutable snapshot of ``DocumentFigure`` fields safe to read across async tasks."""
-
-    id: UUID
-    figure_id: str
-    page_number: int
-    source_type: str
-    image_sha256: str
-    image_bytes: bytes
-    media_type: str
-    nearby_caption: str | None
-    vision_description: str | None
-    vision_model: str | None
 
 
 class DocumentNotFoundError(LookupError):
@@ -431,10 +415,19 @@ class IndexingService:
             return []
         figures.sort(key=self._figure_sort_key)
 
+        known_desc_by_hash: dict[str, tuple[str, str | None]] = {}
+        for fig in figures:
+            if fig.vision_description and fig.vision_description.strip():
+                known_desc_by_hash.setdefault(
+                    fig.image_sha256,
+                    (fig.vision_description.strip(), fig.vision_model),
+                )
+
         uncached_ids = [
             fig.id
             for fig in figures
-            if fig.vision_description is None or not fig.vision_description.strip()
+            if not (fig.vision_description and fig.vision_description.strip())
+            and fig.image_sha256 not in known_desc_by_hash
         ]
         bytes_by_id: dict[UUID, bytes] = {}
         if self._vision_captioner is not None and uncached_ids:
@@ -447,18 +440,21 @@ class IndexingService:
             ).all()
             bytes_by_id = {row.id: row.image_bytes for row in byte_rows}
 
-        snapshots = [
-            _FigureSnapshot(
+        source_types = {fig.id: fig.source_type for fig in figures}
+        caption_inputs = [
+            FigureCaptionInput(
                 id=fig.id,
+                document_id=str(document_id),
+                filename=filename,
                 figure_id=fig.figure_id,
                 page_number=fig.page_number,
-                source_type=fig.source_type,
                 image_sha256=fig.image_sha256,
                 image_bytes=bytes_by_id.get(fig.id, b""),
                 media_type=fig.media_type,
                 nearby_caption=fig.nearby_caption,
-                vision_description=fig.vision_description,
-                vision_model=fig.vision_model,
+                existing_description=fig.vision_description,
+                existing_model=fig.vision_model,
+                persist_fn=partial(self._persist_figure_caption, figure_db_id=fig.id),
             )
             for fig in figures
         ]
@@ -466,50 +462,31 @@ class IndexingService:
         # Release the read transaction before awaiting external Vision LLM calls.
         await session.commit()
 
-        descriptions: dict[UUID, tuple[str | None, bool]] = {
-            snap.id: (
-                (stripped := snap.vision_description.strip()) or None,
-                bool(stripped),
-            )
-            if snap.vision_description is not None
-            else (None, False)
-            for snap in snapshots
-        }
-        uncached_snapshots = [snap for snap in snapshots if not descriptions[snap.id][1]]
-        if self._vision_captioner is not None and uncached_snapshots:
-            captioner = self._vision_captioner
-
-            async def _caption_one(snap: _FigureSnapshot) -> tuple[UUID, str | None, bool]:
-                res = await captioner.caption_figure(
-                    document_id=str(document_id),
-                    filename=filename,
-                    figure_id=snap.figure_id,
-                    page_number=snap.page_number,
-                    image_sha256=snap.image_sha256,
-                    image_bytes=snap.image_bytes,
-                    media_type=snap.media_type,
-                    nearby_caption=snap.nearby_caption,
-                    existing_description=snap.vision_description,
-                    existing_model=snap.vision_model,
-                    persist_fn=partial(self._persist_figure_caption, figure_db_id=snap.id),
+        if self._vision_captioner is not None:
+            caption_results = await self._vision_captioner.caption_document_figures(caption_inputs)
+            descriptions: dict[UUID, tuple[str | None, bool]] = {
+                sid: (res.vision_description, res.vision_described)
+                for sid, res in caption_results.items()
+            }
+        else:
+            descriptions = {
+                item.id: (d, True)
+                if (
+                    d := (
+                        item.existing_description.strip()
+                        if item.existing_description
+                        else known_desc_by_hash.get(item.image_sha256, ("", None))[0]
+                    )
                 )
-                return snap.id, res.vision_description, res.vision_described
-
-            tasks = [asyncio.create_task(_caption_one(snap)) for snap in uncached_snapshots]
-            try:
-                for snap_id, desc, described in await asyncio.gather(*tasks):
-                    descriptions[snap_id] = (desc, described)
-            finally:
-                pending = [task for task in tasks if not task.done()]
-                for task in pending:
-                    task.cancel()
-                if pending:
-                    await asyncio.gather(*pending, return_exceptions=True)
+                else (None, False)
+                for item in caption_inputs
+            }
 
         drafts: list[ChunkDraft] = []
         next_idx = start_chunk_index
-        for snap in snapshots:
+        for snap in caption_inputs:
             vision_desc, vision_described = descriptions[snap.id]
+            source_type = source_types[snap.id]
 
             lines = [f"[Figure {snap.figure_id} | Page {snap.page_number}]"]
             if snap.nearby_caption:
@@ -518,8 +495,7 @@ class IndexingService:
                 lines.append(f"Visual Summary: {vision_desc}")
             elif not snap.nearby_caption:
                 lines.append(
-                    f"Visual Summary: Embedded {snap.source_type} diagram on page "
-                    f"{snap.page_number}."
+                    f"Visual Summary: Embedded {source_type} diagram on page {snap.page_number}."
                 )
             content = "\n".join(lines)
             draft = ChunkDraft(
